@@ -31,8 +31,8 @@ internal sealed class QueueStoreWorker(
     private const int OverPerLook = 10_000;
     // How long the takeover of lost messages waits for an open command, in PostgreSQL's words.
     private const string LockWait = "100ms";
-    // How often a worker that rests looks for what only a warning tells of.
-    private static readonly TimeSpan WarningsWhileResting = TimeSpan.FromMinutes(5);
+    // How often a worker that rests does what nobody waits for: it looks for what only a warning tells of, and for holds that are over.
+    private static readonly TimeSpan UnhurriedWhileResting = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan OldTransaction = TimeSpan.FromMinutes(5);
     // Long enough for the node of a rolling deployment that knows a new name to take its messages.
     private static readonly TimeSpan Overdue = TimeSpan.FromMinutes(10);
@@ -150,7 +150,7 @@ internal sealed class QueueStoreWorker(
     private async Task<List<DueQueue>> LookAsync(IReadOnlyList<string> queues, IReadOnlyCollection<string> roles, bool andNext, CancellationToken ct) {
         var now = time.GetUtcNow();
         var due = new SqlStatement(
-            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
+            $"m.queue = n.name AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}{KeyIsOpen(queues, now)}");
         // The first one by the index's order and not EXISTS, for which PostgreSQL reads the whole table wherever a queue is empty.
         var first = SqlStatement.Verbatim("ORDER BY m.due_on_utc, m.id LIMIT 1");
         await using var scope = scopes.CreateAsyncScope();
@@ -292,7 +292,7 @@ internal sealed class QueueStoreWorker(
                 $"""
                  m.queue = {queue.Name} AND m.state = 'waiting' AND {losses} AND m.due_on_utc <= {now}
                      AND {MessageEndings.MayBegin(now)} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}
-                     AND {MessageEndings.IsOpen(tables, new SqlStatement($"{queue.Name}"), now)}
+                     AND {MessageEndings.IsOpen(tables, new SqlStatement($"{queue.Name}"), now)}{KeyIsOpen([queue.Name], now)}
                  """);
         }
     }
@@ -360,6 +360,11 @@ internal sealed class QueueStoreWorker(
         return sql.IsPostgreSql
             ? SqlStatement.Verbatim("key IS NULL OR pg_try_advisory_xact_lock(hashtextextended('elarion.queue.claim:' || key, 0))")
             : SqlStatement.Verbatim("1 = 1");
+    }
+
+    // Queues without keys pay nothing for the holds of others.
+    private SqlStatement KeyIsOpen(IReadOnlyList<string> queues, DateTimeOffset now) {
+        return queues.Any(catalog.MayHaveKeys) ? new SqlStatement($" AND {MessageEndings.KeyIsOpen(tables, now)}") : SqlStatement.Empty;
     }
 
     private SqlStatement RoleIsHeld(IReadOnlyCollection<string> roles) {
@@ -702,7 +707,7 @@ internal sealed class QueueStoreWorker(
                 if (repaired is { } last && Stopwatch.GetElapsedTime(last) < MessageOrder.RepairInterval) continue;
 
                 if (await FreeBlockedAsync().ConfigureAwait(false) > 0) hints.WakeOwn(key);
-                if (!rests || warned is not { } said || Stopwatch.GetElapsedTime(said) >= WarningsWhileResting) {
+                if (!rests || warned is not { } said || Stopwatch.GetElapsedTime(said) >= UnhurriedWhileResting) {
                     await WarnOfOldTransactionAsync(OldTransaction).ConfigureAwait(false);
                     await WarnOfUnconsumedAsync(Overdue).ConfigureAwait(false);
                     warned = Stopwatch.GetTimestamp();
@@ -832,6 +837,7 @@ internal sealed class QueueStoreWorker(
 
     // Apart from the care for lost workers, whose rounds follow the lease and may last as long as one.
     private async Task KeepUpAsync(CancellationToken ended) {
+        long? forgotten = null;
         while (true) {
             await Task.Delay(UpkeepInterval, ended).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (ended.IsCancellationRequested) return;
@@ -840,6 +846,10 @@ internal sealed class QueueStoreWorker(
             try {
                 // The next message of a key may start now.
                 if (await EndOverAsync().ConfigureAwait(false) > 0) hints.WakeOwn(key);
+                if (Rests && forgotten is { } last && Stopwatch.GetElapsedTime(last) < UnhurriedWhileResting) continue;
+
+                await ForgetHoldsAsync().ConfigureAwait(false);
+                forgotten = Stopwatch.GetTimestamp();
             }
             catch (Exception ex) when (StoreDialect.IsBusy(ex, classifiers)) {
                 logger.LogDebug(ex, "The queue's search for expired messages waited for a busy database.");
@@ -958,6 +968,25 @@ internal sealed class QueueStoreWorker(
         return ended;
     }
 
+    /// <summary>Deletes the holds of keys that are over, and answers how many.</summary>
+    internal async Task<int> ForgetHoldsAsync() {
+        var over = new SqlStatement($"held_until <= {time.GetUtcNow()}");
+        await using (var scope = scopes.CreateAsyncScope())
+            // Asked first, since a DELETE on SQLite takes the file's one writer also when it finds nothing.
+            if (!await SessionOf(scope).QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {tables.K} WHERE {over})", CancellationToken.None)
+                    .ConfigureAwait(false))
+                return 0;
+
+        var forgotten = 0;
+        // One that a handler is making longer in this moment stays: it is locked, and not waited for.
+        await InTransactionAsync(async (services, _) => forgotten = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+                $"""
+                 DELETE FROM {tables.K} WHERE (queue, key) IN (SELECT queue, key FROM {tables.K} WHERE {over}{sql.SkipLocked})
+                 """, CancellationToken.None)
+            .ConfigureAwait(false)).ConfigureAwait(false);
+        return forgotten;
+    }
+
     /// <summary>A transaction above read committed ended or sent a message in order: the next poll looks for one it left blocked.</summary>
     public void OrderMissed() {
         Volatile.Write(ref _orderMissed, 1);
@@ -1033,7 +1062,7 @@ internal sealed class QueueStoreWorker(
                 $"""
                  SELECT m.queue FROM {tables.M} m
                  WHERE m.queue {sql.In(queues)} AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)}
-                   AND m.name {sql.In(_names)}{RoleIsHeld(roles)}
+                   AND m.name {sql.In(_names)}{RoleIsHeld(roles)}{KeyIsOpen(queues, now)}
                  ORDER BY m.due_on_utc, m.id LIMIT 1
                  """, ct)
             .ConfigureAwait(false);

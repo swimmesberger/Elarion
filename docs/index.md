@@ -79,6 +79,7 @@ okf_version: "0.2"
 * [Typed APIs for a durable queue and a durable log](research/2026-12-25-apis-for-queues-and-logs.md) - how .NET and other frameworks declare messages, consumers, batches and tests, the mistakes each shape allows, and a proposal in C#
 * [A snapshot as a reader's position](research/2026-12-25-a-snapshot-as-a-readers-position.md) - where it loses entries, what a restored dump does to it, a sequencer as the rival, partitions, locks, and the rule for handing a failing key to a queue
 * [SocketCluster's wire protocol](research/2026-12-24-socketcluster-protocol.md) - what SocketCluster 21 offers, its WebSocket protocol message by message and where its server differs from its document, how each part maps onto connections, operations and client events, and why Elarion should not ship it; input for ADR-0053.
+* [Mail APIs and webhook formats](research/2026-12-28-mail-apis-and-webhook-formats.md) - where Resend and a relay that speaks its request shape differ, how long a key lives, what Standard Webhooks, Svix, Stripe and GitHub sign, what OWASP says about URLs of users, and what a spike on .NET 11 showed
 
 # Published documentation
 

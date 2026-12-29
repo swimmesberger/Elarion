@@ -2,11 +2,17 @@
 type: Architecture Decision Record
 title: "ADR-0061: Virtual-sharded actors — fixed role partitions without a cluster"
 description: "Virtual-sharded actors — fixed role partitions without a cluster."
-status: stable
+status: deprecated
+superseded_by: 0309
 ---
 # ADR-0061: Virtual-sharded actors — fixed role partitions without a cluster
 
-- Status: Accepted
+> Superseded: an actor lives in the process that asks. Work per key spreads over the nodes in queues and journals;
+> memory larger than one node is where a cluster runtime begins
+> ([ADR-0309](0309-an-actor-is-live-memory-of-one-process.md)). The packages behave as decided here until
+> [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
+
+- Status: Superseded by [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) on 2026-12-28
 - Date: 2026-07-15
 - Related: [ADR-0042](0042-in-memory-actors.md) (actor runtime), [ADR-0048](0048-single-homed-actors.md)
   (single actor home), [ADR-0049](0049-role-leases.md) (role lease primitive), and

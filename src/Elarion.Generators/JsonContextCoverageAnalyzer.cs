@@ -14,7 +14,7 @@ namespace Elarion.Generators;
 /// <para>
 /// The roots are those of <see cref="JsonMetadataPlanner"/>: the request and response of a handler on a transport (a
 /// <c>[Operation]</c> whose <c>Transports</c> is not <c>OperationTransports.None</c>), the request and item of a stream handler, an integration or client
-/// event, an actor's state, a <c>[SqlJson]</c> property, and a job's saved state at its <c>IJobContext.SaveAsync&lt;T&gt;</c>
+/// event, a <c>[SqlJson]</c> property, and a job's saved state at its <c>IJobContext.SaveAsync&lt;T&gt;</c>
 /// or <c>LoadAsync&lt;T&gt;</c> call, of a module of this assembly (by namespace, or the whole assembly for a
 /// <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
 /// it, is declared in this assembly or in the module's <c>[assembly: ModuleContracts]</c> assembly; a framework or

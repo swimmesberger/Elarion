@@ -12,7 +12,8 @@ namespace Elarion.ClientEvents;
 /// unregistered type fails loud — opt-in by enumeration), checks that the scope fits the topic (a per-tenant
 /// topic takes no global publish, any other topic no tenant scope), serializes the payload once via the canonical
 /// JSON accessor (AOT-strict: the contract must be in a registered source-gen context), and gives the event to the
-/// subscribers of the node, or sends it to every node as a hint (ADR-0300).
+/// subscribers of the node, or sends it to every node as a hint (ADR-0300). An event of a topic that every node publishes itself
+/// stays here.
 /// </summary>
 /// <remarks>
 /// An event tells a page to query again, and that query must not get a cached answer from before the change. Between nodes the hints
@@ -37,7 +38,7 @@ internal sealed class ClientEventPublisher(
             Scope = scope,
             Payload = payload
         };
-        if (!hints.ReachesOtherNodes) return DeliverHereAsync(envelope, ct);
+        if (topic.PublishedOnEveryNode || !hints.ReachesOtherNodes) return DeliverHereAsync(envelope, ct);
 
         SendToEveryNode(envelope);
         return ValueTask.CompletedTask;

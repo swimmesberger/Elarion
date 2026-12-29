@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password, and a cached
-# query on two nodes. It proves that the packages the host combines work without a JIT compiler and without reflection:
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a
+# password, a cached query on two nodes, a mail to a relay the script plays, a webhook to a server it plays, and one from a
+# shop. It proves that the packages the host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
 #   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
@@ -17,7 +18,9 @@ binary=${1:?usage: aot-smoke.sh <path to the published Elarion.AotHost>}
 : "${ConnectionStrings__Default:?set ConnectionStrings__Default to an empty PostgreSQL database}"
 port=${PORT:-5241}
 keys_port=${KEYS_PORT:-5242}
-other_port=${OTHER_PORT:-5243}
+mail_port=${MAIL_PORT:-5243}
+webhook_port=${WEBHOOK_PORT:-5244}
+other_port=${OTHER_PORT:-5245}
 base="http://127.0.0.1:$port"
 issuer="https://proxy.test"
 work=$(mktemp -d)
@@ -52,6 +55,62 @@ jq -n --arg n "$modulus" '{keys: [{kty: "RSA", use: "sig", alg: "RS256", kid: "t
   >"$work/keys/jwks.json"
 python3 -m http.server "$keys_port" --bind 127.0.0.1 --directory "$work/keys" >/dev/null 2>&1 &
 pids+=($!)
+
+# A mail relay on a port of its own: it stores the last mail it took, and says of each one that its mail server took it.
+python3 -c '
+import http.server, json, sys
+class Relay(http.server.BaseHTTPRequestHandler):
+    def answer(self, status, receipt):
+        body = json.dumps(receipt).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        mail = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with open(sys.argv[2], "w") as taken:
+            json.dump({"path": self.path, "key": self.headers["Idempotency-Key"], "authorization": self.headers["Authorization"], "mail": mail}, taken)
+        self.answer(202, {"id": "relay-" + self.headers["Idempotency-Key"], "status": "queued"})
+    def do_GET(self):
+        self.answer(200, {"id": self.path.rsplit("/", 1)[1], "status": "providerAccepted"})
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Relay).serve_forever()' "$mail_port" "$work/taken-mail" &
+pids+=($!)
+export Elarion__Mail__Service=Relay Elarion__Mail__BaseAddress="http://127.0.0.1:$mail_port/relay" Elarion__Mail__ApiKey=smoke
+
+# The server of a customer, over TLS on a port of its own: it stores the last request it got. Its certificate is from an authority the
+# script makes, which a host on Linux trusts by SSL_CERT_FILE. On macOS there is no such setting, and the host refuses the certificate.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/authority.key" -out "$work/authority.pem" -days 2 -subj "/CN=smoke authority" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout "$work/server.key" -out "$work/server.csr" -subj "/CN=localhost" 2>/dev/null
+printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' >"$work/server.ext"
+openssl x509 -req -in "$work/server.csr" -CA "$work/authority.pem" -CAkey "$work/authority.key" -set_serial 1 -days 2 \
+  -extfile "$work/server.ext" -out "$work/server.pem" 2>/dev/null
+python3 -c '
+import http.server, json, ssl, sys
+class Customer(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        with open(sys.argv[2], "w") as taken:
+            json.dump({"path": self.path, "headers": {name.lower(): value for name, value in self.headers.items()}, "body": body}, taken)
+        self.send_response(204)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Customer)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(sys.argv[3], sys.argv[4])
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()' "$webhook_port" "$work/taken-webhook" "$work/server.pem" "$work/server.key" 2>/dev/null &
+pids+=($!)
+export Elarion__Webhooks__AllowedNetworks="127.0.0.0/8, ::1/128" Elarion__Webhooks__AllowedPorts="$webhook_port"
+if [[ $(uname) == Linux ]]; then export SSL_CERT_FILE="$work/authority.pem"; fi
+
+# The secret a shop signs its webhooks with.
+shop_secret="whsec_$(openssl rand -base64 32)"
+export Elarion__WebhookReceivers__shop__Secrets="$shop_secret"
 
 jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
   local now header payload signed
@@ -454,6 +513,98 @@ for outcome in Failed LockedOut; do
 done
 call 200 POST /members/sign-in "${person[@]}" "${as_json[@]}" --data "$account"
 equal "the right password of a locked account" LockedOut "$(json .outcome)"
+
+# A mail: stored protected with the command, sent once whatever was asked twice, and its receipt read until it is final.
+invitation='{"to":"grace@example.com","link":"https://aot.test/join?code=4711"}'
+call 200 POST /invitations "${person[@]}" "${as_json[@]}" --data "$invitation"
+mail=$(json .)
+call 200 POST /invitations "${person[@]}" "${as_json[@]}" --data "$invitation"
+equal "the same invitation again" "$mail" "$(json .)"
+for _ in $(seq 1 150); do
+  call 200 GET "/invitations/$mail" "${person[@]}"
+  [[ $(json .) == Sent ]] && break
+  sleep 0.2
+done
+equal "the state of the mail" Sent "$(json .)"
+equal "the mail at the relay" \
+  "$(jq -cn --arg key "$mail" '["/relay/emails", $key, "Bearer smoke", "grace@example.com", "Open https://aot.test/join?code=4711"]')" \
+  "$(jq -c '[.path, .key, .authorization, .mail.to, .mail.text]' "$work/taken-mail")"
+
+call 200 POST /rpc/mail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"state":"Sent"}}'
+equal "the mail as an operator sees it" "[\"$mail\",\"grace@example.com\",true,null]" \
+  "$(jq -c '.items[0] | [.id, .recipient, .confidential, .subject]' "$work/body")"
+
+# A mail of ASP.NET Core Identity goes the same way.
+call 204 POST /members/forgot-password "${person[@]}" "${as_json[@]}" --data '{"name":"grace","email":"grace.h@example.com"}'
+for _ in $(seq 1 150); do
+  [[ $(jq -r .mail.to "$work/taken-mail") == grace.h@example.com ]] && break
+  sleep 0.2
+done
+equal "the mail of Identity at the relay" '["grace.h@example.com","Reset your password",true]' \
+  "$(jq -c '[.mail.to, .mail.subject, (.mail.html | startswith("<a href=\"https://aot.test/reset?code="))]' "$work/taken-mail")"
+
+# A webhook: a server inside the network that no setting names is refused, and one that is named gets the event, signed with the secret
+# the operation answered.
+call 400 POST /rpc/webhooks.endpoints.create "${person[@]}" "${as_json[@]}" \
+  --data '{"url":"https://10.0.0.5/hook","description":"Inside","eventTypes":["sale.closed"]}'
+equal "an address inside the network" webhooks.invalid_url "$(json .code)"
+call 200 POST /rpc/webhooks.eventTypes.list "${person[@]}" "${as_json[@]}" --data '{}'
+equal "the event types" '[["sale.closed","A sale was closed.","Sales",true]]' \
+  "$(jq -c '.items | map([.name, .description, .module, .canBeChosen])' "$work/body")"
+call 200 POST /rpc/webhooks.endpoints.create "${person[@]}" "${as_json[@]}" \
+  --data "{\"url\":\"https://localhost:$webhook_port/hook\",\"description\":\"Customer\",\"eventTypes\":[\"sale.closed\"]}"
+endpoint=$(json .endpoint.id)
+webhook_secret=$(json .secret)
+call 200 POST /rpc/webhooks.endpoints.test "${person[@]}" "${as_json[@]}" --data "{\"id\":\"$endpoint\"}"
+if [[ $(uname) == Linux ]]; then
+  equal "the test of the endpoint" '[true,204,null]' "$(jq -c '[.wasTaken, .status, .problem]' "$work/body")"
+  call 200 POST /sales "${person[@]}" "${as_json[@]}" --data '{"total":12.5}'
+  sale=$(json .)
+  for _ in $(seq 1 150); do
+    call 200 POST /rpc/webhooks.deliveries.list "${person[@]}" "${as_json[@]}" --data '{}'
+    [[ $(json '.items[0].state') == Delivered ]] && break
+    sleep 0.2
+  done
+  equal "the delivery" '["sale.closed","Delivered",1,204]' "$(jq -c '.items[0] | [.eventType, .state, .attempts, .lastStatus]' "$work/body")"
+  python3 - "$work/taken-webhook" "$webhook_secret" "$sale" "$(json '.items[0].eventId')" <<'PYTHON' || fail "the webhook: $(cat "$work/taken-webhook")"
+import base64, hashlib, hmac, json, sys
+taken = json.load(open(sys.argv[1]))
+headers, body = taken["headers"], json.loads(taken["body"])
+signed = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.{taken['body']}".encode()
+key = base64.b64decode(sys.argv[2].removeprefix("whsec_"))
+assert headers["webhook-signature"] == "v1," + base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+assert (taken["path"], headers["webhook-id"], body["type"]) == ("/hook", sys.argv[4], "sale.closed")
+assert body["data"] == {"saleId": sys.argv[3], "total": 12.5}
+PYTHON
+else
+  equal "the test of the endpoint" '[false,null,"Certificate"]' "$(jq -c '[.wasTaken, .status, .problem]' "$work/body")"
+fi
+call 204 POST /rpc/webhooks.endpoints.delete "${person[@]}" "${as_json[@]}" --data "{\"id\":\"$endpoint\"}"
+
+# A webhook of a shop, signed as Standard Webhooks says: one of somebody else is refused without a word, and one that comes twice sends one
+# mail, whose text is the body as it was sent.
+order='{ "type": "order.placed",  "data": { "customer": "Grüße ✓" } }'
+sign() { # sign ID BODY
+  python3 - "$shop_secret" "$1" "$2" <<'PYTHON'
+import base64, hashlib, hmac, sys, time
+secret, id, body = sys.argv[1:]
+now = str(int(time.time()))
+signature = hmac.new(base64.b64decode(secret.removeprefix("whsec_")), f"{id}.{now}.{body}".encode(), hashlib.sha256).digest()
+print(f"webhook-id: {id}\nwebhook-timestamp: {now}\nwebhook-signature: v1,{base64.b64encode(signature).decode()}")
+PYTHON
+}
+sign order-1 "$order" >"$work/signed"
+call 401 POST /webhooks/shop "${as_json[@]}" -H @"$work/signed" --data-binary "$order "
+[[ ! -s $work/body ]] || fail "the refusal of a webhook says something: $(cat "$work/body")"
+call 404 POST /webhooks/other "${as_json[@]}" -H @"$work/signed" --data-binary "$order"
+for _ in 1 2; do call 200 POST /webhooks/shop "${as_json[@]}" -H @"$work/signed" --data-binary "$order"; done
+for _ in $(seq 1 150); do
+  [[ $(jq -r .mail.to "$work/taken-mail") == office@example.com ]] && break
+  sleep 0.2
+done
+equal "the mail about the order" "$(jq -cn --arg order "$order" '["order.placed", $order]')" "$(jq -c '[.mail.subject, .mail.text]' "$work/taken-mail")"
+call 200 POST /rpc/mail.list "${person[@]}" "${as_json[@]}" --data '{"filter":{"recipient":"office@example.com"}}'
+equal "the mails about the order" 1 "$(json '.items | length')"
 
 # A generic contract type: the generated metadata sets the init-only members of a page and writes them again.
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'

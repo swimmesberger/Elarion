@@ -20,11 +20,13 @@ namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps an ordered stream (ADR-0052) as a Server-Sent-Events endpoint: each element's canonical JSON is
-/// one SSE event whose <c>id:</c> is the <see cref="StreamItem{T}.Sequence"/>, so the browser's automatic
+/// one SSE event whose <c>id:</c> is the <see cref="StreamItem{T}.Position"/>, so the browser's automatic
 /// <c>Last-Event-ID</c> reconnect header resumes exactly where the connection dropped (the hub replays
 /// from its ring; a gap that outran the ring shows as a sequence jump, never a silent hole). The rest of
-/// the path is one TCP connection — ordered end-to-end with zero extra infrastructure. Route the pattern
-/// to the producer's node (the role-holder proxy / your ingress) in multi-node deployments.
+/// the path is one TCP connection — ordered end-to-end with zero extra infrastructure. On several nodes the
+/// endpoint serves the hub of the node that answers, and a browser that reconnects at another node or after a restart
+/// is greeted there as a new subscriber: the position names the hub it is from. Let each node read the source, or
+/// append the values to a journal, when every node has to serve the same stream (ADR-0309).
 /// </summary>
 public static class StreamEndpointRouteBuilderExtensions {
     // Mirrors ClientEventControlEvents.KeepAlive + the client-events endpoint's interval
@@ -39,7 +41,8 @@ public static class StreamEndpointRouteBuilderExtensions {
     /// Maps a GET SSE endpoint over an ordered stream. The subscribe delegate receives the resume point —
     /// the reconnect's <c>Last-Event-ID</c> header, or an explicit <c>?after=</c> query — and returns the
     /// subscription, typically an actor stream method
-    /// (<c>actors.Get&lt;IStockQuote&gt;(symbol).Watch(resumeAfter)</c>); <see langword="null"/> → 404.
+    /// (<c>actors.Get&lt;IStockQuote&gt;(symbol).Watch(resumeAfter)</c>); <see langword="null"/> → 404. A resume point
+    /// that is no <see cref="StreamPosition"/> counts as none.
     /// Authorization is the host's job: check inside the delegate or chain <c>.RequireAuthorization()</c>. The stream breaks
     /// off when the caller's sign-in ends, and is refused with a 401 when it has ended already.
     /// </summary>
@@ -50,7 +53,7 @@ public static class StreamEndpointRouteBuilderExtensions {
     public static IEndpointConventionBuilder MapElarionStream<T>(
         this IEndpointRouteBuilder endpoints,
         [StringSyntax("Route")] string pattern,
-        Func<HttpContext, long?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
+        Func<HttpContext, StreamPosition?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(subscribe);
 
@@ -62,7 +65,7 @@ public static class StreamEndpointRouteBuilderExtensions {
 
     // Open as long as its caller's sign-in holds (spec 0141). A client that connects again after the end is answered 401.
     private static async Task StreamAsync<T>(
-        HttpContext context, Func<HttpContext, long?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
+        HttpContext context, Func<HttpContext, StreamPosition?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
         var signIns = context.RequestServices.GetService<IOpenSignIns>();
         using var signIn = signIns is null
             ? null
@@ -79,26 +82,30 @@ public static class StreamEndpointRouteBuilderExtensions {
     }
 
     private static IResult CreateResult<T>(
-        HttpContext context, Func<HttpContext, long?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
-        var stream = subscribe(context, ResumePoint(context.Request));
+        HttpContext context, Func<HttpContext, StreamPosition?, IAsyncEnumerable<StreamItem<T>>?> subscribe) {
+        StreamPosition? resumeAfter = StreamPosition.TryParse(ReadResumePoint(context.Request), out var position) ? position : null;
+        var stream = subscribe(context, resumeAfter);
         if (stream is null) return Results.NotFound();
 
         var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<T>();
         return TypedResults.ServerSentEvents(EventsAsync(stream, item => new SseItem<string>(JsonSerializer.Serialize(item.Value, typeInfo)) {
-            EventId = item.Sequence.ToString(CultureInfo.InvariantCulture)
+            EventId = item.Position.ToString()
         }, GetTimeProvider(context), context.RequestAborted));
     }
 
-    private static long? ResumePoint(HttpRequest request) {
-        return TryReadResumePoint(request, out var sequence) ? sequence : null;
+    // EventSource re-sends the last seen id automatically on reconnect; `?after=` is the manual form.
+    private static string? ReadResumePoint(HttpRequest request) {
+        string? raw = request.Headers["Last-Event-ID"];
+        return string.IsNullOrEmpty(raw) ? request.Query["after"] : raw;
     }
 
-    /// <summary>The position the caller names, <see langword="null"/> when it names none.</summary>
+    /// <summary>
+    /// The entry of a journal the caller names, <see langword="null"/> when it names none. A journal has one numbering on
+    /// every node, so the number alone is the position.
+    /// </summary>
     /// <returns>Whether it is a number.</returns>
     internal static bool TryReadResumePoint(HttpRequest request, out long? position) {
-        // EventSource re-sends the last seen id automatically on reconnect; `?after=` is the manual form.
-        string? raw = request.Headers["Last-Event-ID"];
-        if (string.IsNullOrEmpty(raw)) raw = request.Query["after"];
+        var raw = ReadResumePoint(request);
         position = long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
         return position is not null || string.IsNullOrEmpty(raw);
     }

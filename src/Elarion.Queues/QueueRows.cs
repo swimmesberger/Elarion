@@ -149,6 +149,21 @@ internal sealed partial record QueueStateRow {
     public string? HoldReason { get; init; }
 }
 
+/// <summary>How many keys of a queue are held.</summary>
+[SqlRecord]
+internal sealed partial record HeldKeyCount {
+    public required string Queue { get; init; }
+    public required long Keys { get; init; }
+}
+
+/// <summary>A key that is held.</summary>
+[SqlRecord]
+internal sealed partial record HeldKeyRow {
+    public required string Key { get; init; }
+    public required DateTimeOffset HeldUntil { get; init; }
+    public string? HoldReason { get; init; }
+}
+
 internal static class MessageStates {
     public const string Waiting = "waiting";
     public const string Blocked = "blocked";

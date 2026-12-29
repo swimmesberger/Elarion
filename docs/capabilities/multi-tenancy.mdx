@@ -1,7 +1,22 @@
 ---
 title: Multi-tenancy
-description: Ambient per-tenant isolation — one marker on the row type attaches a tenant predicate to reads and a stamp to writes, so a forgotten predicate cannot leak across tenants and a forgotten stamp cannot orphan a row.
+description: For one instance that serves several tenants, ambient per-tenant isolation — one marker on the row type attaches a tenant predicate to reads and a stamp to writes, so a forgotten predicate cannot leak across tenants and a forgotten stamp cannot orphan a row.
 ---
+
+An application can serve its tenants (companies, workspaces, accounts) in two ways, and Elarion supports both:
+
+| Model | What the application knows | What you add |
+|---|---|---|
+| **An instance per tenant** | Nothing of tenants. Each tenant has a deployment with its own process, configuration and database. | Nothing. Most Elarion applications run this way. |
+| **One instance for many tenants** | Which tenant each request, job and event belongs to, because their data must be kept apart. | This page, or [a store per tenant](/docs/capabilities/tenant-stores). |
+
+**With an instance per tenant, skip this page.** Mark no record, call no `AddElarionTenantScoping()`, and name the
+database with plain `UsePostgreSql` or `UseSqlite`. The deployment separates the tenants, and the packages need none:
+what they store belongs to the application. Where a page says "in no tenant", that is your application, always.
+
+The rest of this page is for one instance that serves many tenants.
+
+## Why it is ambient
 
 Every row belongs to exactly one tenant — workspace, org, realm, account — and cross-tenant visibility
 is never legitimate. That is a different problem from [sharing](/docs/concepts/resource-authorization),
@@ -10,8 +25,9 @@ unconditional, so Elarion makes it **ambient**: a property of the scope rather t
 query and each `Add` has to remember.
 
 This page is the **rows per tenant** level: shared tables with a tenant column, on Elarion.Sql, the
-[SQL tier](#rows-per-tenant-on-the-sql-tier), and on EF Core. The level the framework recommends is [a store per tenant](/docs/capabilities/tenant-stores) on the SQL tier, a
-database or a file per tenant with no tenant column at all; the tenant context and its resolver below serve both.
+[SQL tier](#rows-per-tenant-on-the-sql-tier), and on EF Core. For one instance with many tenants the framework
+recommends [a store per tenant](/docs/capabilities/tenant-stores) on the SQL tier, a database or a file per tenant with
+no tenant column at all; the tenant context and its resolver below serve both.
 A host names it as its database, and registers the tenant context with it:
 
 ```csharp

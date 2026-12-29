@@ -1,8 +1,6 @@
 using System.Text;
 using AwesomeAssertions;
-using Elarion.Actors;
 using Elarion.Abstractions.Pipeline;
-using Elarion.Actors.PostgreSql;
 using Elarion.Settings;
 using Elarion.Settings.Sql;
 using Elarion.Sql.PostgreSql;
@@ -78,31 +76,6 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
             (await newer.Catalog.FindAsync(tenant, Ct))!.Position.Streams["Contacts"].Should().Be("3");
             (await newer.ContactsAsync(tenant, Ct)).Should().Equal("owner");
         }
-    }
-
-    // ADR-0166: the actor stream belongs to the catalog's set, and a snapshot is written on the catalog without a tenant.
-    [Fact]
-    public async Task AnActorsSnapshotLivesInTheCatalogAndNoTenantDatabaseHoldsItsTable() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var catalog = await fixture.CreateDatabaseAsync(Ct);
-        var catalogName = new NpgsqlConnectionStringBuilder(catalog).Database!;
-        await using var host = TenantHost.Create(services => {
-            services.AddElarionPostgreSqlTenantStores(catalog);
-            services.AddElarionPostgreSqlActorSnapshots();
-        });
-        await host.MigrateAsync(Ct);
-        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
-        var store = host.Services.GetRequiredService<IActorSnapshotStore>();
-        var key = new ActorSnapshotKey("Dunning", "acme/c1");
-
-        var etag = await store.WriteAsync(key, """{"overdue":2}""", null, Ct);
-
-        var snapshot = await store.ReadAsync(key, Ct);
-        snapshot!.ETag.Should().Be(etag);
-        snapshot.Payload.Should().Contain("\"overdue\"");
-        (await TablesAsync(catalog)).Should().Contain("elarion_actor_snapshots");
-        (await TablesAsync(new NpgsqlConnectionStringBuilder(catalog) { Database = catalogName + "_acme" }.ConnectionString))
-            .Should().NotContain("elarion_actor_snapshots").And.Contain("contacts");
     }
 
     // No node listens on a tenant's database, so the hint goes through the catalog once the unit of work has committed.

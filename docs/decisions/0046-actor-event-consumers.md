@@ -2,11 +2,17 @@
 type: Architecture Decision Record
 title: "ADR-0046: Actor event consumers (`[ConsumeEvent]` on `[Actor]` methods → generated relay)"
 description: "Actor event consumers (`[ConsumeEvent]` on `[Actor]` methods → generated relay)."
-status: stable
+status: deprecated
+superseded_by: 0309
 ---
 # ADR-0046: Actor event consumers (`[ConsumeEvent]` on `[Actor]` methods → generated relay)
 
-- Status: Accepted
+> Superseded: an actor consumes neither events nor a journal, because a delivery reaches one node and the actor of a key
+> exists on each. A handler that writes a row or calls a durable object takes its place
+> ([ADR-0309](0309-an-actor-is-live-memory-of-one-process.md), point 3). The packages behave as decided here until
+> [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
+
+- Status: Superseded by [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) on 2026-12-28
 - Date: 2026-07-07
 - Supersedes the "events reach actors through hand-written relay consumers" rejection recorded in
   [ADR-0042](0042-in-memory-actors.md) (Consequences, `ELACT007`).

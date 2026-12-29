@@ -8,8 +8,7 @@ namespace LiveQuotes.Api.Modules.Market.Handlers;
 /// The pull-based read of one symbol — the "converge" half of converge-then-stream: the demo page calls
 /// it on load and on the SSE <c>elarion.connected</c> reconnect hint, then applies pushed updates. The
 /// facade read crosses the actor's mailbox, so it is serialized with the feed like everything else.
-/// Because this handler lives in the Market module, on a multi-node deployment it exists only on the
-/// worker instance — route <c>/quotes/*</c> there at the ingress; web nodes serve everything else.
+/// It asks the actor of the node that got the request, and any node has the quote.
 /// </summary>
 [Operation("market.quote")]
 [HttpEndpoint("quotes/{symbol}")]

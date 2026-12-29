@@ -115,6 +115,56 @@ host starts.
 What a consumer failed for is in its private queue, `journal:{consumer}`, which has the limits and the priority of any
 queue under `Elarion:Queues:ByName`.
 
+## Mail
+
+Read by the mailer (`Elarion.Mail`), which `builder.AddElarion(…)` registers for a host with a SQL database. A changed value applies to
+the next mail, without a restart.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Mail:Service` | `Capture` in Development, none elsewhere | The mail service: `Resend`, `Relay`, or `Capture`, which keeps the mails and sends none. A host without one does not start, unless it registers an `IMailTransport` or `IMailAccounts`. |
+| `Elarion:Mail:BaseAddress` | Resend's own | The address of a relay, which may have a path. |
+| `Elarion:Mail:ApiKey` | none | The key of the service. A secret. |
+| `Elarion:Mail:Account` | a digest of the key | The name of the account. Set it before the key is replaced while mails wait. |
+| `Elarion:Mail:From` | none | The sender, `Acme <billing@acme.example>`. Resend needs it; a relay has its own. |
+| `Elarion:Mail:ReplyTo` | none | Where an answer goes, unless the mail says it. |
+| `Elarion:Mail:Receipts` | `Poll` | How the application learns what became of a mail: `Poll` asks for it, `Webhook` takes the [webhooks of Resend](/docs/capabilities/mail#resend-tells-you) and needs a restart, `None` is for a key that may only send. |
+| `Elarion:Mail:KeepDays` | `30` | How many days a mail is kept after it was enqueued. |
+
+The mails wait in the queues `mail.send` and `mail.follow`, whose worker is [configured above](#queues). See
+[Mail](/docs/capabilities/mail).
+
+## Webhooks
+
+Read by the webhooks the application sends (`Elarion.Webhooks`), which `builder.AddElarion(…)` registers for a host that names PostgreSQL. They are read when
+the host starts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Webhooks:MaxEndpoints` | `20` | How many endpoints there may be; for each tenant, where one instance serves several. |
+| `Elarion:Webhooks:KeepDays` | `30` | How many days an event and its deliveries are kept. |
+| `Elarion:Webhooks:MaxConcurrentDeliveries` | `16` | How many calls a node makes at the same time. They take no place of the other queues. |
+| `Elarion:Webhooks:AllowedNetworks` | none | Networks whose servers are called although their addresses are not public, as a list or separated by commas: `10.20.4.0/24`. |
+| `Elarion:Webhooks:AllowedPorts` | `443` | The ports a URL may have. |
+| `Elarion:Webhooks:AllowHttp` | `false` | Whether a URL may be `http`. A host outside Development does not start with it. |
+| `Elarion:Webhooks:Proxy` | none | The proxy that makes the calls, `http://proxy.example:3128`. It then decides which addresses are called. |
+
+The events wait in the queue `webhooks.deliver`, whose worker is [configured above](#queues). See
+[Sending webhooks](/docs/capabilities/webhooks).
+
+## Webhook receivers
+
+Read by the incoming webhooks (`Elarion.WebhookReceivers.AspNetCore`), which `builder.AddElarion(…)` registers for a host that names PostgreSQL.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:WebhookReceivers:{name}:Secrets` | none | The secrets of the receiver `{name}`, a list or one text; two while one is replaced. Read at each call. A host without one for a receiver does not start, unless it registers an `IWebhookSources`. A secret. |
+| `Elarion:WebhookReceivers:Path` | `/webhooks` | What the URLs of the receivers start with. |
+| `Elarion:WebhookReceivers:MaxBodyBytes` | `1048576` | How many bytes the body of a webhook may have. |
+
+The webhooks wait in the queues `webhooks.{name}`, whose worker is [configured above](#queues). See
+[Receiving webhooks](/docs/capabilities/receiving-webhooks).
+
 ## Durable jobs
 
 Read by the job store (`Elarion.Jobs`), once an hour. How jobs run is configured on the [queues](#queues) they wait in,

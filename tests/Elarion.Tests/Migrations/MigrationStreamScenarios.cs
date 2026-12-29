@@ -65,6 +65,22 @@ public abstract class MigrationStreamScenarios {
         validation.Pending.Should().BeEmpty();
     }
 
+    // As after the outbox and the actor snapshots: the package is gone, its tables and its history are still there.
+    [Fact]
+    public async Task AStreamNobodyRegistersAnyMore_DisturbsNoRun_AndKeepsItsTables() {
+        var connectionString = await CreateDatabaseAsync();
+        await CreateRunner(connectionString, Ordered()).MigrateAsync(TestToken);
+
+        var options = new MigrationOptions();
+        options.AddScripts(typeof(MigrationStreamScenarios).Assembly, ScriptPrefix + "Ordered.App.");
+        var runner = CreateRunner(connectionString, options);
+
+        (await runner.MigrateAsync(TestToken)).Should().BeEmpty();
+        (await runner.ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+        (await ScalarAsync(connectionString, $"SELECT count(*) FROM {Table("contacts", "people")}")).Should().Be(1L);
+        (await ScalarAsync(connectionString, $"SELECT count(*) FROM {History("contacts")}")).Should().Be(3L);
+    }
+
     [Fact]
     public async Task AStreamThatFails_LeavesTheStreamsBeforeItComplete_AndTheRestUntouched() {
         var connectionString = await CreateDatabaseAsync();

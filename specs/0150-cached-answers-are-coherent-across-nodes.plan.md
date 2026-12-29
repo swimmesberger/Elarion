@@ -208,7 +208,7 @@ fourth.
 2. **The cache. This fixes the bug.** FR-001 to FR-007, FR-012, FR-022, FR-023, FR-025 to FR-027, FR-029, and of FR-024, FR-028 and FR-030 what concerns the cache. After it a client event still comes over its own connection, so it can overtake an eviction by milliseconds
    (FR-008 is open), instead of the minute of today.
 3. **Client events as hints.** FR-008, FR-014, FR-017, FR-019, FR-024, FR-028. `Elarion.ClientEvents.PostgreSql` goes. The channel's name and the JSON stay those of today, so that old and new nodes hear each other during the deployment. A topic whose publisher runs on every node (plan 0157, slice 2) is given to the node's own subscribers and
-   sends no hint; whichever of the two is built second adds that branch to the publisher.
+   sends no hint: `[PublishedOnEveryNode]` on the contract, or `PublishedOnEveryNode()` in the options.
 4. **A request that wants a current answer.** FR-009 to FR-011 and FR-032, server and generated client. SC-001 is measured here, or in the third slice when that comes later.
 5. **Settings as hints.** FR-014, FR-017, FR-018, FR-024, FR-028. `Elarion.Settings.PostgreSql` goes; name and JSON stay here too.
 

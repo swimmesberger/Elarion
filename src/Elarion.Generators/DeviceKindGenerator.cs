@@ -154,7 +154,7 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
     /// <summary>Whether generated code of the assembly can name the type.</summary>
     internal static bool IsNameable(INamedTypeSymbol type) {
         for (var current = type; current is not null; current = current.ContainingType)
-            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
+            if (current.IsFileLocal || current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
                 or Accessibility.ProtectedOrInternal))
                 return false;
         return true;
@@ -171,7 +171,7 @@ public sealed class DeviceKindGenerator : IIncrementalGenerator {
         if (type.TypeKind != TypeKind.Class || type.TypeParameters.Length > 0) return "it is not on a class without type parameters";
 
         if (!IsNameable(type))
-            return "its class is private or protected; make it public or internal, so the generated registration can name it";
+            return "its class is private, protected or file-local; make it public or internal, so the generated registration can name it";
 
         return contracts switch {
             0 => "its class does not implement IDeviceKind<TStatus>, which says the type of its status",

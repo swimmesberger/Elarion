@@ -163,6 +163,7 @@ Where a scenario has several nodes, their host is set up for them, unless it say
 
 - **FR-016**: A node of several MUST hold at most one connection to listen, whatever features it uses, and the only node of a host none. Starting to listen for a further feature MUST NOT lose a hint of another one.
 - **FR-017**: On PostgreSQL, settings changes and client events MUST reach every node of a host that is set up for several, without a further package or call.
+  An event of a topic that the application declares as published on every node MUST stay on the node that published it.
 - **FR-018**: A settings change MUST be announced if and only if its transaction commits, a `TransactionScope` included. Under a store per tenant it is announced right after the commit.
 - **FR-019**: A subscriber MUST NOT receive a published client event twice, except when the connection failed while it was sent. An event larger than a hint can carry
   (8,000 bytes) MUST be logged as an error and not be sent, as today; on one node it has no such limit. Publishing MUST NOT fail because the database is away.

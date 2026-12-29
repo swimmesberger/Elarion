@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-08)
 - Date: 2026-12-08
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (actor snapshots, and with them their place in the
+  catalog, go)
 - Amends: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (its "What is not built"),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) (actor snapshots, settings change
   notifications and the in-memory bus, and its rejected alternative "Actor snapshots in the catalog")

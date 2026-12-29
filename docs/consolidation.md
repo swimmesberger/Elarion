@@ -254,7 +254,7 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Audit trail | a handler is `[Auditable]` and the database is PostgreSQL |
 | Jobs | the package is referenced and a SQL database is named |
 | Idempotency | the package is referenced and the database is PostgreSQL |
-| Actor snapshots, agent sessions | the same |
+| Agent sessions | the same |
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
 The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
@@ -262,7 +262,7 @@ The outbox, which stood in this table when the page was written, is gone. `Elari
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
-type that publishes or consumes integration events, the way `ProtectedColumnUseGenerator` records a type that injects
+type that publishes or consumes integration events, the way `InjectedCapabilityGenerator` records a type that injects
 `IColumnProtector`. With the gate, a host without a bus is also refused at start with a sentence that names the
 handler.
 
@@ -289,8 +289,9 @@ What stays apart, and why:
 - `Elarion.Devices.PostgreSql` stayed apart at first, so that a device written in .NET did not get a database layer. It moved
   into `Elarion.Devices` when devices got a package of their own
   ([ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
-- `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
-  an application that uses actors without a database.
+- `Elarion.Actors.PostgreSql` stayed apart at first, so that actors need no database. It went with what was in it, the
+  snapshots and the home of an actor
+  ([ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md)).
 - `Elarion.EntityFrameworkCore.Identity` and `.Design`: each has a dependency of its own.
 - `Elarion.EntityFrameworkCore.BulkOperations`: it references no other Elarion package, so that any EF Core
   application can use it.

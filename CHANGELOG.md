@@ -9,6 +9,50 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`IRoleLease.HoldEnded`: a worker learns that its role ended while it waits** (`Elarion.Abstractions`,
+  `Elarion.Coordination.PostgreSql`, spec 0157, ADR-0310). A `CancellationToken` of the current hold. It fires when `IsHeld` turns
+  false, by default 5 seconds before another node can take the role, also while the database does not answer; a renewal does not fire
+  it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
+  role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
+  own, such as a fake in a test, has to add the member.
+- **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
+  transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
+  of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
+  each mail until it is known what became of it. A mail that did not arrive publishes `MailUndelivered`; one that may have been sent is
+  `Uncertain` and is never sent again. With `Elarion:Mail:Receipts` set to `Webhook` and `Elarion.WebhookReceivers.AspNetCore`, Resend tells
+  what became of a mail at `POST /webhooks/resend`, and a mail that its recipient marked as spam publishes `MailComplained`.
+  `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
+  `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
+  package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
+  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
+  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
+  test host. The migration creates `elarion_mails` and `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
+- **The mails of ASP.NET Core Identity go through `IMailer`** (`Elarion.AspNetCore`, spec 0158). In a host with `Elarion.Mail`,
+  `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
+  `IEmailSender` of the application stays. A host that sets up Identity itself calls `AddElarionIdentityMails()`. See
+  [The mails of Identity](https://elarion.wimmesberger.dev/docs/capabilities/identity#the-mails-of-identity).
+- **Outgoing webhooks** (new package `Elarion.Webhooks`, spec 0159, ADR-0312). `[WebhookEvent("invoice.paid")]` on a record that implements
+  `IWebhookEvent` declares an event for the servers of other companies, and `IWebhookPublisher.PublishAsync` sends it from the caller's
+  transaction to every endpoint that chose it: signed after Standard Webhooks, ten attempts within about three days, one request at a time for
+  each endpoint. A server that is away rests, one that is gone is switched off and publishes `WebhookEndpointDisabled`. The package calls public
+  addresses only, unless `Elarion:Webhooks:AllowedNetworks` names a network. The module `Webhooks` has the operations
+  `webhooks.eventTypes.list`, `webhooks.endpoints.*` and `webhooks.deliveries.*`, which nobody may call before the host grants
+  `ElarionPermissionSets.Webhooks.Read` or `.Operate`; an endpoint gets only events whose own requirements the caller meets.
+  `ElarionTestFixture.Webhooks` lists the published events of a test host. A host composed with `AddElarion` on PostgreSQL has it by referencing
+  the package and `Elarion.DataProtection`; SQLite is refused at the start. The migration creates `elarion_webhook_endpoints`,
+  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Sending webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
+- **Incoming webhooks** (new package `Elarion.WebhookReceivers.AspNetCore`, spec 0160, ADR-0313). `[WebhookReceiver("payments")]` on a record
+  that derives from `ReceivedWebhook` takes the webhooks of one sender at `POST /webhooks/payments`, and the `IHandler<T>` of the record works on
+  them from the queue `webhooks.payments`. The package checks the signature over the raw body, stores each webhook once and answers before the
+  handler runs. It knows Standard Webhooks; an `IWebhookScheme` checks another format, and an `IWebhookSources` knows several accounts or tenants.
+  A host composed with `AddElarion` on PostgreSQL has it by referencing the package and setting `Elarion:WebhookReceivers:{name}:Secrets`; it does
+  not start without a secret, without a handler or on SQLite. `SendWebhookAsync<T>` of `Elarion.Testing.AspNetCore` sends a signed one in a test.
+  See [Receiving webhooks](https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks).
+- **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
+  key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
+  `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds
+  the table `elarion_queue_keys`. See
+  [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues#when-one-customers-system-is-away).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -133,12 +177,6 @@ minor releases may include breaking changes.
   dropped by partition on PostgreSQL. Settings are in `Elarion:Journals`; `host.Journals` lists entries and runs consumers
   in tests; the build reports `ELJRN001` to `ELJRN005`. On PostgreSQL and SQLite, with and without EF Core, with a store
   per tenant and with Native AOT. See [Journals](https://elarion.wimmesberger.dev/docs/capabilities/journals).
-- **Actors get their events in order** (`Elarion.Actors`, `Elarion.Generators`, `Elarion.Journals`, spec 0125, ADR-0046).
-  `[ConsumeJournal("name")]` on a public method of an `[Actor]` that takes an entry sends the entries of a key to the actor
-  of that key, one after another in the order of their commits, on the node that holds the actor's home or shard. A package
-  names the role of an entry with `JournalConsumerDescriptor.RoleOf`. **An error that an actor's `[ConsumeEvent]` method returns
-  as a `Result` is now the answer for the event**, which is then tried again or dead; before, it was dropped. See
-  [Events in order](https://elarion.wimmesberger.dev/docs/concepts/actors/integrations#events-in-order).
 - **Streams from a journal** (`Elarion.Abstractions`, `Elarion.Journals`, `Elarion.AspNetCore`, spec 0124, ADR-0052).
   `IJournalReader<T>.ReadAsync` answers the entries of a journal, or of one key of it, after a position and goes on with what is
   appended. A stream handler returns them as `JournalItem<T>`, and `ElarionHttpResults.ToJournalStreamResult` serves them as
@@ -408,11 +446,6 @@ minor releases may include breaking changes.
   own with `SET LOCAL lock_timeout = '10s'`. A long backfill in one transaction that meets a row held for more than two
   seconds now starts over: give it a longer limit. `LockTimeout` still bounds the wait for the migration lock alone. No
   effect on SQLite.
-- **The role-holder proxy forwards WebSockets** (`Elarion.AspNetCore`, spec 0109, ADR-0050): a socket opened on any node
-  below a prefix of `UseElarionRoleHolderProxy` or `UseElarionPartitionHolderProxy` reaches the node that holds the role,
-  over HTTP/1.1 and HTTP/2, so devices and browsers can connect to every node of a fleet and still meet their
-  single-homed actor. Subprotocol, compression and close status are the holder's. Such a handshake was refused before.
-  What to do: nothing. An open socket does not move when the role does.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -1523,12 +1556,6 @@ minor releases may include breaking changes.
   tenant's store is told on the catalog once the write's unit of work commits, so the matching watches fire on
   every node; a rolled-back write is never told. Before, no node heard it. See
   [Settings changes across nodes](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#settings-changes-across-nodes).
-- **Actor snapshots under a store per tenant** (`Elarion.Actors.PostgreSql`, ADR-0166, spec 0037). The
-  `Elarion.Actors` stream belongs to the catalog's set of steps and the snapshot store opens its sessions on the
-  catalog, so an actor with `IActorState` activates and writes its state under a store per tenant; before, it failed
-  with `TenantStoreUnavailableException` (`NoTenant`). An actor has no tenant, so its snapshot is the application's; a
-  tenant's export and erasure do not include it. On a host with one database nothing moves. See
-  [Snapshots under a store per tenant](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant).
 - **Declared errors as the cases of the result** (`Elarion.Abstractions`, `Elarion`, ADR-0170, spec 0038). A handler
   names its own errors in its return type: `Result<T, TError1>` up to `Result<T, TError1, …, TError6>` is a C# union of
   the value, each declared error and `AppError`, and each declared error is a type marked
@@ -1649,7 +1676,7 @@ minor releases may include breaking changes.
   `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
   host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
   `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
-  the outbox, idempotency keys and the audit trail on the tenant's store, and actor snapshots in the catalog; the handler cache's
+  the outbox, idempotency keys and the audit trail on the tenant's store; the handler cache's
   PostgreSQL second level is not registered under a store per tenant, so no tenant's cached results land in the
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
   catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
@@ -2011,7 +2038,7 @@ minor releases may include breaking changes.
 - **Generated JSON metadata for a module's contract types** (ADR-0149, spec 0022). The module defaults generator
   writes `{ModuleClass}ElarionJsonMetadata`, a public `JsonSerializerContext` in the module's namespace, holding the
   `JsonTypeInfo` metadata of the types the framework serializes for the module (handler and stream handler contracts,
-  `IIntegrationEvent` and `IClientEvent` types, actor state, `[SqlJson]` properties) and every type they reach,
+  `IIntegrationEvent` and `IClientEvent` types, `[SqlJson]` properties) and every type they reach,
   through the same `JsonMetadataServices` calls System.Text.Json's generator writes: no reflection, NativeAOT-safe.
   The module's registration contributes it after the module's contexts. Records and classes over primitives, enums,
   collections and nested records, with the common System.Text.Json attributes, need no hand-written context any
@@ -2061,6 +2088,8 @@ minor releases may include breaking changes.
     no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
   - **Instead of an `IClientEventBroadcaster` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel), which carries everything
     the nodes tell each other. `IClientEventLocalDelivery` is gone too.
+  - **Put `[PublishedOnEveryNode]` on a contract that each node publishes for its own subscribers,** such as live values every node reads from the same feed. Its events
+    stay on their node; without it each would reach every browser once per node.
 
   Nodes of the old and the new version hear each other's events during a deployment. See [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#several-nodes).
 - **A changed setting reaches every node without a package of its own** (`Elarion.Settings`, `Elarion.Settings.Sql`, ADR-0300, spec 0150) **[BREAKING]**. With
@@ -2082,6 +2111,40 @@ minor releases may include breaking changes.
   other. `ISignInRelay` and `ISignInRelayListener` are gone; the sign-in checks use the hints. The meter `Elarion.Hints` is new.
 - **The application name of a PostgreSQL connection has a mark behind it** (`Elarion.Sql.PostgreSql`, ADR-0300), ` elarion:{scope}:{node}`, by which nodes find each other in
   `pg_stat_activity`. Search for the beginning of the name where you filter by it.
+- **An actor consumes no event and no journal** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Messaging.Journals`,
+  `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
+  key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
+  `[ConsumeJournal]` is an attribute of classes only, and `[ActorKey]`, `JournalConsumerDescriptor.RoleOf`,
+  `EventSubscriptionDescriptor.ResolveDeliveryRole` with `EventDeliveryRoleResolver` and the diagnostics `ELACT008` to `ELACT010` are gone. **What to do:** move the
+  method into a handler with `[ConsumeEvent]` or `[ConsumeJournal]` that writes a row or calls a
+  [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects). Work for the one node that owns something live is
+  a message or a job the handler sends with `EnqueueOptions.Role`. **Keep the consumer's name,** or the handler begins with what is
+  published from its first start on. A `[ConsumeJournal]` handler takes the name the method had. A method with `[ConsumeEvent]` and
+  without a `Name` was called `events.`, its class with the namespace, and the method, so the handler says
+  `[ConsumeEvent(Aliases = ["events.Shop.Orders.OrderActor.OnPaid"])]`. **Deploy it in this order** if the actors had a home or shards,
+  because their deliveries are bound to a role that nobody holds any more. They would wait without a warning.
+
+  1. Stop what publishes, let the former version go on delivering, and wait until this answers 0, in each tenant's store too:
+     `SELECT count(*) FROM elarion_queue_messages WHERE role IS NOT NULL AND (queue = 'events' OR queue LIKE 'journal:%')`.
+  2. Stop the former version, and start the new one.
+  3. If you could not stop what publishes, free what is left when no process of the former version runs any more. `actors` is the default
+     name of the role and of the shards' prefix:
+
+     ```sql
+     UPDATE elarion_queue_messages SET role = NULL
+     WHERE (role = 'actors' OR role LIKE 'actors:partition-%') AND (queue = 'events' OR queue LIKE 'journal:%');
+     ```
+
+  See [Events and actors](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events).
+- **A position in a `StreamHub` names its hub** (`Elarion`, `Elarion.AspNetCore`, spec 0157, ADR-0309) **[BREAKING]**. Every hub
+  counts from 1, so a browser that reconnected at another node or after a restart asked for what follows number 5000 and got no
+  greeting and no sign that the stream was another one. The position is a `StreamPosition` now, the hub and the number, and a hub
+  answers a position of another one as it answers a new reader. **What to do:** `StreamItem<T>.Position` in place of a number you
+  keep (`Sequence` still reads the number); `StreamSubscribeOptions.ResumeAfter` in place of `ResumeAfterSequence`;
+  `StreamHub<T>.LastPosition` in place of `LastSequence`; the delegate of `MapElarionStream` and an actor's `Watch` take a
+  `StreamPosition?` in place of a `long?`. The `id:` of an event is a text such as `3f9c0a51d27be846-5000`, and a client that
+  parsed it as a number keeps it as it is. In JSON the position is the same text. A stream from a journal keeps its numbers. See
+  [Ordered streams](https://elarion.wimmesberger.dev/docs/capabilities/events/streams).
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is
@@ -2125,7 +2188,7 @@ minor releases may include breaking changes.
   - **Each consumer fails, waits and is retried alone.** An error that a retry cannot heal fails the delivery at once, where
     the outbox tried every error ten times.
   - **A consumer in the handler form takes effect once** in its own transaction and needs no idempotency store. The method
-    form, `[NoTransaction]` and an actor's method run at least once.
+    form and `[NoTransaction]` run at least once.
   - **An event starts milliseconds after its commit** (5 to 6 ms in the median on one node) instead of at the next poll of
     the outbox (about 530 ms).
   - **An event without a consumer is kept too,** for seven days, so an event published while an old build runs reaches a
@@ -2258,7 +2321,7 @@ minor releases may include breaking changes.
   connection, an agent's tool call), the operation gates, `OperationInvoker`, `StreamOperationInvoker`,
   `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, `ElarionHttpResults.ToStreamResult`, the
   session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve the way in, wherever they are
-  called from; the delivery of an event, an actor's turn and relay, a job's run and the framework's own runs (timers,
+  called from; the delivery of an event, an actor's turn, a job's run and the framework's own runs (timers,
   buffers, observers, contributors, seeds, migrations, a streamed file's writer) send the handler and mark nothing.
   `OperationRoute.ServiceType` names the way in a route resolves, and `HandlerMetadata.Pipeline` lists the stages of
   the way in. Four values that travelled on the execution flow are fields of scoped services (ADR-0247); a scope serves
@@ -2942,7 +3005,7 @@ minor releases may include breaking changes.
   dispatcher that JSON-RPC, MCP and the session operation share, registers the kernel services of the host and of every
   referenced Elarion assembly, and calls the default of every package the host references: a package that registers
   something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
-  `Elarion.Auditing.PostgreSql`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
+  `Elarion.Auditing.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
   `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
   or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
   in-memory stand-ins, which nothing registers as a side effect any more) and, where it wants, the claims of the
@@ -2982,7 +3045,7 @@ minor releases may include breaking changes.
   runs its portable records on SQLite too.
 - **BREAKING: `ELRPC016` checks every type the framework serializes for a module, and only what the generated
   metadata does not describe** (ADR-0149, spec 0022). Besides a handler's request and response it now checks a
-  stream handler's request and item, the module's events, its actors' state and its `[SqlJson]` properties, and it
+  stream handler's request and item, the module's events and its `[SqlJson]` properties, and it
   no longer asks for a context line for a type the generated metadata describes. Its message says why the generator
   refused the type.
 - **BREAKING: a module's JSON contexts are found by namespace, and every handler contract type must be in one**
@@ -3015,18 +3078,8 @@ minor releases may include breaking changes.
   `Elarion.Coordination` (`elarion_coordination_schema_history`), whose first step creates it only where it is
   missing and refuses a database other than PostgreSQL. Removed, without an alias: the bundled generator
   `Elarion.Coordination.PostgreSql.Generators`, `[GenerateElarionRoleLeases]`, `UseElarionRoleLeases()`,
-  `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`,
-  `AddElarionPostgreSqlRolePartition`, `AddElarionPostgreSqlActorHome` and `AddElarionPostgreSqlActorSharding` lose
-  their `<TDbContext>` type argument.
-- **BREAKING: the actor snapshots are written once against the SQL session** (`Elarion.Actors.PostgreSql`, ADR-0145,
-  spec 0018). The snapshot store reads, creates, replaces and clears on a session of its own instead of the
-  application's `DbContext`, with the same version-guarded statements and lineage-unique versions, so an EF-free host
-  persists actor state too, and `elarion_actor_snapshots` comes from the migration stream `Elarion.Actors`
-  (`elarion_actor_schema_history`), whose first step creates it only where it is missing and refuses a database other
-  than PostgreSQL. Removed, without an alias: the bundled generator `Elarion.Actors.PostgreSql.Generators`,
-  `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`;
-  `PostgreSqlActorSnapshotStore` is internal. `AddElarionPostgreSqlActorSnapshots` loses its `<TDbContext>` type
-  argument, and the package no longer depends on EF Core.
+  `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`
+  loses its `<TDbContext>` type argument.
 - **BREAKING: the app-password store is written once against the SQL session; `Elarion.AppPasswords.EntityFrameworkCore`
   is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its bundled generator
   `Elarion.AppPasswords.EntityFrameworkCore.Generators`, `[GenerateElarionAppPasswords]`, `UseElarionAppPasswords()`,
@@ -3223,6 +3276,74 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: the placement and the snapshots of actors, and the package `Elarion.Actors.PostgreSql`** (`Elarion.Actors`,
+  `Elarion.Generators`, spec 0157, ADR-0309). An actor is live memory of one process: `Get` answers the one of the process that asks,
+  it keeps nothing, and it needs no database. The home, the shards and the snapshots did what a durable object, a role lease and a
+  table do better, on any node. `Actor(Placement = …)` has nothing in its place: delete it. Write instead:
+
+  | Removed | Write |
+  | --- | --- |
+  | `ActorPlacementMode.SingleHome` for an actor that decides something once | a [durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), with its alarm for a deadline |
+  | `SingleHome` for the one connection to another system | a hosted service that asks a role lease (`IRoleLease.IsHeld`) in every cycle and stops with `HoldEnded`; what it shall do is a message or a job with `Role` |
+  | `SingleHome` for calls to another system one after the other per tenant or account | a [queue with that key](https://elarion.wimmesberger.dev/docs/capabilities/queues#one-at-a-time-per-key-and-order), in order |
+  | `SingleHome` for one memory that people on every node change together, such as an auction | [one replica](https://elarion.wimmesberger.dev/docs/concepts/actors#one-memory-for-everybody) that the ingress sends these paths to |
+  | `SingleHome` where a device or a browser finds its state | a row, and a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) for what only the open connection can answer |
+  | `SingleHome` for live values | [live values on every node](https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node) |
+  | `ActorPlacementMode.VirtualShards`, `ActorVirtualShard`, `IActorPlacementResolver` with `ActorPlacementResolution`, `AddElarionPostgreSqlActorSharding` with `PostgreSqlActorShardingOptions`, `ELACT013` | work per key in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, which spreads over the nodes by itself; for live memory larger than one node, Orleans, Akka.NET or Proto.Actor |
+  | `IActorHomeLease`, `AddElarionActorHome`, `AddElarionPostgreSqlActorHome` | `AddElarionPostgreSqlRoleLease` with a role of your own |
+  | `ActorNotHomedException` | nothing: a call never fails because of the node it is made on |
+  | `IActorState<TState>`, `AddElarionPostgreSqlActorSnapshots`, `IActorSnapshotStore` with `ActorSnapshot`, `ActorSnapshotKey`, `ActorSnapshotConcurrencyException` and `ActorStateFactory` | state that must not be lost: a durable object or a row in a handler; a warm start: a row the actor [loads in `OnActivateAsync`](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#begin-warm-from-a-row) |
+  | `IActorStateReader`, `ActorStateReader` | a query of that table, or a `[ReadsOnly]` method of the durable object |
+  | the metric `actor.snapshot.conflicts` | nothing: there are no snapshots to conflict |
+
+  Gone with them, from 0.5: `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`.
+
+  A durable object takes the type of its key at run time: `IDurableObjects.Get` with a key of another type throws, where the facade of
+  an actor did not compile.
+
+  **What to do with the snapshots you have:** stop the former version first, because it goes on writing them. Then copy them into a
+  table of your own in a migration, once per actor. A `state` you map with `[SqlJson]` reads what the snapshot held. The migration asks
+  whether the old table is there, because a new database never had it:
+
+  ```sql
+  CREATE TABLE escalations (order_id uuid PRIMARY KEY, state jsonb NOT NULL);
+  DO $$ BEGIN
+    IF to_regclass('elarion_actor_snapshots') IS NOT NULL THEN
+      INSERT INTO escalations (order_id, state)
+      SELECT actor_key::uuid, state FROM elarion_actor_snapshots WHERE actor_name = 'OrderEscalation';
+    END IF;
+  END $$;
+  ```
+
+  - **When a durable object takes over,** it knows nothing of that table, and a deadline in the state wakes nobody. Read the rows once,
+    in a command you run after the deployment, and call the object for each with a method that takes the state and sets its alarm.
+  - **Under a store per tenant** the snapshots are in the catalog, which a tenant's migration does not see, and an object belongs to the
+    tenant that calls it. Let that command read the catalog and call the object, or write the row, inside the scope of the right tenant.
+
+  Drop the two tables when everything is copied. Until then they are in nobody's way, and a migration run ignores the history of a
+  package that is gone:
+
+  ```sql
+  DROP TABLE IF EXISTS elarion_actor_snapshots;
+  DROP TABLE IF EXISTS elarion_actor_schema_history;
+  ```
+- **BREAKING: the proxies to the holder of a role, the addresses of nodes and the partitions of roles** (`Elarion.AspNetCore`,
+  `Elarion.Abstractions`, `Elarion.Coordination.PostgreSql`, spec 0157, ADR-0310). They existed for the home of an actor. A role lease
+  elects one process and says whether this one holds the role (`IsHeld`), a job and a message with a `Role` run there, and nothing of
+  that changes. Write instead:
+
+  | Removed | Write |
+  | --- | --- |
+  | `UseElarionRoleHolderProxy` | a rule of the ingress that asks each node with [an endpoint of yours](https://elarion.wimmesberger.dev/docs/capabilities/coordination#a-request-only-the-holder-can-answer); for a command, a message or a job with `Role` |
+  | `UseElarionPartitionHolderProxy` | nothing in the application: work per key spreads over the nodes in a [queue](https://elarion.wimmesberger.dev/docs/capabilities/queues) or a journal, and a client on another node is asked with a [client call](https://elarion.wimmesberger.dev/docs/capabilities/connections#on-several-nodes) |
+  | `AddElarionInstanceAddress`, `IInstanceAddressProvider`, `RoleLeaseOptions.AdvertisedAddress`, `IRoleLease.CurrentHolderAddress` | nothing: no part of Elarion calls another node. `CurrentHolder` still names the holder for logs |
+  | `AddElarionPostgreSqlRolePartition` with `RolePartitionOptions`, `GetPartitionRole`, `IRolePartition`, `RolePartitionTarget`, `RolePartitionHash` | one `AddElarionPostgreSqlRoleLease` per role, for the handful an application has; for one owner per device or account, [a loop and a hash](https://elarion.wimmesberger.dev/docs/capabilities/coordination#one-owner-per-key) |
+
+  Version 2 of the migration stream `Elarion.Coordination` drops the column `address` of `elarion_role_leases` and keeps the rows. **No
+  node of the former version can take or renew a role after that.** The first new node that tries has it, by default 40 seconds after the
+  migration at the latest. So run the migration with the rollout and not long before it: until a new node runs, no role has a holder, and
+  the messages and jobs of a role wait. Going back to the former version is
+  [refused](https://elarion.wimmesberger.dev/docs/capabilities/migrations#a-downgrade-is-refused), as after every new step.
 - **BREAKING: leased work rows** (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0275). A queue of `Elarion.Queues` claims,
   leases, retries and gives up, on every database and without EF Core. Write instead:
   - The table's row to work on: a `[Queue("…")]` record with its id, sent in the transaction that stores the row; the worker's
@@ -3327,6 +3448,8 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
+  diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled
@@ -4565,7 +4688,7 @@ minor releases may include breaking changes.
   caller's own next call, from memory that held the failed write: they read state that was never committed, and a
   store that reported a conflict without moving its version let the next write commit it. Those calls now run on the
   fresh activation, which reloads the snapshot. See
-  [Conflict recovery](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#conflict-recovery).
+  [Conflict recovery](https://github.com/swimmesberger/Elarion/blob/v0.4.3/docs/concepts/actors/state-and-placement.mdx#conflict-recovery).
 - **Schemas of uploaded files and file lists.** The OpenAPI document described an `UploadedFile` member as an opaque
   schema; it is now a string marked `x-elarion-upload: true`, as in `rpc-schema.json`. A list of `ElarionFile` exported
   to `rpc-schema.json` without `items`; it now carries the file envelope, so the generated client converts each item. A

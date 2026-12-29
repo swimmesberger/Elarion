@@ -30,6 +30,7 @@ Client events are one tier in the event story; pick by *who must see the fact an
 | --- | --- |
 | Browsers to refresh within ~a second of a committed change | **Client events** (this page) |
 | A server-side reaction that must not be missed (email, billing, sync) | An [integration event](/docs/capabilities/events) — durable, retried per consumer |
+| The server of another company | A [webhook event](/docs/capabilities/webhooks) — a contract of its own, signed, tried again for three days |
 | A change that must commit atomically with the command | A [domain event](/docs/capabilities/events) — same transaction |
 | Live progress of one long-running command | Client events, [the ephemeral tier](#progress-the-ephemeral-tier) |
 | One request returns a lazy export, token output, or tail query | [`IStreamHandler`](/docs/capabilities/transports/server-streaming) — a cold request response |
@@ -246,7 +247,7 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 
 public sealed class QuoteSubscriptionObserver(IActorSystem actors) : IClientEventSubscriptionObserver {
     // "This is your subscriber" — the sink delivers to exactly that subscriber. Greet it with the
-    // current value (a normal request/reply turn on the owning actor) and the stream is self-converging:
+    // current value (a normal request/reply turn on this node's actor) and the stream is self-converging:
     // "last known value + everything since", on one connection, re-greeted on every reconnect.
     public async ValueTask OnSubscribedAsync(
         ClientEventSubscription sub, IClientEventSubscriberSink sink, CancellationToken ct) {
@@ -270,8 +271,9 @@ subscribed: a handler without `[Operation]` that it sends runs, and an operation
 What the subscriber may see is decided by the topic's requirements, before the observer runs.
 
 Callbacks run detached from the subscribe path (a slow observer never delays the stream) on a fresh DI
-scope, on the node holding the subscription — which for actor-fed topics is the producer's node, because
-the recommended topology routes the live prefixes (including the events endpoint) to the actor home.
+scope, on the node holding the subscription. Greet with what that node knows: its own actor when every node reads the
+source of the values, a row when one node reads it for all
+([Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node)).
 A greeting races live publishes by design; payload contracts carry a monotonic version and the client
 applies through one guard, so ordering resolves client-side.
 
@@ -288,7 +290,7 @@ the element it will eventually not get. So the doctrine splits by what you actua
 - **Every element matters, machine consumer**: integration events in the journal (durable, retried
   per consumer) — not client events.
 - **Every element matters, browser**: publish the *hint* and let the re-query be the ordered, complete
-  read — or, when a single live producer (a homed actor) owns the sequence, use the
+  read — or, when a live producer such as an actor owns the sequence, use the
   [ordered-streams tier](/docs/capabilities/events/streams) (ADR-0052): a real stream contract with
   order, completion, and `Last-Event-ID` resume. It is a separate contract — never bolted onto hints.
 </Callout>
@@ -302,8 +304,8 @@ if (!interest.HasSubscribers(QuoteChanged.Topic, ClientEventScope.Resource(conte
 
 Skipping is safe precisely *because* of the greeting: a watcher that arrives later gets the current value
 on subscribe, so a suppressed publish is never a missed one. Interest is deliberately node-local (no
-cross-node presence protocol at this tier); a publish never returns a subscriber count — interest is a
-separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole pattern.
+cross-node presence protocol at this tier), so a producer that publishes for all nodes must not ask it. A publish
+never returns a subscriber count: interest is a separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole pattern.
 
 ## 5. The browser
 
@@ -382,6 +384,9 @@ the TypeScript client stay as they are.
 - **A page that queries again gets the new state.** A node hears an event after the
   [evictions](/docs/capabilities/caching#several-nodes) of every command that committed before the event was published, so
   the query the event leads to is not answered from an old cached result.
+- **Values that each node reads itself stay on their node** with `[PublishedOnEveryNode]` on the contract, such as the
+  prices of a feed that every node listens to. Without it each value would reach every browser once per node. See
+  [live values on every node](/docs/capabilities/events/streams#live-values-on-every-node).
 - **A gap ends with a new query.** When a node did not hear the others for a while, it sends `elarion.connected` to every
   browser it holds: `$client.onConnected` fires and the page queries again.
 - **An event is at most about 8,000 bytes** as JSON. Ids and refs never get close. A larger one is logged as an error and

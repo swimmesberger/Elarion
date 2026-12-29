@@ -74,7 +74,7 @@ The host names its database and the options only it can give. One call composes 
 ```csharp title="src/Billing.Api/Program.cs"
 using Billing.Application.Modules.Core;
 using Billing.Application.Modules.Invoicing.Services;
-using Billing.Infrastructure.Email;
+using Billing.Infrastructure.Collections;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -90,8 +90,8 @@ builder.Services.AddElarionMigrations(
 
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
 // transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
-// them and their packages are referenced, this call also registers the job store with its worker, the durable bus of the
-// integration events, the audit trail, the resilience runtime with the generated policies, the handler cache, the validator, the
+// them and their packages are referenced, this call also registers the mailer, the job store with its worker, the durable
+// bus of the integration events, the audit trail, the resilience runtime with the generated policies, the handler cache, the validator, the
 // operation wire and MCP. MCP serves the operations of the modules the host names as tools.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
@@ -105,9 +105,9 @@ builder.AddElarion(elarion => elarion
     // (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
     .UseAuthorization(grants => grants.GrantAll("admin")));
 
-// Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
+// Infrastructure capability: the collections agency behind the module's port. (The account-standing
 // policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)
-builder.Services.AddScoped<IInvoiceEmailSender, SmtpInvoiceEmailSender>();
+builder.Services.AddScoped<ICollectionsAgency, LoggingCollectionsAgency>();
 
 // Authentication: a JWT bearer issuer of your choice (Entra, Auth0, Keycloak, …).
 builder.Services.AddAuthentication("Bearer")
@@ -132,6 +132,15 @@ builder.Services.AddOpenTelemetry()
 // here with every registration above and end the process; any other arguments start the host.
 if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 ```
+
+The mails need no line here. In Development the mailer keeps them, writes their text into the log and sends none.
+Elsewhere the configuration names the [mail service](/docs/capabilities/mail#setting-it-up), or the host does not start:
+
+```json title="appsettings.Production.json"
+{ "Elarion": { "Mail": { "Service": "Resend", "From": "Billing <billing@example.com>" } } }
+```
+
+The API key is a secret and belongs into the environment: `Elarion__Mail__ApiKey`.
 
 A host that lacks something does not start half-composed. Without `UsePostgreSql`, or with an `[Auditable]` handler
 and no audit trail, `builder.Build()` refuses with one sentence per gap that names the handler and what supplies it;
@@ -272,7 +281,7 @@ error `ClientEmailTaken`. See
 
 The host owns the choice of database, authentication, who holds which permission, middleware order, telemetry
 exporters, and the conventions on its routes. It owns **nothing** about clients or invoices
-beyond registering one email capability. Swap PostgreSQL for SQL Server, or the OTLP exporter for
+beyond registering the client of one collections agency. Swap PostgreSQL for SQL Server, or the OTLP exporter for
 Prometheus, without touching a single module.
 
 <Cards>

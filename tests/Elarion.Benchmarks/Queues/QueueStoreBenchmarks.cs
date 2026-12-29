@@ -19,6 +19,8 @@ namespace Elarion.Benchmarks.Queues;
 // - IdlePollRead: what a poll reads when every message is due later.
 // - CountWaiting: the count behind the metric elarion.queues.waiting. Its time sets the refresh interval, as every node
 //   makes it while a listener records the instrument.
+// - PollPastHeldKey and ClaimPastHeldKey: what a poll reads, and ten messages, where 50,000 messages of a key that is held are
+//   due before them (ADR-0314).
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*QueueStore*" --job short
 [MemoryDiagnoser]
@@ -29,10 +31,28 @@ public class QueueStoreBenchmarks {
     private ServiceProvider _services = null!;
     private QueueStoreWorker _worker = null!;
     private QueueCatalog.Consumed _queue = null!;
+    private QueueCatalog.Consumed _keyed = null!;
     private string[] _queues = [];
 
-    [GlobalSetup]
+    [GlobalSetup(Targets = [nameof(ClaimTen), nameof(IdlePollRead), nameof(CountWaiting)])]
     public void Setup() => SetupAsync().GetAwaiter().GetResult();
+
+    [GlobalSetup(Targets = [nameof(PollPastHeldKey), nameof(ClaimPastHeldKey)])]
+    public void SetupKeys() {
+        Setup();
+        var catalog = _services.GetRequiredService<QueueCatalog>();
+        // Half of them of one key that is held, and all of those due before the others, which have a key each.
+        _keyed = catalog.Queue(catalog.QueueOf(catalog.For(typeof(KeyedMessage)).Name, null))!;
+        Execute(
+            $"""
+             INSERT INTO elarion_queue_messages (id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc, key, order_continues, one_waiting)
+             SELECT gen_random_uuid(), '{_keyed.Name}', '{_keyed.Name}', '{"{}"}', 'waiting',
+                    now() - make_interval(secs => g), 0, 0, now(), CASE WHEN g > {Messages / 2} THEN 'held' ELSE 'k' || g END, false, false
+             FROM generate_series(1, {Messages}) g;
+             INSERT INTO elarion_queue_keys (queue, key, held_until) VALUES ('{_keyed.Name}', 'held', now() + interval '1 day');
+             """);
+        Execute("VACUUM ANALYZE elarion_queue_messages");
+    }
 
     [GlobalCleanup]
     public void Cleanup() => CleanupAsync().GetAwaiter().GetResult();
@@ -58,6 +78,19 @@ public class QueueStoreBenchmarks {
     [Benchmark]
     public async Task<int> CountWaiting() {
         return (await _worker.CountWaitingAsync(CancellationToken.None)).Count;
+    }
+
+    [IterationSetup(Targets = [nameof(PollPastHeldKey), nameof(ClaimPastHeldKey)])]
+    public void KeyedDue() => Execute("UPDATE elarion_queue_messages SET state = 'waiting', worker_id = NULL WHERE state = 'running'");
+
+    [Benchmark]
+    public async Task<int> PollPastHeldKey() {
+        return (await _worker.DueAsync([_keyed.Name], [], CancellationToken.None)).Count;
+    }
+
+    [Benchmark]
+    public async Task<int> ClaimPastHeldKey() {
+        return (await _worker.ClaimAsync(_keyed, Losses.None, 10, 1, [], CancellationToken.None)).Messages.Count;
     }
 
     private async Task SetupAsync() {
