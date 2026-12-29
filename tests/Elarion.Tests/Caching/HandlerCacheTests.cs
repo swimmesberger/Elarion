@@ -352,6 +352,7 @@ public sealed class HandlerCacheTests {
     public async Task Spec0150_SC002_UnderLoad_NobodyGetsAStateOlderThanTheLastEvictionBeforeTheQuestion() {
         await using var node = new CacheNode();
         long state = 0, evicted = 0;
+        var answered = 0;
         using var end = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var policy = new TestCachePolicy<int, long>("load", HandlerCacheScope.Global, "notes");
         var readers = Enumerable.Range(0, 8).Select(_ => Task.Run(async () => {
@@ -364,22 +365,27 @@ public sealed class HandlerCacheTests {
                     return read;
                 });
                 seen.Should().BeGreaterThanOrEqualTo(before);
-                reads++;
+                if (reads++ == 0)
+                    Interlocked.Increment(ref answered);
             }
 
             return reads;
         }, Ct)).ToList();
 
-        for (var i = 1; i <= 1000; i++) {
-            Volatile.Write(ref state, i);
+        // A busy machine may give a reader its first turn after a thousand evictions, so they go on until each reader had an answer. One
+        // that ended early has failed, and says so below.
+        var round = 0;
+        while (round < 1000 || (Volatile.Read(ref answered) < readers.Count && !readers.Exists(static reader => reader.IsCompleted))) {
+            round++;
+            Volatile.Write(ref state, round);
             await node.EvictAsync("notes");
-            Volatile.Write(ref evicted, i);
+            Volatile.Write(ref evicted, round);
             await Task.Yield();
         }
 
         await end.CancelAsync();
         (await Task.WhenAll(readers)).Should().OnlyContain(static reads => reads > 0);
-        (await node.GetAsync(policy, 1, _ => ValueTask.FromResult(Volatile.Read(ref state)))).Should().Be(1000);
+        (await node.GetAsync(policy, 1, _ => ValueTask.FromResult(Volatile.Read(ref state)))).Should().Be(round);
     }
 
     private static ValueTask<string> NotCalled(CancellationToken ct) {
