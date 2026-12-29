@@ -1,9 +1,12 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using Billing.Application.Domain;
 using Billing.Application.Modules.Invoicing.Handlers;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Billing.Application.Modules.Invoicing.Objects;
 using Elarion.Abstractions;
+using Elarion.Settings;
+using Elarion.Settings.Operations;
 using Elarion.Sql;
 using Elarion.Testing.Sql;
 using Xunit;
@@ -17,6 +20,9 @@ namespace Billing.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class DunningObjectTests(BillingHost host) : IClassFixture<BillingHost> {
+    /// <summary>The declared default of the setting <c>dunning:collections-after</c>.</summary>
+    private const int CollectionsAfter = 3;
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -27,7 +33,7 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
         var now = DateTimeOffset.UtcNow;
         var yesterday = DateOnly.FromDateTime(now.UtcDateTime).AddDays(-1);
         var client = await TestData.InsertClientAsync(db, "C-000001", ClientTier.Free, now, Ct);
-        for (var i = 1; i <= ClientDunning.EscalationThreshold; i++)
+        for (var i = 1; i <= CollectionsAfter; i++)
             await TestData.InsertInvoiceAsync(db, client, $"I-00000{i}", InvoiceStatus.Sent, yesterday, now, Ct);
 
         (await RunOverdueJobAsync(scope)).IsSuccess.Should().BeTrue();
@@ -41,6 +47,27 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
     }
 
     [Fact]
+    public async Task AnOperator_ChangesWhenAClientIsEscalated_WithinTheLimitsOfTheSetting() {
+        host.SkipWhenUnavailable();
+        await using var scope = await host.BeginScopeAsync(BillingHost.Admin, Ct);
+        var db = scope.GetRequiredService<ISqlSession>();
+        var now = DateTimeOffset.UtcNow;
+        var yesterday = DateOnly.FromDateTime(now.UtcDateTime).AddDays(-1);
+        var client = await TestData.InsertClientAsync(db, "C-000001", ClientTier.Free, now, Ct);
+        for (var i = 1; i < CollectionsAfter; i++)
+            await TestData.InsertInvoiceAsync(db, client, $"I-00000{i}", InvoiceStatus.Sent, yesterday, now, Ct);
+
+        var refused = await SetCollectionsAfterAsync(scope, 1);
+        var changed = await SetCollectionsAfterAsync(scope, 2);
+        await RunOverdueJobAsync(scope);
+
+        refused.Error.Code.Should().Be(SettingErrorCodes.InvalidValue);
+        changed.Value.Version.Should().Be(1);
+        (await scope.Jobs.EnqueuedAsync<EscalateClient.Command>(Ct)).Should().ContainSingle()
+            .Which.Command.Should().Be(new EscalateClient.Command(client, 2));
+    }
+
+    [Fact]
     public async Task ARunThatRollsBack_LeavesNeitherTheCountNorTheEscalation() {
         host.SkipWhenUnavailable();
         var now = DateTimeOffset.UtcNow;
@@ -49,7 +76,7 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
         await using (var scope = await host.BeginScopeAsync(BillingHost.Admin, Ct)) {
             var db = scope.GetRequiredService<ISqlSession>();
             client = await TestData.InsertClientAsync(db, "C-000001", ClientTier.Free, now, Ct);
-            for (var i = 1; i <= ClientDunning.EscalationThreshold; i++)
+            for (var i = 1; i <= CollectionsAfter; i++)
                 await TestData.InsertInvoiceAsync(db, client, $"I-00000{i}", InvoiceStatus.Sent, yesterday, now, Ct);
 
             await RunOverdueJobAsync(scope);
@@ -80,6 +107,11 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
         paid.Value.Status.Should().Be(nameof(InvoiceStatus.Paid));
         (await scope.SendAsync<GetClientDunning.Query, GetClientDunning.Response>(new GetClientDunning.Query(client), Ct)).Value
             .Should().Be(new GetClientDunning.Response(1, Escalated: false, NeedsAttention: false));
+    }
+
+    private static async Task<Result<SettingInfo>> SetCollectionsAfterAsync(ElarionTestScope scope, int value) {
+        return await scope.SendAsync<SetSetting, SettingInfo>(
+            new SetSetting { Key = "dunning:collections-after", Value = JsonElement.Parse($"{value}"), Version = 0 }, Ct);
     }
 
     // The overdue job, run as its worker runs it (the application's code, which resolves the handler), in the test's scope and transaction.

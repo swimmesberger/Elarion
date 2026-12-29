@@ -18,6 +18,9 @@ public sealed class TenantStoreUnitTests {
         // The catalog: what belongs to a login or to the node, not to a tenant.
         // The jobs of the whole application, those across tenants (spec 0070, FR-009).
         Elarion.Jobs.Migrations.Catalog.JobsCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        // The audit records of calls in no tenant, and their seals (spec 0164, FR-002).
+        Elarion.Auditing.PostgreSql.Migrations.Catalog.AuditCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        Elarion.Auditing.PostgreSql.Sealing.Catalog.AuditSealCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Devices.PostgreSql.Migrations.DeviceMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);

@@ -27,6 +27,8 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
 
         await host.Workflows.RunDueAsync(Ct);
         (await RemindersOfAsync("I-000001")).Should().Equal(1);
+        (await host.Mail.ListAsync(Ct)).Single(static mail => mail.Content.Subject.Contains("I-000001", StringComparison.Ordinal))
+            .Content.Text.Should().EndWith("Thank you for your payment.\n\nBilling\n", "the setting has its default");
         (await RunAsync(invoice)).State.Should().Be(WorkflowRunState.Running);
 
         await host.Workflows.AdvanceAsync(InvoiceDunning.FirstWait - TimeSpan.FromMinutes(1), Ct);

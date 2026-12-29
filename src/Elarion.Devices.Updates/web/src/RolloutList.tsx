@@ -2,9 +2,9 @@
 import {useState, type ReactNode} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {
-  Badge, Button, Progress, QueryState, RelativeTime, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog,
+  Badge, Button, Progress, QueryState, RelatedLinks, RelativeTime, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog,
 } from "@swimmesberger/elarion-ui"
-import {useCanCall, useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
+import {RecordLink, useCanCall, useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {useDeviceUpdatesClient} from "./generated/module-client.js"
 import type {Rollout} from "./types.js"
 import {updatesErrorText} from "./errors.js"
@@ -77,6 +77,7 @@ function RolloutItem({rollout}: { readonly rollout: Rollout }) {
           from: options.window.from.slice(0, 5), to: options.window.to.slice(0, 5), timeZone: options.window.timeZone,
         })}</>}
       </p>
+      <RelatedLinks resource="deviceUpdates.rollouts" id={rollout.id}/>
       {mayReadFailures && (progress.failed > 0 || showsFailures) && (
         <div className="flex flex-col items-start gap-2">
           <Button type="button" size="sm" variant="outline" aria-expanded={showsFailures} onClick={() => setShowsFailures(!showsFailures)}>
@@ -121,7 +122,9 @@ function Failures({rollout}: { readonly rollout: Rollout }) {
             {items.map((failure) => (
               <TableRow key={failure.deviceId}>
                 <TableCell className="max-w-xs whitespace-normal">
-                  <span className="wrap-anywhere">{failure.deviceName}</span>
+                  <span className="wrap-anywhere">
+                    <RecordLink resource="devices" id={failure.deviceId} className="underline-offset-4 hover:underline">{failure.deviceName}</RecordLink>
+                  </span>
                   <span className="block font-mono text-xs text-muted-foreground wrap-anywhere">{failure.deviceId}</span>
                 </TableCell>
                 <TableCell className="max-w-md whitespace-pre-wrap wrap-anywhere">{failure.error}</TableCell>

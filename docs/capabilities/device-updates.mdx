@@ -122,7 +122,9 @@ image of `OpenImageAsync`.
 
 ## Operations
 
-The module `DeviceUpdates` has them for your build and your operators, with a permission each:
+The module `DeviceUpdates` has them for your build and your operators, with a permission each. It is
+[opt-in](/docs/concepts/modules#opt-in-modules): name it on the host's assembly, `[assembly: OptInModules("Devices", "DeviceUpdates")]`.
+Without it devices still ask for software and get it, and `IDeviceUpdates` works.
 
 | Operation | |
 | --- | --- |

@@ -23,11 +23,13 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
     private const string OptionsFqn = "global::Elarion.Abstractions.Settings.SettingDefinitionOptions";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DefinitionFqn + ">";
     private const string ModuleDefinitionsFqn = "global::Elarion.Abstractions.Settings.ModuleSettingDefinitions";
+    private const string ValidationAttributeFqn = "global::System.ComponentModel.DataAnnotations.ValidationAttribute";
     private const string AddSingletonFqn =
         "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton";
 
     private static class TrackingNames {
         public const string Containers = "SettingContainers";
+        public const string DeclaredContainers = "SettingContainersWithModule";
         public const string CollectedContainers = "SettingContainersCollected";
     }
 
@@ -42,7 +44,13 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
             .Select(static (container, _) => container!)
             .WithTrackingName(TrackingNames.Containers);
 
-        context.RegisterSourceOutput(containers, static (spc, container) => EmitContainer(spc, container));
+        // Each definition names the module that declares it.
+        var modules = ModuleProviders.CollectModules(context);
+        var declared = containers.Combine(modules)
+            .Select(static (source, _) => (Container: source.Left,
+                Module: ModuleScanner.FindBest(source.Left.Namespace, source.Right)?.Name))
+            .WithTrackingName(TrackingNames.DeclaredContainers);
+        context.RegisterSourceOutput(declared, static (spc, source) => EmitContainer(spc, source.Container, source.Module));
 
         var collected = containers.Collect()
             .Select(static (items, _) => items
@@ -51,7 +59,7 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.CollectedContainers);
 
         context.RegisterSourceOutput(
-            collected.Combine(ModuleProviders.CollectModules(context)),
+            collected.Combine(modules),
             static (spc, source) => EmitModuleRegistrations(spc, source.Left, source.Right));
 
         var trigger = ModuleProviders.GenerationEnabled(context);
@@ -86,7 +94,8 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
                 seen[setting.Key] = container.Fqn;
     }
 
-    private static void EmitContainer(SourceProductionContext spc, SettingDefinitionDiscovery.Container container) {
+    private static void EmitContainer(
+        SourceProductionContext spc, SettingDefinitionDiscovery.Container container, string? module) {
         foreach (var diagnostic in container.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
 
         if (container.Diagnostics.Any(static d => d.Severity == DiagnosticSeverity.Error) &&
@@ -116,6 +125,12 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
             if (setting.Description is not null) sb.Append($", Description = {Literal(setting.Description)}");
             if (setting.FallbackConfigurationKey is not null)
                 sb.Append($", FallbackConfigurationKey = {Literal(setting.FallbackConfigurationKey)}");
+            if (module is not null) sb.Append($", Module = {Literal(module)}");
+            if (!setting.IsOperatorEditable) sb.Append(", IsOperatorEditable = false");
+            if (setting.IsNullable) sb.Append(", IsNullable = true");
+            if (!setting.Limits.IsEmpty)
+                sb.Append($", Limits = new {ValidationAttributeFqn}[] {{ {string.Join(", ", setting.Limits)} }}");
+            if (setting.LimitedRecordFqn is not null) sb.Append($", LimitedRecord = typeof({setting.LimitedRecordFqn})");
             sb.Append(" }");
             if (setting.DefaultExpression is not null) sb.Append($", {setting.DefaultExpression}");
             else if (setting.DefaultFactory is not null) sb.Append($", static () => {setting.DefaultFactory}()");

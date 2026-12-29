@@ -26,6 +26,8 @@ internal sealed partial record JobChangeRow {
 
     public Guid? ParentId { get; init; }
 
+    public string? ParentResource { get; init; }
+
     public DateTimeOffset? PlannedFor { get; init; }
 
     public string? ScheduleName { get; init; }

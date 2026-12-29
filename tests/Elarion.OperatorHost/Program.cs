@@ -1,0 +1,23 @@
+using Elarion;
+using Elarion.OperatorHost;
+
+[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Jobs", "Settings", "Workflows")]
+
+// The operator modules in one host, for the schemas of the pages their packages carry. After a change to an operation, write
+// them again from the repository root (one --ui-package per page) and commit them:
+//   dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
+//     --assembly tests/Elarion.OperatorHost/bin/Release/net11.0/Elarion.OperatorHost.dll \
+//     --output .scratch/operator-host.json --ui-package src/Elarion.Jobs/web
+// The export starts nothing, so no database is needed.
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("Default") ?? "Host=unused")
+    .UseAuthorization(static grants => grants.GrantAll("operator")));
+
+var app = builder.Build();
+
+app.UseElarion();
+app.MapElarion();
+
+await app.RunAsync();

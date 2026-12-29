@@ -216,3 +216,16 @@ export function isPreviewChanged(error: unknown): boolean {
   const classified = classifyError(error)
   return classified.kind === "conflict" && classified.code === "preview.changed"
 }
+
+/**
+ * The answer of a call that reads one thing, or undefined where the server says that there is none; every other error is
+ * thrown. For a search provider that asks for an exact id.
+ */
+export async function unlessMissing<T>(call: Promise<T>): Promise<T | undefined> {
+  try {
+    return await call
+  } catch (error) {
+    if (classifyError(error).kind === "not_found") return undefined
+    throw error
+  }
+}

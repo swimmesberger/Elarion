@@ -14,6 +14,7 @@ using Elarion.Workflows;
 using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using WorkflowSets = Elarion.Workflows.ElarionPermissionSets.Workflows;
 
 namespace Elarion.Tests.Workflows;
 
@@ -33,7 +34,7 @@ public sealed class SqliteWorkflowOperationsTests(SqliteJobStoreFixture fixture)
 /// the audit record are those of a host. The runs advance on the test support's drain, except where a test needs a real
 /// worker: a run whose advance is under way, and a stall, which the drain turns into a failure (FR-041).
 /// </summary>
-public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
+public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     private const string Operator = JobOperationsTests.Operator;
     private const string Viewer = JobOperationsTests.Viewer;
 
@@ -179,7 +180,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         details.Steps[1].Until.Should().NotBeNull();
         details.Run.WaitsFor!.Kind.Should().Be(WorkflowWaitKind.Signal);
         details.Run.WaitsFor.Until.Should().Be(details.Steps[1].Until);
-        details.StallReason.Should().BeNull();
+        details.Stall.Should().BeNull();
         details.CancelRequested.Should().BeFalse();
         missing.Error.Code.Should().Be(WorkflowOperationErrors.NotFound);
         Steps.CallsOf(tag).Should().ContainSingle("the read ran no step");
@@ -212,7 +213,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         waiting.Steps.Should().ContainSingle().Which.State.Should().Be(WorkflowStepState.Waiting);
         stalled.Run.State.Should().Be(WorkflowRunState.Stalled);
         stalled.Run.StalledAt.Should().NotBeNull();
-        stalled.StallReason.Should().Contain("'mail'").And.Contain("'post'");
+        stalled.Stall!.Reason.Should().Contain("'mail'").And.Contain("'post'");
     }
 
     // An operator repairs a run (P2)
@@ -381,10 +382,124 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs()));
         var got = await OkAsync(await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = stepJob }));
 
-        listed.Items.Single(j => j.Id == stepJob).ParentId.Should().Be(start.RunId);
+        listed.Items.Single(j => j.Id == stepJob).Parent.Should().Be(new JobParent("workflows.runs", start.RunId));
         listed.Items.Should().ContainSingle("a run is no job");
-        got.Job.ParentId.Should().Be(start.RunId);
-        (await host.GetAsync(stepJob)).ParentId.Should().Be(start.RunId, "IJobs answers it too");
+        got.Job.Parent!.Id.Should().Be(start.RunId);
+        (await host.GetAsync(stepJob)).Parent!.Id.Should().Be(start.RunId, "IJobs answers it too");
+    }
+
+    [Fact]
+    public async Task Spec0165_FR021_TheFailedJobOfAStepTheRunHasRecorded_IsNotRetried_AndTheAnswerNamesTheRun() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The card was declined."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        await DrainAsync(host);
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        var failed = await host.GetAsync(stepJob);
+
+        var one = await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }));
+        var many = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
+            new RetryJobs { Filter = new JobFilter { State = JobState.Failed } }));
+
+        failed.State.Should().Be(JobState.Failed);
+        one.Should().Be(new RetriedJob {
+            Outcome = JobRetryOutcome.RecordedByParent, Parent = new JobParent("workflows.runs", start.RunId)
+        });
+        many.Should().Be(new RetriedJobs {
+            Retried = 0, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 1, NotFound = 0, Matched = 1, More = false
+        });
+        (await host.GetAsync(stepJob)).Should().Be(failed);
+        Steps.CallsOf(tag).Should().ContainSingle("the handler did not run again for an answer nobody reads");
+
+        // Once the run is deleted nothing keeps the job back: it is the only way left to do its work.
+        await host.ExecuteAsync($"DELETE FROM elarion_workflow_runs WHERE id = {start.RunId}");
+        (await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }))).Outcome.Should().Be(JobRetryOutcome.Waiting);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0165_FR028_AStepsJobANodeOfAnEarlierBuildEnqueued_IsTheRuns(bool succeeds) {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        if (!succeeds) Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The card was declined."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        // One advance: the run waits for its step's job, which has not run.
+        await host.AdvanceRunsAsync();
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        // Such a node writes the parent's id and does not know the column of its resource.
+        (await host.ExecuteAsync($"UPDATE elarion_jobs SET parent_resource = NULL WHERE id = {stepJob}")).Should().Be(1);
+
+        await DrainAsync(host);
+
+        (await GetAsync(host, start.RunId))!.State.Should().Be(succeeds ? WorkflowRunState.Succeeded : WorkflowRunState.Failed,
+            "the run is told of the end of its job");
+        (await host.GetAsync(stepJob)).Parent.Should().Be(new JobParent("workflows.runs", start.RunId));
+        if (!succeeds)
+            (await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }))).Outcome
+                .Should().Be(JobRetryOutcome.RecordedByParent);
+    }
+
+    [Fact]
+    public async Task Spec0165_FR021_TheJobOfAStep_ThatEndedAfterItsRun_IsNotRetried() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The mailbox is gone."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        await host.AdvanceRunsAsync();
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        // The run is cancelled while the job runs, so the job ends after it and the run records nothing more.
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"running"} WHERE id = {stepJob}");
+        await OkAsync(await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = start.RunId, Undo = false }));
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"waiting"} WHERE id = {stepJob}");
+        await DrainAsync(host);
+        var ended = await host.GetAsync(stepJob);
+
+        var retried = await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }));
+        await DrainAsync(host);
+
+        ended.State.Should().Be(JobState.Cancelled, "it failed after it was asked to stop");
+        (await GetAsync(host, start.RunId))!.Steps.Should().ContainSingle().Which.State.Should().Be(WorkflowStepState.Waiting);
+        retried.Should().Be(new RetriedJob {
+            Outcome = JobRetryOutcome.RecordedByParent, Parent = new JobParent("workflows.runs", start.RunId)
+        });
+        Steps.CallsOf(tag).Should().ContainSingle("nobody would read the answer of a second call");
+    }
+
+    [Fact]
+    public async Task Spec0082_FR007_TheJobOfAStep_IsListedByItsAge_AsEveryJob() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            foreach (var step in (string[])["one", "two", "three", "four"])
+                if (await run.StepAsync(step, new OnceJobStep(input.Tag)) is { IsSuccess: false } failed) return failed.Error;
+            return Result.Success();
+        });
+        var before = await host.EnqueueAsync(new Elarion.Tests.Jobs.PlainJob(Tag()));
+        await Task.Delay(5, Ct);
+        await StartAsync(host, tag, "mail:1");
+        await DrainAsync(host);
+        await Task.Delay(5, Ct);
+        var after = await host.EnqueueAsync(new Elarion.Tests.Jobs.PlainJob(Tag()));
+
+        var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs()));
+
+        listed.Items.Should().HaveCount(6);
+        listed.Items[0].Id.Should().Be(after.Id, "it is the newest");
+        listed.Items[^1].Id.Should().Be(before.Id, "it is the oldest");
     }
 
     [Fact]
@@ -414,7 +529,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         (await GetAsync(host, start.RunId))!.Steps.Should().BeEmpty();
         // The feed's window passes on the application's clock; its send publishes everything the window held.
         clock.Advance(TimeSpan.FromSeconds(1));
-        var started = await ForAsync(publisher, start.RunId, static e => e.State is null);
+        var started = await ForAsync(publisher, start.RunId, static e => e is { Step: not null, State: null });
         await feed.Sending;
         publisher.Of(start.RunId).Should().NotContain(static p => p.Event.State != null, "a rollback announces no end");
 
@@ -566,6 +681,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
             new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("null") });
         var wrongType = await CallAsync<SignalRun, SignalledRun>(host,
             new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("""{"granted":"maybe"}""") });
+        var missingMember = await CallAsync<SignalRun, SignalledRun>(host,
+            new SignalRun { Id = start.RunId, Signal = "approval", Value = Json("""{"by":"ops"}""") });
         var noSignal = await CallAsync<SignalRun, SignalledRun>(host,
             new SignalRun { Id = start.RunId, Signal = "payment", Value = Json("""{"granted":true}""") });
         var both = await CallAsync<SignalRun, SignalledRun>(host, new SignalRun {
@@ -576,13 +693,22 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         unreadable.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
         unreadable.Error.Message.Should().Contain("'approval'");
+        Members(unreadable).Should().Equal("value");
         asNull.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
+        Members(asNull).Should().Equal("value");
         wrongType.Error.Code.Should().Be(WorkflowOperationErrors.SignalUnreadable);
+        Members(wrongType).Should().Equal("value.granted");
+        wrongType.Error.ToString().Should().NotContain("maybe", "the refusal repeats nothing of the value");
+        Members(missingMember).Should().Equal("value.granted");
         noSignal.Error.Code.Should().Be(WorkflowOperationErrors.SignalNotFound);
         noSignal.Error.Message.Should().Contain("'payment'").And.Contain("'approval'").And.Contain("'veto'");
         both.Error.Code.Should().Be(WorkflowOperationErrors.InvalidRequest);
         unknown.Error.Code.Should().Be(WorkflowOperationErrors.NotFound);
         (await SignalsOfAsync(host, start.RunId)).Should().Be(0, "nothing was kept for the run");
+    }
+
+    private static IEnumerable<string> Members<T>(Result<T> refused) {
+        return refused.Error.Data.Should().BeOfType<ValidationErrorData>().Which.FieldErrors!.Keys;
     }
 
     [Fact]
@@ -609,19 +735,19 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         refused.IsSuccess.Should().BeFalse();
         _trail.Records.Should().HaveCount(4, "an operation that changes nothing is not recorded");
-        var signal = _trail.Records.Single(static r => r.Action == JobsModule.SignalRun);
+        var signal = _trail.Records.Single(static r => r.Action == WorkflowsModule.SignalRun);
         signal.Outcome.Should().Be(AuditOutcome.Succeeded);
         signal.ResourceId.Should().Be(signalled.RunId.ToString());
         signal.UserId.Should().Be("op-1");
         signal.Details.Should().Contain("signal", "approval").And.Contain("outcome", "Accepted");
         signal.Details.Values.Should().NotContain(static v => v.Contains("granted"), "the value is not recorded");
-        var cancel = _trail.Records.Single(static r => r.Action == JobsModule.CancelRun);
+        var cancel = _trail.Records.Single(static r => r.Action == WorkflowsModule.CancelRun);
         cancel.ResourceId.Should().Be(cancelled.RunId.ToString());
         cancel.Details.Should().Contain("undo", "true").And.Contain("outcome", nameof(WorkflowCancelOutcome.Undoing));
-        var retry = _trail.Records.Single(static r => r.Action == JobsModule.RetryRunFrom);
+        var retry = _trail.Records.Single(static r => r.Action == WorkflowsModule.RetryRunFrom);
         retry.ResourceId.Should().Be(failed.RunId.ToString());
         retry.Details.Should().Contain("step", "charge").And.Contain("deleted", "1").And.Contain("reopened", "true");
-        var accept = _trail.Records.Single(static r => r.Action == JobsModule.AcceptRunChange);
+        var accept = _trail.Records.Single(static r => r.Action == WorkflowsModule.AcceptRunChange);
         accept.Outcome.Should().Be(AuditOutcome.Failed, "the refusal is recorded");
         accept.ResourceId.Should().Be(signalled.RunId.ToString());
     }
@@ -646,7 +772,7 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         var start = await StartAsync(host, tag, "secret-key:1", tenant: "acme");
 
         var drain = DrainAsync(host);
-        var started = await ForAsync(publisher, start.RunId, static e => e.State is null);
+        var started = await ForAsync(publisher, start.RunId, static e => e is { Step: not null, State: null });
         gate.SetResult();
         await drain;
         var ended = await ForAsync(publisher, start.RunId, static e => e.State == WorkflowStepState.Succeeded);
@@ -666,7 +792,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
 
         typeof(WorkflowChanged).GetProperties().Select(static p => p.Name).Should().BeEquivalentTo(
             nameof(WorkflowChanged.RunId), nameof(WorkflowChanged.Workflow), nameof(WorkflowChanged.Step),
-            nameof(WorkflowChanged.Position), nameof(WorkflowChanged.State), nameof(WorkflowChanged.ReadAgain));
+            nameof(WorkflowChanged.Position), nameof(WorkflowChanged.State), nameof(WorkflowChanged.RunState),
+            nameof(WorkflowChanged.ReadAgain));
         (await GetAsync(host, start.RunId, "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
     }
 
@@ -696,10 +823,16 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         };
     }
 
-    // The Jobs module and its part that carries the operations on runs, as the generated registrations compose them.
+    // The modules Jobs and Workflows, as the generated registrations compose them, the sets of both granted.
     private void Compose(IServiceCollection services) {
-        JobOperationsTests.ComposeModule(services, _trail);
-        JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
+        ComposeModules(services, _trail);
+    }
+
+    internal static void ComposeModules(IServiceCollection services, IAuditTrail trail) {
+        JobOperationsTests.ComposeModule(services, trail, static grants => grants
+            .Grant(Operator, WorkflowSets.Operate)
+            .Grant(Viewer, WorkflowSets.Read));
+        WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 
     private Task<JobTestHost> OperationsHostAsync(bool tenants = false, Action<IServiceCollection>? configure = null) {
@@ -716,10 +849,11 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     // A node of one build, its worker started, with the operations; on its own database, or on another node's.
-    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null) {
+    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null, Action<IServiceCollection>? configure = null) {
         void Configure(IServiceCollection services) {
             WorkflowTestRegistration.Add(services, Steps, drain: false, version: version);
             Compose(services);
+            configure?.Invoke(services);
         }
 
         var node = peerOf is null ? await HostAsync(configure: Configure) : Peer(peerOf, Configure);
@@ -728,12 +862,12 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null) {
+        string role = Operator, string? tenant = null, CancellationToken? ct = null) {
         await using var scope = host.CreateScope();
         scope.Get<JobOperationsTests.TestCaller>().Role = role;
         using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
-        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);
     }
 
     private static async Task<Guid[]> IdsAsync(JobTestHost host, WorkflowRunFilter filter) {

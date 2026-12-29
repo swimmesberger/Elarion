@@ -4,14 +4,13 @@
 // to the job's client events touches (follow.ts).
 import {useState} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {RefreshCw} from "lucide-react"
-import {Button, Fact, Facts, PageHeader, Progress, QueryState, cn} from "@swimmesberger/elarion-ui"
-import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
-import {ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {Button, CopyButton, Fact, Facts, JsonBlock, PageHeader, Progress, QueryState, RefreshButton, RelatedLinks} from "@swimmesberger/elarion-ui"
+import {formatTimeSpan, type ErrorView} from "@swimmesberger/elarion-ui-headless"
+import {RecordLink, ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobRow, JobsMethods} from "./types.js"
 import {useFollowJob} from "./follow.js"
-import {durationText, formatJson, progressText} from "./format.js"
+import {progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {JobsError, jobsErrorText} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
@@ -35,12 +34,7 @@ export function JobPage({jobId}: { readonly jobId: string }) {
         back={<ShellLink module={Modules.Jobs} to="~/" className="hover:text-foreground">{labels.t("jobs.detail.back")}</ShellLink>}
         title={labels.t("jobs.detail.title", {name: job?.name ?? ""})}
         description={<span className="font-mono text-xs">{jobId}</span>}
-        actions={
-          <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
-            <RefreshCw aria-hidden className={cn(query.isFetching && "animate-spin")}/>
-            {labels.t("jobs.refresh")}
-          </Button>
-        }
+        actions={<RefreshButton fetching={query.isFetching} onClick={() => void query.refetch()}/>}
       />
       <QueryState query={query} message={jobsErrorText}>{(details) => <JobDetails details={details}/>}</QueryState>
     </section>
@@ -53,10 +47,12 @@ function JobDetails({details}: { readonly details: Details }) {
   return (
     <div className="flex flex-col gap-6">
       <JobActions job={job}/>
+      <RelatedLinks resource="jobs" id={job.id} traceId={job.traceId} at={job.enqueuedAt}/>
       <Facts>
         <Fact label="jobs.detail.name">{job.name}</Fact>
         <Fact label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Fact>
         <Fact label="jobs.detail.queue">{job.queue}</Fact>
+        {job.parent !== null && job.parent !== undefined && <Fact label="jobs.detail.parent"><Parent parent={job.parent}/></Fact>}
         {job.role !== null && job.role !== undefined && <Fact label="jobs.detail.role">{job.role}</Fact>}
         <Fact label="jobs.detail.state">
           <div className="flex flex-col items-start gap-1">
@@ -72,6 +68,11 @@ function JobDetails({details}: { readonly details: Details }) {
         <Fact label="jobs.detail.startedAt"><JobTime value={job.startedAt}/></Fact>
         <Fact label="jobs.detail.endedAt"><JobTime value={job.endedAt}/></Fact>
         {job.plannedFor !== null && job.plannedFor !== undefined && <Fact label="jobs.detail.plannedFor"><JobTime value={job.plannedFor}/></Fact>}
+        {job.traceId !== null && job.traceId !== undefined && (
+          <Fact label="jobs.detail.trace" action={<CopyButton text={job.traceId} what="jobs.detail.trace.what"/>}>
+            <span className="font-mono text-xs wrap-anywhere">{job.traceId}</span>
+          </Fact>
+        )}
         <Fact label="jobs.detail.progress"><JobProgress progress={job.progress}/></Fact>
         <Fact label="jobs.detail.postponement"><Postponement postponement={job.postponement}/></Fact>
         <Fact label="jobs.detail.lastError">
@@ -88,6 +89,15 @@ function JobDetails({details}: { readonly details: Details }) {
         ? <p className="text-sm text-muted-foreground">{labels.t("jobs.detail.savedState.none")}</p>
         : <Json title={labels.t("jobs.detail.savedState")} value={details.savedState}/>}
     </div>
+  )
+}
+
+// What the job was enqueued for, a workflow run today, as a link where a module's page shows it.
+function Parent({parent}: { readonly parent: NonNullable<JobRow["parent"]> }) {
+  return (
+    <span className="font-mono text-xs wrap-anywhere">
+      <RecordLink resource={parent.resource} id={parent.id} className="underline-offset-4 hover:underline"/>
+    </span>
   )
 }
 
@@ -111,13 +121,13 @@ function Postponement({postponement}: { readonly postponement: JobRow["postponem
   const labels = useLabels()
   if (postponement === null || postponement === undefined) return <>{labels.t("jobs.detail.postponement.none")}</>
   const {count, limit, reason} = postponement
-  const total = durationText(labels, postponement.total)
+  const total = formatTimeSpan(postponement.total, labels)
   return (
     <div className="flex flex-col gap-1">
       <span>
         {limit === null || limit === undefined
           ? labels.t("jobs.detail.postponement.total", {total, count})
-          : labels.t("jobs.detail.postponement.limited", {total, limit: durationText(labels, limit), count})}
+          : labels.t("jobs.detail.postponement.limited", {total, limit: formatTimeSpan(limit, labels), count})}
       </span>
       {reason !== null && reason !== undefined && <span className="whitespace-pre-wrap text-muted-foreground">{reason}</span>}
     </div>
@@ -128,7 +138,7 @@ function Json({title, value}: { readonly title: string; readonly value: unknown 
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">{title}</h2>
-      <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">{formatJson(value)}</pre>
+      <JsonBlock value={value}/>
     </section>
   )
 }

@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
@@ -50,6 +51,21 @@ internal sealed class WorkflowRunStore(
         return (tenantId.Length == 0 ? null : tenantId, true);
     }
 
+    /// <summary>
+    /// Tells the pages that follow the run that it changed itself, not one of its steps (FR-046), once the transaction
+    /// committed.
+    /// </summary>
+    public void Tell(Guid runId, string workflow, string tenantId, WorkflowRunState state) {
+        if (services.GetService(typeof(WorkflowChangeFeed)) is not WorkflowChangeFeed { IsActive: true } changes) return;
+
+        var (tenant, noTenant) = AudienceOf(services, tenantId);
+        WorkflowsCommitted.AfterCommit(session, services, changes,
+            new WorkflowChange(runId, workflow, Step: null, Position: null, State: null, state, tenant, noTenant));
+    }
+
+    /// <inheritdoc cref="Tell(Guid, string, string, WorkflowRunState)" />
+    public void Tell(WorkflowRunHead run, WorkflowRunState state) => Tell(run.Id, run.Workflow, run.TenantId, state);
+
     /// <summary>Locks the row of the run and reads it; <see langword="null"/> when there is none.</summary>
     public async ValueTask<WorkflowRunHead?> LockAsync(Guid runId, CancellationToken ct) {
         // SQLite has one writer, which the open transaction is.
@@ -89,7 +105,7 @@ internal sealed class WorkflowRunStore(
             .ConfigureAwait(false);
     }
 
-    /// <summary>Ends the run, and counts its end once the transaction committed (FR-048).</summary>
+    /// <summary>Ends the run, and tells (FR-046) and counts (FR-048) its end once the transaction committed.</summary>
     public async ValueTask EndAsync(WorkflowRunHead run, string state, AppError? error, bool undoIncomplete, CancellationToken ct) {
         await session.ExecuteAsync(
                 $"""
@@ -99,6 +115,7 @@ internal sealed class WorkflowRunStore(
                  WHERE id = {run.Id}
                  """, ct)
             .ConfigureAwait(false);
+        Tell(run, WorkflowRunStates.Of(state));
         if (WorkflowTelemetry.Ended.Enabled)
             WorkflowsCommitted.AfterCommit(session, services, new WorkflowCount(catalog.CurrentName(run.Workflow), state));
     }

@@ -76,7 +76,8 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
         "reference to another module's implementation assembly (one that declares an [AppModule], or a part) makes " +
         "every host that composes this module compose that one too, whether it wants it or not, and lets this module " +
         "depend on what the other module keeps to itself. Only the host composes implementations. The host itself, " +
-        "the assembly that gets the bootstrapper, is exempt.",
+        "the assembly that gets the bootstrapper, is exempt, and so is a reference to the assembly of an opt-in module " +
+        "([AppModule(OptIn = true)]), which composes nothing.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray =
@@ -246,7 +247,9 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
         var found = new List<(IAssemblySymbol Assembly, string Module)>();
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
         foreach (var module in ModuleMembership.ImplementationModulesOf(assembly))
-            if (!own.Contains(module)) {
+            // An opt-in module (ADR-0317) is not composed by a reference, so this one forces it on no host; its package's own
+            // types are what a module references it for, and those of the module stay out of reach (ELMOD002).
+            if (!own.Contains(module) && !ModuleMembership.IsOptIn(assembly, module)) {
                 found.Add((assembly, module));
                 break;
             }

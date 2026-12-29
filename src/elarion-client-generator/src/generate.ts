@@ -398,12 +398,13 @@ export function generateRpcClientFiles(
     }
     frameworkAdapterSource = generateModuleClientSource({
       generatedBy, sourceLabel, module: schema.module, typesFileName, schemasFileName, clientFileName, schemasSource, clientSource,
+      httpClientFileName: httpClientSource === undefined ? undefined : httpClientFileName,
     })
   }
 
   // The sources import each other with `.js` specifiers; `importExtension: 'ts'` names the `.ts` files instead.
   const withImports = (source: string): string =>
-    options.importExtension === 'ts' ? useTsImports(source, [typesFileName, schemasFileName, clientFileName]) : source
+    options.importExtension === 'ts' ? useTsImports(source, [typesFileName, schemasFileName, clientFileName, httpClientFileName]) : source
   const withOptionalImports = (source: string | undefined): string | undefined =>
     source === undefined ? undefined : withImports(source)
 

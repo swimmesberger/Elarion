@@ -11,16 +11,18 @@ namespace Elarion.Devices.Updates.Operations;
 /// </summary>
 /// <remarks>
 /// They refuse a caller that is a device, whatever it is granted, and a caller in a tenant: releases and rollouts are the
-/// whole application's.
+/// whole application's. A host has the module when it names it (<c>[assembly: OptInModules("DeviceUpdates")]</c>, ADR-0317).
 /// </remarks>
 /// <example>
 /// <code>
+/// [assembly: OptInModules("Devices", "DeviceUpdates")]
+///
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("operator", ElarionPermissionSets.DeviceUpdates.Operate)
 ///     .Grant("build", DeviceUpdatesModule.AddRelease)));
 /// </code>
 /// </example>
-[AppModule("DeviceUpdates")]
+[AppModule("DeviceUpdates", OptIn = true)]
 [PermissionSet("read", "Look at device updates",
     Description = "List the releases of device software, and the rollouts with their progress and failures. Changes nothing.",
     Permissions = [DeviceUpdatesModule.ListReleases, DeviceUpdatesModule.ListRollouts, DeviceUpdatesModule.ListFailures])]
@@ -31,11 +33,7 @@ namespace Elarion.Devices.Updates.Operations;
         DeviceUpdatesModule.ListRollouts, DeviceUpdatesModule.ListFailures, DeviceUpdatesModule.StartRollout,
         DeviceUpdatesModule.StopRollout, DeviceUpdatesModule.ResumeRollout
     ])]
-// It extends the module Devices and is nothing without it: it decides in one transaction with the devices and their history,
-// so a contract between the two would only hide that. A host that has this module is meant to have that one.
-#pragma warning disable ELMOD018
 public static partial class DeviceUpdatesModule {
-#pragma warning restore ELMOD018
     /// <summary>The operation <c>deviceUpdates.releases.list</c>, and its permission.</summary>
     public const string ListReleases = "deviceUpdates.releases.list";
 

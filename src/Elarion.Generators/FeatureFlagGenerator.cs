@@ -120,7 +120,10 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
         var references = context.MetadataReferencesProvider
             .Select(static (reference, ct) => ElarionManifestReader.Read(reference, ct))
             .Collect()
-            .Select(static (results, _) => new ReferenceData(results
+            .Combine(HostOptIns.Collect(context))
+            .Combine(ModuleProviders.CollectModules(context))
+            .Select(static (source, _) => new ReferenceData(source.Left.Right
+                .Compose(source.Left.Left, source.Right.Where(static m => !m.IsPart).Select(static m => m.Name))
                 .SelectMany(static r => r.Data.FeatureFlags.Select(flag =>
                     new ReferencedFlag(flag, r.Data.OwnerOf(flag.Namespace) ?? string.Empty)))
                 .OrderBy(static f => f.Flag.Name, StringComparer.Ordinal)

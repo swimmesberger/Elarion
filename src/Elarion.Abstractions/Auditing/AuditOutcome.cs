@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Elarion.Abstractions.Auditing;
 
-/// <summary>The recorded outcome of an audited handler invocation.</summary>
+/// <summary>The recorded outcome of an audited handler invocation. Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AuditOutcome>))]
 public enum AuditOutcome {
     /// <summary>The handler succeeded; for a command, the record committed atomically with the business writes.</summary>
     Succeeded,

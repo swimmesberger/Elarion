@@ -5,6 +5,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
+using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Workflows;
@@ -14,12 +15,15 @@ namespace Elarion.Workflows;
 /// record, and the run is made to go on, in the transaction that ends the job. So the run never reads the job, and an
 /// answer is there exactly when the job has ended.
 /// </summary>
-internal sealed class WorkflowStepJobs(TimeProvider time) : IJobEndObserver {
+internal sealed class WorkflowStepJobs(TimeProvider time) : IJobParentObserver {
+    /// <inheritdoc />
+    public string Resource => WorkflowsModule.RunResource;
+
     /// <inheritdoc />
     public async ValueTask EndedAsync(IServiceProvider services, JobEnd end, CancellationToken ct) {
         var session = services.GetRequiredService<ISqlSession>();
         var runs = services.GetRequiredService<WorkflowRunStore>();
-        // The parent of another package's job is no run; an ended run records nothing more.
+        // An ended run records nothing more.
         if (await runs.LockAsync(end.ParentId, ct).ConfigureAwait(false) is not { IsOpen: true } run) return;
 
         var waiting = await session.QueryFirstOrDefaultAsync<WorkflowStepRow>(
@@ -41,6 +45,23 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobEndObserver {
             .ConfigureAwait(false);
         await runs.WakeAsync(run, ct).ConfigureAwait(false);
         Tell(services, session, run, answered);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The record of a step that failed is what every replay answers, and a run that ended before its step's job records nothing
+    /// more, so a job that is run again would do its work and tell nobody (spec 0165, FR-021). A run that was deleted after its
+    /// retention keeps nothing back.
+    /// </remarks>
+    public async ValueTask<bool> HasRecordedAsync(IServiceProvider services, Guid parentId, Guid jobId, CancellationToken ct) {
+        return await services.GetRequiredService<ISqlSession>().QueryValueAsync<bool>(
+                $"""
+                 SELECT EXISTS (
+                     SELECT 1 FROM elarion_workflow_steps
+                     WHERE run_id = {parentId} AND step_id = {jobId} AND state <> {WorkflowStepStates.Waiting})
+                     OR EXISTS (SELECT 1 FROM elarion_workflow_runs WHERE id = {parentId} AND ended_on_utc IS NOT NULL)
+                 """, ct)
+            .ConfigureAwait(false);
     }
 
     private static WorkflowStepRow Answered(WorkflowStepRow waiting, JobEnd end) {
@@ -74,7 +95,7 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobEndObserver {
         if (services.GetService<WorkflowChangeFeed>() is { IsActive: true } changes) {
             var (tenant, noTenant) = WorkflowRunStore.AudienceOf(services, run.TenantId);
             WorkflowsCommitted.AfterCommit(session, services, changes, new WorkflowChange(run.Id, run.Workflow, step.Name,
-                step.Position, WorkflowStepStates.Of(step.State), tenant, noTenant));
+                step.Position, WorkflowStepStates.Of(step.State), RunState: null, tenant, noTenant));
         }
 
         var name = services.GetRequiredService<WorkflowCatalog>().CurrentName(run.Workflow);

@@ -139,8 +139,10 @@ ADR-0301, ADR-0309).
   settings in `ElarionHostRequirements`, which becomes a capability like the others.
 - Reading attributes of constructor parameter types costs the generator a lookup per parameter. The parameters are read already
   to register the types.
-- Jobs, devices and device updates bring a module that a reference composes today, and that module uses them. Their gate takes
-  effect when such modules are opt-in (ADR-0317); until then a reference to one of the three is a use.
+- The operator modules of jobs, workflows, devices, device updates, mails, settings and the audit trail are opt-in (ADR-0317), so
+  naming one is the use and a reference is none. `Elarion.Webhooks` has a module that a reference composes, so its reference is a use.
+- A host that names such a module and cannot have its store has two ways out, and the start check says both: the database, or
+  not to name the module. The build tells it which modules are opt-in, so no package words a refusal of its own.
 
 ## Rejected alternatives
 

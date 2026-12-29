@@ -103,16 +103,15 @@ Given two nodes on one database, and a module that uses jobs and is switched off
 ## Success criteria
 
 - SC-001: A host that references every package and uses none has the tables of the key ring and of the written exceptions, and no others of a
-  battery; today the defaults of ten packages add tables, and those of nine start a worker. When operator modules are opt-in
-  (ADR-0317), the only exception is agents.
+  battery; today the defaults of ten packages add tables, and those of nine start a worker. The operator modules are opt-in
+  (ADR-0317), so the only exceptions are agents and webhooks, whose modules a reference composes.
 - SC-002: None of the samples and the project template need a new line in their hosts.
 - SC-003: No package refuses a host with an instruction it could have carried out.
 
 ## Out of scope
 
-- Which modules a reference composes. The operator modules of batteries become opt-in with ADR-0317, which is accepted and not built;
-  until then jobs, devices and device updates are on the list of exceptions, because a reference composes their module. Agents stay on
-  it: the package exists for its module.
+- Which modules a reference composes. The operator modules of batteries are opt-in with ADR-0317, and a host that names one uses its battery. Agents
+  are an exception: the package exists for its module. So are webhooks, whose module is the way to an endpoint.
 - Dropping tables of capabilities that are no longer used.
 - Seeing a use inside a lambda, in a method parameter or through the service provider, which the host states (FR-003).
 - A store that is registered after `AddElarion`: it is used, and the tables of the default stay.

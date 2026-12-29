@@ -1,0 +1,1081 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Settings",
+  "methods": {
+    "settings.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text the key or the description of the settings holds; leave it out for every setting."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "field": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kind": {
+                            "enum": [
+                              "Text",
+                              "Integer",
+                              "Decimal",
+                              "Boolean",
+                              "Choice",
+                              "Date",
+                              "Time",
+                              "DateTime",
+                              "Duration",
+                              "Record",
+                              "Json"
+                            ]
+                          },
+                          "isRequired": {
+                            "type": "boolean"
+                          },
+                          "minimum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maximum": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "minimumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "maximumIsExclusive": {
+                            "type": "boolean"
+                          },
+                          "minLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxLength": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxDecimalPlaces": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "pattern": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "choices": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "value": true,
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "value",
+                                "name"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "kind",
+                          "isRequired",
+                          "minimumIsExclusive",
+                          "maximumIsExclusive"
+                        ]
+                      }
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "$ref": "#/properties/settings/items/properties/field/properties/members/items/properties/choices/items"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                },
+                "isSecret": {
+                  "type": "boolean"
+                },
+                "access": {
+                  "enum": [
+                    "Editable",
+                    "Pinned",
+                    "ModuleOnly"
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "Default",
+                    "Store",
+                    "Configuration",
+                    "ConfigurationFallback"
+                  ]
+                },
+                "value": true,
+                "hasValue": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "changedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "configurationKey": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environmentVariable": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isOutOfLimits": {
+                  "type": "boolean"
+                },
+                "unreadableReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "field",
+                "isSecret",
+                "access",
+                "source",
+                "hasValue",
+                "version",
+                "isOutOfLimits"
+              ]
+            }
+          }
+        },
+        "required": [
+          "settings"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "settings.reset": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key of the setting, such as mail:retries."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version of the setting as settings.list answered it, 0 when no value is stored. The call is refused when the setting was changed since."
+          }
+        },
+        "required": [
+          "key",
+          "version"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "module": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": true,
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                }
+              },
+              "kind": {
+                "enum": [
+                  "Text",
+                  "Integer",
+                  "Decimal",
+                  "Boolean",
+                  "Choice",
+                  "Date",
+                  "Time",
+                  "DateTime",
+                  "Duration",
+                  "Record",
+                  "Json"
+                ]
+              },
+              "isRequired": {
+                "type": "boolean"
+              },
+              "minimum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maximum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "minimumIsExclusive": {
+                "type": "boolean"
+              },
+              "maximumIsExclusive": {
+                "type": "boolean"
+              },
+              "minLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxDecimalPlaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pattern": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "choices": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/properties/field/properties/members/items/properties/choices/items"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "isRequired",
+              "minimumIsExclusive",
+              "maximumIsExclusive"
+            ]
+          },
+          "isSecret": {
+            "type": "boolean"
+          },
+          "access": {
+            "enum": [
+              "Editable",
+              "Pinned",
+              "ModuleOnly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "Default",
+              "Store",
+              "Configuration",
+              "ConfigurationFallback"
+            ]
+          },
+          "value": true,
+          "hasValue": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "configurationKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentVariable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOutOfLimits": {
+            "type": "boolean"
+          },
+          "unreadableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "field",
+          "isSecret",
+          "access",
+          "source",
+          "hasValue",
+          "version",
+          "isOutOfLimits"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.concurrency_conflict": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.not_editable": {
+          "kind": "business_rule"
+        },
+        "settings.not_found": {
+          "kind": "not_found"
+        },
+        "settings.pinned": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.reset"
+        ]
+      }
+    },
+    "settings.set": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key of the setting, such as mail:retries."
+          },
+          "value": true,
+          "version": {
+            "type": "integer",
+            "description": "The version of the setting as settings.list answered it, 0 when no value is stored. The call is refused when the setting was changed since."
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "version"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "module": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "Text",
+                        "Integer",
+                        "Decimal",
+                        "Boolean",
+                        "Choice",
+                        "Date",
+                        "Time",
+                        "DateTime",
+                        "Duration",
+                        "Record",
+                        "Json"
+                      ]
+                    },
+                    "isRequired": {
+                      "type": "boolean"
+                    },
+                    "minimum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "maximum": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "maximumIsExclusive": {
+                      "type": "boolean"
+                    },
+                    "minLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxLength": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "maxDecimalPlaces": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choices": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": true,
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "isRequired",
+                    "minimumIsExclusive",
+                    "maximumIsExclusive"
+                  ]
+                }
+              },
+              "kind": {
+                "enum": [
+                  "Text",
+                  "Integer",
+                  "Decimal",
+                  "Boolean",
+                  "Choice",
+                  "Date",
+                  "Time",
+                  "DateTime",
+                  "Duration",
+                  "Record",
+                  "Json"
+                ]
+              },
+              "isRequired": {
+                "type": "boolean"
+              },
+              "minimum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maximum": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "minimumIsExclusive": {
+                "type": "boolean"
+              },
+              "maximumIsExclusive": {
+                "type": "boolean"
+              },
+              "minLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxLength": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxDecimalPlaces": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "pattern": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "choices": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/properties/field/properties/members/items/properties/choices/items"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "isRequired",
+              "minimumIsExclusive",
+              "maximumIsExclusive"
+            ]
+          },
+          "isSecret": {
+            "type": "boolean"
+          },
+          "access": {
+            "enum": [
+              "Editable",
+              "Pinned",
+              "ModuleOnly"
+            ]
+          },
+          "source": {
+            "enum": [
+              "Default",
+              "Store",
+              "Configuration",
+              "ConfigurationFallback"
+            ]
+          },
+          "value": true,
+          "hasValue": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "configurationKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentVariable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOutOfLimits": {
+            "type": "boolean"
+          },
+          "unreadableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "field",
+          "isSecret",
+          "access",
+          "source",
+          "hasValue",
+          "version",
+          "isOutOfLimits"
+        ]
+      },
+      "module": "Settings",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "settings.application_wide": {
+          "kind": "forbidden"
+        },
+        "settings.concurrency_conflict": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.invalid_value": {
+          "kind": "validation"
+        },
+        "settings.not_editable": {
+          "kind": "business_rule"
+        },
+        "settings.not_found": {
+          "kind": "not_found"
+        },
+        "settings.pinned": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          }
+        },
+        "settings.tenant_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "settings.set"
+        ]
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Settings": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "settings.list",
+        "resource": "settings",
+        "verb": "list"
+      },
+      {
+        "permission": "settings.reset",
+        "resource": "settings",
+        "verb": "reset"
+      },
+      {
+        "permission": "settings.set",
+        "resource": "settings",
+        "verb": "set"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "settings:operate",
+        "module": "Settings",
+        "name": "operate",
+        "label": "Change the settings",
+        "description": "See the application\u0027s settings, set one and reset one. A secret can be replaced and not read. Each change is recorded.",
+        "permissions": [
+          "settings.list",
+          "settings.reset",
+          "settings.set"
+        ]
+      },
+      {
+        "id": "settings:read",
+        "module": "Settings",
+        "name": "read",
+        "label": "Look at the settings",
+        "description": "See the application\u0027s settings with the value in force and where it comes from. No secret is shown. Changes nothing.",
+        "permissions": [
+          "settings.list"
+        ]
+      }
+    ]
+  }
+}

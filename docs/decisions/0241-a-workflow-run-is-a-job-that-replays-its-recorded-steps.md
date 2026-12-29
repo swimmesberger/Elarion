@@ -41,8 +41,9 @@ stays unique across nodes, and how an advance stops in the middle of an `async` 
    (`FOR SHARE` on PostgreSQL), runs the handler and inserts its record in one transaction, so writes and record commit
    or roll back together and a node that lost its lease commits neither. A `[NoTransaction]` command and a query run at
    least once and write their record afterwards behind the same hold.
-5. **A step's id is derived:** a version-8 UUID of the run's id and the step's name. It is the same in every attempt
-   and on every node, and `IJobContext.JobId` answers it inside the step, without a write before the step runs.
+5. **A step's id is derived:** a version-7 UUID with the time of the run's id and a hash of the run's id and the step's
+   name (a version-8 UUID, all hash, until spec 0165: a step's job then came before every other job in a list, which is in
+   the order of the ids; a step that was tried before that change and is tried again after it has two). It is the same in every attempt and on every node, and `IJobContext.JobId` answers it inside the step, without a write before the step runs.
 6. **One open run per workflow and key rests on a partial unique index** over the runs flagged as the latest of their
    key. A start reads the latest run of the key under every name and alias of the workflow, answers it when it is open,
    clears the flag of one that ended, and inserts with `ON CONFLICT DO NOTHING`; a start that loses a race reads again
