@@ -434,7 +434,8 @@ public sealed class MemberPermissionGeneratorTests {
     }
 
     private static IReadOnlyList<MetadataReference> References() {
-        var tpa = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+        var tpa = SharedMetadataReferences
+            .WithoutPackagedModules(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator))
             .Select(static path => SharedMetadataReferences.FromFile(path));
         return tpa.Concat([
             SharedMetadataReferences.FromFile(typeof(IHandler<,>).Assembly.Location),

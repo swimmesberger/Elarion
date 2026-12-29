@@ -188,3 +188,44 @@ function isoWeekday(date: Date): number {
 function pad(value: number): string {
   return String(value).padStart(2, "0")
 }
+
+/**
+ * A `datetime-local` value (`2026-03-02T14:00`, seconds optional) as an ISO instant, read as the wall time of
+ * `timeZone`; `undefined` for an empty or unreadable value.
+ */
+export function wallTimeToInstant(value: string, timeZone?: string): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
+  if (match === null) return undefined
+  const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part ?? 0))
+  if (timeZone === undefined) {
+    const local = new Date(year, month - 1, day, hour, minute, second)
+    return Number.isNaN(local.getTime()) ? undefined : local.toISOString()
+  }
+  // The wall time as if it were UTC, then moved by the zone's offset at that instant; once more for a time near a change
+  // of the offset (daylight saving time).
+  const asUtc = Date.UTC(year, month - 1, day, hour, minute, second)
+  let instant = asUtc - offsetOf(asUtc, timeZone)
+  instant = asUtc - offsetOf(instant, timeZone)
+  return new Date(instant).toISOString()
+}
+
+// The offset of `timeZone` from UTC at an instant, in milliseconds.
+function offsetOf(instant: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(new Date(instant))
+  const part = (type: string) => Number(parts.find((candidate) => candidate.type === type)?.value ?? 0)
+  const wall = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"))
+  return wall - Math.floor(instant / 1000) * 1000
+}
+
+/**
+ * An instant as a `datetime-local` value (`2026-03-02T14:00`), the wall time of `timeZone`: the opposite of
+ * {@link wallTimeToInstant}. Seconds are written only where the instant has some.
+ */
+export function instantToWallTime(value: string | number | Date, timeZone?: string): string {
+  const instant = Math.floor(new Date(value).getTime() / 1000) * 1000
+  const offset = timeZone === undefined ? -new Date(instant).getTimezoneOffset() * 60_000 : offsetOf(instant, timeZone)
+  return new Date(instant + offset).toISOString().slice(0, 19).replace(/:00$/, "")
+}

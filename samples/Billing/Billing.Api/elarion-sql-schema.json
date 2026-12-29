@@ -11,6 +11,16 @@
           "kind": "code",
           "version": "1",
           "name": "AuditLogTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "AuditLogTenantMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "AuditLogTenantIndexMigration"
         }
       ]
     },
@@ -37,6 +47,17 @@
       ]
     },
     {
+      "name": "Elarion.Idempotency",
+      "history": "elarion_idempotency_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "IdempotencyKeysTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Jobs",
       "history": "elarion_jobs_schema_history",
       "steps": [
@@ -44,6 +65,11 @@
           "kind": "code",
           "version": "1",
           "name": "JobTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "JobParentAndTraceMigration"
         }
       ]
     },
@@ -92,6 +118,17 @@
           "kind": "code",
           "version": "4",
           "name": "QueueKeysMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Settings",
+      "history": "elarion_settings_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "SettingsTableMigration"
         }
       ]
     },
@@ -381,6 +418,11 @@
           "name": "details",
           "type": "text",
           "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -449,6 +491,91 @@
           "columns": [
             "tenant_id",
             "name",
+            "key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_idempotency_keys",
+      "stream": "Elarion.Idempotency",
+      "columns": [
+        {
+          "name": "operation",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "scope",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "fingerprint",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "completed",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "is_failure",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "completed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "operation",
+        "scope",
+        "owner",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_idempotency_keys",
+          "columns": [
+            "operation",
+            "scope",
+            "owner",
             "key"
           ],
           "primary": true
@@ -684,6 +811,16 @@
           "type": "bool",
           "nullable": false,
           "default": "false"
+        },
+        {
+          "name": "trace_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "parent_resource",
+          "type": "varchar",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -1705,6 +1842,64 @@
           "name": "pk_elarion_queue_workers",
           "columns": [
             "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_settings",
+      "stream": "Elarion.Settings",
+      "columns": [
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "protection",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "updated_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "kind",
+        "owner",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_settings",
+          "columns": [
+            "kind",
+            "owner",
+            "key"
           ],
           "primary": true
         }

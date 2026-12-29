@@ -45,19 +45,23 @@ internal sealed class ElarionStartCheck(
             .Select(static r => r.Module)
             .ToHashSet(StringComparer.Ordinal);
 
-        var capabilities = requirements
-            .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
+        // The host that named no database is told that; a missing unit of work follows from it.
+        var missing = requirements
+            .Where(r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false }
+                        && !(database is null && r.Capability == ElarionCapability.Transactions))
+            .ToList();
+        // A module the host opted into (ADR-0317) gets a sentence of its own, since it has a second way out: not to name it.
+        var optIns = OptIns(services);
+        gaps.AddRange(missing
+            .Where(requirement => optIns.Contains(requirement.Module))
+            .GroupBy(static requirement => requirement.Module, StringComparer.Ordinal)
+            .Select(OptInGap));
+        var capabilities = missing
+            .Where(requirement => !optIns.Contains(requirement.Module))
             .GroupBy(static r => r.Capability!.Value);
-        // The operations of the module Jobs also inject the queues and the workflows; without its store one sentence says it.
-        var operatesJobs = requirements.Any(static r => r is {
-            Kind: ElarionHostRequirementKind.Capability, IsProvided: false, Capability: ElarionCapability.Jobs, Module: JobsModule
-        });
         foreach (var group in capabilities) {
-            if (group.Key == ElarionCapability.Transactions && database is null)
-                continue;
-
             if (group.Key == ElarionCapability.Jobs) {
-                JobStoreGaps(services, group.ToList(), gaps);
+                gaps.Add(JobStoreGap(services, group.ToList()));
                 continue;
             }
 
@@ -66,16 +70,15 @@ internal sealed class ElarionStartCheck(
                 continue;
             }
 
-            var uses = group.Where(requirement => !(operatesJobs && requirement.Module == JobsModule)).ToList();
-            if (uses.Count == 0)
-                continue;
-
+            var uses = group.ToList();
             var more = uses.Sum(static r => r.Handlers.Count) - 1;
             gaps.Add($"{Who(uses[0].FirstUse!, more)}, and no {uses[0].Service} is registered: {uses[0].Remedy}.");
         }
 
+        // A port that is a contract of a capability the host lacks, such as the reader of the audit trail, is said with it.
         foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
-                                                     && !(withoutPart.Contains(r.Module) && !r.IsServiceVisible)))
+                                                     && !(withoutPart.Contains(r.Module) && !r.IsServiceVisible)
+                                                     && !missing.Any(use => use.Module == r.Module && use.Contracts.Contains(r.ServiceFullName))))
             gaps.Add(port.Implementations.Count == 0
                 ? $"Module {port.Module} requires {port.Service}, and no implementation is registered."
                 : $"Module {port.Module} requires exactly one {port.Service}, and {port.Implementations.Count} "
@@ -200,31 +203,37 @@ internal sealed class ElarionStartCheck(
         return conflicts;
     }
 
-    // The module of Elarion.Jobs whose operations read and change the job store (spec 0082).
-    private const string JobsModule = "Jobs";
+    // The modules the host composes because it names them in [assembly: OptInModules] (ADR-0317).
+    private static HashSet<string> OptIns(IServiceCollection services) {
+        return services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ElarionCompositionDescription>()
+            .SelectMany(static description => description.Modules)
+            .Where(static module => module.IsOptIn)
+            .Select(static module => module.Name)
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
-    // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by
-    // its job name as well, which is what its store and its operators know it by. The operations of the module Jobs in
-    // a sentence of their own, which names the module and its two ways out, since switching it off is one.
-    private static void JobStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
-        var provider = requirements[0];
-        var others = requirements.Where(static requirement => requirement.Module != JobsModule).ToList();
-        if (others.Count > 0) {
-            var use = others[0].FirstUse!;
-            var more = others.Sum(static requirement => requirement.Handlers.Count) - 1;
-            var job = use.Contract is null ? JobNameOf(services, use.Module, use.Handler) : null;
-            var who = job is null
-                ? Who(use, more)
-                : $"Handler {use.Handler} of module {use.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} is the job '{job}'";
-            gaps.Add($"{who}, and no {provider.Service} is registered: {provider.Remedy}.");
-        }
+    // What an opt-in module needs and the host has not. Its operations may use several stores, which are missing for one
+    // reason, so the sentence names the one that most of them use: the store the module is there to operate.
+    private static string OptInGap(IGrouping<string, ElarionHostRequirement> module) {
+        var need = module.MaxBy(static requirement => requirement.Handlers.Count)!;
+        return $"Module {module.Key} needs {need.Service}, and none is registered: {need.Remedy}, or take \"{module.Key}\" out of "
+               + "[assembly: OptInModules].";
+    }
 
-        if (others.Count < requirements.Count)
-            gaps.Add(
-                $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
-                + $"{provider.Service} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
-                + $"module off by naming it in [assembly: SwitchableModules(\"{JobsModule}\")] and setting "
-                + $"Modules:{JobsModule}:Enabled to false.");
+    // The job store's users without it (ADR-0221), in one sentence as for any capability, naming the first by its job name as
+    // well, which is what its store and its operators know it by.
+    private static string JobStoreGap(IServiceCollection services, List<ElarionHostRequirement> requirements) {
+        var first = requirements[0];
+        var use = first.FirstUse!;
+        var more = requirements.Sum(static requirement => requirement.Handlers.Count) - 1;
+        var job = use.Contract is null ? JobNameOf(services, use.Module, use.Handler) : null;
+        var who = job is null
+            ? Who(use, more)
+            : $"Handler {use.Handler} of module {use.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} is the job '{job}'";
+        return $"{who}, and no {first.Service} is registered: {first.Remedy}.";
     }
 
     private static string? JobNameOf(IServiceCollection services, string module, string handler) {

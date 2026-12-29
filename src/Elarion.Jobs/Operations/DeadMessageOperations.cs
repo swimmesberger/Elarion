@@ -335,24 +335,24 @@ internal sealed class RetryDeadMessagesHandler(IQueueStore queue, IAuditScope au
         var found = await queue.ListAsync(command.Filter.ToMessages(JobsModule.MaxJobsPerChange + 1, after), ct).ConfigureAwait(false);
         var more = found.Count > JobsModule.MaxJobsPerChange;
         Guid[] ids = [.. found.Take(JobsModule.MaxJobsPerChange).Select(static message => message.Id)];
-        int retried = 0, anotherWaits = 0, notDead = 0;
         if (command.CountOnly) {
             ChangeByFilter.RecordCount(audit, ids.Length, more);
+            return new RetriedDeadMessages {
+                Retried = 0, AnotherWaits = 0, NotDead = 0, Matched = ids.Length, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            };
         }
-        else {
-            foreach (var id in ids)
-                switch (await DeadMessages.RetryAsync(queue, id, ct).ConfigureAwait(false)) {
-                    case DeadMessageRetryOutcome.Waiting: retried++; break;
-                    case DeadMessageRetryOutcome.AnotherWaits: anotherWaits++; break;
-                    default: notDead++; break;
-                }
 
-            ChangeByFilter.Record(audit, ids.Length, more, ("retried", retried), ("anotherWaits", anotherWaits), ("notDead", notDead));
-        }
+        int retried = 0, anotherWaits = 0, notDead = 0;
+        var part = await ChangeByFilter.ChangeAsync(audit, ids, more, command.After, async id => {
+            switch (await DeadMessages.RetryAsync(queue, id, CancellationToken.None).ConfigureAwait(false)) {
+                case DeadMessageRetryOutcome.Waiting: retried++; break;
+                case DeadMessageRetryOutcome.AnotherWaits: anotherWaits++; break;
+                default: notDead++; break;
+            }
+        }, () => [("retried", retried), ("anotherWaits", anotherWaits), ("notDead", notDead)], ct).ConfigureAwait(false);
 
         return new RetriedDeadMessages {
-            Retried = retried, AnotherWaits = anotherWaits, NotDead = notDead, Matched = ids.Length, More = more,
-            Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            Retried = retried, AnotherWaits = anotherWaits, NotDead = notDead, Matched = part.Matched, More = part.More, Next = part.Next
         };
     }
 }

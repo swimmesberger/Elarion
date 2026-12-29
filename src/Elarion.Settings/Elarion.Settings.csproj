@@ -1,14 +1,43 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a store in the host's SQL database (PostgreSQL, SQLite) or in memory, whose changes reach the watchers of every node (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, deployment-configuration pinning, and an IConfiguration source that projects the settings into options.</Description>
+    <Description>Runtime-changeable settings for Elarion: declared setting definitions resolved through one layered resolver, a store in the host's SQL database (PostgreSQL, SQLite) or in memory, whose changes reach the watchers of every node (the sink side) and an AOT-clean typed accessor (the consuming side), supporting global and per-user scopes, secrets protected at rest, deployment-configuration pinning, and an IConfiguration source that projects the settings into options. Has the opt-in module Settings, with operations and a page that list, change and reset the settings the modules declare.</Description>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- Where the generator writes its catalogs (ElarionSettingDefinitions and the like): in Elarion.Settings they would make
+         the application's own of the same name ambiguous in every file that has "using Elarion.Settings". -->
+    <RootNamespace>Elarion.Settings.Operations</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-    <!-- A changed setting is a hint to every node, and its channel is the core's (ADR-0300). -->
+    <!-- The channel that tells every node of a changed setting (ADR-0300), the description of a value for a form, and what the
+         module Settings needs of a host (spec 0163). -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <!-- The package declares the Settings module (spec 0163), so the Elarion generator runs on it, as on any module assembly. A
+       package consumer gets the generator from the Elarion package; inside the repository it is a project reference, and the
+       build file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <!-- The operator's page (spec 0163, FR-030): the module's UI package, built (web/dist), travels in this NuGet package
+       (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -35,3 +35,18 @@ internal sealed class JobsCatalogTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>Version 2 of the stream: what a job was enqueued for by its resource, and in which trace.</summary>
+internal sealed class JobsCatalogParentAndTraceMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Keep the resource of a job's parent and its trace in the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(JobsMigrations.ParentAndTrace(context, "elarion_catalog_jobs"), cancellationToken);
+    }
+}

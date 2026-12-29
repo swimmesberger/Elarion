@@ -56,6 +56,11 @@ internal static class SettingDefinitionDiscovery {
         "ELSDEF007", "Invalid setting default",
         "Setting '{0}' default is invalid: {1}", "Elarion.Abstractions.Settings", DiagnosticSeverity.Error, true);
 
+    public static readonly DiagnosticDescriptor DefaultBreaksLimit = new(
+        "ELSDEF009", "Setting default breaks a limit of the setting",
+        "The default of setting '{0}' breaks its limit [{1}]: the value in force would be one that no write may set",
+        "Elarion.Abstractions.Settings", DiagnosticSeverity.Error, true);
+
     public sealed record Setting(
         string MemberName,
         string Accessibility,
@@ -68,6 +73,10 @@ internal static class SettingDefinitionDiscovery {
         string? FallbackConfigurationKey,
         string? DefaultExpression,
         string? DefaultFactory,
+        bool IsOperatorEditable,
+        bool IsNullable,
+        EquatableArray<string> Limits,
+        string? LimitedRecordFqn,
         LocationInfo Location);
 
     public sealed record Container(
@@ -104,12 +113,13 @@ internal static class SettingDefinitionDiscovery {
                 diagnostics.ToImmutable().ToEquatableArray());
         }
 
+        var walk = new ValidatableTypeWalker.Context(ctx.SemanticModel.Compilation.Assembly);
         foreach (var member in type.GetMembers().OfType<IPropertySymbol>()) {
             var attribute = member.GetAttributes().FirstOrDefault(static a =>
                 a.AttributeClass?.ToDisplayString() == SettingAttributeMetadataName);
             if (attribute is null) continue;
 
-            var setting = CreateSetting(type, member, attribute, diagnostics);
+            var setting = CreateSetting(type, member, attribute, walk, diagnostics);
             if (setting is not null) settings.Add(setting);
         }
 
@@ -122,6 +132,7 @@ internal static class SettingDefinitionDiscovery {
         INamedTypeSymbol container,
         IPropertySymbol property,
         AttributeData attribute,
+        ValidatableTypeWalker.Context walk,
         ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         var location = LocationInfo.From(property);
         var key = attribute.ConstructorArguments.Length > 0
@@ -151,6 +162,7 @@ internal static class SettingDefinitionDiscovery {
         var scopes = new List<string> { "global" };
         var isSecret = false;
         var isPinnable = false;
+        var isOperatorEditable = true;
         string? description = null;
         string? fallbackConfigurationKey = null;
         TypedConstant? defaultConstant = null;
@@ -167,6 +179,9 @@ internal static class SettingDefinitionDiscovery {
                     break;
                 case "Pinnable":
                     isPinnable = named.Value.Value is true;
+                    break;
+                case "OperatorEditable":
+                    isOperatorEditable = named.Value.Value is true;
                     break;
                 case "Description":
                     description = named.Value.Value as string;
@@ -240,6 +255,18 @@ internal static class SettingDefinitionDiscovery {
             }
         }
 
+        var limits = property.GetAttributes().Where(static a => a.AttributeClass is { TypeKind: not TypeKind.Error } type &&
+            AttributeArgumentRendering.DerivesFromValidationAttribute(type)).ToImmutableArray();
+        if (defaultConstant is { IsNull: false, Value: { } defaultValue } &&
+            limits.FirstOrDefault(limit => Breaks(limit, defaultValue)) is { } broken) {
+            diagnostics.Add(DiagnosticInfo.Create(DefaultBreaksLimit, location, key,
+                broken.AttributeClass!.Name.EndsWith("Attribute", StringComparison.Ordinal)
+                    ? broken.AttributeClass.Name.Substring(0, broken.AttributeClass.Name.Length - "Attribute".Length)
+                    : broken.AttributeClass.Name));
+            return null;
+        }
+
+        var isNullable = valueType.NullableAnnotation == NullableAnnotation.Annotated;
         return new Setting(
             property.Name,
             AccessibilityKeyword(property.DeclaredAccessibility),
@@ -252,7 +279,81 @@ internal static class SettingDefinitionDiscovery {
             fallbackConfigurationKey,
             defaultExpression is null ? null : $"({valueType.ToDisplayString(TypeFormat)})({defaultExpression})",
             defaultFactory,
+            isOperatorEditable,
+            isNullable,
+            ValidatableTypeWalker.RenderValidationAttributes(limits, walk, isNullable).ToImmutableArray().ToEquatableArray(),
+            FindLimitedRecord(valueType, walk)?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             location);
+    }
+
+    /// <summary>
+    /// The record whose members a setting of <paramref name="valueType"/> has limits on: the type itself, or the type of the
+    /// items of a list; <see langword="null"/> when no member has one.
+    /// </summary>
+    public static ITypeSymbol? FindLimitedRecord(ITypeSymbol valueType, ValidatableTypeWalker.Context walk) {
+        return ValidatableTypeWalker.UnwrapWalkTarget(valueType, walk) is { } target &&
+               ValidatableTypeWalker.IsValidatable(target, walk)
+            ? target
+            : null;
+    }
+
+    /// <summary>
+    /// The value types of a container's settings: for the generator that registers the validation of the records among them.
+    /// </summary>
+    public static IEnumerable<ITypeSymbol> ValueTypes(INamedTypeSymbol container) {
+        return container.GetMembers().OfType<IPropertySymbol>()
+            .Where(static member => member.GetAttributes().Any(static a =>
+                a.AttributeClass?.ToDisplayString() == SettingAttributeMetadataName))
+            .Select(static member => member.Type)
+            .OfType<INamedTypeSymbol>()
+            .Where(static type => type.IsGenericType &&
+                                  type.OriginalDefinition.ToDisplayString() == DefinitionTypeDisplayName)
+            .Select(static type => type.TypeArguments[0]);
+    }
+
+    // Whether a constant default breaks one of the standard limits. A limit this cannot judge (a range of another type, an
+    // attribute of the application) is judged when the settings are listed.
+    private static bool Breaks(AttributeData limit, object value) {
+        var arguments = limit.ConstructorArguments;
+        switch (limit.AttributeClass!.ToDisplayString()) {
+            case "System.ComponentModel.DataAnnotations.RangeAttribute":
+                return arguments.Length == 2 && Number(value) is { } number &&
+                       (Number(arguments[0].Value) is { } minimum &&
+                        (number < minimum || (number == minimum && Flag(limit, "MinimumIsExclusive"))) ||
+                        Number(arguments[1].Value) is { } maximum &&
+                        (number > maximum || (number == maximum && Flag(limit, "MaximumIsExclusive"))));
+            case "System.ComponentModel.DataAnnotations.StringLengthAttribute":
+                return value is string text &&
+                       (text.Length > (int)arguments[0].Value! ||
+                        limit.NamedArguments.FirstOrDefault(static named => named.Key == "MinimumLength").Value.Value is int shortest &&
+                        text.Length < shortest);
+            case "System.ComponentModel.DataAnnotations.MinLengthAttribute":
+                return value is string few && few.Length < (int)arguments[0].Value!;
+            case "System.ComponentModel.DataAnnotations.MaxLengthAttribute":
+                return value is string many && arguments.Length == 1 && many.Length > (int)arguments[0].Value!;
+            case "System.ComponentModel.DataAnnotations.LengthAttribute":
+                return value is string sized &&
+                       (sized.Length < (int)arguments[0].Value! || sized.Length > (int)arguments[1].Value!);
+            case "System.ComponentModel.DataAnnotations.RequiredAttribute":
+                return value is string required && required.Trim().Length == 0 && !Flag(limit, "AllowEmptyStrings");
+            case "System.ComponentModel.DataAnnotations.AllowedValuesAttribute":
+                return arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array &&
+                       !arguments[0].Values.Any(allowed => Number(allowed.Value) is { } one && Number(value) is { } other
+                           ? one.Equals(other)
+                           : Equals(allowed.Value, value));
+            default:
+                return false;
+        }
+    }
+
+    private static bool Flag(AttributeData attribute, string name) {
+        return attribute.NamedArguments.FirstOrDefault(named => named.Key == name).Value.Value is true;
+    }
+
+    private static double? Number(object? value) {
+        return value is sbyte or byte or short or ushort or int or uint or long or ulong or float or double
+            ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
     }
 
     public static bool IsValidKey(string key) {

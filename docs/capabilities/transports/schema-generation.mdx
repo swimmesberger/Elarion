@@ -291,7 +291,7 @@ exposed feature flags, its permissions, the roles its handlers require, its
 description and permissions, so a version that widens one shows as a diff; the generated client leaves them out), its
 constants, and `"module"` at the top
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
-The client-event topics carry no module and are exported whole. The name is the module's name as declared
+The client-event topics are the module's own; a topic registered by hand carries no module and is in the whole schema alone. The name is the module's name as declared
 (`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
 client. Pass the option through `ElarionSchemaGenerationOptions`:
 
@@ -354,7 +354,8 @@ the same run, and compares it with the folder's `rpc-schema.json`: the operation
 results and requirements, then the other top-level members (the vocabulary), but not `prefix`, which the client takes
 from the shell's transport. It fails the build when they differ, naming the folder, the module and the first
 difference (an operation only in one of them, an operation that differs, a member that differs), and when the folder
-has no `rpc-schema.json`. A module has one UI package, so two folders whose markers name one module, one written and
+has no `rpc-schema.json`. A copy whose module is [opt-in](/docs/concepts/modules#opt-in-modules) and not named by the host is
+reported as unused and not compared. A module has one UI package, so two folders whose markers name one module, one written and
 one checked or two of either, fail before the host is loaded.
 
 Every schema is computed and every copy checked before a file is written: a failed check writes neither the host's

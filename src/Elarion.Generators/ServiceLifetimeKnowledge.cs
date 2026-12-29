@@ -62,6 +62,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Features.IFeatureFlagService",
         "global::Elarion.Abstractions.Features.IBackendFeatureFlagEvaluator",
         "global::Elarion.Abstractions.Auditing.IAuditTrail",
+        "global::Elarion.Abstractions.Auditing.IAuditTrailReader",
         "global::Elarion.Abstractions.Auditing.IAuditTrailVerifier",
         "global::Elarion.Abstractions.Auditing.IAuditScope",
         "global::Elarion.Auditing.AuditScope",

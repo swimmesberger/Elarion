@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using System.Runtime.Loader;
 using AwesomeAssertions;
@@ -98,6 +99,13 @@ public sealed class SettingDefinitionGeneratorTests {
     [InlineData("""[Setting("a", FallbackConfigurationKey = " ")] public static partial SettingDefinition<string> A { get; }""", "ELSDEF008")]
     [InlineData("""[Setting("a", FallbackConfigurationKey = "X:", Scopes = ["global"])] public static partial SettingDefinition<string> A { get; }""", "ELSDEF008")]
     [InlineData("""[Setting("a", FallbackConfigurationKey = "X", Scopes = ["user"])] public static partial SettingDefinition<string> A { get; }""", "ELSDEF008")]
+    [InlineData("""[Setting("a", Default = 21)] [System.ComponentModel.DataAnnotations.Range(0, 20)] public static partial SettingDefinition<int> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = 20)] [System.ComponentModel.DataAnnotations.Range(0, 20, MaximumIsExclusive = true)] public static partial SettingDefinition<int> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = 0.5)] [System.ComponentModel.DataAnnotations.Range(1, 2)] public static partial SettingDefinition<double> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = "abcd")] [System.ComponentModel.DataAnnotations.StringLength(3)] public static partial SettingDefinition<string> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = "a")] [System.ComponentModel.DataAnnotations.Length(2, 3)] public static partial SettingDefinition<string> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = " ")] [System.ComponentModel.DataAnnotations.Required] public static partial SettingDefinition<string> A { get; }""", "ELSDEF009")]
+    [InlineData("""[Setting("a", Default = 3)] [System.ComponentModel.DataAnnotations.AllowedValues(1, 2)] public static partial SettingDefinition<int> A { get; }""", "ELSDEF009")]
     [InlineData("""[Setting("a")] public static SettingDefinition<string> A { get; } = null!;""", "ELSDEF002")]
     [InlineData("""[Setting("a")] public static partial string A { get; }""", "ELSDEF002")]
     public void InvalidDeclarations_ReportDiagnostics(string members, string id) {
@@ -108,6 +116,70 @@ public sealed class SettingDefinitionGeneratorTests {
             """);
 
         result.Diagnostics.Should().Contain(d => d.Id == id && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("""[Setting("a", Default = 20)] [System.ComponentModel.DataAnnotations.Range(0, 20)] public static partial SettingDefinition<int> A { get; }""")]
+    [InlineData("""[Setting("a", Default = "abc")] [System.ComponentModel.DataAnnotations.StringLength(3)] public static partial SettingDefinition<string> A { get; }""")]
+    [InlineData("""[Setting("a", Default = 2)] [System.ComponentModel.DataAnnotations.AllowedValues(1L, 2L)] public static partial SettingDefinition<long> A { get; }""")]
+    [InlineData("""[Setting("a")] [System.ComponentModel.DataAnnotations.Range(1, 20)] public static partial SettingDefinition<int> A { get; }""")]
+    public void ADefaultWithinTheLimits_AndNone_AreFine(string members) {
+        Run($$"""
+            using Elarion.Abstractions.Settings;
+            namespace T;
+            [SettingDefinitions] public static partial class S { {{members}} }
+            """).Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADeclarationCarriesItsLimits_AndWhoMayChangeIt() {
+        var assembly = CompileAndLoad(
+            """
+            using System.Collections.Generic;
+            using System.ComponentModel.DataAnnotations;
+            using Elarion.Abstractions.Settings;
+
+            namespace Sample.App;
+
+            public sealed record Smtp([property: Required] string Host, [property: Range(1, 65535)] int Port);
+            public sealed record Free(string Name);
+
+            [SettingDefinitions]
+            public static partial class AppSettings
+            {
+                [Setting("app:retries", Default = 5)]
+                [Range(0, 20, MaximumIsExclusive = true, ErrorMessage = "At most \"19\".")]
+                public static partial SettingDefinition<int> Retries { get; }
+
+                [Setting("app:sender", OperatorEditable = false)]
+                [StringLength(80), RegularExpression("[^@]+@.+")]
+                public static partial SettingDefinition<string?> Sender { get; }
+
+                [Setting("app:smtp")]
+                public static partial SettingDefinition<Smtp?> SmtpSetting { get; }
+
+                [Setting("app:mirrors")]
+                public static partial SettingDefinition<IReadOnlyList<Smtp>> Mirrors { get; }
+
+                [Setting("app:free")]
+                public static partial SettingDefinition<Free> FreeSetting { get; }
+            }
+            """);
+        var all = ((IReadOnlyList<SettingDefinition>)assembly.GetType("Sample.App.AppSettings")!.GetProperty("All")!.GetValue(null)!)
+            .ToDictionary(static definition => definition.Key);
+
+        all["app:retries"].Limits.Should().ContainSingle().Which.Should().BeOfType<RangeAttribute>()
+            .Which.Should().Match<RangeAttribute>(static range =>
+                (int)range.Maximum == 20 && range.MaximumIsExclusive && range.ErrorMessage == "At most \"19\".");
+        all["app:retries"].IsOperatorEditable.Should().BeTrue();
+        all["app:retries"].IsNullable.Should().BeFalse();
+        all["app:sender"].Limits.Select(static limit => limit.GetType().Name)
+            .Should().BeEquivalentTo("StringLengthAttribute", "RegularExpressionAttribute");
+        all["app:sender"].IsOperatorEditable.Should().BeFalse();
+        all["app:sender"].IsNullable.Should().BeTrue();
+        all["app:smtp"].LimitedRecord!.Name.Should().Be("Smtp");
+        all["app:mirrors"].LimitedRecord!.Name.Should().Be("Smtp", "each item of a list has the limits of its record");
+        all["app:free"].LimitedRecord.Should().BeNull();
     }
 
     [Fact]
@@ -152,7 +224,7 @@ public sealed class SettingDefinitionGeneratorTests {
     [Fact]
     public void IrrelevantEditReusesOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new SettingDefinitionGenerator(), Source, "SettingContainers", "SettingContainersCollected");
+            new SettingDefinitionGenerator(), Source, "SettingContainers", "SettingContainersWithModule", "SettingContainersCollected");
     }
 
     [Fact]
@@ -194,13 +266,15 @@ public sealed class SettingDefinitionGeneratorTests {
 
         var registered = services.Select(static d => d.ImplementationInstance).OfType<ModuleSettingDefinitions>().Single();
         registered.Module.Should().Be("Billing");
-        registered.Definitions.Select(static d => d.Key).Should().Equal("billing:currency");
+        registered.Definitions.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Key = "billing:currency", Module = "Billing" },
+            "a host's catalog holds the settings of a module that is switched off as well, and tells them apart by it");
     }
 
     [Fact]
     public void AContainerUnderNoModule_IsLeftToTheHost() {
         var result = Run(Source);
 
+        result.GeneratedTrees.Should().NotContain(static t => t.GetText(default).ToString().Contains("Module = "));
         result.GeneratedTrees.Should().NotContain(static t => t.FilePath.EndsWith("SettingDefinitions.g.cs")
             && t.FilePath.Contains("ElarionModuleServices"));
     }

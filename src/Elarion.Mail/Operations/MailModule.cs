@@ -7,9 +7,9 @@ namespace Elarion.Mail.Operations;
 
 /// <summary>
 /// The Mail module (spec 0158, FR-048): the operations with which a person looks at the mails of the application and does what the package
-/// never does by itself. A host that references <c>Elarion.Mail</c> and names a SQL database composes it. Each operation requires the
-/// permission of its own name, which no role holds until the host grants it, alone or through the sets <c>mail:read</c> and
-/// <c>mail:operate</c> (<c>ElarionPermissionSets.Mail.Read</c>, <c>ElarionPermissionSets.Mail.Operate</c>).
+/// never does by itself. A host has them when it names the module (<c>[assembly: OptInModules("Mail")]</c>, ADR-0317) and a SQL
+/// database; each operation requires the permission of its own name, which no role holds until the host grants it, alone or through the
+/// sets <c>mail:read</c> and <c>mail:operate</c> (<c>ElarionPermissionSets.Mail.Read</c>, <c>ElarionPermissionSets.Mail.Operate</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -17,18 +17,19 @@ namespace Elarion.Mail.Operations;
 /// mails, in no tenant every mail of the store. What a confidential mail says is in no answer.
 /// </para>
 /// <para>
-/// A host switches the module off by naming it switchable (<c>[assembly: SwitchableModules("Mail")]</c>) and setting
-/// <c>Modules:Mail:Enabled</c> to <see langword="false"/>. The mails are sent as before.
+/// Without the module there are no operations and no permissions for them, and the mails are sent and followed all the same.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
+/// [assembly: OptInModules("Mail")]
+///
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Mail.Read)
 ///     .Grant("operator", ElarionPermissionSets.Mail.Operate)));
 /// </code>
 /// </example>
-[AppModule("Mail")]
+[AppModule("Mail", OptIn = true)]
 [PermissionSet("read", "Look at mails",
     Description = "List the mails of the application and read one with its text, unless it is confidential. Changes nothing.",
     Permissions = [MailModule.List, MailModule.Get])]

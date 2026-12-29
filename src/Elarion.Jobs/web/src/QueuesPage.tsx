@@ -3,8 +3,7 @@
 // 0092, FR-027); pause with a note and resume, which ends both, each offered only to a caller who may call it (FR-031). A
 // refusal `jobs.application_wide` is said as what it is.
 import {useState} from "react"
-import {RefreshCw} from "lucide-react"
-import {Button, DataTable, EmptyState, PageHeader, cn, defineColumns} from "@swimmesberger/elarion-ui"
+import {Button, DataTable, EmptyState, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
@@ -108,7 +107,7 @@ function Queues() {
       <PageHeader
         title={labels.t("jobs.queues.title")}
         description={labels.t("jobs.queues.description")}
-        actions={<Refresh fetching={list.isFetching} onClick={list.refetch}/>}
+        actions={<RefreshButton fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="queues"/>
       <JobsError compact error={error} className="mb-3"/>
@@ -127,16 +126,6 @@ function Queues() {
         onPause={(note) => pausing !== undefined && void pause.submit({name: pausing, note})}
       />
     </section>
-  )
-}
-
-export function Refresh({fetching, onClick}: { readonly fetching: boolean; readonly onClick: () => void }) {
-  const labels = useLabels()
-  return (
-    <Button variant="outline" size="sm" onClick={onClick} disabled={fetching}>
-      <RefreshCw aria-hidden className={cn(fetching && "animate-spin")}/>
-      {labels.t("jobs.refresh")}
-    </Button>
   )
 }
 

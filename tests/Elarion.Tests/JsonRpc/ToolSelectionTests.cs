@@ -51,7 +51,8 @@ public sealed class ToolSelectionTests {
     }
 
     [Theory]
-    [InlineData("module", "The MCP tool selection names the module 'Biling', which the application does not compose.")]
+    [InlineData("module", "The MCP tool selection names the module 'Biling', which the application does not compose. An opt-in module of a "
+        + "package is composed when the host names it: [assembly: OptInModules(\"Biling\")].")]
     [InlineData("tag", "The MCP tool selection names the client tag 'asistant', which no operation carries.")]
     [InlineData("operation", "The MCP tool selection names the operation 'notes.lst', which no composed module declares.")]
     [InlineData("excluded", "The MCP tool selection leaves out the operation 'invoices.purg', which no composed module declares.")]

@@ -52,7 +52,8 @@ app.Run();
 needs no `using`. It composes in this order, once (a second call throws):
 
 1. The host's choices, the `Use…` calls inside the lambda.
-2. Every module the host references, and every module of its own: handlers with their jobs and schedules, services, validators, node timers,
+2. Every module the host references (an [opt-in module](/docs/concepts/modules#opt-in-modules) only when the host names it in
+   `[assembly: OptInModules]`), and every module of its own: handlers with their jobs and schedules, services, validators, node timers,
    event consumers, the parts of each module, and every module's generated JSON metadata. A module the host
    names in `[assembly: SwitchableModules]` is gated by `Modules:{Name}:Enabled`; see
    [Modules](/docs/concepts/modules#the-start-check).
@@ -161,8 +162,9 @@ names. The tables follow the build and not the configuration: a module that is s
 counts, so two nodes of one database have the same tables.
 
 What works on its own is registered with the reference: validation, MCP, OpenAPI, and the [key ring](/docs/capabilities/key-ring),
-which Data Protection uses without a type that says so. A package with a module of its own, such as `Elarion.Jobs`, `Elarion.Devices`,
-`Elarion.Mail` or `Elarion.Agents`, is used by that module.
+which Data Protection uses without a type that says so. An [opt-in module](/docs/concepts/modules#opt-in-modules)
+the host names, such as `Jobs` or `Settings`, uses its package; `Elarion.Agents` and `Elarion.Webhooks` exist with their module, so the
+reference is the use.
 
 ### A use the build does not see
 
@@ -216,7 +218,8 @@ When the service provider is built, before the container's own validation, the c
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
   type that injects a contract of a package the host lacks, or whose store does not run on its database. A module that is
-  switched off refuses no host;
+  switched off refuses no host. For an [opt-in module](/docs/concepts/modules#opt-in-modules) the sentence names both ways out: what
+  its store needs, and not naming the module;
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
   module without exactly one implementation.
 
@@ -410,6 +413,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "flags": []
     }
   ],
+  "availableModules": [],
   "jobs": [],
   "schedules": [],
   "nodeTimers": []
@@ -435,6 +439,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |
+| `availableModules` | The [opt-in modules](/docs/concepts/modules#opt-in-modules) of the referenced packages that the host does not name, each with `name` and `assembly` |
 | `jobs` | The names of the host's [durable jobs](/docs/capabilities/jobs). Each runs on one node of the cluster |
 | `schedules` | The jobs among them that a [schedule](/docs/capabilities/schedules-and-timers) starts by the clock |
 | `nodeTimers` | The host's [node timers](/docs/capabilities/schedules-and-timers#node-timers), by type and method. Each runs on every node |

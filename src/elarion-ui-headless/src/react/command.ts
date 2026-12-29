@@ -5,10 +5,10 @@ import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
 import {useQueryClient} from "@tanstack/react-query"
 import type {CallDecision} from "@swimmesberger/elarion-contributions"
 import {paramsSchemaOf, type ElarionClient, type MethodMap, type MethodName, type ParamsOf, type ResultOf} from "../client.js"
-import {createCommand, type Command, type CommandOutcome, type CommandSnapshot, type DecisionAnswer} from "../command.js"
+import {createCommand, isBelow, type Command, type CommandOutcome, type CommandSnapshot, type DecisionAnswer} from "../command.js"
 import {createForm, visibleClientError, type Form} from "../form.js"
 import {decideCall} from "../gating.js"
-import type {StandardSchemaLike} from "../schema.js"
+import type {FieldErrors, StandardSchemaLike} from "../schema.js"
 import {useShell, type Shell} from "./shell.js"
 import type {ErrorView} from "../errors.js"
 
@@ -136,8 +136,15 @@ export interface FieldBinding {
 }
 
 /** Options of {@link useCommandForm}. */
-export interface UseCommandFormOptions<V> {
+export interface UseCommandFormOptions<V, P = unknown> {
   readonly initialValues: V
+  /**
+   * What the form validates against and takes its required marks from, for a request with a member whose type is known only at
+   * run time (`valueFieldSchema`); the command's request schema when omitted.
+   */
+  readonly schema?: StandardSchemaLike
+  /** What is sent for the form's values; the values themselves when omitted. */
+  readonly toParams?: (values: V) => P
   /** Back to the initial values after a success. Defaults to true. */
   readonly resetOnSuccess?: boolean
 }
@@ -151,6 +158,8 @@ export interface CommandFormHandle<V> {
   readonly submitted: boolean
   readonly isSubmitting: boolean
   field(path: string): FieldBinding
+  /** The server's messages for what is below `path`, by path, for a field that asks for a whole object or list at once. */
+  messagesBelow(path: string): FieldErrors
   /** Validates and sends; for a `<form onSubmit>`. Undefined when the values did not pass. */
   submit(event?: FormEvent): Promise<CommandOutcome<unknown> | undefined>
   reset(values?: V): void
@@ -159,17 +168,19 @@ export interface CommandFormHandle<V> {
 /** The form of `command`: client validation from its request schema, its errors on their fields. */
 export function useCommandForm<V extends ParamsLike<P>, P, R>(
   command: CommandHandle<P, R>,
-  options: UseCommandFormOptions<V>
+  options: UseCommandFormOptions<V, P>
 ): CommandFormHandle<V> {
   // Read at each validation, so a form that is open when the locale changes words its next messages in the new one.
   const shell = useShell()
   const labels = useRef(shell.labels)
   labels.current = shell.labels
   const [form] = useState(() =>
-    createForm<V>({initialValues: options.initialValues, schema: command.schema, labels: () => labels.current}))
+    createForm<V>({initialValues: options.initialValues, schema: options.schema ?? command.schema, labels: () => labels.current}))
   const snapshot = useSyncExternalStore(form.subscribe, form.getSnapshot, form.getSnapshot)
   const resetOnSuccess = options.resetOnSuccess ?? true
   const store = command.command
+  const toParams = useRef(options.toParams)
+  toParams.current = options.toParams
 
   const field = useCallback(
     (path: string): FieldBinding => {
@@ -194,7 +205,8 @@ export function useCommandForm<V extends ParamsLike<P>, P, R>(
     async (event?: FormEvent) => {
       event?.preventDefault()
       if (!(await form.validate())) return undefined
-      const outcome = await store.submit(form.getSnapshot().values as unknown as P)
+      const {values} = form.getSnapshot()
+      const outcome = await store.submit(toParams.current?.(values) ?? (values as unknown as P))
       if (outcome.status === "succeeded" && resetOnSuccess) form.reset()
       return outcome as CommandOutcome<unknown>
     },
@@ -212,6 +224,7 @@ export function useCommandForm<V extends ParamsLike<P>, P, R>(
     submitted: snapshot.submitted,
     isSubmitting: command.status === "pending",
     field,
+    messagesBelow: (path) => Object.fromEntries(Object.entries(command.fieldErrors).filter(([at]) => isBelow(at, path))),
     submit,
     reset: form.reset,
   }

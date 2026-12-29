@@ -406,8 +406,15 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
                 DependsOn = ModuleDependencyDiscovery.Of(model.Dependencies, module.ModuleName)
             })
             .ToList();
-        foreach (var module in modules)
+        foreach (var module in modules) {
             ReportInvalidDatabaseParts(module, diagnostics);
+            // Leaving the module out would leave its migration stream out, and with it the tables its package writes.
+            if (module is { OptIn: true, Schema: not null })
+                diagnostics.Add(DiagnosticInfo.Create(
+                    ElarionManifest.InvalidOptIn, (Location?)null, module.ModuleName,
+                    $"declares the schema '{module.Schema}', whose tables would come and go with it; give the tables to the "
+                    + "package's own migration stream"));
+        }
 
         var modulePart = model.Part is { } part
             ? new ElarionManifest.ModulePart(

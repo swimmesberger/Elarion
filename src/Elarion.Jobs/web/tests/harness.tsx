@@ -74,6 +74,8 @@ export function job(overrides: Partial<JobRow> = {}): JobRow {
     postponement: null,
     blocked: false,
     holdsKey: false,
+    parent: null,
+    traceId: null,
     ...overrides,
   }
 }

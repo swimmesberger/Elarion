@@ -122,6 +122,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Elarion.AotHost/Elarion.AotHost.csproj"/>
+    <Project Path="tests/Elarion.OperatorHost/Elarion.OperatorHost.csproj"/>
     <Project Path="tests/Elarion.Benchmarks/Elarion.Benchmarks.csproj"/>
     <Project Path="tests/Elarion.Benchmarks.WebApp/Elarion.Benchmarks.WebApp.csproj"/>
     <Project Path="tests/Elarion.Tests/Elarion.Tests.csproj"/>

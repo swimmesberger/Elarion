@@ -70,6 +70,11 @@ public sealed class CompositionDocumentTests : IDisposable {
                 Reads = ["TimeTracking"],
                 OptionalReads = ["Billing"]
             }
+        ],
+        AvailableModules = [
+            new ElarionAvailableModule {
+                Name = "Jobs", Assembly = new ElarionComposedAssembly { Name = "Elarion.Jobs", Version = "1.0.0" }
+            }
         ]
     };
 
@@ -120,6 +125,10 @@ public sealed class CompositionDocumentTests : IDisposable {
 
         var modules = root.GetProperty("modules").EnumerateArray().ToList();
         modules.Select(static m => m.GetProperty("name").GetString()).Should().Equal("TimeTracking", "Payroll");
+        // Spec 0165, FR-006: what the host could name in [assembly: OptInModules] and does not.
+        var available = root.GetProperty("availableModules").EnumerateArray().Should().ContainSingle().Subject;
+        available.GetProperty("name").GetString().Should().Be("Jobs");
+        available.GetProperty("assembly").GetProperty("name").GetString().Should().Be("Elarion.Jobs");
 
         var timeTracking = modules[0];
         timeTracking.GetProperty("assembly").GetProperty("name").GetString().Should().Be("Acme.TimeTracking");

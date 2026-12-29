@@ -32,7 +32,8 @@ internal static class AppModuleDiscovery {
                 ReadSchema(attr),
                 ReadDatabase(attr),
                 ReadDatabaseParts(type),
-                HttpEndpointEmission.ReadHttpApi(type));
+                HttpEndpointEmission.ReadHttpApi(type),
+                ReadOptIn(attr));
         }
 
         return null;
@@ -45,6 +46,15 @@ internal static class AppModuleDiscovery {
                 return schema;
 
         return null;
+    }
+
+    // Whether a host has to name the module to compose it (ADR-0317).
+    private static bool ReadOptIn(AttributeData attribute) {
+        foreach (var argument in attribute.NamedArguments)
+            if (argument.Key == "OptIn" && argument.Value.Value is bool optIn)
+                return optIn;
+
+        return false;
     }
 
     /// <summary>

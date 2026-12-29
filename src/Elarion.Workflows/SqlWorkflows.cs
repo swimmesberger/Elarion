@@ -106,6 +106,7 @@ internal sealed class SqlWorkflows(
             if (started is null) continue;
 
             await runs.WakeAsync(started, ct).ConfigureAwait(false);
+            runs.Tell(started, started.ShownState);
             // FR-048: counted once it committed.
             if (WorkflowTelemetry.Started.Enabled)
                 WorkflowsCommitted.AfterCommit(session, services, new WorkflowCount(workflow.Name, null));
@@ -231,6 +232,7 @@ internal sealed class SqlWorkflows(
                 ct)
             .ConfigureAwait(false);
         await runs.WakeAsync(run, ct).ConfigureAwait(false);
+        runs.Tell(run, run.ShownState);
         return WorkflowSignalOutcome.Accepted;
     }
 
@@ -290,6 +292,7 @@ internal sealed class SqlWorkflows(
 
         // The next advance does what the cancel says, also when the one that runs does not notice it any more.
         await runs.WakeAsync(run, ct).ConfigureAwait(false);
+        runs.Tell(run, run.ShownState);
         foreach (var message in advancing) await queue.CancelAsync(message.Id, ct).ConfigureAwait(false);
         return advancing.Count == 0 ? WorkflowCancelOutcome.Undoing : WorkflowCancelOutcome.StopRequested;
     }

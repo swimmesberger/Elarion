@@ -15,12 +15,15 @@ internal static class InvoiceMails {
         };
     }
 
-    /// <summary>A reminder of an overdue invoice: 1 for the first.</summary>
-    public static OutgoingMail Reminder(Invoice invoice, string to, int number) {
+    /// <summary>A reminder of an overdue invoice: 1 for the first. How it ends is a setting (<see cref="DunningSettings.Reminder"/>).</summary>
+    public static OutgoingMail Reminder(Invoice invoice, string to, int number, ReminderMail words) {
+        var closing = string.IsNullOrWhiteSpace(words.Closing) ? "" : $"{words.Closing}\n\n";
         return new OutgoingMail {
             To = to,
+            ReplyTo = string.IsNullOrWhiteSpace(words.ReplyTo) ? null : words.ReplyTo,
             Subject = $"Reminder {number}: invoice {invoice.Number}",
-            Text = $"Hello,\n\nyour invoice {invoice.Number} over {AmountOf(invoice)} was due on {invoice.DueDate:yyyy-MM-dd}. Please pay it.\n"
+            Text = $"Hello,\n\nyour invoice {invoice.Number} over {AmountOf(invoice)} was due on {invoice.DueDate:yyyy-MM-dd}. Please pay it.\n\n"
+                   + $"{closing}{words.SenderName}\n"
         };
     }
 

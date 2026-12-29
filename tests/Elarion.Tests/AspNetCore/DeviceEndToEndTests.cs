@@ -72,7 +72,8 @@ public sealed class DeviceEndToEndTests {
             """
             app.UseAuthentication(); app.UseElarion(); app.UseAuthorization();
             app.MapGroup("/api").MapElarion().RequireAuthorization();
-            """, composition: "elarion.UseInMemory().UseMcp(static mcp => mcp.Module(\"Devices\"))", devices: true));
+            """, composition: "elarion.UseInMemory().UseMcp(static mcp => mcp.Module(\"Devices\"))",
+            preamble: "[assembly: Elarion.Abstractions.Modules.OptInModules(\"Devices\")]"));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

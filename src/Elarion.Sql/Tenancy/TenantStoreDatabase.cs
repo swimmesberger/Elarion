@@ -100,6 +100,10 @@ internal sealed class TenantStoreDatabase(
     public ISqlBatchDriver? BatchDriver => catalog.BatchDriver;
 
     /// <inheritdoc />
+    public bool HasDataSource =>
+        access.TenantId is not null || access.Catalog || tenant is { IsSystemScope: false, TenantId: not null };
+
+    /// <inheritdoc />
     public DbDataSource GetDataSource() {
         if (access.TenantId is { } maintained) return Pin(maintained, access.Location!);
 

@@ -1,7 +1,10 @@
 using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
+using Elarion.Auditing.PostgreSql.Migrations.Catalog;
 using Elarion.Auditing.PostgreSql.Sealing;
+using Elarion.Auditing.PostgreSql.Sealing.Catalog;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,7 +17,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Wires the durable audit trail on the SQL session (ADR-0045, ADR-0145).</summary>
 public static class AuditingPostgreSqlServiceCollectionExtensions {
     /// <summary>
-    /// Registers the durable <see cref="IAuditTrail"/>, the audit building blocks it writes for (the scoped audit
+    /// Registers the durable <see cref="IAuditTrail"/>, its <see cref="IAuditTrailReader"/>, the audit building blocks it writes for (the scoped audit
     /// scope and the decorators' services), the migration stream <c>Elarion.Auditing</c>, which creates
     /// <c>elarion_audit_log</c>, and — when <see cref="AuditRetentionOptions.RetainFor"/> is set — the retention purge
     /// worker.
@@ -42,15 +45,22 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
             is not AuditRetentionOptions options)
             services.AddSingleton(options = new AuditRetentionOptions());
         configure?.Invoke(options);
+        services.TryAddSingleton(TimeProvider.System);
 
+        services.TryAddScoped<AuditStores>();
         services.TryAddScoped<IAuditTrail, PostgreSqlAuditTrail>();
+        // A trail of the application's own is read by a reader of its own: this one would read an empty table.
+        if (services.Any(static d => d.ServiceType == typeof(IAuditTrail) && d.ImplementationType == typeof(PostgreSqlAuditTrail)))
+            services.TryAddScoped<IAuditTrailReader, PostgreSqlAuditTrailReader>();
 
         if (options.RetainFor is not null)
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AuditRetentionService>());
 
         StoreDatabase.AddStream(services, AuditMigrations.Stream);
         services.AddCodeMigration<AuditLogTableMigration>();
-        return services;
+        services.AddCodeMigration<AuditLogTenantMigration>();
+        services.AddCodeMigration<AuditLogTenantIndexMigration>();
+        return services.AddOwnStore();
     }
 
     /// <summary>
@@ -95,6 +105,27 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, AuditSealMigrations.Stream);
         services.AddCodeMigration<AuditSealTableMigration>();
+        return services.AddOwnStore();
+    }
+
+    /// <summary>
+    /// The trail of the application's own store (spec 0164, FR-002), on a host that keeps a store per tenant and has
+    /// registered its stores by now: the tables of the calls in no tenant and, when the host seals, their chain. Both
+    /// registrations call it, so either may come first.
+    /// </summary>
+    private static IServiceCollection AddOwnStore(this IServiceCollection services) {
+        if (services.All(static d => d.ServiceType != typeof(IStoreLoop))
+            || services.All(static d => !ReferenceEquals(d.ImplementationInstance, AuditMigrations.Stream)))
+            return services;
+
+        services.TryAddSingleton<AuditOwnStoreTables>();
+        StoreDatabase.AddStream(services, AuditCatalogMigrations.Stream);
+        services.AddCodeMigration<AuditCatalogLogTableMigration>();
+        if (services.Any(static d => ReferenceEquals(d.ImplementationInstance, AuditSealMigrations.Stream))) {
+            StoreDatabase.AddStream(services, AuditSealCatalogMigrations.Stream);
+            services.AddCodeMigration<AuditSealCatalogTableMigration>();
+        }
+
         return services;
     }
 }

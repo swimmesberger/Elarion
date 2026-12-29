@@ -2,7 +2,8 @@ import {describe, expect, it} from "vitest"
 import {act, screen, waitFor} from "@testing-library/react"
 import {JobPage} from "../src/JobPage.js"
 import {JobsPage} from "../src/JobsPage.js"
-import {JOBS_CHANGED, LIST_READ_DELAY_MS} from "../src/follow.js"
+import {FOLLOW_DELAY_MS} from "@swimmesberger/elarion-ui-headless/react"
+import {JOBS_CHANGED} from "../src/follow.js"
 import {fakeEvents, fakeServer, job, page, renderPage} from "./harness.js"
 
 type Shown = ReturnType<typeof job>
@@ -85,7 +86,7 @@ describe("an open job follows its client events", () => {
     await screen.findByText("Running")
 
     act(() => events.emit(JOBS_CHANGED, changed(job({state: "Failed"}))))
-    await sleep(50)
+    await sleep(FOLLOW_DELAY_MS + 100)
     expect(server.of("jobs.get")).toHaveLength(1)
 
     act(() => events.emit(JOBS_CHANGED, readAgain))
@@ -101,7 +102,7 @@ describe("an open job follows its client events", () => {
     await screen.findByText("Running")
 
     act(() => events.emit(JOBS_CHANGED, {id: running.id, state: "Exploded"}))
-    await sleep(50)
+    await sleep(FOLLOW_DELAY_MS + 100)
 
     expect(server.of("jobs.get")).toHaveLength(1)
   })
@@ -143,11 +144,11 @@ describe("the jobs list follows the jobs' client events", () => {
     act(() => {
       for (let i = 0; i < 50; i++) events.emit(JOBS_CHANGED, changed(job({state: "Running", endedAt: null})))
     })
-    await sleep(LIST_READ_DELAY_MS / 2)
+    await sleep(FOLLOW_DELAY_MS / 2)
     expect(server.of("jobs.list")).toHaveLength(1)
 
-    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(2), {timeout: 3 * LIST_READ_DELAY_MS})
-    await sleep(LIST_READ_DELAY_MS + 100)
+    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(2), {timeout: 3 * FOLLOW_DELAY_MS})
+    await sleep(FOLLOW_DELAY_MS + 100)
     expect(server.of("jobs.list")).toHaveLength(2)
   })
 
@@ -156,10 +157,10 @@ describe("the jobs list follows the jobs' client events", () => {
     await screen.findByRole("table", {name: "Jobs"})
 
     act(() => events.emit(JOBS_CHANGED, readAgain))
-    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(2), {timeout: 3 * LIST_READ_DELAY_MS})
+    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(2), {timeout: 3 * FOLLOW_DELAY_MS})
 
     act(() => events.reconnect())
-    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(3), {timeout: LIST_READ_DELAY_MS / 2})
+    await waitFor(() => expect(server.of("jobs.list")).toHaveLength(3), {timeout: FOLLOW_DELAY_MS / 2})
   })
 
   it("subscribes to nothing for a user who may list the jobs but not read one", async () => {

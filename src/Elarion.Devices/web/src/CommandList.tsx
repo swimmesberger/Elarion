@@ -1,12 +1,12 @@
 // The commands that were sent to a device, newest first, with what became of each. One that was not sent yet can be
 // cancelled; what a command does is the application's to permit, so its panel has the button that sends one.
-import {Button, QueryState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog} from "@swimmesberger/elarion-ui"
+import {Button, JsonBlock, QueryState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirmDialog} from "@swimmesberger/elarion-ui"
 import {useCommand, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {SentCommand} from "./types.js"
 import {Part} from "./Part.js"
 import {More, usePagedList} from "./pages.js"
-import {CommandBadge, devicesErrorText, DeviceTime, has, Json} from "./parts.js"
+import {CommandBadge, devicesErrorText, DeviceTime, has} from "./parts.js"
 
 const PAGE = 10
 
@@ -69,8 +69,8 @@ function Outcome({command}: { readonly command: SentCommand }) {
       <details>
         <summary className="cursor-pointer text-xs text-muted-foreground">{labels.t("devices.commands.details")}</summary>
         <div className="mt-1 flex flex-col gap-1">
-          <Json label={labels.t("devices.commands.arguments")} value={command.arguments}/>
-          {has(command.result) && <Json label={labels.t("devices.commands.result")} value={command.result}/>}
+          <JsonBlock aria-label={labels.t("devices.commands.arguments")} value={command.arguments}/>
+          {has(command.result) && <JsonBlock aria-label={labels.t("devices.commands.result")} value={command.result}/>}
         </div>
       </details>
     </div>
