@@ -60,9 +60,11 @@ public sealed record JobPage {
 [Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time, trace), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class ListJobsHandler(JobBrowser jobs, IServiceProvider services) : IHandler<ListJobs, Result<JobPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobPage>> HandleAsync(ListJobs query, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (query.Filter?.Refusal() is { } refused) return refused;
 
         try {
@@ -115,9 +117,11 @@ public sealed record JobDetails {
 [Operation(JobsModule.Get, Transports = JobsModule.Transports)]
 [Description("Reads one durable job by its id: its state, attempts, times, last error, postponement, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
-internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class GetJobHandler(JobBrowser jobs, IServiceProvider services) : IHandler<GetJob, Result<JobDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobDetails>> HandleAsync(GetJob query, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return AppError.NotFound($"No job has the id {query.Id}.", JobsErrors.NotFound);
 
@@ -159,10 +163,14 @@ public sealed record RetriedJob {
 [Operation(JobsModule.Retry, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Lets one failed, interrupted or cancelled durable job wait again, due now, and answers the outcome.")]
-internal sealed class RetryJobHandler(IJobs jobs, IAuditScope audit) : IHandler<RetryJob, Result<RetriedJob>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class RetryJobHandler(IJobs jobs, IAuditScope audit, IServiceProvider services)
+    : IHandler<RetryJob, Result<RetriedJob>> {
     /// <inheritdoc />
     public async ValueTask<Result<RetriedJob>> HandleAsync(RetryJob command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+
         var outcome = await jobs.RetryAsync(command.Id, ct).ConfigureAwait(false);
         audit.AddDetail("outcome", outcome.ToString());
         return new RetriedJob {
@@ -195,10 +203,14 @@ public sealed record CancelledJob {
 [Operation(JobsModule.Cancel, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop, and a failed one that blocks the jobs of its ordered key is skipped. Answers the outcome.")]
-internal sealed class CancelJobHandler(IJobs jobs, IAuditScope audit) : IHandler<CancelJob, Result<CancelledJob>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class CancelJobHandler(IJobs jobs, IAuditScope audit, IServiceProvider services)
+    : IHandler<CancelJob, Result<CancelledJob>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledJob>> HandleAsync(CancelJob command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+
         var outcome = await jobs.CancelAsync(command.Id, ct).ConfigureAwait(false);
         audit.AddDetail("outcome", outcome.ToString());
         return new CancelledJob { Outcome = outcome };
@@ -276,10 +288,12 @@ public sealed record RetriedJobs {
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit, IServiceProvider services)
     : IHandler<RetryJobs, Result<RetriedJobs>> {
     /// <inheritdoc />
     public async ValueTask<Result<RetriedJobs>> HandleAsync(RetryJobs command, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (ChangeByFilter.Refuse(command.Filter, command.After, out var after) is { } refused) return refused;
 
         command.Filter.AddTo(audit);
@@ -382,10 +396,12 @@ public sealed record CancelledJobs {
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit, IServiceProvider services)
     : IHandler<CancelJobs, Result<CancelledJobs>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledJobs>> HandleAsync(CancelJobs command, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (ChangeByFilter.Refuse(command.Filter, command.After, out var after) is { } refused) return refused;
 
         command.Filter.AddTo(audit);

@@ -5,6 +5,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Modules;
+using Elarion.AmbientTenant;
 
 namespace Elarion.Jobs.Operations;
 
@@ -18,11 +19,16 @@ namespace Elarion.Jobs.Operations;
 /// <remarks>
 /// <para>
 /// The operations are on the operation wire, over connections and on MCP; never an agent's own tool. They see what
-/// <see cref="IJobs"/> and <see cref="ISchedules"/> see for the caller: in a tenant that tenant's jobs, in no tenant or the
-/// system scope every job of the store, which under a store per tenant is the tenant catalog's. A queue's pause is the
-/// store's, as a schedule is; in a store that several tenants share only a caller in no tenant or the system scope pauses
-/// or resumes a queue, since it holds the jobs of every tenant, and pauses, resumes or runs a schedule, since its job runs
-/// in no tenant. The schedules stay readable in a tenant.
+/// <see cref="IJobs"/> and <see cref="ISchedules"/> see for the caller: in a tenant that tenant's jobs, in the system scope
+/// every job of the store, which under a store per tenant is the tenant catalog's. A queue's pause is the
+/// store's, as a schedule is; in a store that several tenants share a caller in a tenant does not pause
+/// or resume a queue, since it holds the jobs of every tenant, nor pause, resume or run a schedule, since its job runs
+/// in no tenant. The schedules stay readable by everybody who may list them.
+/// </para>
+/// <para>
+/// In a host with tenants a caller who is in none needs the permission <see cref="AllTenants"/> beside that of the operation,
+/// and with it sees and changes what the system scope does (ADR-0326). It is in the set <c>jobs:allTenants</c> alone, so
+/// neither of the other two gives it. A host without tenants does not ask for it.
 /// </para>
 /// <para>
 /// Without the module there are no operations, no permissions and no client event, and jobs, schedules,
@@ -39,9 +45,13 @@ namespace Elarion.Jobs.Operations;
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Jobs.Read)
 ///     .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
+///
+/// // Only in a host with tenants, for the people who work for the whole application:
+/// //  .Grant("operator", ElarionPermissionSets.Jobs.AllTenants)
 /// </code>
 /// </example>
 [AppModule("Jobs", OptIn = true)]
+[DeclarePermission("jobs", "allTenants")]
 [PermissionSet("read", "Look at jobs",
     Description = "List the jobs, the queues, the schedules and the dead messages, read one job with its stored "
                   + "command and one dead message with its body. Changes nothing.",
@@ -60,6 +70,10 @@ namespace Elarion.Jobs.Operations;
         JobsModule.ListDeadMessages, JobsModule.GetDeadMessage, JobsModule.RetryDeadMessage, JobsModule.RemoveDeadMessage,
         JobsModule.RetryManyDeadMessages
     ])]
+[PermissionSet("allTenants", "Reach the jobs of every tenant",
+    Description = "For people who work for the whole application and not in a tenant, beside one of the other sets, which say "
+                  + "whether they look or also change. Never for a role that people of a tenant have.",
+    Permissions = [JobsModule.AllTenants])]
 public static partial class JobsModule {
     /// <summary>
     /// The most jobs one call of <c>jobs.retryMany</c> or <c>jobs.cancelMany</c>, and the most messages one of
@@ -135,12 +149,31 @@ public static partial class JobsModule {
     /// <summary>The operation <c>jobs.deadMessages.retryMany</c>, and its permission.</summary>
     public const string RetryManyDeadMessages = "jobs.deadMessages.retryMany";
 
+    /// <summary>
+    /// The permission to reach the jobs of every tenant, for a person who works for the whole application and is in no tenant.
+    /// It goes beside the permission of an operation and allows none by itself. A caller in a tenant reaches that tenant's jobs,
+    /// with or without it, and a host without tenants does not ask for it.
+    /// </summary>
+    /// <remarks>
+    /// A person whose sign-in names no tenant, or two, is in no tenant as well, so a role that people of a tenant have must not
+    /// hold it.
+    /// </remarks>
+    public const string AllTenants = "jobs.allTenants";
+
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
     internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
 
     // The longest schedule or queue name the store keeps, and the longest pause note an operator may write.
     internal const int MaxNameLength = 128;
     internal const int MaxNoteLength = 1_000;
+
+    /// <summary>
+    /// Why the caller reaches no job, no queue and no dead message: they are in no tenant and may not reach those of all
+    /// (FR-047); <see langword="null"/> for a caller who may.
+    /// </summary>
+    internal static AppError? OutsideTenant(IServiceProvider services) {
+        return NoTenantCaller.Refuse(services, AllTenants, "see or change the jobs of all tenants", JobsErrors.TenantRequired);
+    }
 }
 
 /// <summary>The error codes of the Jobs module's operations.</summary>
@@ -169,10 +202,16 @@ public static class JobsErrors {
     /// <summary>
     /// A change that holds for the whole application, asked by a caller whose scope is narrower: a queue's pause and a
     /// schedule are the store's, not one caller's. It happens only on a host whose tenants share one store, for a caller in
-    /// a tenant, who repeats the call in no tenant or in the system scope. Under a store per tenant each store has its own
-    /// pauses and schedules, and nothing is refused.
+    /// a tenant, who repeats the call in no tenant, with the permission <see cref="JobsModule.AllTenants"/>, or in the system
+    /// scope. Under a store per tenant each store has its own pauses and schedules, and nothing is refused.
     /// </summary>
     public const string ApplicationWide = "jobs.application_wide";
+
+    /// <summary>
+    /// The host has tenants, the call is in none, and the caller does not hold <see cref="JobsModule.AllTenants"/>, with which
+    /// a person reaches the jobs of every tenant. Repeat the call in a tenant.
+    /// </summary>
+    public const string TenantRequired = "jobs.tenant_required";
 }
 
 /// <summary>

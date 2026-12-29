@@ -118,9 +118,12 @@ public sealed record DeadMessagePage {
 [Operation(JobsModule.ListDeadMessages, Transports = JobsModule.Transports)]
 [Description("Lists the messages of the queues that failed for good and are not tried again, among them deliveries of events, newest first, a page at a time. Failed jobs are in jobs.list.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class ListDeadMessagesHandler(IQueueStore queue) : IHandler<ListDeadMessages, Result<DeadMessagePage>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class ListDeadMessagesHandler(IQueueStore queue, IServiceProvider services)
+    : IHandler<ListDeadMessages, Result<DeadMessagePage>> {
     /// <inheritdoc />
     public async ValueTask<Result<DeadMessagePage>> HandleAsync(ListDeadMessages query, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (!ChangeByFilter.TryReadCursor(query.After, out var last) || !ChangeByFilter.TryReadCursor(query.Before, out var first)
                                                                      || last is not null && first is not null)
             return AppError.Validation("The cursor is not one this list answered.", JobsErrors.MalformedCursor);
@@ -166,9 +169,12 @@ public sealed record DeadMessageDetails {
 [Operation(JobsModule.GetDeadMessage, Transports = JobsModule.Transports)]
 [Description("Reads one dead message by its id: its queue, attempts, times and error, and the body its handler reads.")]
 [ProducesError(JobsErrors.DeadMessageNotFound, ErrorKind.NotFound)]
-internal sealed class GetDeadMessageHandler(IQueueControl control) : IHandler<GetDeadMessage, Result<DeadMessageDetails>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class GetDeadMessageHandler(IQueueControl control, IServiceProvider services)
+    : IHandler<GetDeadMessage, Result<DeadMessageDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<DeadMessageDetails>> HandleAsync(GetDeadMessage query, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (await control.FindDeadAsync(query.Id, ct).ConfigureAwait(false) is not { } dead || JobMessages.IsJob(dead.Message.Name))
             return AppError.NotFound($"No dead message has the id {query.Id}.", JobsErrors.DeadMessageNotFound);
 
@@ -220,10 +226,14 @@ public sealed record RetriedDeadMessage {
 [Operation(JobsModule.RetryDeadMessage, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Sends one dead message again: it waits, due now, with all its attempts. Answers the outcome.")]
-internal sealed class RetryDeadMessageHandler(IQueueStore queue, IAuditScope audit) : IHandler<RetryDeadMessage, Result<RetriedDeadMessage>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class RetryDeadMessageHandler(IQueueStore queue, IAuditScope audit, IServiceProvider services)
+    : IHandler<RetryDeadMessage, Result<RetriedDeadMessage>> {
     /// <inheritdoc />
     public async ValueTask<Result<RetriedDeadMessage>> HandleAsync(RetryDeadMessage command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+
         var outcome = await DeadMessages.IsJobAsync(queue, command.Id, ct).ConfigureAwait(false)
             ? DeadMessageRetryOutcome.NotDead
             : await DeadMessages.RetryAsync(queue, command.Id, ct).ConfigureAwait(false);
@@ -262,10 +272,14 @@ public sealed record RemovedDeadMessage {
 [Operation(JobsModule.RemoveDeadMessage, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Removes one dead message for good, so its work is never done; the next one of its ordered key goes on. Answers the outcome.")]
-internal sealed class RemoveDeadMessageHandler(IQueueStore queue, IAuditScope audit) : IHandler<RemoveDeadMessage, Result<RemovedDeadMessage>> {
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class RemoveDeadMessageHandler(IQueueStore queue, IAuditScope audit, IServiceProvider services)
+    : IHandler<RemoveDeadMessage, Result<RemovedDeadMessage>> {
     /// <inheritdoc />
     public async ValueTask<Result<RemovedDeadMessage>> HandleAsync(RemoveDeadMessage command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+
         var removed = !await DeadMessages.IsJobAsync(queue, command.Id, ct).ConfigureAwait(false)
                       && await queue.CancelDeadAsync(command.Id, ct).ConfigureAwait(false) == MessageChange.Made;
         var outcome = removed ? DeadMessageRemoveOutcome.Removed : DeadMessageRemoveOutcome.NotDead;
@@ -321,10 +335,12 @@ public sealed record RetriedDeadMessages {
 [Description("Sends every dead message that matches a filter again, at most 1000 in one call, and counts the outcomes.")]
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class RetryDeadMessagesHandler(IQueueStore queue, IAuditScope audit)
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+internal sealed class RetryDeadMessagesHandler(IQueueStore queue, IAuditScope audit, IServiceProvider services)
     : IHandler<RetryDeadMessages, Result<RetriedDeadMessages>> {
     /// <inheritdoc />
     public async ValueTask<Result<RetriedDeadMessages>> HandleAsync(RetryDeadMessages command, CancellationToken ct) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (command.Filter.IsEmpty)
             return AppError.Validation("The filter names no part: name a queue or a name, so the call does not send every dead message again.",
                 JobsErrors.EmptyFilter);

@@ -3,12 +3,12 @@
 // of the filter again after the page said how many there are. Each is offered only to a caller who may call it.
 import {useState, type FormEvent} from "react"
 import {useQuery} from "@tanstack/react-query"
-import {Button, DataTable, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, JsonBlock, PageHeader, RefreshButton, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
+import {Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Field, Input, JsonBlock, PageHeader, RefreshButton, Skeleton, defineColumns} from "@swimmesberger/elarion-ui"
 import {classifyError, shorten, type ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useChangeMany, useCommand, useLabels, useList, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {DeadMessageFilter, DeadMessageRow} from "./types.js"
-import {JobsError} from "./JobsError.js"
+import {JobsError, JobsTable} from "./JobsError.js"
 import {Forbidden} from "./QueuesPage.js"
 import {Sections} from "./sections.js"
 
@@ -106,7 +106,7 @@ function DeadMessages() {
       <RetryAll key={JSON.stringify(filter)} filter={filter} onStart={start}/>
       {outcome !== undefined && <p role="status" className="mb-3 text-sm">{outcome}</p>}
       <JobsError compact error={error} className="mb-3"/>
-      <DataTable list={list} columns={columns} label={labels.t("jobs.deadMessages.title")} empty={labels.t("jobs.deadMessages.empty")}/>
+      <JobsTable list={list} columns={columns} label={labels.t("jobs.deadMessages.title")} empty={labels.t("jobs.deadMessages.empty")}/>
       <Dialog open={reading !== undefined} onOpenChange={(open) => !open && setReading(undefined)}>
         {reading !== undefined && <MessageBody message={reading}/>}
       </Dialog>

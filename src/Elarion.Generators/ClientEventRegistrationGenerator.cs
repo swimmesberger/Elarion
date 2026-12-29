@@ -93,6 +93,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<string> Policies,
         bool AllowAnyResource,
         bool PerTenant,
+        string? AllTenantsPermission,
         bool PublishedOnEveryNode,
         string? ObserverFqn,
         double? InterestLingerSeconds,
@@ -147,6 +148,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         string? nameOverride = null;
         var allowAnyResource = false;
         var perTenant = false;
+        string? allTenantsPermission = null;
         var publishedOnEveryNode = false;
         string? observerFqn = null;
         double? interestLingerSeconds = null;
@@ -194,6 +196,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             }
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, perTenantAttribute)) {
                 perTenant = true;
+                foreach (var named in attribute.NamedArguments)
+                    if (named.Key == "AllTenantsPermission" && named.Value.Value is string permission)
+                        allTenantsPermission = permission;
             }
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, publishedOnEveryNodeAttribute)) {
                 publishedOnEveryNode = true;
@@ -223,6 +228,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             policies.ToImmutable(),
             allowAnyResource,
             perTenant,
+            allTenantsPermission,
             publishedOnEveryNode,
             observerFqn,
             interestLingerSeconds,
@@ -358,7 +364,10 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                     requirementLines.Add(
                         $"                .RequirePolicy({SymbolDisplay.FormatLiteral(policy, true)})");
                 if (clientEvent.AllowAnyResource) requirementLines.Add("                .AllowAnyResource()");
-                if (clientEvent.PerTenant) requirementLines.Add("                .PerTenant()");
+                if (clientEvent.PerTenant)
+                    requirementLines.Add(clientEvent.AllTenantsPermission is { } allTenants
+                        ? $"                .PerTenant({SymbolDisplay.FormatLiteral(allTenants, true)})"
+                        : "                .PerTenant()");
                 if (clientEvent.PublishedOnEveryNode) requirementLines.Add("                .PublishedOnEveryNode()");
                 if (clientEvent.ObserverFqn is not null) {
                     requirementLines.Add($"                .ObserveSubscriptions<{clientEvent.ObserverFqn}>()");

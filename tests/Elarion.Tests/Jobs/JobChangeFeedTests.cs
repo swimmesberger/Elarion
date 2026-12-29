@@ -218,7 +218,7 @@ public sealed class JobChangeFeedTests {
     }
 
     [Fact]
-    public void Spec0082_FR042_TheModule_RegistersTheTopicPerTenant_WithThePermissionOfJobsGet() {
+    public void Spec0082_FR042_FR047_TheModule_RegistersTheTopicPerTenant_WithThePermissionOfJobsGet_AndThatForAllTenants() {
         var services = new ServiceCollection();
         JobsClientEventExtensions.AddJobsClientEvents(services);
         using var provider = services.BuildServiceProvider();
@@ -227,6 +227,7 @@ public sealed class JobChangeFeedTests {
         topic.Should().NotBeNull();
         topic!.EventType.Should().Be(typeof(JobChanged));
         topic.PerTenant.Should().BeTrue();
+        topic.AllTenantsPermission.Should().Be(JobsModule.AllTenants);
         topic.AllowAnyResource.Should().BeFalse();
         topic.Requirements.Permissions.Select(static p => p.Permission).Should().Equal(JobsModule.Get);
         provider.GetRequiredService<ClientEventTopicManifest>().Topics.Should()

@@ -290,6 +290,35 @@ public sealed class ClientEventGeneratorTests {
     }
 
     [Fact]
+    public void Spec0085_FR014_APermissionForAllTenants_IsEmitted_FromALiteralAndFromAConstant() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Invoicing {
+                                  [AppModule("Invoicing")]
+                                  public static partial class InvoicingModule {
+                                      public const string AllTenants = "invoicing.allTenants";
+                                  }
+
+                                  [PerTenant(AllTenantsPermission = InvoicingModule.AllTenants)]
+                                  public sealed record InvoiceChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+
+                                  [PerTenant(AllTenantsPermission = "payments.allTenants")]
+                                  public sealed record PaymentChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+                              }
+                              """;
+
+        var extensions = GetGenerated(Generate(source), "InvoicingClientEventExtensions.g.cs");
+
+        extensions.Should().Contain(".PerTenant(\"invoicing.allTenants\"));").And.Contain(".PerTenant(\"payments.allTenants\"));")
+            .And.NotContain(".PerTenant()");
+    }
+
+    [Fact]
     public void Spec0085_FR008_ReportsElcev004ForPerTenantWithAllowAnyResource_AndWithholdsTheTopic() {
         const string source = Preamble +
                               """

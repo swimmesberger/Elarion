@@ -100,7 +100,8 @@ public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTen
 - **FR-014**: The build MUST warn when a handler with `[Job]` loops over the tenants with `ITenantLoop` (`ELTEN003`),
   and name `EnqueueInEachAsync`.
 - **FR-015**: `[Job]`, `IJobs`, `JobOptions` and `[Schedule]` MUST NOT have a member that names a tenant, and
-  `Elarion.Jobs` MUST NOT reference a tenancy package.
+  `Elarion.Jobs` MUST NOT reference a tenancy package. Its operator module names the permission for the jobs of all tenants
+  ([spec 0082](0082-operating-jobs.md), FR-047).
 
 ## Success criteria
 

@@ -35,6 +35,11 @@ public sealed record ClientEventTopic {
     /// combined with <see cref="AllowAnyResource"/>.</summary>
     public bool PerTenant { get; init; }
 
+    /// <summary>The permission a subscriber in no tenant needs, in a host with tenants, to observe
+    /// <c>ClientEventScope.NoTenant</c> on a <see cref="PerTenant"/> topic; <see langword="null"/> when nobody needs one.
+    /// Without it the subscription observes the caller's own user scope only.</summary>
+    public string? AllTenantsPermission { get; init; }
+
     /// <summary>Whether every node publishes the topic's events itself (<c>[PublishedOnEveryNode]</c>), so that an event stays
     /// on the node that published it. Defaults to <see langword="false"/>: an event goes to every node of the host.</summary>
     public bool PublishedOnEveryNode { get; init; }

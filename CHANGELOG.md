@@ -2189,6 +2189,20 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A person in no tenant needs a permission to operate the jobs, workflows, mails and webhooks of all tenants** (`Elarion.Jobs`,
+  `Elarion.Workflows`, `Elarion.Mail`, `Elarion.Webhooks`, `Elarion.Abstractions`, `Elarion.ClientEvents`, ADR-0326) **[BREAKING]** in a host
+  with tenants. A sign-in that names no tenant, or two, counted as somebody who works for the whole application, so with a role meant for their
+  own tenant such a person saw and changed the records of every tenant. The operations of the four modules now refuse them with
+  `jobs.tenant_required`, `workflows.tenant_required`, `mail.tenant_required` or `webhooks.tenant_required`. **What to do:** nothing in an
+  application without tenants, which is never asked. In a host with tenants, grant the people and service accounts who work for all of them,
+  in no tenant, the module's new set beside the one they have:
+  `.Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Jobs.AllTenants)`, and `Workflows.AllTenants`,
+  `Mail.AllTenants` and `Webhooks.AllTenants` in the same way. Do not grant it to people of a tenant, and look at who has a role with `GrantAll`: it
+  holds the new permissions as well. In a tenant nothing changes, and `IJobs`, `IWorkflows`, `ISchedules` and `IMailer` ask for nothing.
+  `mail.tenant_required` and `webhooks.tenant_required` are of the kind `Forbidden` now and were `BusinessRule`, so a caller that looks at
+  the status over HTTP gets 403. `jobs.changed` and `workflows.changed` tell a subscriber in no tenant nothing without the permission. For an event of your own,
+  `[PerTenant(AllTenantsPermission = "invoices.allTenants")]` or `PerTenant("invoices.allTenants")` does the same. See
+  [Tenants](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#tenants).
 - **A command waits for PostgreSQL once less** (`Elarion.Sql`). The lock timeout of a transaction goes to the server with the
   transaction's first statement instead of before it, and a transaction that sends nothing sends no timeout either. A `COPY`, a write of
   many rows and a scope whose EF Core context or own code holds the connection still set it first. **Breaking** for code that uses

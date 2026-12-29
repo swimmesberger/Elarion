@@ -137,7 +137,7 @@ public sealed record MailWait {
 [Operation(MailModule.List, Transports = MailModule.Transports)]
 [Description("Lists the mails of the application that match a filter (state, recipient, time), newest first, a page at a time, with why each failed or waits.")]
 [ProducesError(MailOperationErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class ListMailsHandler(MailBrowser mails) : IHandler<ListMails, Result<MailPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<MailPage>> HandleAsync(ListMails query, CancellationToken ct) {
@@ -238,7 +238,7 @@ public sealed record MailFile {
 [Operation(MailModule.Get, Transports = MailModule.Transports)]
 [Description("Reads one mail by its id: its state, why it failed or waits, its text unless it is confidential, the names of its files, and the mail service that has it.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class GetMailHandler(MailBrowser mails) : IHandler<GetMail, Result<MailDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<MailDetails>> HandleAsync(GetMail query, CancellationToken ct) {
@@ -276,7 +276,7 @@ public sealed record MailSentAgain {
 [NoTransaction]
 [Description("Sends a mail again that failed, expired or bounced, as a new mail. Asks the mail service first whether it was sent meanwhile. A second call answers the mail that exists.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
 [ProducesError(MailOperationErrors.NotUndelivered, ErrorKind.BusinessRule)]
 [ProducesError(MailOperationErrors.SentMeanwhile, ErrorKind.BusinessRule)]
 [ProducesError(MailOperationErrors.ReceiptUnknown, ErrorKind.BusinessRule)]
@@ -324,7 +324,7 @@ public sealed record SettledMail {
 [Auditable(RequiresTrail = false)]
 [Description("Says of an uncertain mail whether it was sent. It becomes Sent, or Failed, which allows sending it again.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
 [ProducesError(MailOperationErrors.NotUncertain, ErrorKind.BusinessRule)]
 internal sealed class SettleMailHandler(MailBrowser mails, MailRepairs repairs, IAuditScope audit) : IHandler<SettleMail, Result<SettledMail>> {
     /// <inheritdoc />
@@ -361,7 +361,7 @@ public sealed record CancelledMail {
 [Auditable(RequiresTrail = false)]
 [Description("Cancels a mail that waits. Answers whether it is never sent: a mail that a service has or may have is not cancelled.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class CancelMailHandler(MailBrowser mails, Mailer mailer, MailRecords records, IAuditScope audit)
     : IHandler<CancelMail, Result<CancelledMail>> {
     /// <inheritdoc />

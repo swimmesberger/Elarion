@@ -48,6 +48,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -209,6 +212,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -326,6 +332,9 @@
         },
         "jobs.dead_message_not_found": {
           "kind": "not_found"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -500,6 +509,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -554,6 +566,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -606,6 +621,9 @@
           "kind": "conflict"
         },
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -702,6 +720,9 @@
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -956,6 +977,9 @@
         },
         "jobs.not_found": {
           "kind": "not_found"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -1327,6 +1351,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -1429,6 +1456,9 @@
       "module": "Jobs",
       "errors": {
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -1546,6 +1576,9 @@
         "jobs.invalid_request": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -1653,6 +1686,9 @@
         "jobs.invalid_request": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -1726,6 +1762,9 @@
           "kind": "conflict"
         },
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -1892,6 +1931,9 @@
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -2121,6 +2163,9 @@
         "jobs.schedule_not_found": {
           "kind": "not_found"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2239,6 +2284,9 @@
         "jobs.schedule_not_found": {
           "kind": "not_found"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2308,6 +2356,9 @@
         "jobs.schedule_not_found": {
           "kind": "not_found"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2327,6 +2378,11 @@
       }
     },
     "permissions": [
+      {
+        "permission": "jobs.allTenants",
+        "resource": "jobs",
+        "verb": "allTenants"
+      },
       {
         "permission": "jobs.cancel",
         "resource": "jobs",
@@ -2419,6 +2475,16 @@
       }
     ],
     "permissionSets": [
+      {
+        "id": "jobs:allTenants",
+        "module": "Jobs",
+        "name": "allTenants",
+        "label": "Reach the jobs of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "jobs.allTenants"
+        ]
+      },
       {
         "id": "jobs:operate",
         "module": "Jobs",

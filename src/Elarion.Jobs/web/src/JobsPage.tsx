@@ -1,7 +1,7 @@
 // The jobs: the filter of `jobs.list`, the matching jobs newest first a page at a time (keyset paging), and the change
 // of every job of the filter (FR-032). Styling is design tokens and Elarion's components only.
 import {useState, type FormEvent} from "react"
-import {Button, DataTable, Field, Input, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
+import {Button, Field, Input, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
 import {shorten} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useLabels, useList, ShellLink} from "@swimmesberger/elarion-ui-headless/react"
 import {ManyAtOnce} from "./ManyAtOnce.js"
@@ -12,6 +12,7 @@ import {useFollowJobList} from "./follow.js"
 import {isPostponed, progressText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {JobTime} from "./JobTime.js"
+import {JobsTable} from "./JobsError.js"
 import {Sections} from "./sections.js"
 import {StateBadge} from "./StateBadge.js"
 
@@ -75,7 +76,7 @@ export function JobsPage({address = {}}: { readonly address?: JobsAddress }) {
       <Sections current="jobs"/>
       <FilterForm opened={opened} onApply={(next) => list.setFilter("filter", next)}/>
       <ManyAtOnce key={JSON.stringify(filter)} filter={filter}/>
-      <DataTable list={list} columns={columns} label={labels.t("jobs.table.label")} empty={labels.t("jobs.table.empty")}/>
+      <JobsTable list={list} columns={columns} label={labels.t("jobs.table.label")} empty={labels.t("jobs.table.empty")}/>
     </section>
   )
 }

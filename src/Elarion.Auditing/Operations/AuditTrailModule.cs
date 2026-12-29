@@ -3,6 +3,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.AmbientTenant;
 
 namespace Elarion.Auditing.PostgreSql.Operations;
 
@@ -95,11 +96,7 @@ public static partial class AuditTrailModule {
     /// for a caller who may.
     /// </summary>
     internal static AppError? OutsideTenant(IServiceProvider services) {
-        return PostgreSqlAuditTrailReader.IsOutsideTenant(services) && !MayReadAllTenants(services)
-            ? AppError.Forbidden(
-                "The call is in no tenant, and the caller may not read the audit entries of all tenants. Repeat it in a tenant, or have "
-                + $"the permission {AllTenants} granted.", AuditTrailErrors.TenantRequired)
-            : null;
+        return NoTenantCaller.Refuse(services, AllTenants, "read the audit entries of all tenants", AuditTrailErrors.TenantRequired);
     }
 
     /// <summary>
@@ -107,14 +104,9 @@ public static partial class AuditTrailModule {
     /// other, who reads what their scope is in.
     /// </summary>
     internal static IDisposable? EnterAllTenants(IServiceProvider services) {
-        return PostgreSqlAuditTrailReader.IsOutsideTenant(services) && MayReadAllTenants(services)
+        return NoTenantCaller.IsIn(services) && NoTenantCaller.IsAllowed(services, AllTenants)
             ? ((ITenantContext)services.GetService(typeof(ITenantContext))!).SystemScope()
             : null;
-    }
-
-    // An authorizer of an application's own may come without a checker, and then nobody is known to hold it.
-    private static bool MayReadAllTenants(IServiceProvider services) {
-        return services.GetService(typeof(IPermissionChecker)) is IPermissionChecker permissions && permissions.Holds(AllTenants);
     }
 
     /// <summary>Names what was looked for in the entry of the read (FR-008).</summary>

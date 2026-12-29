@@ -94,13 +94,13 @@ describe("the runs", () => {
     expect(await screen.findByText(/deleted 7 days after it ended, one that failed after 90 days\./)).toBeTruthy()
   })
 
-  it("says that a tenant has to be entered, under a store per tenant", async () => {
+  it("says that a tenant has to be entered, to a person in none who may not see those of all", async () => {
     const server = fakeServer({
       "workflows.runs.list": () => problem(403, "workflows.tenant_required", "Name a tenant."),
       "workflows.list": () => workflows(workflow({runs: null})),
     })
     show({}, {fetch: server.fetch})
-    expect(await screen.findByText("The runs are in the store of each tenant. Enter a tenant first.")).toBeTruthy()
+    expect(await screen.findByText("You are in no tenant, and cannot see the runs of all tenants here. Enter a tenant first.")).toBeTruthy()
   })
 
   it("reads again when a run changes, and offers no change to a person who may only look", async () => {

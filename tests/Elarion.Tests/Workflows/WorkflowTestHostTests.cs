@@ -292,6 +292,10 @@ public abstract class WorkflowTestHostScenarios {
         var getInNoTenant = await host.RunInScopeAsync((services, ct) => services
             .GetRequiredService<IHandler<GetRun, Result<WorkflowRunDetails>>>()
             .HandleAsync(new GetRun { Id = start.RunId }, ct).AsTask(), cancellationToken: Ct);
+        var withPermission = await host.RunInScopeAsync((services, ct) => {
+            services.GetRequiredService<JobOperationsTests.TestCaller>().Role = JobOperationsTests.Application;
+            return ListAsync(services, ct);
+        }, cancellationToken: Ct);
         var inSystemScope = await host.RunInScopeAsync("acme", async (services, ct) => {
             using var system = services.GetRequiredService<ITenantContext>().SystemScope();
             return await ListAsync(services, ct);
@@ -302,6 +306,7 @@ public abstract class WorkflowTestHostScenarios {
         inNoTenant.Error.Kind.Should().Be(ErrorKind.Forbidden);
         inNoTenant.Error.Message.Should().Contain("Repeat it in the tenant of the run");
         getInNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        withPermission.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired, "there are no runs outside a tenant to reach");
         inSystemScope.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
         inAcme.IsSuccess.Should().BeTrue(inAcme.IsSuccess ? null : inAcme.Error.Message);
         inAcme.Value.Items.Should().ContainSingle().Which.Id.Should().Be(start.RunId);

@@ -319,6 +319,14 @@ builder.Services.AddElarionTenantScoping(o => o.ClaimType = "workspace");
 Two tenant claims resolve to *nothing* rather than the first — an isolation boundary must not depend
 on claim ordering.
 
+**A person in no tenant is not always an operator.** A sign-in without the claim, or with two, looks like that of somebody who works
+for the whole application. Your tenant-scoped rows are safe from it, since a statement without a tenant throws. The operations of
+[jobs](/docs/capabilities/operating-jobs#tenants), [workflows](/docs/capabilities/operating-workflows#in-a-tenant),
+[mail](/docs/capabilities/mail#who-sees-the-mails-of-all-tenants), [webhooks](/docs/capabilities/webhooks#one-instance-for-several-tenants) and the
+[audit trail](/docs/capabilities/reading-the-audit-trail#in-a-tenant) refuse such a person too. Grant the people who do work for the whole
+application the permission each module has for all tenants (`ElarionPermissionSets.Jobs.AllTenants`), and keep it, and every role with
+`GrantAll`, away from the people of a tenant.
+
 ### When the tenant is not a claim
 
 Resolution is **synchronous**, because the tenant is read while a statement is built, where nothing can await. If your tenant comes from a membership table, resolve it

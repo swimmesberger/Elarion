@@ -66,6 +66,14 @@ A developer publishes on a per-tenant topic and forgets the tenant.
 - **Given** a contract that is per tenant and also lets any caller name a resource, **when** the application is
   built, **then** the build reports it: a routing key that all tenants share would cross them.
 
+### An event for all tenants asks for a permission (P1)
+
+A module tells the people who work for the whole application about every tenant's records, by publishing for no tenant.
+
+- **Given** a topic that names a permission for it, **when** a person whose sign-in names no tenant opens a stream with that topic
+  and another one, **then** the stream opens, the other topic is told, and nothing arrives of the first.
+- **Given** a person who holds the permission, **when** they open the same stream, **then** they receive what is published for no tenant.
+
 ## Requirements
 
 - **FR-001**: A client event contract MUST be declarable as per tenant with `[PerTenant]`, and a topic registered by
@@ -75,8 +83,8 @@ A developer publishes on a per-tenant topic and forgets the tenant.
 - **FR-003**: A subscriber of a per-tenant topic who is in a tenant MUST receive the events published for that tenant,
   for its own user and for a resource it was authorized for, and MUST NOT receive an event published for another
   tenant or for no tenant.
-- **FR-004**: A subscriber of a per-tenant topic who is in no tenant MUST receive the events published for no tenant,
-  for its own user and for a resource it was authorized for, and MUST NOT receive an event published for a tenant.
+- **FR-004**: A subscriber of a per-tenant topic who is in no tenant MUST receive the events published for no tenant (unless FR-014
+  says otherwise), for its own user and for a resource it was authorized for, and MUST NOT receive an event published for a tenant.
 - **FR-005**: The tenant of a subscription MUST be the tenant of the request that opens the stream, and MUST hold for
   the life of that stream; no parameter of the subscribe request MUST be able to name a tenant.
 - **FR-006**: A publish to `ClientEventScope.Global` on a per-tenant topic MUST be refused with an error that names
@@ -94,6 +102,10 @@ A developer publishes on a per-tenant topic and forgets the tenant.
   per-tenant topic too.
 - **FR-013**: The published page on client events MUST say when a topic is per tenant, who receives what, that the
   subscribe-time check is not the security boundary, and how to tell those outside the tenants as well.
+- **FR-014**: A per-tenant topic MUST be able to name a permission, `[PerTenant(AllTenantsPermission = "…")]` or
+  `PerTenant("…")`. In a host with tenants a subscriber in no tenant who does not hold it MUST NOT receive what is published for no
+  tenant, and MUST still receive the events for their own user; the subscription MUST NOT be refused for it, unless
+  nothing is left to observe. In a tenant, in the system scope and in a host without tenants the permission MUST NOT be asked for.
 
 ## Success criteria
 
@@ -117,3 +129,5 @@ A developer publishes on a per-tenant topic and forgets the tenant.
 - [ADR-0043](../docs/decisions/0043-client-events.md): client events.
 - [ADR-0240](../docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md): the tenant is a scope the server
   derives; the alternatives that were rejected.
+- [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md): the permission of FR-014, and
+  why its lack is silent.

@@ -31,8 +31,9 @@ public static class WorkflowOperationErrors {
     public const string InvalidRequest = "workflows.invalid_request";
 
     /// <summary>
-    /// A call in no tenant or in the system scope on a host that keeps a store per tenant: the runs are in the tenants'
-    /// stores, and the caller repeats the call in the tenant.
+    /// The host has tenants, the call is in none, and the caller does not hold <see cref="WorkflowsModule.AllTenants"/>, with
+    /// which a person reaches the runs of every tenant. On a host that keeps a store per tenant also with it, and in the system
+    /// scope: the runs are in the tenants' stores. The caller repeats the call in the tenant.
     /// </summary>
     public const string TenantRequired = "workflows.tenant_required";
 
@@ -72,8 +73,8 @@ public static class WorkflowOperationErrors {
     /// <summary>The value does not read as the signal's type, or is too large.</summary>
     public const string SignalUnreadable = "workflows.signal_unreadable";
 
-    // The operations' answers to a call that names a run the caller does not see, and to one in no tenant where the runs
-    // are in the tenants' stores.
+    // The operations' answers to a call that names a run the caller does not see, and to one in no tenant: where the runs are
+    // in the tenants' stores nobody has any there, and elsewhere it takes the permission for all tenants (spec 0165, FR-029).
     internal static AppError RunNotFound(Guid runId) {
         return AppError.NotFound($"No workflow run has the id {runId}.", NotFound);
     }
@@ -83,7 +84,7 @@ public static class WorkflowOperationErrors {
             ? AppError.Forbidden(
                 "The workflow runs are kept in the tenants' stores, and the call is in no tenant or in the system scope, "
                 + "where the host keeps a store per tenant. Repeat it in the tenant of the run.", TenantRequired)
-            : null;
+            : NoTenantCaller.Refuse(services, WorkflowsModule.AllTenants, "see or change the workflow runs of all tenants", TenantRequired);
     }
 }
 

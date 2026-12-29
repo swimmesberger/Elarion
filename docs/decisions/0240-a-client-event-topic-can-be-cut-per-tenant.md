@@ -10,6 +10,8 @@ status: stable
 - Status: Accepted (2026-12-19)
 - Date: 2026-12-19
 - Amends: [ADR-0043](0043-client-events.md), where it lists the audiences of a publish
+- Amended by: [ADR-0326](0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md) (a topic can ask a
+  permission of a subscriber in no tenant)
 - Related: [ADR-0075](0075-ambient-tenant-scoping.md) (the tenant of a scope),
   [spec 0085](../../specs/0085-client-events-per-tenant.md) (what it must do),
   [spec 0082](../../specs/0082-operating-jobs.md) (following a job, FR-028, the first topic that needs it)

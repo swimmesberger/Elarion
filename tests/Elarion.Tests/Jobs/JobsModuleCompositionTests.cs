@@ -41,7 +41,7 @@ public sealed class JobsModuleCompositionTests {
     }
 
     [Fact]
-    public void Spec0082_FR002_FR003_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {
+    public void Spec0082_FR002_FR003_FR047_TheModule_DeclaresAPermissionPerOperation_AndOneForAllTenants_InASetOfItsOwn() {
         var services = new ServiceCollection();
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.AddElarionAuthorization();
@@ -49,12 +49,14 @@ public sealed class JobsModuleCompositionTests {
 
         var module = provider.GetRequiredService<IPermissionCatalog>().Modules.Single(static m => m.Module == "Jobs");
 
-        module.Permissions.Select(static entry => entry.Permission).Should().BeEquivalentTo(Reads.Concat(Changes));
+        module.Permissions.Select(static entry => entry.Permission).Should().BeEquivalentTo([.. Reads, .. Changes, "jobs.allTenants"]);
         JobSets.Read.Should().Be("jobs:read");
         JobSets.Operate.Should().Be("jobs:operate");
         module.PermissionSets.Single(static set => set.Id == JobSets.Read).Permissions.Should().BeEquivalentTo(Reads);
         module.PermissionSets.Single(static set => set.Id == JobSets.Operate).Permissions
             .Should().BeEquivalentTo(Reads.Concat(Changes));
+        JobSets.AllTenants.Should().Be("jobs:allTenants");
+        module.PermissionSets.Single(static set => set.Id == JobSets.AllTenants).Permissions.Should().BeEquivalentTo(JobsModule.AllTenants);
     }
 
     [Fact]

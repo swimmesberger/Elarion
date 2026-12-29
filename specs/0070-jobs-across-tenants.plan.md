@@ -19,8 +19,8 @@ How [spec 0070](0070-jobs-across-tenants.md) is built, on
 | `Elarion.Jobs` | the stores it is given, the label of a row, whether a job belongs to the application's own store | what a tenant is, that there is a catalog |
 | `Elarion.Sql.Tenancy` | the catalog, the active tenants, `IJobs` | tables and statements of the job store |
 
-A test over the assemblies holds FR-015: no public member of the job contracts has "Tenant" in its name, and
-`Elarion.Jobs` references no tenancy package.
+A test over the assemblies holds FR-015: no public member of the job contracts has "Tenant" in its name but those of the
+operator module's permission, and `Elarion.Jobs` references no tenancy package.
 
 ## Contracts and generator (FR-001, FR-004)
 

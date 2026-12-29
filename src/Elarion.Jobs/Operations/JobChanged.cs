@@ -14,7 +14,8 @@ namespace Elarion.Jobs.Operations;
 /// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>jobs.get</c> (FR-042): a subscriber in
 /// a tenant receives the changes of that tenant's jobs, a subscriber in no tenant those of every job <c>jobs.get</c> answers
 /// it: in a store that several tenants share, every job; under a store per tenant, the jobs of the application's own
-/// store.
+/// store. In a host with tenants that takes the permission <see cref="JobsModule.AllTenants"/>: a subscriber in no tenant without it is
+/// told nothing.
 /// </para>
 /// <para>
 /// <b>What it carries.</b> The job's id, name, queue, state, attempts, progress, end time and whether it is postponed;
@@ -29,7 +30,7 @@ namespace Elarion.Jobs.Operations;
 /// </para>
 /// </remarks>
 [ClientEvent("jobs.changed")]
-[PerTenant]
+[PerTenant(AllTenantsPermission = JobsModule.AllTenants)]
 [RequirePermission("jobs", "get")]
 public sealed record JobChanged : IClientEvent {
     /// <summary>The job's id; <see langword="null"/> on an event that tells to read again.</summary>

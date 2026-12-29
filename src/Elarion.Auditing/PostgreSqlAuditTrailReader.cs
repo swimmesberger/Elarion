@@ -172,7 +172,7 @@ internal sealed class PostgreSqlAuditTrailReader(
     public async ValueTask<AuditTrailStatus> StatusAsync(CancellationToken cancellationToken = default) {
         var store = stores.Current();
         var status = new AuditTrailStatus { Sealed = sealing is not null, RetainFor = retention.RetainFor };
-        if (!store.IsOneTenants && (IsOutsideTenant(services) || TenantLabel.Read(services) is not null)) return status;
+        if (!store.IsOneTenants && (NoTenantCaller.IsIn(services) || TenantLabel.Read(services) is not null)) return status;
 
         var (session, tables) = store;
         var extent = new AuditTrailExtent {
@@ -211,19 +211,11 @@ internal sealed class PostgreSqlAuditTrailReader(
             : null;
     }
 
-    /// <summary>
-    /// Whether the host has tenants and the scope is in none, without having declared that it spans them all: the scope of a
-    /// schedule's job, and that of a person whose tenant could not be told.
-    /// </summary>
-    internal static bool IsOutsideTenant(IServiceProvider services) {
-        return services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false, TenantId: null };
-    }
-
     // The tenant whose entries the caller sees; null for the whole store.
     private string? TenantOf(AuditStore store) {
         if (store.IsOneTenants) return null;
 
-        return IsOutsideTenant(services)
+        return NoTenantCaller.IsIn(services)
             ? throw new TenantScopeViolationException(
                 "The audit trail was read in no tenant, in a host that has tenants. Enter the tenant (ITenantContext.Scope), or declare "
                 + "that the work spans every tenant (ITenantContext.SystemScope). A person without a tenant, such as one whose sign-in "

@@ -13,7 +13,8 @@ namespace Elarion.Workflows.Operations;
 /// <para>
 /// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>workflows.runs.get</c>: a subscriber in
 /// a tenant receives the changes of that tenant's runs, a subscriber in no tenant those of every run of a store that
-/// several tenants share, and of the runs without a tenant. Under a store per tenant, a run lives in its tenant's store,
+/// several tenants share, and of the runs without a tenant. In a host with tenants that takes the permission
+/// <see cref="WorkflowsModule.AllTenants"/>: a subscriber in no tenant without it is told nothing. Under a store per tenant, a run lives in its tenant's store,
 /// and only that tenant's subscribers are told. It is sent in a host that has the Workflows module.
 /// </para>
 /// <para>
@@ -37,7 +38,7 @@ namespace Elarion.Workflows.Operations;
 /// </para>
 /// </remarks>
 [ClientEvent("workflows.changed")]
-[PerTenant]
+[PerTenant(AllTenantsPermission = WorkflowsModule.AllTenants)]
 [RequirePermission("workflows.runs", "get")]
 public sealed record WorkflowChanged : IClientEvent {
     /// <summary>The run's id; <see langword="null"/> on an event that tells to read again.</summary>

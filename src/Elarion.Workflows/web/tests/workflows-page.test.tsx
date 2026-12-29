@@ -85,11 +85,11 @@ describe("the workflows", () => {
     expect(screen.getByRole("link", {name: "orders.old, Stalled: 3"})).toBeTruthy()
   })
 
-  it("shows the workflows without numbers outside a tenant, and says where the runs are", async () => {
+  it("shows the workflows without numbers outside a tenant, and says how to see the runs", async () => {
     const server = fakeServer({"workflows.list": () => workflows(workflow({runs: null}))})
     renderPage(<WorkflowsPage/>, {fetch: server.fetch})
     expect(await screen.findByText("orders.fulfil")).toBeTruthy()
-    expect(screen.getByText(/Enter a tenant to see them/)).toBeTruthy()
+    expect(screen.getByText(/Enter a tenant to see its runs/)).toBeTruthy()
     expect(screen.queryByRole("columnheader", {name: "Stalled"})).toBeNull()
     expect(server.of("workflows.runs.list")).toEqual([])
   })

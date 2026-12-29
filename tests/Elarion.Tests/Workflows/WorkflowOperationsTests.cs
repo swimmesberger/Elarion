@@ -831,17 +831,14 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     internal static void ComposeModules(IServiceCollection services, IAuditTrail trail) {
         JobOperationsTests.ComposeModule(services, trail, static grants => grants
             .Grant(Operator, WorkflowSets.Operate)
-            .Grant(Viewer, WorkflowSets.Read));
+            .Grant(Viewer, WorkflowSets.Read)
+            .Grant(JobOperationsTests.Application, WorkflowSets.Operate, WorkflowSets.AllTenants));
         WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 
     private Task<JobTestHost> OperationsHostAsync(bool tenants = false, Action<IServiceCollection>? configure = null) {
         return HostAsync(configure: services => {
-            if (tenants) {
-                services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionTenantScoping();
-            }
-
+            if (tenants) services.AddElarionTenantScoping();
             WorkflowTestRegistration.Add(services, Steps);
             Compose(services);
             configure?.Invoke(services);
@@ -862,9 +859,11 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null, CancellationToken? ct = null) {
+        string role = Operator, string? tenant = null, CancellationToken? ct = null, params string[] claims) {
         await using var scope = host.CreateScope();
-        scope.Get<JobOperationsTests.TestCaller>().Role = role;
+        var caller = scope.Get<JobOperationsTests.TestCaller>();
+        caller.Role = role;
+        caller.Tenants = claims;
         using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
         return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);

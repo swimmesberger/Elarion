@@ -29,7 +29,11 @@ namespace Elarion.ClientEvents;
 /// scope: <see cref="ClientEventScope.Tenant"/> with the id of the scope's optional
 /// <see cref="ITenantContext"/>, or <see cref="ClientEventScope.NoTenant"/> when the caller is in no tenant,
 /// in the system scope, or in a host that registers no tenant context. The tenant is read once per resolution
-/// and never taken from a request, so a client cannot name one.
+/// and never taken from a request, so a client cannot name one. In a host with tenants a caller in none who does not hold the
+/// topic's <see cref="ClientEventTopic.AllTenantsPermission"/> gets no tenant scope at all, only their own user scope: the
+/// subscription is resolved and silent, because a refusal would end the stream for every other topic of the request. When that
+/// leaves nothing to observe at all (the caller has no user id either), the answer is
+/// <see cref="ClientEventSubscriptionStatus.NotFound"/>.
 /// </remarks>
 public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog catalog, IServiceProvider services) {
     /// <summary>Resolves <paramref name="requests"/> into authorized subscriptions, all-or-nothing.</summary>
@@ -62,7 +66,8 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
             if (request.Resource is null) {
                 // A per-tenant topic never resolves to the global scope: the caller's tenant takes its place.
                 var scope = topic.PerTenant ? tenantScope ??= ResolveTenantScope() : ClientEventScope.Global;
-                resolved.Add(new ClientEventSubscription { Topic = topic.Name, Scope = scope });
+                if (!topic.PerTenant || MayObserve(topic, scope))
+                    resolved.Add(new ClientEventSubscription { Topic = topic.Name, Scope = scope });
                 if (currentUser.UserId is { Length: > 0 } userId)
                     resolved.Add(new ClientEventSubscription
                         { Topic = topic.Name, Scope = ClientEventScope.User(userId) });
@@ -85,7 +90,10 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
             resolved.Add(subscription);
         }
 
-        return ClientEventSubscriptionResolution.Resolved(resolved);
+        // Only a caller without a user id can be left with nothing to observe, and no other topic is on the stream then.
+        return resolved.Count == 0
+            ? ClientEventSubscriptionResolution.NotFound
+            : ClientEventSubscriptionResolution.Resolved(resolved);
     }
 
     /// <summary>
@@ -101,6 +109,17 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
         return tenant.TenantId is { Length: > 0 } tenantId
             ? ClientEventScope.Tenant(tenantId)
             : ClientEventScope.NoTenant;
+    }
+
+    /// <summary>
+    /// Whether the caller is told what is published for no tenant on a topic that asks a permission for it: with that
+    /// permission, in the system scope, or in a host without tenants. A tenant's own scope is always the caller's.
+    /// </summary>
+    private bool MayObserve(ClientEventTopic topic, ClientEventScope scope) {
+        if (topic.AllTenantsPermission is not { } permission || scope != ClientEventScope.NoTenant) return true;
+
+        return services.GetService<ITenantContext>() is null or { IsSystemScope: true }
+               || services.GetService<IPermissionChecker>()?.Holds(permission) is true;
     }
 
     private async ValueTask<bool> AuthorizeTopicAsync(AuthorizationRequirements requirements, CancellationToken ct) {

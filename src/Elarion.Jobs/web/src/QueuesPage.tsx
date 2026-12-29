@@ -3,12 +3,12 @@
 // 0092, FR-027); pause with a note and resume, which ends both, each offered only to a caller who may call it (FR-031). A
 // refusal `jobs.application_wide` is said as what it is.
 import {useState} from "react"
-import {Button, DataTable, EmptyState, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
+import {Button, EmptyState, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useCommand, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {QueueRow} from "./types.js"
-import {JobsError} from "./JobsError.js"
+import {JobsError, JobsTable} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
 import {PauseDialog} from "./PauseDialog.js"
 import {Sections} from "./sections.js"
@@ -111,7 +111,7 @@ function Queues() {
       />
       <Sections current="queues"/>
       <JobsError compact error={error} className="mb-3"/>
-      <DataTable
+      <JobsTable
         list={list}
         columns={columns}
         label={labels.t("jobs.queues.table.label")}

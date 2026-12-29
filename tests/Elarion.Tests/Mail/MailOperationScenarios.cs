@@ -9,10 +9,12 @@ using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.Mail;
 using Elarion.Mail.Operations;
+using Elarion.MultiTenancy;
 using Elarion.Sql;
 using Elarion.Tests.Authorization;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
+using Elarion.Tests.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using MailSets = Elarion.Mail.ElarionPermissionSets.Mail;
@@ -66,6 +68,9 @@ public sealed class SqliteMailOperationTests(MailSqliteFixture fixture) : MailOp
 public abstract class MailOperationScenarios {
     private const string Operator = "operator";
     private const string Viewer = "viewer";
+
+    /// <summary>Operates the mails of every tenant, from none.</summary>
+    private const string Application = "application";
 
     private readonly RecordingAuditTrail _trail = new();
 
@@ -294,42 +299,88 @@ public abstract class MailOperationScenarios {
         test.Service.Always = null;
 
         Assert.Equal([acme], (await OkAsync<ListMails, MailPage>(test, new ListMails(), tenant: "acme")).Items.Select(static mail => mail.Id));
-        Assert.Equal(2, (await OkAsync<ListMails, MailPage>(test, new ListMails())).Items.Count);
+        Assert.Equal(2, (await OkAsync<ListMails, MailPage>(test, new ListMails(), Application)).Items.Count);
         Assert.Equal(MailOperationErrors.NotFound,
             (await CallAsync<GetMail, MailDetails>(test, new GetMail { Id = globex }, tenant: "acme")).Error.Code);
         Assert.Equal(MailOperationErrors.NotFound,
             (await CallAsync<SendMailAgain, MailSentAgain>(test, new SendMailAgain { Id = globex }, tenant: "acme")).Error.Code);
 
-        var again = await OkAsync<SendMailAgain, MailSentAgain>(test, new SendMailAgain { Id = globex });
+        var again = await OkAsync<SendMailAgain, MailSentAgain>(test, new SendMailAgain { Id = globex }, Application);
         await test.RunAsync();
         Assert.Equal("globex@example.com", Assert.Single(test.Service.Taken).Value.Text("from"));
         Assert.Equal([again.Id, globex], (await OkAsync<ListMails, MailPage>(test, new ListMails(), tenant: "globex")).Items.Select(static mail => mail.Id));
     }
 
     [Fact]
-    public async Task Spec0158_FR048_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {
+    public async Task Spec0158_FR049_InNoTenant_EveryOperation_AsksForThePermissionForAllTenants() {
+        await using var test = await ComposeAsync(services: MailTenantAccounts.Add);
+        await using var scope = test.Host.CreateScope();
+        Assert.Equal(OperationsInNoTenant.Of(typeof(MailModule)),
+            await OperationsInNoTenant.RefusedAsync(scope.Services, typeof(MailModule), MailOperationErrors.TenantRequired, Ct));
+    }
+
+    [Fact]
+    public async Task Spec0158_FR049_ASignInThatNamesNoTenantOrTwo_ReachesNoMail_AndOneThatNamesOneReachesItsOwn() {
+        await using var test = await ComposeAsync(services: AddTenantsOfTheSignIn);
+        var acme = await EnqueueInAsync(test, "acme");
+        foreach (var claims in new string[][] { [], ["acme", "globex"] }) {
+            AppError[] refused = [
+                (await CallAsync<ListMails, MailPage>(test, new ListMails(), Viewer, claims: claims)).Error,
+                (await CallAsync<GetMail, MailDetails>(test, new GetMail { Id = acme }, claims: claims)).Error,
+                (await CallAsync<CancelMail, CancelledMail>(test, new CancelMail { Id = acme }, claims: claims)).Error
+            ];
+            Assert.All(refused, static error => Assert.Equal((ErrorKind.Forbidden, MailOperationErrors.TenantRequired), (error.Kind, error.Code)));
+        }
+
+        Assert.Equal(MailState.Waiting, await test.StateAsync(acme));
+        Assert.Single((await OkAsync<ListMails, MailPage>(test, new ListMails(), claims: ["acme"])).Items);
+        // In a tenant the permission changes nothing.
+        Assert.Empty((await OkAsync<ListMails, MailPage>(test, new ListMails(), Application, claims: ["globex"])).Items);
+        await OkAsync<CancelMail, CancelledMail>(test, new CancelMail { Id = acme }, Application);
+        Assert.Equal(MailState.Cancelled, await test.StateAsync(acme));
+    }
+
+    [Fact]
+    public async Task Spec0158_FR049_AHostWithoutTenants_AsksNobodyForThePermission() {
+        await using var test = await ComposeAsync();
+        var id = await test.SendAsync();
+        Assert.Single((await OkAsync<ListMails, MailPage>(test, new ListMails(), Viewer)).Items);
+        await OkAsync<CancelMail, CancelledMail>(test, new CancelMail { Id = id });
+        Assert.Equal(MailState.Cancelled, await test.StateAsync(id));
+    }
+
+    [Fact]
+    public async Task Spec0158_FR048_FR049_TheModule_DeclaresAPermissionPerOperation_AndOneForAllTenants_InASetOfItsOwn() {
         await using var test = await ComposeAsync();
         var module = test.Host.Services.GetRequiredService<IPermissionCatalog>().Modules.Single(static module => module.Module == "Mail");
 
         string[] reads = [MailModule.List, MailModule.Get];
         string[] changes = ["mail.sendAgain", "mail.settle", "mail.cancel"];
-        Assert.Equal(reads.Concat(changes).Order(), module.Permissions.Select(static entry => entry.Permission).Order());
+        Assert.Equal(reads.Concat(changes).Append("mail.allTenants").Order(), module.Permissions.Select(static entry => entry.Permission).Order());
         Assert.Equal(("mail:read", "mail:operate"), (MailSets.Read, MailSets.Operate));
         Assert.Equal(reads.Order(), module.PermissionSets.Single(static set => set.Id == MailSets.Read).Permissions.Order());
         Assert.Equal(reads.Concat(changes).Order(), module.PermissionSets.Single(static set => set.Id == MailSets.Operate).Permissions.Order());
+        Assert.Equal([MailModule.AllTenants], module.PermissionSets.Single(static set => set.Id == MailSets.AllTenants).Permissions);
     }
 
     private Task<MailTestHost> ComposeAsync(bool isRelay = false, Action<IServiceCollection>? services = null) {
         return StartAsync(new MailTestSetup {
             IsRelay = isRelay, Services = added => {
                 MailModuleElarionModuleServices.ConfigureDefaultServices(added);
-                added.AddElarionAuthorization(static grants => grants.Grant(Operator, MailSets.Operate).Grant(Viewer, MailSets.Read));
+                added.AddElarionAuthorization(static grants => grants.Grant(Operator, MailSets.Operate).Grant(Viewer, MailSets.Read)
+                    .Grant(Application, MailSets.Operate, MailSets.AllTenants));
                 added.AddScoped<Caller>();
                 added.AddScoped<ICurrentUser>(static provider => provider.GetRequiredService<Caller>().User);
                 added.AddSingleton<Elarion.Abstractions.Auditing.IAuditTrail>(_trail);
                 services?.Invoke(added);
             }
         });
+    }
+
+    // Tenants with an account each, and the caller's from the claims of their sign-in, as in a host.
+    private static void AddTenantsOfTheSignIn(IServiceCollection services) {
+        MailTenantAccounts.Add(services);
+        services.AddScoped<ITenantResolver, ClaimsTenantResolver>();
     }
 
     private static Task<Guid> EnqueueInAsync(MailTestHost test, string tenant) {
@@ -353,16 +404,19 @@ public abstract class MailOperationScenarios {
         return JsonSerializer.Serialize(value, test.Host.Services.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<T>());
     }
 
-    private static async Task<TResponse> OkAsync<TRequest, TResponse>(MailTestHost test, TRequest request, string role = Operator, string? tenant = null) {
-        var result = await CallAsync<TRequest, TResponse>(test, request, role, tenant);
+    private static async Task<TResponse> OkAsync<TRequest, TResponse>(MailTestHost test, TRequest request, string role = Operator, string? tenant = null,
+        params string[] claims) {
+        var result = await CallAsync<TRequest, TResponse>(test, request, role, tenant, claims);
         Assert.True(result.IsSuccess, result.IsSuccess ? null : $"{result.Error.Code}: {result.Error.Message}");
         return result.Value;
     }
 
     private static Task<Result<TResponse>> CallAsync<TRequest, TResponse>(MailTestHost test, TRequest request, string role = Operator,
-        string? tenant = null) {
+        string? tenant = null, params string[] claims) {
         return test.InScopeAsync(async services => {
-            services.GetRequiredService<Caller>().Role = role;
+            var caller = services.GetRequiredService<Caller>();
+            caller.Role = role;
+            caller.Tenants = claims;
             using var entered = tenant is null ? null : services.GetRequiredService<ITenantContext>().Scope(tenant);
             return await services.GetRequiredService<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
         });
@@ -371,6 +425,11 @@ public abstract class MailOperationScenarios {
     private sealed class Caller(IPermissionGrants grants) {
         public string Role { get; set; } = Operator;
 
-        public ICurrentUser User => new FakeCurrentUser { UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants };
+        /// <summary>The tenants the sign-in names.</summary>
+        public IReadOnlyList<string> Tenants { get; set; } = [];
+
+        public ICurrentUser User => new FakeCurrentUser {
+            UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants, Claims = [.. Tenants.Select(static tenant => ("tenant", tenant))]
+        };
     }
 }

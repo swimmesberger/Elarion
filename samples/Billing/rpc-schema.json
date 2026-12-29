@@ -1917,6 +1917,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2078,6 +2081,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2195,6 +2201,9 @@
         },
         "jobs.dead_message_not_found": {
           "kind": "not_found"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -2369,6 +2378,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2423,6 +2435,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -2475,6 +2490,9 @@
           "kind": "conflict"
         },
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -2571,6 +2589,9 @@
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -2825,6 +2846,9 @@
         },
         "jobs.not_found": {
           "kind": "not_found"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -3196,6 +3220,9 @@
         "jobs.malformed_cursor": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -3298,6 +3325,9 @@
       "module": "Jobs",
       "errors": {
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -3415,6 +3445,9 @@
         "jobs.invalid_request": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -3522,6 +3555,9 @@
         "jobs.invalid_request": {
           "kind": "validation"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -3595,6 +3631,9 @@
           "kind": "conflict"
         },
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.tenant_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -3761,6 +3800,9 @@
         },
         "jobs.malformed_cursor": {
           "kind": "validation"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -3990,6 +4032,9 @@
         "jobs.schedule_not_found": {
           "kind": "not_found"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -4108,6 +4153,9 @@
         "jobs.schedule_not_found": {
           "kind": "not_found"
         },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
+        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -4176,6 +4224,9 @@
         },
         "jobs.schedule_not_found": {
           "kind": "not_found"
+        },
+        "jobs.tenant_required": {
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4246,7 +4297,7 @@
           "kind": "not_found"
         },
         "mail.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4535,7 +4586,7 @@
           "kind": "not_found"
         },
         "mail.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4787,7 +4838,7 @@
           "kind": "validation"
         },
         "mail.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -4876,7 +4927,7 @@
           "kind": "business_rule"
         },
         "mail.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "mail.uncertain": {
           "kind": "business_rule"
@@ -4954,7 +5005,7 @@
           "kind": "business_rule"
         },
         "mail.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -6939,7 +6990,7 @@
           "kind": "not_found"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7170,7 +7221,7 @@
           "kind": "validation"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7340,7 +7391,7 @@
           "kind": "business_rule"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7498,7 +7549,7 @@
           "kind": "validation"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         },
         "webhooks.too_many_endpoints": {
           "kind": "business_rule"
@@ -7549,7 +7600,7 @@
           "kind": "not_found"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7680,7 +7731,7 @@
           "kind": "not_found"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7820,7 +7871,7 @@
           "kind": "business_rule"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -7942,7 +7993,7 @@
           "kind": "not_found"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -8106,7 +8157,7 @@
           "kind": "validation"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -8182,7 +8233,7 @@
           "kind": "business_rule"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -8334,7 +8385,7 @@
           "kind": "business_rule"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -8402,7 +8453,7 @@
           "kind": "not_found"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -8560,7 +8611,7 @@
           "kind": "validation"
         },
         "webhooks.tenant_required": {
-          "kind": "business_rule"
+          "kind": "forbidden"
         }
       },
       "requires": {
@@ -11081,6 +11132,11 @@
         "verb": "unbilledTime"
       },
       {
+        "permission": "jobs.allTenants",
+        "resource": "jobs",
+        "verb": "allTenants"
+      },
+      {
         "permission": "jobs.cancel",
         "resource": "jobs",
         "verb": "cancel"
@@ -11171,6 +11227,11 @@
         "verb": "runNow"
       },
       {
+        "permission": "mail.allTenants",
+        "resource": "mail",
+        "verb": "allTenants"
+      },
+      {
         "permission": "mail.cancel",
         "resource": "mail",
         "verb": "cancel"
@@ -11246,6 +11307,11 @@
         "verb": "searchTargets"
       },
       {
+        "permission": "webhooks.allTenants",
+        "resource": "webhooks",
+        "verb": "allTenants"
+      },
+      {
         "permission": "webhooks.deliveries.get",
         "resource": "webhooks.deliveries",
         "verb": "get"
@@ -11314,6 +11380,11 @@
         "permission": "webhooks.eventTypes.list",
         "resource": "webhooks.eventTypes",
         "verb": "list"
+      },
+      {
+        "permission": "workflows.allTenants",
+        "resource": "workflows",
+        "verb": "allTenants"
       },
       {
         "permission": "workflows.list",
@@ -11408,6 +11479,16 @@
         ]
       },
       {
+        "id": "jobs:allTenants",
+        "module": "Jobs",
+        "name": "allTenants",
+        "label": "Reach the jobs of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "jobs.allTenants"
+        ]
+      },
+      {
         "id": "jobs:operate",
         "module": "Jobs",
         "name": "operate",
@@ -11447,6 +11528,16 @@
           "jobs.list",
           "jobs.queues.list",
           "jobs.schedules.list"
+        ]
+      },
+      {
+        "id": "mail:allTenants",
+        "module": "Mail",
+        "name": "allTenants",
+        "label": "Reach the mails of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "mail.allTenants"
         ]
       },
       {
@@ -11521,6 +11612,16 @@
         ]
       },
       {
+        "id": "webhooks:allTenants",
+        "module": "Webhooks",
+        "name": "allTenants",
+        "label": "Reach the webhooks of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "webhooks.allTenants"
+        ]
+      },
+      {
         "id": "webhooks:operate",
         "module": "Webhooks",
         "name": "operate",
@@ -11555,6 +11656,16 @@
           "webhooks.endpoints.get",
           "webhooks.endpoints.list",
           "webhooks.eventTypes.list"
+        ]
+      },
+      {
+        "id": "workflows:allTenants",
+        "module": "Workflows",
+        "name": "allTenants",
+        "label": "Reach the workflow runs of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "workflows.allTenants"
         ]
       },
       {
