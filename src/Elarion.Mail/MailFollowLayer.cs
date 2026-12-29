@@ -68,6 +68,7 @@ internal static class MailFollowLayer {
             var started = time.GetTimestamp();
             var result = await services.GetRequiredService<MailTransports>().For(account, services).GetReceiptAsync(account, serviceMailId, ct)
                 .ConfigureAwait(false);
+            call.IsTold = ResendReceiver.Tells(services, account);
             call.Problem = result.Problem;
             call.Receipt = result.Receipt;
             if (result.Receipt is { IsFinal: true }) return null;

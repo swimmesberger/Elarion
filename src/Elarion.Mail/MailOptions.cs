@@ -88,14 +88,15 @@ public sealed class MailOptions {
 
     /// <summary>
     /// Whether a host with these settings takes the webhooks of Resend. A receiver is declared while the services are registered, so this
-    /// reads two values ahead; a wrong one is refused at the start, with the others.
+    /// reads two values ahead; a wrong one is refused at the start, with the others. A host without a service that captures its mails takes
+    /// none, so the settings of production do not keep a developer from starting it.
     /// </summary>
-    internal static bool TakesWebhooks(IConfiguration? section, Action<MailOptions>? configure) {
+    internal static bool TakesWebhooks(IConfiguration? section, Action<MailOptions>? configure, bool capturesByDefault) {
         var options = new MailOptions();
         configure?.Invoke(options);
         var service = Enum.TryParse<MailService>(section?[nameof(Service)], true, out var otherService) ? otherService : options.Service;
         var receipts = Enum.TryParse<MailReceipts>(section?[nameof(Receipts)], true, out var otherReceipts) ? otherReceipts : options.Receipts;
-        return receipts == MailReceipts.Webhook && service != MailService.Capture;
+        return receipts == MailReceipts.Webhook && (service is null ? !capturesByDefault : service != MailService.Capture);
     }
 
     private static string? Text(IConfiguration section, string key) {

@@ -9,6 +9,7 @@ using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.WebhookReceivers;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -35,6 +36,9 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
     [InlineData("failed", ""","failed":{"reason":"reached_daily_quota"}""", MailState.Failed, "failed", "reached_daily_quota")]
     [InlineData("suppressed", ""","suppressed":{"message":"It is on the list.","type":"OnAccountSuppressionList"}""", MailState.Failed, "suppressed",
         "OnAccountSuppressionList: It is on the list.")]
+    // Text that is cut in the middle of a character, and one PostgreSQL cannot store: the bounce counts.
+    [InlineData("bounced", ""","bounce":{"message":"Full \ud83d","type":"Permanent"}""", MailState.Bounced, "bounced", "Permanent")]
+    [InlineData("bounced", ""","bounce":{"message":"Mailbox\u0000full\u0007","type":"Permanent"}""", MailState.Bounced, "bounced", "Permanent: Mailbox full")]
     public async Task Spec0158_FR031_AWebhook_GivesTheStateOfThePoll_AndNobodyAsks(string word, string details, MailState state, string? code, string? says) {
         await using var test = await StartAsync();
         var id = await test.Mail.SendAsync(options: new MailSendOptions { OnceKey = "invoice/17" });
@@ -134,6 +138,34 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
         Assert.Equal(new MailComplained { MailId = id, OnceKey = "newsletter/7" }, Assert.Single(test.Mail.Complaints));
         Assert.Equal((MailState.Delivered, complainedAt), (await test.Mail.StateAsync(id), (await test.Mail.RowAsync(id))!.ComplainedAt));
         Assert.Empty(test.Mail.Undelivered);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0158_FR035_AComplaintAboutAMailFromBeforeTheWebhooks_IsToldOnce_WhoeverSeesItFirst(bool isPollFirst) {
+        await using var test = await StartAsync();
+        SetReceipts(test, "Poll");
+        var id = await test.Mail.SendAsync();
+        await test.Mail.RunAsync();
+        SetReceipts(test, "Webhook");
+        test.Mail.Service.Status[test.Mail.Service.Taken.Keys.Single()] = "complained";
+        if (!isPollFirst) await test.TellAsync("complained");
+        await test.Mail.PassAsync(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(10));
+        if (isPollFirst) {
+            Assert.NotEmpty(test.Mail.Service.Polls);
+            await test.TellAsync("complained");
+            await test.Mail.RunAsync();
+        }
+
+        Assert.Equal(id, Assert.Single(test.Mail.Complaints).MailId);
+        Assert.Equal(MailState.Delivered, await test.Mail.StateAsync(id));
+    }
+
+    private static void SetReceipts(MailWebhookHost test, string receipts) {
+        var configuration = test.Web.App.Services.GetServices<IConfigurationRoot>().Single(static root => root["Elarion:Mail:Receipts"] is not null);
+        configuration["Elarion:Mail:Receipts"] = receipts;
+        configuration.Reload();
     }
 
     // ---- A mail whose id is not known -------------------------------------------------------------

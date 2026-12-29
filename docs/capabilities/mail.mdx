@@ -173,7 +173,8 @@ and of a complaint, and the API key needs no right to read. Three steps:
 } }
 ```
 
-A host that has the first setting and takes no webhooks does not start. You write no receiver and no handler: `Elarion.Mail`
+A host that has the first setting and takes no webhooks does not start. One in Development without a `Service` captures its mails
+and needs none of this. You write no receiver and no handler: `Elarion.Mail`
 declares `resend`, and [Receiving webhooks](/docs/capabilities/receiving-webhooks) says how it is checked. The states and the
 events are the same as before, and there is one more:
 

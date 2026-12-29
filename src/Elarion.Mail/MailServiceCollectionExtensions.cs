@@ -57,7 +57,7 @@ public static class MailServiceCollectionExtensions {
         }
 
         // Each call can say it, since a repeated one adds its options.
-        if (MailOptions.TakesWebhooks(section, configure)
+        if (MailOptions.TakesWebhooks(section, configure, new MailEnvironment(EnvironmentOf(services)).CapturesByDefault)
             && services.All(static descriptor => descriptor.IsKeyedService || !ReferenceEquals(descriptor.ImplementationInstance, ResendReceiver.Receiver))) {
             services.AddSingleton(ResendReceiver.Receiver);
             services.AddSingleton(ResendReceiver.Consumer);
@@ -106,5 +106,11 @@ public static class MailServiceCollectionExtensions {
         StoreDatabase.AddStream(services, MailMigrations.Stream);
         services.AddCodeMigration<MailTablesMigration>();
         return services;
+    }
+
+    // The builders of .NET register it as an instance, before anything else.
+    private static IHostEnvironment? EnvironmentOf(IServiceCollection services) {
+        return services.LastOrDefault(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IHostEnvironment))
+            ?.ImplementationInstance as IHostEnvironment;
     }
 }

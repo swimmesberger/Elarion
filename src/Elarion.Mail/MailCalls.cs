@@ -19,6 +19,9 @@ internal abstract class MailCall(Guid mailId, string key) {
     /// <summary>How long the account rests, and why.</summary>
     public MailRest? Rest { get; set; }
 
+    /// <summary>Whether webhooks tell this host what becomes of the mail, so nobody has to ask.</summary>
+    public bool IsTold { get; set; }
+
     /// <summary>Lets the account rest: no message with the key begins before, on any node.</summary>
     protected async ValueTask RestAsync(IServiceProvider services, string queue, CancellationToken ct) {
         if (Rest is not { } rest) return;
@@ -60,9 +63,6 @@ internal sealed class MailSendCall(Guid mailId, string key) : MailCall(mailId, k
     /// <summary>The account that took it.</summary>
     public MailAccount? Account { get; set; }
 
-    /// <summary>Whether webhooks tell this host what became of it, so nobody has to ask.</summary>
-    public bool IsTold { get; set; }
-
     public async ValueTask WaitsAgainAsync(IServiceProvider services, CancellationToken ct) {
         if (WasNotTaken) await services.GetRequiredService<MailRecords>().RestoreDoubtAsync(MailId, InDoubtBefore, ct).ConfigureAwait(false);
         await RestAsync(services, MailSendLayer.Name, ct).ConfigureAwait(false);
@@ -91,8 +91,9 @@ internal sealed class MailFollowCall(Guid mailId, string key) : MailCall(mailId,
     private async ValueTask WriteAsync(IServiceProvider services, CancellationToken ct) {
         var records = services.GetRequiredService<MailRecords>();
         if (Receipt is { } receipt) await records.ApplyReceiptAsync(MailId, receipt, ct).ConfigureAwait(false);
-        // Seen by chance: a poll ends with the delivery, so an application must not wait for it (FR-035).
-        if (Receipt is { Complained: true }) await records.NoteComplaintAsync(MailId, false, ct).ConfigureAwait(false);
+        // Seen by chance: a poll ends with the delivery, so an application must not wait for it (FR-035). One that is told of complaints hears of
+        // each: a mail from before the change of the setting is still asked for, and the first who sees it counts.
+        if (Receipt is { Complained: true }) await records.NoteComplaintAsync(MailId, IsTold, ct).ConfigureAwait(false);
         await records.NoteProblemAsync(MailId, Problem, ct).ConfigureAwait(false);
     }
 }

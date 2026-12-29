@@ -144,8 +144,10 @@ internal sealed class HttpMailTransport(MailService service, IHttpClientFactory 
             : OneLine($"{status} {known.Code ?? known.Name}{(known.Message is null ? "" : $": {known.Message}")}");
     }
 
+    /// <summary>What somebody else said, as the record of a mail and the log can have it: PostgreSQL takes no NUL in a text.</summary>
     internal static string OneLine(string text) {
-        var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var line = string.Join(' ', string.Concat(text.Select(static letter => char.IsControl(letter) ? ' ' : letter))
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (line.Length <= MaxMessage) return line;
 
         return line[..(char.IsHighSurrogate(line[MaxMessage - 1]) ? MaxMessage - 1 : MaxMessage)];
@@ -186,9 +188,15 @@ internal sealed class HttpMailTransport(MailService service, IHttpClientFactory 
     }
 
     internal static string? TextOf(JsonElement json, string name) {
-        return json.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
-            ? OneLine(text) is { Length: > 0 } line ? line : null
-            : null;
+        if (!json.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String) return null;
+
+        try {
+            return OneLine(value.GetString()!) is { Length: > 0 } line ? line : null;
+        }
+        catch (InvalidOperationException) {
+            // Half of a character, where somebody cut the text: it is no text, and what else the service says still counts.
+            return null;
+        }
     }
 
     private readonly record struct ServiceError(string? Name, string? Code, string? Message) {

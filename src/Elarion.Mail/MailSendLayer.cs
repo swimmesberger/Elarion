@@ -92,8 +92,8 @@ internal static class MailSendLayer {
         call.Account = account;
         var started = time.GetTimestamp();
         var result = await transport.SendAsync(account!, sent, ct).ConfigureAwait(false);
-        call.IsTold = account!.Receipts == MailReceipts.Webhook && ResendReceiver.IsIn(services);
-        return Answered(call, account, transport, result, isOver, time.GetElapsedTime(started), services.GetRequiredService<MailRestLog>());
+        call.IsTold = ResendReceiver.Tells(services, account!);
+        return Answered(call, account!, transport, result, isOver, time.GetElapsedTime(started), services.GetRequiredService<MailRestLog>());
     }
 
     // The table of plan 0158: what an answer means for the message, the account and the mail.

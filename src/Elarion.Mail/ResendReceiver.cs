@@ -53,6 +53,11 @@ internal static class ResendReceiver {
         return services.GetService<IWebhookReceivers>()?.All.Any(static receiver => receiver.Type == typeof(MailNews)) == true;
     }
 
+    /// <summary>Whether webhooks tell this host what becomes of the mails of an account, so nobody has to ask.</summary>
+    public static bool Tells(IServiceProvider services, MailAccount account) {
+        return account.Receipts == MailReceipts.Webhook && IsIn(services);
+    }
+
     /// <summary>What a webhook says of a mail, or <see langword="null"/> for one that says nothing the package knows.</summary>
     public static MailNews? Read(ReceivedWebhook webhook) {
         // Resend tells of domains, contacts and received mails as well, when somebody selects them there.

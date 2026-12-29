@@ -31,7 +31,7 @@ internal sealed class MailStart(IServiceScopeFactory scopes, IOptions<MailOption
                 + "own registers IMailTransport.");
         if (MailRules.Problem(account) is { } problem)
             throw new InvalidOperationException($"{problem} The account is that of the configuration section {MailOptions.SectionName}.");
-        if (account.Receipts == MailReceipts.Webhook && !ResendReceiver.IsIn(scope.ServiceProvider))
+        if (account.Receipts == MailReceipts.Webhook && !ResendReceiver.Tells(scope.ServiceProvider, account))
             throw new InvalidOperationException(
                 $"The receipts of the mail account {account} are set to Webhook where the registration does not see it, so the host has no receiver "
                 + $"for them. Set {MailOptions.SectionName}:Receipts in the configuration, or in the call of AddElarionMail.");

@@ -151,6 +151,23 @@ public sealed class MailRegistrationTests {
         Assert.Equal(has ? 1 : 0, services.Count(static descriptor => descriptor.ImplementationInstance is QueueHandlerDescriptor { Name: "webhooks.resend" }));
     }
 
+    [Theory]
+    [InlineData("Development", null, false)]
+    [InlineData("Development", "Resend", true)]
+    // It does not start, for it has no service; which one it is may come from accounts of its own.
+    [InlineData("Production", null, true)]
+    public async Task FR031_FR042_ADeveloperWithTheSettingsOfProduction_NeedsNoSecretOfResend(string environment, string? service, bool has) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Mail:Receipts"] = "Webhook", ["Elarion:Mail:Service"] = service });
+        builder.Services.AddLogging().AddElarionMail(builder.Configuration);
+        Assert.Equal(has, builder.Services.Any(static descriptor => descriptor.ServiceType == typeof(WebhookReceiverDescriptor)));
+        if (has) return;
+
+        var provider = builder.Services.BuildServiceProvider();
+        await StartAsync(provider);
+        Assert.Equal((MailService.Capture, MailReceipts.None), await AccountAsync(provider) is { } account ? (account.Service, account.Receipts) : default);
+    }
+
     [Fact]
     public async Task FR028_OnlyResendSendsWebhooks_AndACapturingHostNeedsNoSettingChanged() {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(new ServiceCollection().AddLogging()
