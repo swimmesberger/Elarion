@@ -297,13 +297,13 @@ internal static partial class ElarionCommands {
             if (!MigrationVersion.TryParse(newest, out var parsedVersion))
                 throw new CommandException($"Version '{newest}' is malformed.", UsageError);
 
+            if (stream.Name is not null && snapshot.Tables.All(t => t.Stream != stream.Name) && !objects.Values.Contains(stream))
+                throw new CommandException($"{StreamTitle(stream.Name)} created nothing; there is nothing to dump.", Failure);
+
             if (besides is not null) (adoptedTables, adoptedColumns) = Adopted(snapshot, besides);
             var others = plan.Where(s => s.Name != stream.Name).ToList();
             var options = new SchemaDumpOptions {
                 Schema = stream.Schema,
-                Tables = stream.Schema is null && stream.Name is not null
-                    ? [.. snapshot.Tables.Where(t => t.Stream == stream.Name).Select(t => new SchemaObjectName(t.Schema, t.Name))]
-                    : null,
                 ExcludedSchemas = stream.Schema is null
                     ? [.. others.Select(s => s.Schema).OfType<string>().Distinct(StringComparer.Ordinal)]
                     : [],
@@ -313,7 +313,7 @@ internal static partial class ElarionCommands {
                         .Select(t => new SchemaObjectName(t.Schema, t.Name))
                         .Union(adoptedTables)
                 ],
-                ExcludedObjects = [.. objects.Where(o => o.Value != stream.Name).Select(o => o.Key)],
+                ExcludedObjects = [.. objects.Where(o => o.Value != stream).Select(o => o.Key)],
                 AddedColumns = adoptedColumns,
                 ExcludedHistories = [.. plan.Select(s => s.History)],
                 Tool = tool
@@ -555,12 +555,12 @@ internal static partial class ElarionCommands {
     /// <summary>
     /// Migrates a throwaway database with the application's plan, recording which stream created each table, and
     /// describes it; <paramref name="dump"/> runs on it before it is dropped, with the stream that created each object
-    /// that is no table. With <paramref name="adopted"/> the application's own steps run first, without the streams beside
-    /// them, and own the tables they create.
+    /// that is no table, or null for one the database had before. With <paramref name="adopted"/> the application's own
+    /// steps run first, without the streams beside them, and own the tables they create.
     /// </summary>
     private static async Task<ScratchResult> BuildOnScratchAsync(CommandContext context, string? database,
         CancellationToken cancellationToken,
-        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, IReadOnlyDictionary<SchemaObject, string?>,
+        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, IReadOnlyDictionary<SchemaObject, MigrationStreamInfo?>,
             Task<(string Script, string Version)>>? dump = null,
         bool adopted = false) {
         await using var configured = context.BuildProvider();
@@ -584,16 +584,20 @@ internal static partial class ElarionCommands {
 
         // A table or another object belongs to the stream after which it first appears: the stream whose steps created it.
         var owners = new Dictionary<(string?, string), string?>();
-        var objects = new Dictionary<SchemaObject, string?>();
+        // Only a dump needs the other objects; the snapshot describes tables and views.
+        var objects = new Dictionary<SchemaObject, MigrationStreamInfo?>();
+        if (dump is not null)
+            foreach (var existing in await scratchTools.DescribeObjectsAsync(cancellationToken))
+                objects.Add(existing, null);
         if (runner is MigrationRunner framework)
             framework.StreamCompleted = async (stream, token) => {
                 var described = await scratchTools.DescribeAsync(options, token);
                 foreach (var table in described.Tables)
                     owners.TryAdd(Key(table), stream);
-                // Only a dump needs them; the snapshot describes tables and views.
                 if (dump is null) return;
+                var creator = plan.First(s => s.Name == stream);
                 foreach (var created in await scratchTools.DescribeObjectsAsync(token))
-                    objects.TryAdd(created, stream);
+                    objects.TryAdd(created, creator);
             };
 
         try {

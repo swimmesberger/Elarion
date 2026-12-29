@@ -174,16 +174,9 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
     public async Task<string> DumpAsync(SchemaDumpOptions options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(options);
         var arguments = new List<string> { "--schema-only", "--no-owner", "--no-privileges" };
-        var restricted = options.Schema is not null || options.Tables is not null;
-        if (options.Schema is not null) arguments.Add("--schema=" + Pattern(options.Schema));
-        if (options.Tables is not null) {
-            if (options.Tables.Count == 0)
-                throw new InvalidOperationException("The stream created no table; there is nothing to dump.");
-            foreach (var table in options.Tables) arguments.Add("--table=" + Pattern(table));
-        }
-
-        if (restricted) {
-            // --schema and --table leave the extensions out; the tables may need them.
+        if (options.Schema is not null) {
+            arguments.Add("--schema=" + Pattern(options.Schema));
+            // --schema leaves the extensions out; the tables may need them.
             await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
             await using var command = new NpgsqlCommand("SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY extname", connection);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);

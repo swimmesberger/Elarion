@@ -114,9 +114,10 @@ application's services:
   (`pg_depend.deptype = 'e'`), partitions and the history tables are left out. A column with a `nextval(` default is
   an identity. `CHECK (col IN (…))` and `CHECK (col = ANY (ARRAY[…]))` give the column's values. Dump runs `pg_dump
   --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
-  `PGDATABASE`, never on the command line; a stream in its own schema is dumped with `--schema`, a stream whose
-  tables share the application's schema with `--table`, and the tables of other streams and the history tables are
-  excluded with `--exclude-table`. `pg_dump` has no such option for functions and types, and it writes the sequence of a
+  `PGDATABASE`, never on the command line; a stream in its own schema is dumped with `--schema`, any other as the whole
+  database without the tables of other streams and the history tables, which `--exclude-table` leaves out. A stream that
+  shares the application's schema is not dumped with `--table`, which would write its tables without its functions, types
+  and free sequences. What the database had before the plan ran belongs to no stream, so no script holds it. `pg_dump` has no such option for functions and types, and it writes the sequence of a
   serial column whose table is excluded, so `WithoutObjects` removes those entries from the script by the comment `pg_dump`
   writes before each one (`-- Name: …; Type: FUNCTION; Schema: …`); `DescribeObjectsAsync` names them the same way. A
   custom-format dump with `pg_restore --use-list` would need a second tool beside the one `--tool` names.

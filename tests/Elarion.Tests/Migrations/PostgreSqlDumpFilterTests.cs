@@ -50,6 +50,14 @@ public sealed class PostgreSqlDumpFilterTests {
         Filter(script, new("SEQUENCE", new("public", "place"))).Should().Be(script);
     }
 
+    [Fact]
+    public void ASchemaIsInNoSchema_AndWhatItHoldsIsAnEntryOfItsOwn() {
+        var schema = Entry("reporting", "SCHEMA", "CREATE SCHEMA reporting;", schema: "-");
+        var table = Entry("totals", "TABLE", "CREATE TABLE reporting.totals (\n    day date\n);", schema: "reporting");
+
+        Filter(Head + schema + table + End, new("SCHEMA", new(null, "reporting"))).Should().Be(Head + table + End);
+    }
+
     private static string Filter(string script, SchemaObject excluded) {
         return PostgreSqlMigrationDatabaseTools.WithoutObjects(script, [excluded]);
     }

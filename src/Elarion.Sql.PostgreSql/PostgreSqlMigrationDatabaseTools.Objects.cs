@@ -21,7 +21,8 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
         await using var command = new NpgsqlCommand(ObjectsSql, connection, transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
-            objects.Add(new SchemaObject(reader.GetString(0), new SchemaObjectName(reader.GetString(1), reader.GetString(2))));
+            objects.Add(new SchemaObject(reader.GetString(0),
+                new SchemaObjectName(reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2))));
         return objects;
     }
 
@@ -46,8 +47,10 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
             var kind = entry.Groups["kind"].Value;
             if (kind is "COMMENT" or "SECURITY LABEL") continue;
 
+            // pg_dump writes a dash for what is in no schema, such as a schema itself.
+            var schema = entry.Groups["schema"].Value;
             leavesOut = excluded.Contains(new SchemaObject(kind,
-                new SchemaObjectName(entry.Groups["schema"].Value, entry.Groups["name"].Value)));
+                new SchemaObjectName(schema == "-" ? null : schema, entry.Groups["name"].Value)));
         }
 
         if (!leavesOut) kept.Append(script, position, script.Length - position);
@@ -64,7 +67,7 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
     private static partial Regex DumpEntry();
 
     /// <summary>
-    /// The functions, procedures, aggregates, sequences and types of the database's own schemas, with the kind and the
+    /// The database's own schemas and their functions, procedures, aggregates, sequences and types, with the kind and the
     /// name <c>pg_dump</c> gives their entries. What the server makes for a table or a type (a row type, an array type, the
     /// constructors of a range) has no entry, so naming it does no harm.
     /// </summary>
@@ -90,10 +93,13 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
             FROM pg_type t
             LEFT JOIN pg_class c ON c.oid = t.typrelid
             WHERE t.typtype IN ('d', 'e', 'r') OR (t.typtype = 'c' AND c.relkind = 'c')
+            UNION ALL
+            SELECT 'pg_namespace'::regclass, s.oid, NULL, 'SCHEMA', s.nspname
+            FROM pg_namespace s
         ) o
-        JOIN pg_namespace n ON n.oid = o.namespace
-        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+        LEFT JOIN pg_namespace n ON n.oid = o.namespace
+        WHERE coalesce(n.nspname, o.name) NOT IN ('pg_catalog', 'information_schema')
+          AND coalesce(n.nspname, o.name) NOT LIKE 'pg\_toast%' AND coalesce(n.nspname, o.name) NOT LIKE 'pg\_temp\_%'
           AND NOT EXISTS (SELECT 1 FROM pg_depend d
                           WHERE d.classid = o.catalog AND d.objid = o.oid AND d.deptype = 'e')
         ORDER BY o.kind, n.nspname, o.name

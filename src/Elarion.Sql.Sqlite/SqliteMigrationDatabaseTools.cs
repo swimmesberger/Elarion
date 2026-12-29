@@ -149,11 +149,8 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
         ArgumentNullException.ThrowIfNull(options);
         if (options.Tool is { Count: > 0 })
             throw new InvalidOperationException("SQLite's schema is dumped in process; --tool is for PostgreSQL's pg_dump.");
-        if (options.Tables is { Count: 0 })
-            throw new InvalidOperationException("The stream created no table; there is nothing to dump.");
 
         var excluded = Excluded(options.ExcludedHistories, options.ExcludedTables.Select(t => t.Name));
-        var only = options.Tables?.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
         var script = new StringBuilder();
         foreach (var column in options.AddedColumns)
@@ -168,8 +165,7 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
             """;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) {
-            var table = reader.GetString(0);
-            if (excluded.Contains(table) || (only is not null && !only.Contains(table))) continue;
+            if (excluded.Contains(reader.GetString(0))) continue;
 
             script.Append(reader.GetString(1).Replace("\r\n", "\n", StringComparison.Ordinal)).Append(";\n\n");
         }

@@ -263,6 +263,10 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         CREATE TRIGGER tr_orders_touch BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION touch();
         CREATE PROCEDURE clear_orders() LANGUAGE sql AS $$ DELETE FROM public.orders $$;
         CREATE VIEW fine_orders AS SELECT id FROM orders WHERE mood = 'fine';
+        CREATE SCHEMA reporting;
+        CREATE TABLE reporting.totals (day date PRIMARY KEY, total numeric(12,2) NOT NULL);
+        CREATE FUNCTION reporting.total(day date) RETURNS numeric LANGUAGE sql STABLE AS
+            $$ SELECT t.total FROM reporting.totals t WHERE t.day = $1 $$;
         """;
 
     protected override void AddStoresWithObjects(IServiceCollection services) {
@@ -275,13 +279,17 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         await connection.OpenAsync(TestToken);
         await using var command = new NpgsqlCommand(
             """
-            SELECT 'relation ' || c.relkind::text || ' ' || c.relname FROM pg_class c
-            WHERE c.relnamespace = 'public'::regnamespace
+            WITH s AS (SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema')
+            SELECT 'schema ' || s.nspname FROM s
+            UNION ALL
+            SELECT 'relation ' || c.relkind::text || ' ' || s.nspname || '.' || c.relname FROM pg_class c
+            JOIN s ON s.oid = c.relnamespace
             UNION ALL
             SELECT 'routine ' || pg_get_functiondef(p.oid) || coalesce(obj_description(p.oid, 'pg_proc'), '') FROM pg_proc p
-            WHERE p.pronamespace = 'public'::regnamespace
+            JOIN s ON s.oid = p.pronamespace
             UNION ALL
-            SELECT 'type ' || t.typtype::text || ' ' || t.typname FROM pg_type t WHERE t.typnamespace = 'public'::regnamespace
+            SELECT 'type ' || t.typtype::text || ' ' || s.nspname || '.' || t.typname FROM pg_type t
+            JOIN s ON s.oid = t.typnamespace
             UNION ALL
             SELECT 'trigger ' || pg_get_triggerdef(t.oid) FROM pg_trigger t WHERE NOT t.tgisinternal
             ORDER BY 1

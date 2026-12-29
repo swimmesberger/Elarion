@@ -347,8 +347,7 @@ public abstract class SchemaCommandScenarios : IDisposable {
         var replay = await RunAsync(StoreServices(replayed, steps), "db", "migrate");
         replay.ExitCode.Should().Be(0, replay.Output);
 
-        var dump = await RunAsync(StoreServices(replayed, steps),
-            ["db", "dump", .. DumpTool is { } tool ? new[] { "--tool", tool } : []]);
+        var dump = await RunAsync(StoreServices(replayed, steps), DumpArguments());
 
         dump.ExitCode.Should().Be(0, dump.Output);
         const string file = "B1__baseline.sql";
@@ -361,6 +360,51 @@ public abstract class SchemaCommandScenarios : IDisposable {
         migrate.Output.Should().Contain(file).And.NotContain("V1__first.sql");
         (await ObjectsAsync(created)).Should().Equal(await ObjectsAsync(replayed));
         script.Should().NotContain("elarion_");
+    }
+
+    [Fact]
+    public async Task Dump_OfAStreamThatSharesTheApplicationsSchema_HoldsEverythingItCreates_AndNothingElse() {
+        const string stream = "Elarion.Queues";
+        var dump = await RunAsync(StoreServices(await CreateDatabaseAsync(), [("V1__first.sql", OwnObjectsStep)]),
+            DumpArguments("--stream", stream));
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        var file = Directory.GetFiles(Path.Combine(ContentRoot, "Migrations"), "B*__baseline.sql").Should().ContainSingle().Which;
+        var script = await File.ReadAllTextAsync(file, TestToken);
+
+        // The script makes what the stream's own steps make: one database has the script alone, the other the stream alone.
+        var fromScript = await CreateDatabaseAsync();
+        var migrate = await RunAsync(ApplicationServices(fromScript, stores: false, (Path.GetFileName(file), script)), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        var fromSteps = await CreateDatabaseAsync();
+        var services = ApplicationServices(fromSteps, stores: false);
+        services.AddElarionQueues(configure: static options => options.RunWorker = false);
+        var steps = await RunAsync(services, "db", "migrate");
+        steps.ExitCode.Should().Be(0, steps.Output);
+        var expected = await ObjectsWithoutHistoriesAsync(fromSteps);
+        expected.Should().NotBeEmpty();
+        (await ObjectsWithoutHistoriesAsync(fromScript)).Should().Equal(expected);
+
+        async Task<IReadOnlyList<string>> ObjectsWithoutHistoriesAsync(string connectionString) {
+            return [.. (await ObjectsAsync(connectionString)).Where(line => !line.Contains("schema_history"))];
+        }
+    }
+
+    [Fact]
+    public async Task Dump_OfAStreamThatCreatedNothing_SaysSo() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        AddProvider(services, await CreateDatabaseAsync());
+        services.AddElarionMigrations(static options => options.AddCodeMigrations(new ContactsStep("1")).AddStream(new MigrationStream {
+            Name = "Contacts",
+            HistoryTableName = "contacts_schema_history",
+            Scopes = [new MigrationStreamScope(typeof(ContactsStep).Assembly, typeof(ContactsStep).Namespace)]
+        }));
+
+        var (exitCode, output) = await RunAsync(services, DumpArguments("--stream", "Contacts"));
+
+        exitCode.Should().Be(1, output);
+        output.Should().Contain("created nothing; there is nothing to dump");
     }
 
     private ServiceCollection StoreServices(string connectionString, (string FileName, string Text)[] scripts) {

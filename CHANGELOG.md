@@ -3485,6 +3485,10 @@ the upgrade. The second step comes before every other: put each context on the s
   has them again with `db dump`, or delete those statements from it; databases that exist never run it. A custom
   `IMigrationDatabaseTools` names such objects with `DescribeObjectsAsync` and gets the ones to leave out in
   `SchemaDumpOptions.ExcludedObjects`.
+- **`db dump --stream <name>` writes everything the stream created** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`). For a stream that
+  shares the application's schema, such as the one of `Elarion.Queues`, the script on PostgreSQL held its tables without its functions,
+  types and free sequences, and failed at the first trigger that calls one. **[BREAKING]** for a custom `IMigrationDatabaseTools`:
+  `SchemaDumpOptions.Tables` is gone. Write everything but what `ExcludedSchemas`, `ExcludedTables` and `ExcludedObjects` name.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

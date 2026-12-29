@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: `db dump --stream` writes everything a stream that shares the application's schema created, its functions and types included: [commands](reference/commands.mdx) and the [plan of spec 0023](../specs/0023-sql-schema-workflow.plan.md)
 * **Update**: `db dump` leaves out the functions, sequences and types another stream created, not only its tables: [migrations](capabilities/migrations.mdx) and [commands](reference/commands.mdx) say so, and FR-017 of [spec 0023](../specs/0023-sql-schema-workflow.md) requires it
 * **Update**: [receiving webhooks](capabilities/receiving-webhooks.mdx) after a review of the endpoint: a scheme makes the expected signature once per secret, a rename keeps the memory of the ids, and a secret needs 24 bytes. [Spec 0160](../specs/0160-incoming-webhooks.md) has the three rules
 * **Update**: [mail](capabilities/mail.mdx) takes the webhooks of Resend: how to set them up, the event MailComplained, and what a poll cannot see. The plans of [spec 0158](../specs/0158-mail.md) and [spec 0160](../specs/0160-incoming-webhooks.md) say what is stored of a webhook and in which order the handler looks

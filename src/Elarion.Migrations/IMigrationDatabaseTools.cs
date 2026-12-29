@@ -141,11 +141,13 @@ public sealed record SchemaColumnName(SchemaObjectName Table, string Name) {
 }
 
 /// <summary>
-/// An object of a schema that is no table and no view, as <see cref="IMigrationDatabaseTools.DescribeObjectsAsync"/> names
+/// An object of the database that is no table and no view, as <see cref="IMigrationDatabaseTools.DescribeObjectsAsync"/> names
 /// it.
 /// </summary>
-/// <param name="Kind">The kind, as the provider's dump tool names it: <c>FUNCTION</c>, <c>SEQUENCE</c>, <c>TYPE</c>.</param>
-/// <param name="Name">The schema and the name; a function's name includes the types of its arguments.</param>
+/// <param name="Kind">The kind, as the provider's dump tool names it: <c>FUNCTION</c>, <c>SEQUENCE</c>, <c>TYPE</c>, <c>SCHEMA</c>.</param>
+/// <param name="Name">
+/// The schema and the name; a function's name includes the types of its arguments, and a schema is in no schema.
+/// </param>
 public sealed record SchemaObject(string Kind, SchemaObjectName Name) {
     /// <inheritdoc />
     public override string ToString() {
@@ -165,16 +167,10 @@ public sealed record SchemaDescribeOptions {
 /// <summary>What <see cref="IMigrationDatabaseTools.DumpAsync"/> writes.</summary>
 public sealed record SchemaDumpOptions {
     /// <summary>
-    /// Only this schema: the baseline script of a module's stream. <see langword="null"/> dumps every schema but
-    /// <see cref="ExcludedSchemas"/>.
+    /// Only this schema: the baseline script of a module's stream. <see langword="null"/>, for the application's stream and
+    /// one that shares its schema, dumps every schema but <see cref="ExcludedSchemas"/>.
     /// </summary>
     public string? Schema { get; init; }
-
-    /// <summary>
-    /// Only these tables, as the database names them: the baseline script of a stream that keeps its tables in a
-    /// shared schema. <see langword="null"/> dumps every table but the excluded ones.
-    /// </summary>
-    public IReadOnlyList<SchemaObjectName>? Tables { get; init; }
 
     /// <summary>The schemas other streams own.</summary>
     public IReadOnlyList<string> ExcludedSchemas { get; init; } = [];
