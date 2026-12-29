@@ -26,14 +26,14 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
         var invoice = await FlagAnOverdueInvoiceAsync("I-000001");
 
         await host.Workflows.RunDueAsync(Ct);
-        RemindersOf("I-000001").Should().Equal(1);
+        (await RemindersOfAsync("I-000001")).Should().Equal(1);
         (await RunAsync(invoice)).State.Should().Be(WorkflowRunState.Running);
 
         await host.Workflows.AdvanceAsync(InvoiceDunning.FirstWait - TimeSpan.FromMinutes(1), Ct);
-        RemindersOf("I-000001").Should().Equal([1], "the first wait has not ended");
+        (await RemindersOfAsync("I-000001")).Should().Equal([1], "the first wait has not ended");
 
         await host.Workflows.AdvanceAsync(TimeSpan.FromMinutes(1), Ct);
-        RemindersOf("I-000001").Should().Equal(1, 2);
+        (await RemindersOfAsync("I-000001")).Should().Equal(1, 2);
         host.Agency.HandOvers.Should().NotContain(c => c.InvoiceId == invoice);
 
         await host.Workflows.AdvanceAsync(InvoiceDunning.SecondWait, Ct);
@@ -50,7 +50,7 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
         host.SkipWhenUnavailable();
         var invoice = await FlagAnOverdueInvoiceAsync("I-000002");
         await host.Workflows.RunDueAsync(Ct);
-        RemindersOf("I-000002").Should().Equal(1);
+        (await RemindersOfAsync("I-000002")).Should().Equal(1);
 
         var paid = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
             .SendAsync<RecordPayment.Command, RecordPayment.Response>(new RecordPayment.Command(invoice), ct).AsTask(),
@@ -60,7 +60,7 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
         paid.IsSuccess.Should().BeTrue();
         (await RunAsync(invoice)).State.Should().Be(WorkflowRunState.Succeeded);
         await host.Workflows.AdvanceAsync(InvoiceDunning.FirstWait + InvoiceDunning.SecondWait, Ct);
-        RemindersOf("I-000002").Should().Equal([1], "the run ended with the payment");
+        (await RemindersOfAsync("I-000002")).Should().Equal([1], "the run ended with the payment");
         host.Agency.HandOvers.Should().NotContain(c => c.InvoiceId == invoice);
         (await StatusAsync(invoice)).Should().Be(InvoiceStatus.Paid);
     }
@@ -83,7 +83,7 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
                 services.GetRequiredService<IHandlerSender>(), new SendPaymentReminder.Command(invoice, 1), ct),
                 BillingHost.Admin, Ct);
 
-        RemindersOf("I-000003").Should().Equal(1);
+        (await RemindersOfAsync("I-000003")).Should().Equal(1);
     }
 
     // A sent invoice whose due date passed, flagged by the morning's overdue job, which starts its run.
@@ -102,8 +102,11 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
         return invoice;
     }
 
-    private int[] RemindersOf(string invoiceNumber) {
-        return [.. host.Mail.Reminders.Where(m => m.InvoiceNumber == invoiceNumber).Select(static m => m.Reminder)];
+    // Which reminders of the invoice the client got, oldest first, read from their subjects.
+    private async Task<int[]> RemindersOfAsync(string invoiceNumber) {
+        return [.. (await host.Mail.ListAsync(Ct)).Select(static mail => mail.Content.Subject)
+            .Where(subject => subject.StartsWith("Reminder ", StringComparison.Ordinal) && subject.EndsWith(invoiceNumber, StringComparison.Ordinal))
+            .Select(static subject => subject["Reminder ".Length] - '0').Order()];
     }
 
     private async Task<WorkflowRunInfo> RunAsync(Guid invoice) {

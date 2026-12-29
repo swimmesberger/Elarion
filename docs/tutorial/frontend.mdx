@@ -188,8 +188,8 @@ export function useCreateClient() {
 }
 ```
 
-The invoice flow adds a small twist: the email goes out in the background, so we poll the new invoice's send
-status until it is `Sent`.
+The invoice flow adds a small twist: the mail goes out in the background, so we ask for the new invoice's send
+status until the mail no longer waits.
 
 ```ts title="web/src/hooks/useInvoices.ts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -217,8 +217,8 @@ export function useSendStatus(invoiceId: string | undefined) {
     queryKey: ["send-status", invoiceId],
     enabled: !!invoiceId,
     queryFn: ({ signal }) => rpc.invoices.sendStatus({ invoiceId: invoiceId! }, { signal }),
-    // Poll while the invoice is still a draft; stop once the email went out.
-    refetchInterval: (query) => (query.state.data?.status === "Sent" ? false : 1500),
+    // Ask while the mail waits; then it was taken by the mail service, or it failed.
+    refetchInterval: (query) => (query.state.data === undefined || query.state.data.mail === "Waiting" ? 1500 : false),
   })
 }
 ```

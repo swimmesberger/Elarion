@@ -1,22 +1,17 @@
 using Billing.Application.Domain;
-using Billing.Application.Modules.Invoicing.Services;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Mail;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
 /// <summary>
 /// Sends one payment reminder of an overdue invoice: a step of <see cref="Workflows.InvoiceDunning"/>, which runs it as
-/// this job, with its retries. The command answers nothing: the step answers the handler's <see cref="Result"/>.
+/// this job. The mail commits with the end of the step, and its once-key makes a second run of the same reminder send nothing.
 /// </summary>
-[Job("invoicing.sendPaymentReminder", Retry = InvoiceEmailPolicy.Name)]
-// The mail leaves the database, where no rollback reaches it: the job runs at least once. The reminder's row, written
-// after the mail went out, makes a second run of the same reminder send nothing.
-[NoTransaction]
-public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender email, TimeProvider clock)
-    : IHandler<SendPaymentReminder.Command> {
+[Job("invoicing.sendPaymentReminder")]
+public sealed class SendPaymentReminder(ISqlSession db, IMailer mailer) : IHandler<SendPaymentReminder.Command> {
     /// <param name="InvoiceId">The overdue invoice.</param>
     /// <param name="Reminder">Which reminder: 1 for the first.</param>
     public sealed record Command(Guid InvoiceId, int Reminder) : ICommand;
@@ -24,22 +19,11 @@ public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender emai
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var invoice = await db.FindAsync(Invoice.ByKey(command.InvoiceId), ct);
         if (invoice is not { Status: InvoiceStatus.Overdue }) return Result.Success(); // paid meanwhile, or gone
-        if (await db.FindAsync(InvoiceReminder.ByKey(command.InvoiceId, command.Reminder), ct) is not null)
-            return Result.Success(); // sent by an earlier run
 
         var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct)
                      ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
-        await email.SendReminderAsync(new PaymentReminderEmail {
-            To = client.Email,
-            InvoiceNumber = invoice.Number,
-            AmountCents = invoice.AmountCents,
-            Currency = invoice.Currency,
-            Reminder = command.Reminder
-        }, ct);
-
-        await db.InsertAsync(new InvoiceReminder {
-            InvoiceId = invoice.Id, Number = command.Reminder, SentAt = clock.GetUtcNow()
-        }, ct);
-        return Result.Success();
+        var mail = await mailer.EnqueueAsync(InvoiceMails.Reminder(invoice, client.Email, command.Reminder),
+            InvoiceMails.OnceForReminder(invoice, command.Reminder), ct);
+        return mail.IsSuccess ? Result.Success() : mail.Error;
     }
 }

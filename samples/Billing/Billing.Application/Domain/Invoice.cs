@@ -16,6 +16,9 @@ public sealed partial record Invoice {
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? SentAt { get; init; }
     public DateTimeOffset? OverdueNoticeSentAt { get; init; }
+
+    /// <summary>The mail it went out with; the mailer knows what became of it.</summary>
+    public Guid? MailId { get; init; }
 }
 
 public enum InvoiceStatus {

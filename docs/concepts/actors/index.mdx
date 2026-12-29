@@ -29,7 +29,8 @@ An actor earns its place in exactly three shapes:
 | Symptom | Reach for |
 | --- | --- |
 | Two users race to update a record | Optimistic concurrency |
-| A webhook can arrive twice | `[Idempotent]` |
+| A client can send its command twice | `[Idempotent]` |
+| A webhook can arrive twice | A [webhook receiver](/docs/capabilities/receiving-webhooks) |
 | A follow-up must survive the request | Integration event, or a durable job |
 | One import per tenant | A durable job with a `[JobKey]` |
 | One ordered TCP/API session per key | Actor owning the resource |

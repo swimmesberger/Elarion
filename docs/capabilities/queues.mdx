@@ -106,13 +106,15 @@ the message, which is the same in every attempt, so a second call has no second 
 
 ```csharp
 [NoTransaction]
-public sealed class MailSender(IMail mail, IMessageContext message) : IHandler<SendMail> {
-    public async ValueTask<Result> HandleAsync(SendMail m, CancellationToken ct) {
-        await mail.SendAsync(m.To, m.Text, idempotencyKey: message.Id.ToString("N"), ct);
+public sealed class ParcelRegistrar(ICarrier carrier, IMessageContext message) : IHandler<RegisterParcel> {
+    public async ValueTask<Result> HandleAsync(RegisterParcel m, CancellationToken ct) {
+        await carrier.RegisterAsync(m.ParcelId, m.Weight, idempotencyKey: message.Id.ToString("N"), ct);
         return Result.Success();
     }
 }
 ```
+
+For mails there is a [package](/docs/capabilities/mail) that does this, and also what comes after the call.
 
 When it also has something to save, it opens a transaction after the call and ends the message in it:
 
@@ -255,7 +257,7 @@ A program that is connected can be told that there is work; one that is not, ask
   "Queues": {
     "MaxConcurrency": 20,
     "ByName": {
-      "mail.send": { "AcrossNodes": 5, "Priority": 10 },
+      "parcels.register": { "AcrossNodes": 5, "Priority": 10 },
       "media.make-thumbnail": { "PerNode": 2, "Weight": 3 }
     }
   }
@@ -270,13 +272,40 @@ with a higher `Priority` is served first, and `Weight` shares the starts among q
 
 ```csharp
 await control.ListAsync(ct);                               // waiting, blocked, running and dead messages of each queue
-await control.PauseAsync("mail.send", "Provider is down", ct);
-await control.ResumeAsync("mail.send", ct);
-await control.ListDeadAsync("mail.send", ct: ct);          // oldest first, with their stored bodies
+await control.PauseAsync("parcels.register", "The carrier is down", ct);
+await control.ResumeAsync("parcels.register", ct);
+await control.ListDeadAsync("parcels.register", ct: ct);   // oldest first, with their stored bodies
 await control.FindDeadAsync(messageId, ct);
 ```
 
 A paused queue still takes messages; no node starts one until it is resumed.
+
+### When one customer's system is away
+
+A queue may call many systems, each of which can be away by itself: the message's key says which one it is for. Hold that key,
+and its messages wait while all others go on:
+
+```csharp
+[Queue("orders.export", Key = nameof(CustomerId))]
+public sealed record ExportOrder(Guid CustomerId, Guid OrderId);
+
+[NoTransaction]
+public sealed class OrderExporter(ICustomerApi api, IQueueControl control, TimeProvider time) : IHandler<ExportOrder> {
+    public async ValueTask<Result> HandleAsync(ExportOrder m, CancellationToken ct) {
+        if (await api.TrySendAsync(m, ct)) return Result.Success();
+
+        await control.HoldKeyAsync("orders.export", m.CustomerId, time.GetUtcNow().AddMinutes(5), "Their API is down.", ct);
+        return AppError.Internal("The customer's API did not answer.");     // this one uses up an attempt, those that wait do not
+    }
+}
+```
+
+No node starts a message of a held key before that time, whether it waited already or is sent later. A thousand orders for a
+customer who is away then cost one call in five minutes. The hold ends by itself, or with `ResumeKeyAsync`. A longer one stays when
+a shorter one follows. A message that waits still [expires](#messages-that-expire) when its time is over.
+
+`FindHeldKeysAsync` answers which of some keys are held, until when and why, and `ListAsync` counts them for each queue. When every
+message of a queue calls the same system, hold the queue: answer `AppError.RetryAfter(delay, holdQueue: true)`.
 
 ## Dead messages
 
