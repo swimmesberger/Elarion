@@ -3822,6 +3822,9 @@ the upgrade. The second step comes before every other: put each context on the s
   went on after its token was cancelled, and the same node had taken the message over meanwhile, the end of the first call made the node
   forget the second one. It gave the message back while the handler ran, so the message ran twice at once, and cancelling the job did not
   reach the handler.
+- **A device can be called as soon as it has the answer to its hello** (`Elarion.Devices.AspNetCore`, spec 0133). The link took calls only
+  after the send of the answer had ended, so a call in that moment was answered `client.not_connected`. It is taken now and goes out
+  after the answer.
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.

@@ -95,10 +95,20 @@ internal sealed class DeviceProtocolLink(
                 .ConfigureAwait(false);
         }
 
-        if (answer is not null) await SendAsync(answer, ct).ConfigureAwait(false);
-        if (_hello is not { } hello) return;
+        if (_hello is not { } hello) {
+            if (answer is not null) await SendAsync(answer, ct).ConfigureAwait(false);
+            return;
+        }
+
         _hello = null;
         _calls.Open();
+        try {
+            if (answer is not null) await SendAsync(answer, ct).ConfigureAwait(false);
+        }
+        finally {
+            _calls.Begin();
+        }
+
         // A version that failed is tried again after a start: the device goes on from the one before it.
         _link!.Start(hello.Error is null ? hello.Version : null);
     }
