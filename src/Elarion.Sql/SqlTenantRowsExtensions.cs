@@ -132,14 +132,14 @@ public static class SqlTenantRowsExtensions {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
         var tenant = rows.TenantOf(session, "read");
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var commandText = orderBy is null ? rows.SelectCommandText : rows.SelectCommandText + " " + orderBy;
             var command = SqlKeyStatements.CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 BindTenant(command, tenant);
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -171,13 +171,13 @@ public static class SqlTenantRowsExtensions {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
         var tenant = rows.TenantOf(session, "deleted");
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = SqlKeyStatements.CreateCommand(connection, session, rows.DeleteCommandText);
             await using (command.ConfigureAwait(false)) {
                 BindTenant(command, tenant);
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
         finally {

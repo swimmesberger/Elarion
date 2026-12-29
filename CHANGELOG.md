@@ -2189,6 +2189,12 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A command waits for PostgreSQL once less** (`Elarion.Sql`). The lock timeout of a transaction goes to the server with the
+  transaction's first statement instead of before it, and a transaction that sends nothing sends no timeout either. A `COPY`, a write of
+  many rows and a scope whose EF Core context or own code holds the connection still set it first. **Breaking** for code that uses
+  `CurrentTransaction` itself, for a command on its `Connection` or a savepoint with its `SaveAsync`: before the session has sent a statement,
+  the command has no lock timeout, and a rollback to the savepoint takes the timeout away. Call `GetConnectionAsync` of the session first,
+  which sets it, or make the savepoint with `IUnitOfWorkScope.CreateSavepointAsync`. Nothing else changes for an application.
 - **A report of a job's progress is one statement** (`Elarion.Jobs`) instead of two: the update itself asks whether the job is still this
   run's. Nothing changes for an application.
 - **An advance of a workflow run commits once less** (`Elarion.Workflows`, `Elarion.Queues`, ADR-0325). It no longer starts with a

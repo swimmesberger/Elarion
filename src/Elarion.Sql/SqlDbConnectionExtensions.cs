@@ -11,6 +11,10 @@ namespace Elarion.Sql;
 /// session surface would look identical at the call site but skip transaction enlistment — callers who own a
 /// connection bridge through <see cref="SqlConnectionSessionExtensions.AsSqlSession"/> instead.
 /// </summary>
+/// <remarks>
+/// A call for a session gives the session along: the first statement of its transaction then takes the lock timeout with it
+/// (<see cref="SqlSessionExecution"/>).
+/// </remarks>
 internal static class SqlDbConnectionExtensions {
     // ---- Self-mapping happy path ------------------------------------------------------------------
 
@@ -23,9 +27,10 @@ internal static class SqlDbConnectionExtensions {
 
     /// <inheritdoc cref="QueryAsync{T}(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static Task<List<T>> QueryAsync<T>(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default)
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default,
+        ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
-        return connection.QueryAsync(T.SqlMapper, sql, cancellationToken);
+        return connection.QueryAsync(T.SqlMapper, sql, cancellationToken, session);
     }
 
     /// <summary>Runs the query and maps the first row, or returns <see langword="default"/> when empty.</summary>
@@ -37,9 +42,10 @@ internal static class SqlDbConnectionExtensions {
 
     /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static Task<T?> QueryFirstOrDefaultAsync<T>(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default)
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default,
+        ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
-        return connection.QueryFirstOrDefaultAsync(T.SqlMapper, sql, cancellationToken);
+        return connection.QueryFirstOrDefaultAsync(T.SqlMapper, sql, cancellationToken, session);
     }
 
     // ---- Explicit-mapper escape hatch (hand-written mappers, non-[SqlRecord] shapes) --------------
@@ -54,14 +60,14 @@ internal static class SqlDbConnectionExtensions {
     /// <inheritdoc cref="QueryAsync{T}(DbConnection, ISqlRowMapper{T}, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static async Task<List<T>> QueryAsync<T>(
         this DbConnection connection, ISqlRowMapper<T> mapper, SqlStatement sql,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default, ISqlStatementSession? session = null) {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await mapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -83,7 +89,7 @@ internal static class SqlDbConnectionExtensions {
     /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(DbConnection, ISqlRowMapper{T}, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static async Task<T?> QueryFirstOrDefaultAsync<T>(
         this DbConnection connection, ISqlRowMapper<T> mapper, SqlStatement sql,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default, ISqlStatementSession? session = null) {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
@@ -91,7 +97,7 @@ internal static class SqlDbConnectionExtensions {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
                 var reader = await command
-                    .RunReaderAsync(CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken)
+                    .RunReaderAsync(session, CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await SqlRowReader.ReadFirstOrDefaultAsync(reader, mapper, cancellationToken)
@@ -114,14 +120,15 @@ internal static class SqlDbConnectionExtensions {
 
     /// <inheritdoc cref="ExecuteAsync(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static async Task<int> ExecuteAsync(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default) {
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default,
+        ISqlStatementSession? session = null) {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
         finally {
@@ -137,7 +144,8 @@ internal static class SqlDbConnectionExtensions {
     /// type; without it, both answer <see langword="default"/>. More than one row or column throws.
     /// </summary>
     public static async Task<T?> QueryValueAsync<T>(
-        this DbConnection connection, SqlStatement sql, bool required, CancellationToken cancellationToken) {
+        this DbConnection connection, SqlStatement sql, bool required, CancellationToken cancellationToken,
+        ISqlStatementSession? session = null) {
         SqlValueReader.EnsureReadable<T>();
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -145,7 +153,7 @@ internal static class SqlDbConnectionExtensions {
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await SqlValueReader.ReadOneAsync<T>(reader, !required, cancellationToken).ConfigureAwait(false);
@@ -159,7 +167,8 @@ internal static class SqlDbConnectionExtensions {
 
     /// <summary>Runs the query and reads the one column of every row as <typeparamref name="T"/> (spec 0048).</summary>
     public static async Task<List<T>> QueryValuesAsync<T>(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken) {
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken,
+        ISqlStatementSession? session = null) {
         SqlValueReader.EnsureReadable<T>();
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -167,7 +176,7 @@ internal static class SqlDbConnectionExtensions {
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await SqlValueReader.ReadAllAsync<T>(reader, false, cancellationToken).ConfigureAwait(false);
@@ -194,7 +203,8 @@ internal static class SqlDbConnectionExtensions {
 
     /// <inheritdoc cref="QuerySingleOrDefaultAsync{T}(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
     public static async Task<T?> QuerySingleOrDefaultAsync<T>(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default)
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default,
+        ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
         var mapper = T.SqlMapper;
         var wasClosed = connection.State == ConnectionState.Closed;
@@ -203,7 +213,7 @@ internal static class SqlDbConnectionExtensions {
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await SqlRowReader.ReadSingleOrDefaultAsync(reader, mapper, cancellationToken)
@@ -236,7 +246,7 @@ internal static class SqlDbConnectionExtensions {
     public static async IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
         this DbConnection connection, SqlStatement sql, bool inTransaction,
         [System.Runtime.CompilerServices.EnumeratorCancellation]
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
         var mapper = T.SqlMapper;
         var wasClosed = connection.State == ConnectionState.Closed;
@@ -245,7 +255,7 @@ internal static class SqlDbConnectionExtensions {
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     var finished = false;

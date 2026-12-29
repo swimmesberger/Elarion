@@ -61,6 +61,7 @@ internal sealed class SqlCommitHints(SqlSession session, INodeHints hints) : ICo
         var (with, after) = (_with ?? [], _after ?? []);
         Clear();
         if (with.Count > 0 && dataSource is not null && hints is ISqlTransactionHints carried && carried.IsCarriedBy(dataSource)) {
+            await session.SetLockTimeoutAsync(ct).ConfigureAwait(false);
             await carried.SendAsync(transaction, with, ct).ConfigureAwait(false);
             return new Commit(hints, [], after, true);
         }

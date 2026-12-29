@@ -111,20 +111,20 @@ public static class SqlSessionLockExtensions {
         var text = AdvisoryLockKey.Text(scope, key);
         if (SqlSessionLocking.EnsureLockable(session) != SqlLockDialect.PostgreSql) return true;
 
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.TryAdvisoryLock, text);
         await using (command.ConfigureAwait(false)) {
-            return await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+            return await command.RunScalarAsync(session, cancellationToken).ConfigureAwait(false) is true;
         }
     }
 
     internal static async ValueTask LockAsync(ISqlStatementSession session, string text, CancellationToken cancellationToken) {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.AdvisoryLock, text);
         await using (command.ConfigureAwait(false)) {
-            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
         }
     }
 }

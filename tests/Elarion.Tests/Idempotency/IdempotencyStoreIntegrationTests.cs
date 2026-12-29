@@ -239,8 +239,8 @@ public sealed class IdempotencyStoreIntegrationTests(PostgreSqlIdempotencyStoreF
 
         (await BuildDecorator(host, UniqueKey(), conflict: conflict).HandleAsync(new DemoCommand(1), Ct)).IsSuccess.Should().BeTrue();
 
-        // The claim's timeout, the claim, the handler's row and the result.
-        trips.Sent.Should().HaveCount(4, string.Join("\n", trips.Sent));
+        // The claim with its timeout, the handler's row and the result.
+        trips.Sent.Should().HaveCount(3, string.Join("\n", trips.Sent));
         trips.Committed.Should().ContainSingle();
     }
 
