@@ -53,6 +53,7 @@ export type FlagName = (typeof Flags)[keyof typeof Flags]
 /** The declared permission catalog, nested by resource → verb (values are the composed claim strings). */
 export const Permissions = {
   "auditTrail": {
+    "allTenants": "auditTrail.allTenants",
     "export": "auditTrail.export",
     "get": "auditTrail.get",
     "list": "auditTrail.list",
@@ -132,7 +133,7 @@ export const Permissions = {
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "auditTrail.export" | "auditTrail.get" | "auditTrail.list" | "auditTrail.status" | "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "settings.list" | "settings.reset" | "settings.set" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.list" | "workflows.runs.acceptChange" | "workflows.runs.acceptChangeMany" | "workflows.runs.cancel" | "workflows.runs.cancelMany" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retry" | "workflows.runs.retryFrom" | "workflows.runs.retryMany" | "workflows.runs.signal"
+export type PermissionName = "auditTrail.allTenants" | "auditTrail.export" | "auditTrail.get" | "auditTrail.list" | "auditTrail.status" | "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "settings.list" | "settings.reset" | "settings.set" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.list" | "workflows.runs.acceptChange" | "workflows.runs.acceptChangeMany" | "workflows.runs.cancel" | "workflows.runs.cancelMany" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retry" | "workflows.runs.retryFrom" | "workflows.runs.retryMany" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

@@ -8,7 +8,7 @@ import {
 import {ShellLink, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {useAuditTrailClient} from "./generated/module-client.js"
 import {Modules} from "./generated/vocabulary.js"
-import {actionName, fieldName, has, OutcomeBadge, Person, RecordName} from "./names.js"
+import {actionName, fieldName, has, OutcomeBadge, Person, RecordName, refusalText} from "./names.js"
 import type {TrailChange, TrailEntry} from "./types.js"
 
 export function EntryPage({entryId}: { readonly entryId: string }) {
@@ -30,7 +30,7 @@ export function EntryPage({entryId}: { readonly entryId: string }) {
         status={item !== undefined && <OutcomeBadge outcome={item.outcome}/>}
         description={<span className="font-mono text-xs wrap-anywhere">{entryId}</span>}
       />
-      <QueryState query={query}>{(entry) => <Entry entry={entry}/>}</QueryState>
+      <QueryState query={query} message={refusalText}>{(entry) => <Entry entry={entry}/>}</QueryState>
     </section>
   )
 }

@@ -21,7 +21,7 @@ public sealed class AuditTrailModuleCompositionTests {
     private static readonly string[] Reads = [AuditTrailModule.List, AuditTrailModule.Get, AuditTrailModule.Status];
 
     [Fact]
-    public void Spec0164_FR004_FR005_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {
+    public void Spec0164_FR004_FR005_TheModule_DeclaresAPermissionPerOperation_AndOneForAllTenants_InASetOfItsOwn() {
         var services = new ServiceCollection();
         AuditTrailModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.AddElarionAuthorization();
@@ -31,12 +31,15 @@ public sealed class AuditTrailModuleCompositionTests {
 
         module.Module.Should().Be("AuditTrail");
         module.Permissions.Select(static entry => entry.Permission).Should()
-            .BeEquivalentTo("auditTrail.list", "auditTrail.get", "auditTrail.status", "auditTrail.export");
+            .BeEquivalentTo("auditTrail.list", "auditTrail.get", "auditTrail.status", "auditTrail.export", "auditTrail.allTenants");
         AuditTrailSets.Read.Should().Be("auditTrail:read");
         AuditTrailSets.Operate.Should().Be("auditTrail:operate");
         module.PermissionSets.Single(static set => set.Id == AuditTrailSets.Read).Permissions.Should().BeEquivalentTo(Reads);
         module.PermissionSets.Single(static set => set.Id == AuditTrailSets.Operate).Permissions
             .Should().BeEquivalentTo([.. Reads, AuditTrailModule.Export]);
+        AuditTrailSets.ReadAllTenants.Should().Be("auditTrail:readAllTenants");
+        module.PermissionSets.Single(static set => set.Id == AuditTrailSets.ReadAllTenants).Permissions
+            .Should().BeEquivalentTo(AuditTrailModule.AllTenants);
     }
 
     [Fact]

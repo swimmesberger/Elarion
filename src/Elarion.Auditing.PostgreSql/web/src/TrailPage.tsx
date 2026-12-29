@@ -3,7 +3,7 @@
 import {useState} from "react"
 import {skipToken, useQuery} from "@tanstack/react-query"
 import {Download} from "lucide-react"
-import {Button, DataTable, defineColumns, EmptyState, PageHeader, RefreshButton} from "@swimmesberger/elarion-ui"
+import {Button, DataTable, defineColumns, EmptyState, ErrorState, PageHeader, RefreshButton} from "@swimmesberger/elarion-ui"
 import type {Labels} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCanCall, useLabels, useList, useListFilter, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {toFilter, type TrailAddress} from "./address.js"
@@ -11,7 +11,7 @@ import {ExportDialog} from "./ExportDialog.js"
 import {FilterForm} from "./FilterForm.js"
 import {useAuditTrailClient} from "./generated/module-client.js"
 import {Modules, Permissions} from "./generated/vocabulary.js"
-import {actionName, has, OutcomeBadge, Person, RecordName} from "./names.js"
+import {actionName, has, OutcomeBadge, Person, RecordName, refusalText} from "./names.js"
 import {Status} from "./Status.js"
 import type {TrailItem, TrailPageResult} from "./types.js"
 
@@ -30,6 +30,8 @@ export function TrailPage({address, onAddress}: {
   // The page the list has read, for the time it looked at.
   const {data: result} = useQuery<TrailPageResult>({queryKey: [list.method, list.params], queryFn: skipToken})
   const mayGet = useCanCall(client, "auditTrail.get").allowed
+  // Without a tenant and the permission for all of them nothing here answers, whatever the filter.
+  const refusal = refusalText(list.error)
 
   const columns = defineColumns<TrailItem>((c) => [
     c.custom("occurredAt", {
@@ -59,7 +61,7 @@ export function TrailPage({address, onAddress}: {
         actions={
           <>
             <RefreshButton fetching={list.isFetching} onClick={list.refetch}/>
-            {capabilities.hasPermission(Permissions.auditTrail.export) && (
+            {refusal === undefined && capabilities.hasPermission(Permissions.auditTrail.export) && (
               <Button type="button" size="sm" variant="outline" onClick={() => setExporting(true)}>
                 <Download aria-hidden/>
                 {labels.t("auditTrail.export")}
@@ -83,12 +85,16 @@ export function TrailPage({address, onAddress}: {
           )}
         </p>
       )}
-      <DataTable
-        list={list}
-        columns={columns}
-        label={labels.t("auditTrail.list")}
-        empty={result !== undefined && <EmptyState className="border-0" title={timeText(labels, "auditTrail.list.empty", result, address)}/>}
-      />
+      {refusal !== undefined
+        ? <ErrorState error={list.error} message={refusal}/>
+        : (
+          <DataTable
+            list={list}
+            columns={columns}
+            label={labels.t("auditTrail.list")}
+            empty={result !== undefined && <EmptyState className="border-0" title={timeText(labels, "auditTrail.list.empty", result, address)}/>}
+          />
+        )}
       <ExportDialog address={address} open={exporting} onOpenChange={setExporting}/>
     </section>
   )

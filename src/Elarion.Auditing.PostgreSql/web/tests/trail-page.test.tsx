@@ -46,6 +46,15 @@ describe("the entries", () => {
     expect(server.of("auditTrail.status")).toHaveLength(0)
   })
 
+  it("are refused to a person in no tenant with what to do about it, and nothing is offered that is refused too (FR-023)", async () => {
+    const server = fakeServer({...STATUS, [LIST]: () => problem(403, "audit_trail.tenant_required", "The call is in no tenant.")})
+    open("/admin/audit-trail", {fetch: server.fetch})
+
+    expect((await screen.findByRole("alert")).textContent).toContain("You are in no tenant.")
+    expect(screen.queryByRole("table")).toBeNull()
+    expect(screen.queryByRole("button", {name: "Export"})).toBeNull()
+  })
+
   it("name the time that was looked at when there is none", async () => {
     const server = fakeServer({...STATUS, [LIST]: ({filter}) => page([], {from: (filter as { resource?: string } | undefined)?.resource === undefined ? "2026-05-02T14:00:00Z" : null})})
     const {router} = open("/admin/audit-trail", {fetch: server.fetch})

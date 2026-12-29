@@ -1,6 +1,6 @@
 // What the page shows in words: a resource, an operation and a field by the application's label where it has one, a person by
 // name, a record as a link to its page.
-import type {Labels} from "@swimmesberger/elarion-ui-headless"
+import {classifyError, type Labels} from "@swimmesberger/elarion-ui-headless"
 import {Badge} from "@swimmesberger/elarion-ui"
 import {RecordLink, ShellLink, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {pathTo} from "./address.js"
@@ -10,6 +10,10 @@ import type {Outcome, TrailChange, TrailItem} from "./types.js"
 export function has<T>(value: T | null | undefined): value is T {
   return value !== null && value !== undefined
 }
+
+/** What to say for a refusal whose kind says too little. */
+export const refusalText = (error: unknown) =>
+  has(error) && classifyError(error).code === "audit_trail.tenant_required" ? "auditTrail.tenantRequired" : undefined
 
 const own = (labels: Labels, group: "resource" | "action" | "field", name: string) =>
   labels.has(`audit.${group}.${name}`) ? labels.t(`audit.${group}.${name}`) : undefined

@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0318: The audit trail names the tenant and has a reader"
-description: "An audit record keeps the tenant it was made in, in a column of its own that new seals cover through a second seal layout, while old seals verify with the first. IAuditTrailReader reads the trail for the tenant in scope, for the AuditTrail module and for an application's own history views. Under a store per tenant, a call in no tenant is recorded in the application's own store."
+description: "An audit record keeps the tenant it was made in, in a column of its own that new seals cover through a second seal layout, while old seals verify with the first. IAuditTrailReader reads the trail for the tenant in scope, for the AuditTrail module and for an application's own history views; every tenant's records need the system scope in code and the permission auditTrail.allTenants for a person. Under a store per tenant, a call in no tenant is recorded in the application's own store."
 status: stable
 ---
 # ADR-0318: The audit trail names the tenant and has a reader
@@ -41,15 +41,20 @@ application's, so each application writes the same statement over a table whose 
    no tenant and in the system scope. The table gets the nullable column `tenant_id` and a partial index on
    `(tenant_id, occurred_at_utc)`. Records from before have none, and nobody can tell afterwards which tenant they
    belong to.
-2. **A caller in a tenant reads that tenant's records and no other.** In no tenant or in the system scope the reader
-   answers every record of the store, as jobs and devices do. A record without a tenant is seen there only.
+2. **A caller in a tenant reads that tenant's records and no other, and nobody reads those of all by having no tenant.** The
+   reader answers every record of the store in the system scope, which code declares, and refuses to read in no tenant with
+   `TenantScopeViolationException`, as the statements of tenant-scoped rows do. A person in no tenant needs the permission
+   `auditTrail.allTenants` beside that of the operation; the operation then declares the system scope for them. A record without
+   a tenant is seen there only. The first version answered everything in no tenant, as jobs and devices do. An independent
+   review showed what that means here: a person whose sign-in names no tenant, or two, is in no tenant as well, and could read
+   and export the changed values of every tenant with a role meant for one.
 3. **A second seal layout covers the tenant.** A new seal is signed over `elarion.audit.seal/v2`, and its digest includes
    the tenant. The layout needs no column: its name is part of what is signed, so the verifier checks a seal's signature
    as v2 and then as v1, and the layout whose signature holds says how to digest the records. Changing the layout of a
    seal is forging a signature. The verifier counts the records with a tenant under a v1 seal apart
    (`TenantNotCovered`), which a node of the old build leaves while a deployment runs; it does not call them altered.
 4. **`IAuditTrailReader` reads the trail.** It is a contract in `Elarion.Abstractions` with a list by filter and page, one
-   record by id, and the state of the trail. It applies rule 2 and checks no permission: whoever calls it guards their own
+   record by id, and the state of the trail. It keeps tenants apart by rule 2 and checks no permission: whoever calls it guards their own
    handler, as with `IAppPasswords.ListAllAsync`. The module `AuditTrail` is built on it, and so is an application's
    "History" tab.
 5. **The trace id gets an index**, partial on the records that have one. It is the one question the four existing indexes
@@ -58,7 +63,9 @@ application's, so each application writes the same statement over a table whose 
 6. **Under a store per tenant, a call in no tenant is recorded in the application's own store.** The trail has its tables
    there too, with names of their own, as the jobs across tenants have (`elarion_catalog_jobs`), and retention and
    sealing run there as in every store. The record joins the transaction of the catalog session where one is open and
-   is written at once otherwise. A caller in no tenant reads that trail.
+   is written at once otherwise. A caller in no tenant reads that trail, with the permission of rule 2. A call that fails or is refused in a tenant whose
+   store is not served, an unknown or a suspended one, is recorded there too, with the tenant's name: whoever tries made-up
+   tenants is to be seen.
 
 ## Consequences
 
@@ -88,6 +95,10 @@ application's, so each application writes the same statement over a table whose 
   one more record in `TenantNotCovered`, in every trail and for good, to spare one deployment of a build no release has.
 - **Sealing old records again under the new layout.** It would sign today what was written long ago, which is what a seal
   exists to show.
+- **A warning on the page instead of a permission for all tenants.** Whoever misses it opens the trail of every tenant, and
+  nothing shows it.
+- **An empty list for a caller in no tenant.** It reads as "nothing happened", and the person looks for the fault elsewhere.
+- **The permission inside `read` or `operate`.** A host would grant it to the auditors of a tenant without a word.
 - **Row-level tenancy (`[TenantScoped]`) on the table.** The framework's own predicate is one line. The attribute would
   refuse a write in no tenant, and those records matter.
 - **The table as public contract**, with a public record type to query. An application would have every freedom, and every

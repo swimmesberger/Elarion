@@ -188,6 +188,17 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     [Fact]
+    public async Task Spec0164_FR023_ACallerInNoTenant_ReadsTheApplicationsOwnTrail_OnlyWithThePermissionForAllTenants() {
+        var (host, _) = await HostAsync(true, static services => services.AddSingleton<IPermissionGrants>(
+            new AuthorizationOptions().GrantToAuthenticated(AuditTrailModule.List)));
+        await using var _1 = host;
+
+        (await CallAsync<ListAuditTrail, AuditTrailPage>(host, null, new ListAuditTrail())).Error.Code
+            .Should().Be(AuditTrailErrors.TenantRequired);
+        (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail())).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Spec0164_FR002_RetentionAndSealing_RunInTheApplicationsOwnStoreToo() {
         var (host, catalog) = await HostAsync(true, static services => {
             services.AddElarionAuditSealing(static seals => {

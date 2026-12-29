@@ -149,7 +149,7 @@ Which settings a caller works on follows from where the settings are kept:
 
 | Host | A caller in a tenant | A caller in no tenant or in the system scope |
 | --- | --- | --- |
-| No tenants, or tenants that share a database | Refused with `settings.application_wide`: the values are those of every tenant. | Works on the application's settings. |
+| No tenants, or tenants that share a database | Refused with `settings.application_wide`: the values are those of every tenant. | Works on the application's settings, also when the person is in no tenant because their sign-in names none or two. |
 | A [store per tenant](/docs/capabilities/tenant-stores) | Works on the settings of that tenant. | Refused with `settings.tenant_required`. |
 
 ## A host without a store

@@ -39,6 +39,7 @@ export interface HttpEndpoints {
     errors: {
       "audit_trail.invalid_filter": { kind: "validation"; data: undefined }
       "audit_trail.invalid_range": { kind: "validation"; data: undefined }
+      "audit_trail.tenant_required": { kind: "forbidden"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -105,7 +106,7 @@ const httpWire: { readonly [E in HttpEndpointName]: HttpWire } = {
   "auditTrail.export": {"bindings":{"action":{"in":"query","name":"Action"},"before":{"in":"query","name":"Before"},"from":{"in":"query","name":"From"},"outcome":{"in":"query","name":"Outcome"},"resource":{"in":"query","name":"Resource"},"resourceId":{"in":"query","name":"ResourceId"},"traceId":{"in":"query","name":"TraceId"},"userId":{"in":"query","name":"UserId"}},"answer":"file"},
 }
 
-const httpErrorKinds: Partial<Record<HttpEndpointName, Readonly<Record<string, RpcErrorKind>>>> = {"auditTrail.export":{"audit_trail.invalid_filter":"validation","audit_trail.invalid_range":"validation","forbidden":"forbidden","unauthorized":"unauthorized"}}
+const httpErrorKinds: Partial<Record<HttpEndpointName, Readonly<Record<string, RpcErrorKind>>>> = {"auditTrail.export":{"audit_trail.invalid_filter":"validation","audit_trail.invalid_range":"validation","audit_trail.tenant_required":"forbidden","forbidden":"forbidden","unauthorized":"unauthorized"}}
 
 /**
  * What a request is for: the endpoint. `methods` is empty, because no operation is called, so a headers function,

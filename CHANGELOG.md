@@ -64,8 +64,10 @@ minor releases may include breaking changes.
   whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Its page is the UI package
   `@swimmesberger/elarion-audit-trail` inside the NuGet package: mount it with `...auditTrail(rootRoute)`. Name the module with
   `[assembly: OptInModules("AuditTrail")]` and grant `ElarionPermissionSets.AuditTrail.Read` or `Operate`. Each read leaves an entry of its
-  own, and a caller in a tenant sees that tenant's entries. `IAuditTrailReader` gives the same to a history view of your own, in every
-  host with the trail. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
+  own, and a caller in a tenant sees that tenant's entries. In a host with tenants, a caller in no tenant needs the permission
+  `auditTrail.allTenants` as well (`ElarionPermissionSets.AuditTrail.ReadAllTenants`) and then sees those of every tenant; do not grant it
+  to people of a tenant, since a sign-in that names no tenant or two is in none. `IAuditTrailReader` gives the entries to a history view of
+  your own, in every host with the trail; it reads in a tenant or in the system scope, and throws in no tenant. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
   contract. A host with an `IAuditTrail` of its own registers a reader of its own, or does not name the module. `AuditOutcome` and
   `AuditChangeKind` are written by their names in JSON; a contract of your own that holds one had its number. See
   [Reading the audit trail](https://elarion.wimmesberger.dev/docs/capabilities/reading-the-audit-trail).

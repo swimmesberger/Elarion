@@ -2,6 +2,7 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 using Elarion.AmbientTenant;
 using Elarion.Auditing.PostgreSql.Operations;
@@ -54,7 +55,8 @@ internal sealed partial record AuditListRow {
 
 /// <summary>
 /// The <see cref="IAuditTrailReader"/> of the durable trail (ADR-0318, spec 0164): each read is one statement over the index
-/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>), limited to the caller's tenant.
+/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>), limited to the caller's tenant. Every
+/// tenant's entries are read in the system scope alone.
 /// </summary>
 internal sealed class PostgreSqlAuditTrailReader(
     AuditStores stores,
@@ -170,7 +172,7 @@ internal sealed class PostgreSqlAuditTrailReader(
     public async ValueTask<AuditTrailStatus> StatusAsync(CancellationToken cancellationToken = default) {
         var store = stores.Current();
         var status = new AuditTrailStatus { Sealed = sealing is not null, RetainFor = retention.RetainFor };
-        if (TenantOf(store) is not null) return status;
+        if (!store.IsOneTenants && (IsOutsideTenant(services) || TenantLabel.Read(services) is not null)) return status;
 
         var (session, tables) = store;
         var extent = new AuditTrailExtent {
@@ -209,9 +211,24 @@ internal sealed class PostgreSqlAuditTrailReader(
             : null;
     }
 
+    /// <summary>
+    /// Whether the host has tenants and the scope is in none, without having declared that it spans them all: the scope of a
+    /// schedule's job, and that of a person whose tenant could not be told.
+    /// </summary>
+    internal static bool IsOutsideTenant(IServiceProvider services) {
+        return services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false, TenantId: null };
+    }
+
     // The tenant whose entries the caller sees; null for the whole store.
     private string? TenantOf(AuditStore store) {
-        return store.IsOneTenants ? null : TenantLabel.Read(services);
+        if (store.IsOneTenants) return null;
+
+        return IsOutsideTenant(services)
+            ? throw new TenantScopeViolationException(
+                "The audit trail was read in no tenant, in a host that has tenants. Enter the tenant (ITenantContext.Scope), or declare "
+                + "that the work spans every tenant (ITenantContext.SystemScope). A person without a tenant, such as one whose sign-in "
+                + "names none or two, is in no tenant too.")
+            : TenantLabel.Read(services);
     }
 
     // An index finds the entries of one record, of a person and of a trace, whatever their age. Any other filter walks the

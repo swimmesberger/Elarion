@@ -8,6 +8,7 @@ import {instantToWallTime, wallTimeToInstant} from "@swimmesberger/elarion-ui-he
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {toFilter, type TrailAddress} from "./address.js"
 import {useAuditTrailHttpClient} from "./generated/module-client.js"
+import {refusalText} from "./names.js"
 import {saveFile} from "./save-file.js"
 
 const DAY = 86_400_000
@@ -65,7 +66,7 @@ function Form({address, onClose}: { readonly address: TrailAddress; readonly onC
       {time("auditTrail.filter.before", before, setBefore)}
       {parts.length > 0 && <p className="text-sm text-muted-foreground">{labels.t("auditTrail.export.filter", {filter: parts.join(", ")})}</p>}
       {state.isRunning && <p role="status" className="text-sm text-muted-foreground">{labels.t("auditTrail.export.running")}</p>}
-      <ErrorState compact error={state.error}/>
+      <ErrorState compact error={state.error} message={refusalText(state.error)}/>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>{labels.t("elarion.action.cancel")}</Button>
         <Button type="submit" disabled={state.isRunning}>{labels.t("auditTrail.export")}</Button>

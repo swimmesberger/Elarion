@@ -49,6 +49,12 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
 6. **Names come from the people directory, which stays optional.** `IPeopleDirectory` is a required port: a module that
    injects it is refused in a host without one. The module resolves it from the provider and shows ids without it.
 7. **The defaults are thirty days for a list and 366 days for an export.** Constants, no options.
+8. **The operations check `auditTrail.allTenants`, and then declare the system scope for the reader.** The reader has one rule,
+   that of every other read of tenants' rows, and an application's own history view cannot answer across tenants by accident.
+   *Instead:* the check alone, over a reader that answers everything in no tenant. The application's view would have the
+   hole the permission closes.
+9. **The permission has a set of its own, `readAllTenants`.** A module puts every permission in a set (`ELAUTH014`). In `read` or
+   `operate` it would reach the people of a tenant.
 
 ## What changes
 

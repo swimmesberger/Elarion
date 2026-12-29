@@ -43,6 +43,7 @@ export interface RpcMethods {
   }
     errors: {
       "audit_trail.not_found": { kind: "not_found"; data: undefined }
+      "audit_trail.tenant_required": { kind: "forbidden"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -92,6 +93,7 @@ export interface RpcMethods {
     errors: {
       "audit_trail.invalid_filter": { kind: "validation"; data: undefined }
       "audit_trail.malformed_cursor": { kind: "validation"; data: undefined }
+      "audit_trail.tenant_required": { kind: "forbidden"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }

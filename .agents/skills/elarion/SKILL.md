@@ -747,7 +747,9 @@ the Vite dev server and proxy the operations to the host.
   `AddElarionAuditChangeCapture<AppDbContext>()`.
 - **A history of a record reads the audit trail through `IAuditTrailReader`,** never from `elarion_audit_log`:
   `trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = id }, query, ct)` with a query that is an
-  `IKeysetPageRequest`. It checks no permission, so the handler has its own. For people who operate the application, name the
+  `IKeysetPageRequest`. It checks no permission, so the handler has its own. In a host with tenants it reads the tenant's entries
+  and throws in no tenant: a job over all of them declares `tenant.SystemScope()`, and a person in no tenant needs
+  `ElarionPermissionSets.AuditTrail.ReadAllTenants` for the module's operations. For people who operate the application, name the
   module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`,
   and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
   Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and

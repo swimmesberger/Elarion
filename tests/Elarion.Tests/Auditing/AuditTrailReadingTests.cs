@@ -262,16 +262,16 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         var id = Guid.CreateVersion7();
         var export = new ExportAuditTrail { From = Now.AddDays(-1), Before = Now };
 
-        (await CallAsync<ListAuditTrail, AuditTrailPage>(host, new ListAuditTrail(), user: "nobody")).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), user: "nobody")).Error.Kind
+        (await CallAsync<ListAuditTrail, AuditTrailPage>(host, new ListAuditTrail(), "north", user: "nobody")).Error.Kind.Should().Be(ErrorKind.Forbidden);
+        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), "north", user: "nobody")).Error.Kind
             .Should().Be(ErrorKind.Forbidden);
-        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, new GetAuditEntry { Id = id }, user: "sue", roles: ["support"])).Error.Kind
+        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, new GetAuditEntry { Id = id }, "north", user: "sue", roles: ["support"])).Error.Kind
             .Should().Be(ErrorKind.Forbidden);
-        (await CallAsync<ExportAuditTrail, ElarionStreamedFile>(host, export, user: "rita", roles: ["reader"])).Error.Kind
+        (await CallAsync<ExportAuditTrail, ElarionStreamedFile>(host, export, "north", user: "rita", roles: ["reader"])).Error.Kind
             .Should().Be(ErrorKind.Forbidden);
-        (await CallAsync<ExportAuditTrail, ElarionStreamedFile>(host, export, user: "olga", roles: ["auditor"])).IsSuccess.Should().BeTrue();
+        (await CallAsync<ExportAuditTrail, ElarionStreamedFile>(host, export, "north", user: "olga", roles: ["auditor"])).IsSuccess.Should().BeTrue();
 
-        var page = await ListAsync(host, null, user: "sue", roles: ["support"]);
+        var page = await ListAsync(host, null, tenant: "north", user: "sue", roles: ["support"]);
         page.Items.Select(static item => (item.Action, item.UserId, item.Outcome)).Should().Equal(
             ("auditTrail.export", "rita", AuditOutcome.Denied), ("auditTrail.get", "sue", AuditOutcome.Denied),
             ("auditTrail.list", "nobody", AuditOutcome.Denied));
@@ -280,14 +280,51 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
     [Fact]
     public async Task Spec0164_FR024_FR025_AnApplicationsOwnHistory_ReadsThroughTheReader_WithoutAPermissionOrAnEntry() {
         await using var host = await HostAsync(grants: static _ => { });
-        await SeedAsync(host, Entry("invoices.send", "invoices", "42", Now));
+        await SeedAsync(host, Entry("invoices.send", "invoices", "42", Now) with { TenantId = "north" },
+            Entry("invoices.send", "invoices", "42", Now) with { TenantId = "south" });
         await using var scope = host.CreateScope();
+        using var _ = scope.Get<ITenantContext>().Scope("north");
 
         var page = await scope.Get<IAuditTrailReader>()
             .ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = "42" }, new KeysetPageRequest(), Ct);
 
         page.Value.Items.Should().ContainSingle();
-        (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_audit_log")).Should().Be(1);
+        (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_audit_log")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Spec0164_FR023_FR024_TheReader_ReadsEveryTenantInTheSystemScopeOnly_AndNothingInNoTenant() {
+        await using var host = await HostAsync();
+        await SeedAsync(host, Entry("a.b", "a", "1", Now) with { TenantId = "north" }, Entry("a.b", "a", "1", Now) with { TenantId = "south" });
+        await using var scope = host.CreateScope();
+        var trail = scope.Get<IAuditTrailReader>();
+        // The caller holds every permission: the reader asks for none, so it does not take one for a declaration.
+        scope.Get<Caller>().Become("anna", []);
+        var reads = new Func<Task>[] {
+            async () => await trail.ListAsync(new AuditTrailFilter(), new KeysetPageRequest(), Ct),
+            async () => await trail.FindAsync(Guid.CreateVersion7(), Ct),
+            async () => await trail.ReadAsync(new AuditTrailFilter(), Ct).ToListAsync(Ct)
+        };
+
+        foreach (var read in reads) (await read.Should().ThrowAsync<TenantScopeViolationException>()).WithMessage("*SystemScope*");
+        (await trail.StatusAsync(Ct)).Extent.Should().BeNull();
+
+        using var _ = scope.Get<ITenantContext>().SystemScope();
+        (await trail.ReadAsync(new AuditTrailFilter(), Ct).ToListAsync(Ct)).Should().HaveCount(2);
+        (await trail.StatusAsync(Ct)).Extent.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Spec0164_FR023_AHostWithoutTenants_HasOneTrail_AndAsksForNoFurtherPermission() {
+        await using var host = await HostAsync(grants: static options => options.Grant("auditor", AuditTrailSets.Operate), tenants: false);
+        await SeedAsync(host, Entry("a.b", "a", "1", Now));
+        string[] roles = ["auditor"];
+
+        var item = (await ListAsync(host, null, roles: roles)).Items.Should().ContainSingle().Subject;
+        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, new GetAuditEntry { Id = item.Id }, roles: roles)).IsSuccess.Should().BeTrue();
+        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), roles: roles)).Value.Extent.Should().NotBeNull();
+        Lines(await ExportAsync(host, new ExportAuditTrail { From = Now.AddDays(-1), Before = Now.AddDays(1), Resource = "a" }, roles: roles))
+            .Should().HaveCount(2);
     }
 
     [Fact]
@@ -309,7 +346,7 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
     // ---- Tenants ---------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Spec0164_FR022_FR023_OnASharedStore_ATenantSeesItsEntriesAlone_AndNoTenantSeesAll() {
+    public async Task Spec0164_FR022_FR023_OnASharedStore_ATenantSeesItsEntriesAlone_AndWhoMayReadAllTenantsSeesAll() {
         await using var host = await HostAsync(time: false);
         var now = DateTimeOffset.UtcNow;
         await SeedAsync(host, Entry("a.b", "a", "1", now.AddSeconds(-3)) with { TenantId = "north" },
@@ -333,6 +370,45 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         Lines(file).Should().HaveCount(2).And.Subject.Last().Should().Contain(",north,");
         (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), tenant: "north")).Value.Extent
             .Should().BeNull("the numbers are those of every tenant");
+    }
+
+    [Fact]
+    public async Task Spec0164_FR023_ACallerInNoTenant_ReadsNothingWithoutThePermissionForAllTenants_AndTheAttemptIsAnEntry() {
+        await using var host = await HostAsync(grants: static options => options.Grant("auditor", AuditTrailSets.Operate)
+            .Grant("application", AuditTrailSets.Operate, AuditTrailModule.AllTenants), time: false);
+        var now = DateTimeOffset.UtcNow;
+        await SeedAsync(host, Entry("a.b", "a", "1", now.AddSeconds(-3)) with { TenantId = "north" },
+            Entry("a.b", "a", "1", now.AddSeconds(-2)) with { TenantId = "south" }, Entry("a.b", "a", "1", now.AddSeconds(-1)));
+        string[] auditor = ["auditor"], application = ["application"];
+        var record = new AuditTrailFilter { Resource = "a", ResourceId = "1" };
+        var export = new ExportAuditTrail { From = now.AddDays(-1), Before = now, Resource = "a" };
+
+        // Every kind of person without a tenant is the same here: no claim, two of them, or work for the whole application.
+        var all = await ListAsync(host, record, user: "olga", roles: application);
+        all.Items.Select(static item => item.TenantId).Should().Equal(null, "south", "north");
+        (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, new GetAuditEntry { Id = all.Items[1].Id }, user: "olga", roles: application))
+            .IsSuccess.Should().BeTrue();
+        Lines(await ExportAsync(host, export, user: "olga", roles: application)).Should().HaveCount(4);
+        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), user: "olga", roles: application))
+            .Value.Extent.Should().NotBeNull();
+
+        AppError[] refused = [
+            (await CallAsync<ListAuditTrail, AuditTrailPage>(host, new ListAuditTrail { Filter = record }, user: "rita", roles: auditor)).Error,
+            (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, new GetAuditEntry { Id = all.Items[1].Id }, user: "rita", roles: auditor)).Error,
+            (await CallAsync<ExportAuditTrail, ElarionStreamedFile>(host, export, user: "rita", roles: auditor)).Error
+        ];
+        refused.Should().OnlyContain(static error => error.Kind == ErrorKind.Forbidden && error.Code == AuditTrailErrors.TenantRequired);
+        (await CallAsync<GetAuditTrailStatus, AuditTrailStatus>(host, new GetAuditTrailStatus(), user: "rita", roles: auditor))
+            .Value.Extent.Should().BeNull("the numbers are those of every tenant");
+        (await ListAsync(host, new AuditTrailFilter { UserId = "rita" }, user: "olga", roles: application)).Items
+            .Select(static item => (item.Action, item.Outcome)).Should().Equal(("auditTrail.export", AuditOutcome.Denied),
+                ("auditTrail.get", AuditOutcome.Denied), ("auditTrail.list", AuditOutcome.Denied));
+
+        // In a tenant the permission changes nothing, in either direction.
+        (await ListAsync(host, record, tenant: "north", user: "rita", roles: auditor)).Items.Should().ContainSingle();
+        (await ListAsync(host, record, tenant: "north", user: "olga", roles: application)).Items.Should().ContainSingle();
+        (await CallAsync<ListAuditTrail, AuditTrailPage>(host, new ListAuditTrail(), user: "al", roles: ["nothing"])).Error.Code
+            .Should().NotBe(AuditTrailErrors.TenantRequired, "the operation's own permission comes first");
     }
 
     // ---- Whether it can be trusted ---------------------------------------------------------------------------
@@ -539,10 +615,10 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
     // ---- The host --------------------------------------------------------------------------------------------
 
     private Task<StoreTestHost> HostAsync(Action<IServiceCollection>? configure = null, Action<AuthorizationOptions>? grants = null,
-        bool sealed_ = false, bool time = true) {
+        bool sealed_ = false, bool time = true, bool tenants = true) {
         return fixture.CreateHostAsync(StoreHost.Sql, services => {
             if (time) services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
-            services.AddElarionTenantScoping();
+            if (tenants) services.AddElarionTenantScoping();
             services.AddElarionAuthorization(options => {
                 if (grants is null) options.GrantAllToAuthenticated();
                 else grants(options);
@@ -581,9 +657,8 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         var scope = host.CreateScope();
         try {
             scope.Get<Caller>().Become(user, roles ?? []);
-            var context = scope.Get<ITenantContext>();
-            using var _1 = tenant is null ? null : context.Scope(tenant);
-            using var _2 = systemScope ? context.SystemScope() : null;
+            using var _1 = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
+            using var _2 = systemScope ? scope.Get<ITenantContext>().SystemScope() : null;
             return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
         }
         finally {
@@ -591,9 +666,10 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         }
     }
 
-    private static async Task<byte[]> ExportAsync(StoreTestHost host, ExportAuditTrail query, string? tenant = null, string user = "anna") {
+    private static async Task<byte[]> ExportAsync(StoreTestHost host, ExportAuditTrail query, string? tenant = null, string user = "anna",
+        string[]? roles = null) {
         await using var scope = host.CreateScope();
-        scope.Get<Caller>().Become(user, []);
+        scope.Get<Caller>().Become(user, roles ?? []);
         using var _ = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         var file = await scope.Get<IOperation<ExportAuditTrail, Result<ElarionStreamedFile>>>().HandleAsync(query, Ct);
         file.IsSuccess.Should().BeTrue();
@@ -605,11 +681,13 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
 
     private static async Task<IReadOnlyDictionary<string, string>> DetailsAsync(StoreTestHost host, Guid id) {
         await using var scope = host.CreateScope();
+        using var _ = scope.Get<ITenantContext>().SystemScope();
         return (await scope.Get<IAuditTrailReader>().FindAsync(id, Ct))!.Details;
     }
 
     private static async Task<AuditTrailSeal> SealAsync(StoreTestHost host, Guid id) {
         await using var scope = host.CreateScope();
+        using var _ = scope.Get<ITenantContext>().SystemScope();
         return (await scope.Get<IAuditTrailReader>().FindAsync(id, Ct))!.Seal;
     }
 
@@ -619,7 +697,8 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
 
     private static async Task<string> PlanAsync(StoreTestHost host, AuditTrailFilter filter, string? tenant = null) {
         await using var scope = host.CreateScope();
-        using var _ = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
+        var context = scope.Get<ITenantContext>();
+        using var _ = tenant is null ? context.SystemScope() : context.Scope(tenant);
         var statement = ((PostgreSqlAuditTrailReader)scope.Get<IAuditTrailReader>()).StatementOf(filter, 51);
         var plan = await scope.Session.QueryValuesAsync<string>(SqlStatement.Verbatim("EXPLAIN ") + statement, Ct);
         return string.Join('\n', plan);

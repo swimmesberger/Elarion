@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-29
+
+* **Decision**: a person in no tenant reads the audit trail of all tenants only with the permission `auditTrail.allTenants`, and `IAuditTrailReader` refuses to read in no tenant: point 2 of [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md), [spec 0164](../specs/0164-reading-the-audit-trail.md) and [Reading the audit trail](capabilities/reading-the-audit-trail.mdx). The second seal layout stays as decided
+
 ## 2026-12-28
 
 * **Update**: an independent review of [spec 0163](../specs/0163-operating-settings.md), [spec 0164](../specs/0164-reading-the-audit-trail.md) and [spec 0165](../specs/0165-operating-workflows.md): 0165 says what holds while nodes of two builds run (FR-028) and that a change of many whose caller goes away is recorded, 0164 that a call in a tenant without a store is recorded and that nothing in the export runs where a file is split at the semicolon; [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md) had the cause of the failing command wrong and names a rejected alternative more, [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md) says when a host without the line does not start

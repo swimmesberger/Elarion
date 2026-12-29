@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 
 namespace Elarion.Abstractions.Auditing;
@@ -14,9 +15,12 @@ namespace Elarion.Abstractions.Auditing;
 /// the handler <c>[Auditable]</c> where who read the history matters.
 /// </para>
 /// <para>
-/// <b>It keeps tenants apart.</b> A caller in a tenant sees the entries made in that tenant and no other. A caller in no tenant
-/// or in the system scope sees every entry of the store, those from before the trail kept the tenant among them. Under a store
-/// per tenant a caller in a tenant sees the trail of its store, and a caller in no tenant that of the application's own.
+/// <b>It keeps tenants apart.</b> A caller in a tenant sees the entries made in that tenant and no other. Work that spans every
+/// tenant declares it with <see cref="ITenantContext.SystemScope"/> and sees every entry of the store, those from before the
+/// trail kept the tenant among them. A read in no tenant throws <see cref="TenantScopeViolationException"/>, since it is also
+/// that of a person whose tenant could not be told; <see cref="StatusAsync"/> alone answers there, without the trail's extent.
+/// Under a store per tenant a caller in a tenant sees the trail of its store, and the system scope that of the application's
+/// own. A host without tenants has one trail, which every caller sees.
 /// </para>
 /// <para>
 /// It is a shared port (ADR-0204): the host refuses to start when a module injects it and the audit trail has no reader, which
@@ -86,4 +90,10 @@ public static class AuditTrailErrors {
 
     /// <summary>An export without a time range, or with one of more than 366 days.</summary>
     public const string InvalidRange = "audit_trail.invalid_range";
+
+    /// <summary>
+    /// The host has tenants, the call is in none, and the caller does not hold <c>auditTrail.allTenants</c>, with which a person
+    /// reads the entries of every tenant.
+    /// </summary>
+    public const string TenantRequired = "audit_trail.tenant_required";
 }
