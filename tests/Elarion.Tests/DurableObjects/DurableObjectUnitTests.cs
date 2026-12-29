@@ -3,6 +3,7 @@ using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Hosting;
 using Elarion.DurableObjects;
 using Elarion.Hosting;
+using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -145,12 +146,6 @@ public sealed class DurableObjectUnitTests {
     }
 
     [Fact]
-    public void Spec0074_FR030_WithoutAListener_NoSpanIsStarted() {
-        DurableObjectTelemetry.StartCall(Counter.Name, "AddAsync").Should().BeNull();
-        DurableObjectTelemetry.StartWait().Should().Be(0);
-    }
-
-    [Fact]
     public async Task Spec0074_FR028_AHostOnSqliteWithADurableObject_RefusesToStart_NamingTheObjectAndTheDatabase() {
         var path = Path.Combine(Path.GetTempPath(), $"elarion-durable-{Guid.NewGuid():N}.db");
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
@@ -214,5 +209,18 @@ public sealed class DurableObjectUnitTests {
         DurableObjectsPackageDefaults.Refusal([], "SQLite").Should().BeNull();
         DurableObjectsPackageDefaults.Refusal([CounterDurableObjectHandle.Descriptor, PairingDurableObjectHandle.Descriptor], "no database")
             .Should().Contain("(and 1 more)").And.Contain("runs on no database");
+    }
+}
+
+/// <summary>
+/// Without a listener (FR-030) a call starts no span. Runs alone, after the tests that run in parallel: some of them listen to
+/// every source of the process.
+/// </summary>
+[Collection(nameof(JobTelemetryWithoutListeners))]
+public sealed class DurableObjectTelemetryListenerTests {
+    [Fact]
+    public void Spec0074_FR030_WithoutAListener_NoSpanIsStarted() {
+        DurableObjectTelemetry.StartCall(Counter.Name, "AddAsync").Should().BeNull();
+        DurableObjectTelemetry.StartWait().Should().Be(0);
     }
 }
