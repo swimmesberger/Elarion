@@ -510,9 +510,8 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
                 using var either = CancellationTokenSource.CreateLinkedTokenSource(wake.Token, stop);
                 try {
-                    // Its end would otherwise run what follows inside the Cancel of whoever interrupted it.
-                    if (!await connection.WaitAsync(_timings.QuietInterval, either.Token)
-                            .ConfigureAwait(ConfigureAwaitOptions.ForceYielding))
+                    if (!await InterruptibleAsync(token => connection.WaitAsync(_timings.QuietInterval, token), either.Token)
+                            .ConfigureAwait(false))
                         await AskAsync("SELECT 1", _timings.CallerTimeout).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested && wake.IsCancellationRequested) {
@@ -557,7 +556,8 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
             var started = Stopwatch.GetTimestamp();
             while (!isHeard) {
                 var left = _timings.EchoTimeout - Stopwatch.GetElapsedTime(started);
-                if (left <= TimeSpan.Zero || !await connection.WaitAsync(left, stop).ConfigureAwait(false) && !isHeard)
+                if (left <= TimeSpan.Zero
+                    || !await InterruptibleAsync(token => connection.WaitAsync(left, token), stop).ConfigureAwait(false) && !isHeard)
                     throw new InvalidOperationException(
                         "Nothing arrives that this node sends itself. A connection pooler in transaction mode keeps it back: name the "
                         + $"database directly in '{NodeHintsOptions.ConnectionStringKey}'.");
@@ -590,6 +590,21 @@ internal sealed class PostgreSqlHints : INodeHints, ISqlTransactionHints, IAsync
 
             TellReceived(args.Channel, args.Payload);
         }
+    }
+
+    /// <summary>Begins a wait of Npgsql that <paramref name="interrupt"/> ends, whenever it comes.</summary>
+    /// <remarks>
+    /// A wait of Npgsql (10.0.3) looks at its token and then sets its timeout, and it forgets a cancellation that comes in between:
+    /// it goes on to its end, and no other cancellation reaches it. So the wait has a token of its own, which is cancelled only after
+    /// the wait has returned its task, because by then it reads.
+    /// </remarks>
+    internal static async Task<bool> InterruptibleAsync(Func<CancellationToken, Task<bool>> wait, CancellationToken interrupt) {
+        using var ends = new CancellationTokenSource();
+        var waiting = wait(ends.Token);
+        // At once, when the interruption came meanwhile.
+        using var _ = interrupt.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), ends);
+        // Its end would otherwise run what follows inside the Cancel of whoever interrupted it.
+        return await waiting.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
     }
 
     private void TellReceived(string wireName, string text) {
