@@ -1075,6 +1075,22 @@ when a property is marked `[SqlKey]`, its key statements, at build time and with
 The SQL tier's counterpart of an EF Core entity.
 _Avoid_: row record, entity (EF Core's term), row DTO, model
 
+**Search column**:
+A stored generated column that holds what people may look for in a record, folded by `elarion_search_text`: lower case, without
+accents, with one space for whatever is no letter or digit. `SearchPageAsync` compares it with what a person typed (ADR-0319,
+spec 0166).
+_Avoid_: search index (an index over it is optional), full-text column (that is a `tsvector`)
+
+**Similar hit**:
+A record that a search answers because its words resemble the typed ones, after no record contained them. The whole page is
+marked (`SearchPage<T>.Similar`); it needs `pg_trgm` (ADR-0319, spec 0166).
+_Avoid_: fuzzy match, suggestion (which offers other words)
+
+**Vector column**:
+A column of pgvector's type `vector` or `halfvec` that holds an embedding: the numbers a model computes from a text so that texts
+of similar meaning are near each other. A SQL record maps it as `float[]` (ADR-0319, spec 0166).
+_Avoid_: embedding field, vector store (a separate database)
+
 **Instance per tenant**:
 The usual model of tenancy: every tenant has a deployment of its own, with its process, configuration and database, and the
 application knows no tenant. It uses no tenancy feature, and everything in it is "in no tenant". An application built for a

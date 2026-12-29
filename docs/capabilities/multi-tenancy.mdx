@@ -209,6 +209,10 @@ Row-level security does not apply to a superuser or a login with `BYPASSRLS`: th
 (`TenantRowsLoginSkipsPolicies`) when its login is one. SQLite has no row-level security; `EnforceTenantRows()` throws
 there, and the predicate and `ELSQL068` are the guard.
 
+**Connect to the server itself, not to a pooler in transaction mode** such as PgBouncer. `elarion.tenant` belongs to the
+connection, and the pooler hands connections from one client to the next, so a statement can run in the tenant another
+client set. The host cannot tell a pooler from the server and does not warn.
+
 **What the policy guards against.** It catches a statement that forgot the tenant: a hand-written query without the
 predicate, a connection opened past the session, an EF Core query. It does not stop SQL that the application's own
 login runs on purpose. `elarion.tenant` is a setting any login sets for itself, so a connection that runs

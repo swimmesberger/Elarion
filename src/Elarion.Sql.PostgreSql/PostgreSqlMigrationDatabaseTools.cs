@@ -271,9 +271,11 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
         await transaction.CommitAsync(cancellationToken);
     }
 
+    // Without a command timeout: CREATE DATABASE and DROP DATABASE can wait for a checkpoint of a busy server, and a drop
+    // cancelled halfway leaves a database that takes no connections.
     private async Task ExecuteOnMaintenanceAsync(string sql, CancellationToken cancellationToken) {
         var builder = new NpgsqlConnectionStringBuilder(configuredConnectionString) {
-            Database = MaintenanceDatabase, Pooling = false, SearchPath = null
+            Database = MaintenanceDatabase, Pooling = false, SearchPath = null, CommandTimeout = 0
         };
         await using var connection = new NpgsqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);

@@ -95,7 +95,8 @@ opens. To keep it, name the old directory with `PersistKeysToFileSystem` for the
    # The one entry opens.
    ```
 
-3. Start the application, in whatever directory.
+3. Start the application, in whatever directory. Its waiting jobs and events run at once; to look at them first, see
+   [what a restored database does](/docs/one-postgresql#what-a-restored-database-does).
 
 `check` changes nothing. It exits with 0 when every entry opens, with 1 when one does not, and with 2 when it could not
 look, because the database does not answer or no master key is set. `--json` writes the same as one document.

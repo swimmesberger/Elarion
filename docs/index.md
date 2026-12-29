@@ -85,6 +85,7 @@ okf_version: "0.2"
 
 * [Introduction](index.mdx) - what Elarion is; the landing page of the documentation website.
 * [Why Elarion](why-elarion.mdx) - the problems the framework takes on and the bets it makes.
+* [One PostgreSQL](one-postgresql.mdx) - what an application keeps in the one database it already runs, what it costs, backup and restore, and when to move a part off.
 * [Getting started](getting-started/index.mdx) - installation, quickstart and project structure.
 * [Tutorial](tutorial/index.mdx) - one application built step by step.
 * [Concepts](concepts/index.mdx) - current behavior and public API of the application model: handlers, modules, authorization, validation, actors.

@@ -59,6 +59,26 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
         (await host.Catalog.FindAsync("acme", Ct))!.State.Should().Be(TenantState.Erased);
     }
 
+    // Both can wait for a checkpoint, which takes longer than a command's timeout on a busy server, and a DROP DATABASE
+    // that the timeout cancels can leave a database that PostgreSQL refuses to connect to.
+    [Fact]
+    public async Task CreatingAndDroppingAStoreOutlastTheCommandTimeout() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var catalog = await fixture.CreateDatabaseAsync(Ct);
+        await using var services = new ServiceCollection().AddLogging()
+            .AddElarionPostgreSqlTenantStores(new NpgsqlConnectionStringBuilder(catalog) { CommandTimeout = 1 }.ConnectionString)
+            .BuildServiceProvider();
+        var stores = services.GetRequiredService<ITenantStoreProvider>();
+        var store = stores.Locate("acme");
+        var wait = TimeSpan.FromSeconds(2);
+
+        await fixture.KeepWaitingAsync("template1", wait, () => stores.CreateAsync(store, Ct), Ct);
+        (await DatabasesAsync(catalog)).Should().Contain(store);
+
+        await fixture.KeepWaitingAsync(store, wait, () => stores.DropAsync(store, Ct), Ct);
+        (await DatabasesAsync(catalog)).Should().NotContain(store);
+    }
+
     [Fact]
     public async Task ANewerNodeMigratesEveryTenantDatabaseAfterTheCatalog() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);

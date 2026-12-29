@@ -246,7 +246,7 @@ internal sealed class TenantStores(
                 database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(factory.Options, logger);
             }
             else {
-                dataSource = provider.CreateDataSource(location);
+                dataSource = provider.CreateDirectDataSource(location);
                 database = provider.CreateMigrationDatabase(dataSource, factory.Options, logger);
             }
 
@@ -317,7 +317,7 @@ internal sealed class TenantStores(
                 _tools = _stores.Root.GetRequiredService<IMigrationDatabaseTools>();
             }
             else {
-                _dataSource = _stores.Provider.CreateDataSource(_location);
+                _dataSource = _stores.Provider.CreateDirectDataSource(_location);
                 database = _stores.Provider.CreateMigrationDatabase(_dataSource, _stores.Factory.Options, _stores.Logger);
                 _tools = _stores.Provider.CreateTools(_location, _dataSource);
             }

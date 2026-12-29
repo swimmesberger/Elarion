@@ -990,8 +990,8 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
 - **Not an event.** A job is one instruction to one handler. A fact that other modules react to is an
   [integration event](/docs/capabilities/events); see
   [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
-- **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
-  already runs, which sets the ceiling: in the
+- **Not a job engine for any volume.** The defaults target one to ten nodes on
+  [the one PostgreSQL](/docs/one-postgresql) the application already runs, which sets the ceiling: in the
   [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
   one PostgreSQL on a developer machine started about 5,500 jobs per second with ten nodes and handlers that do nothing.
   Nodes take jobs side by side, except from a queue with a limit across nodes (`AcrossNodes`), which one node at a time

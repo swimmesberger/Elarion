@@ -93,6 +93,17 @@ the upgrade. The second step comes before every other: put each context on the s
   days. A command nobody did in time expires. A host composed with `AddElarion` on PostgreSQL has it by referencing the package;
   `AddElarionInMemoryClientCommands()` is for tests. The build reports `ELCMD001`, and a host that declares one and cannot keep it does not
   start. See [Client commands](https://elarion.wimmesberger.dev/docs/capabilities/connections/client-commands).
+- **A pooler for tenant stores on PostgreSQL** (`Elarion.Sql.PostgreSql`, `Elarion.Sql`, ADR-0320, spec 0033).
+  `PostgreSqlTenantStoreOptions.PoolerConnectionString`, such as `Host=pgbouncer;Port=6432`, names a pooler in transaction mode
+  for the connections that serve a tenant. The catalog, migrations, the database commands and creating, exporting and erasing a
+  store connect to the server that the catalog's connection string names, so one process serves through the pooler, migrates at
+  start and provisions tenants. Nothing is prepared through the pooler unless its string gives `Max Auto Prepare`. The
+  documentation used to put the pooler in front of the whole server: if you did, nodes can miss client events, settings changes
+  and the hints that wake the workers, without an error, and a migration can leave its lock behind on a connection of the
+  pooler. Point the catalog's connection string at the server and name the pooler here. A host that also uses `RunAs` or
+  `EnforceTenantRows()` refuses to start. **Breaking** for your own `ITenantStoreProvider`: add `CreateDirectDataSource`, which
+  returns what `CreateDataSource` does when no pooler is involved. See [A pooler in front of the tenants'
+  databases](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#a-pooler-in-front-of-the-tenants-databases).
 - **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Generators`, ADR-0287,
   spec 0138). `[ResourceFilter<Contact>]`, until now for EF Core entities, declares which rows of a `[SqlRecord]` a caller may
   access: owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as
@@ -3614,6 +3625,10 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Creating and dropping a database has no command timeout** (`Elarion.Sql.PostgreSql`). Provisioning, resetting and erasing a
+  tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
+  `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that
+  PostgreSQL refuses to connect to (`cannot connect to invalid database`). Erase or reset such a tenant again to drop it.
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
@@ -3977,6 +3992,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- **One PostgreSQL.** A new page, [One PostgreSQL](https://elarion.wimmesberger.dev/docs/one-postgresql), says what an application
+  can keep in the database it already runs, what that costs, how to size connections and find long transactions, what a dump does
+  not hold, what a restored database does when a host starts on it, and when to move a part off.
 - **A bundled generator runs wherever its package is in the restore graph.** The pages on installation, project and
   solution structure, hosting, the tutorial, troubleshooting and the package reference said NuGet analyzer assets are
   not transitive, so a generator would run only in an assembly that references its package directly. Measured on the

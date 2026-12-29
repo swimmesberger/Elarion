@@ -301,11 +301,8 @@ its own tenant's scope.
 A connection pool belongs to one database, so each tenant a node serves has a pool of its own. They are small (four
 connections, `PostgreSqlTenantStoreOptions.MaxPoolSize`), opened on the first request and closed when idle
 (`TenantStoreOptions.PoolIdleTimeout`, five minutes; idle connections after a minute). Ten nodes that each serve fifty
-tenants at once may hold two thousand connections: once a node serves hundreds of tenants at a time, put a pooler
-such as PgBouncer, in transaction mode, between the nodes and the server. The tier prepares the statements a connection
-runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the-tier-does-per-provider)), so the pooler
-must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
-`Max Auto Prepare=0` to the connection string.
+tenants at once may hold two thousand connections: once a node serves hundreds of tenants at a time, put
+[a pooler](#a-pooler-in-front-of-the-tenants-databases) between the nodes and the tenants' databases.
 
 The worker of the queues uses every tenant's pool once a second, or a few times a minute on the only node of a host, and so does that of the journals where the host has
 them. So on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
@@ -313,11 +310,73 @@ hundred connections. To hold fewer, raise `Elarion:Queues:PollingInterval` and `
 workers on a few nodes only (`RunWorker` in both sections set to `false` on the others, which still enqueue, append and
 publish), or put the pooler in front.
 
+### A pooler in front of the tenants' databases
+
+A pooler such as PgBouncer in transaction mode gives a client a connection to the server for one transaction at a time, so
+all nodes share a few connections to a tenant's database instead of holding a pool each. Name it beside the catalog's
+connection string:
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(
+    builder.Configuration.GetConnectionString("app"),         // Host=db;Database=app;…: the server itself
+    configurePostgreSql: postgres =>
+        postgres.PoolerConnectionString = builder.Configuration.GetConnectionString("pooler")));   // Host=pgbouncer;Port=6432
+```
+
+Each setting the pooler's string gives replaces the catalog's (`SSL Mode`, `Username`), and what it leaves out stays. The
+database is always the tenant's. Without the string, every connection goes to the server.
+
+What belongs to a session does not work through such a pooler, `LISTEN` and session locks among it
+([PgBouncer's table](https://www.pgbouncer.org/features.html)), and the framework uses both. So only the connections that
+serve a tenant go through it:
+
+| What | Where it connects |
+|---|---|
+| A tenant's requests and the workers in its store | the pooler |
+| The catalog, on which a node hears the others: hints that wake the workers, client events, settings changes | the server |
+| Migrating a store: at start, `db migrate`, `ProvisionAsync`, `ActivateAsync`, `MigrateAsync` | the server |
+| Creating, exporting and erasing a store, and the other [database commands](/docs/reference/commands) | the server |
+
+<Callout type="warn">
+The catalog's connection string must never name the pooler. A migration could leave its lock behind on a connection of the
+pooler, for which the next migration waits. With several nodes a node would also not hear the others, which only
+[a warning in the log](/docs/capabilities/node-hints#when-a-node-does-not-hear) tells.
+</Callout>
+
+- **The pooler must accept every tenant's database**, also one provisioned later: in PgBouncer, `* = host=db port=5432`
+  under `[databases]`.
+- **Limit it for all tenants together.** A connection to the server belongs to one database, so PgBouncer keeps a pool per
+  tenant: `default_pool_size` (20) counts for each, and `max_user_connections` for all tenants of the application's login.
+  A lower `server_idle_timeout` frees the connections of tenants nobody uses.
+- **Prepared statements are off through the pooler.** On the server itself the tier prepares the statements a connection
+  runs often ([per provider](/docs/capabilities/sql-mapping#what-the-tier-does-per-provider)). To have that here too, add
+  `Max Auto Prepare=64` to the pooler's string, but only if the pooler keeps them: PgBouncer 1.21 or later with
+  `max_prepared_statements` above 0, which is its default since 1.24. Otherwise statements fail with
+  `prepared statement "_auto0" already exists`, or run the statement another connection prepared and **return its rows
+  without an error**.
+- **A `Search Path`** in the catalog's connection string needs PgBouncer 1.26 or later. Earlier versions refuse it by default.
+- **The framework sets `No Reset On Close=true`** for these connections. It turns off the reset Npgsql sends when a
+  connection goes back to its pool, which [makes no sense in this mode](https://www.npgsql.org/doc/compatibility.html#pgbouncer).
+- **Your own SQL must not use a session either** in a tenant's store: no `SET` without `LOCAL`, no `pg_advisory_lock`, no
+  `LISTEN` and no temporary table that outlives its transaction.
+- **Two settings do not go with a pooler**, and the host refuses to start: `RunAs` of the
+  [module roles](/docs/capabilities/migrations#module-roles) and
+  [`EnforceTenantRows()`](/docs/capabilities/multi-tenancy). Both live in the session: the pooler would refuse the role, and a
+  statement could run in the tenant another client set. The second is not needed where each tenant has a database.
+
+`ConfigureDataSource` is for everything else, such as a type mapping. It runs for every data source, the pooled ones
+included, after the pooler's settings are applied. Creating, exporting and erasing a store connect with the catalog's
+connection string alone, so a password belongs there and not in a password provider.
+
+A host with one database, an [instance per tenant](#an-instance-per-tenant) among them, listens and migrates on the
+connections it serves from. The setting has no effect there: connect the host to the server itself.
+
 ## Tests
 
 `TenantStoreTestFixture` in `Elarion.Testing` leases a catalog per parallel test worker and keeps the declared
 tenants' stores beside it, each emptied between tests that commit; see
-[A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page.
+[A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page. Leave the pooler's connection
+string out of the test configuration: the tests' stores are on the test server.
 
 ## Out of scope
 

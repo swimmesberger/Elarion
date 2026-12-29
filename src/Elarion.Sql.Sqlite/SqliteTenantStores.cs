@@ -22,6 +22,10 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
         return new SqliteDataSource(ConnectionString(location));
     }
 
+    public DbDataSource CreateDirectDataSource(string location) {
+        return CreateDataSource(location);
+    }
+
     public async Task CreateAsync(string location, CancellationToken cancellationToken) {
         Directory.CreateDirectory(Path.GetDirectoryName(location)!);
         var builder = new SqliteConnectionStringBuilder(ConnectionString(location)) {
