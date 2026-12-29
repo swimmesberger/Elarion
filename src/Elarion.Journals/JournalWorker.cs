@@ -23,6 +23,7 @@ namespace Elarion.Journals;
 /// </remarks>
 internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService {
     private static readonly TimeSpan BehindRefresh = TimeSpan.FromSeconds(15);
+    private static readonly Woken Everything = new(true, null);
 
     private readonly IServiceScopeFactory _scopes;
     private readonly JournalCatalog _catalog;
@@ -72,12 +73,27 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
     /// <summary>How often this node looked into its stores.</summary>
     internal int Polls => _stores.Values.Sum(static store => store.Polls);
 
+    /// <summary>How often it was the turn of its stores, whether this node looked or rested, for the tests that it rests.</summary>
+    internal int Turns => _stores.Values.Sum(static store => store.Turns);
+
+    /// <summary>Whether this node rests in each of its stores (ADR-0322).</summary>
+    internal bool Rests => !_stores.IsEmpty && _stores.Values.All(static store => store.Rests);
+
+    /// <summary>How long this node waits between two rounds of upkeep when it runs no consumers.</summary>
+    internal TimeSpan UpkeepWithoutConsumers =>
+        _stores.Values.Select(static store => store.UpkeepWithoutConsumers).DefaultIfEmpty(JournalStoreWorker.UpkeepInterval).Min();
+
     /// <summary>How many slices this node has.</summary>
     internal int SliceCount => _stores.Values.Sum(static store => store.SliceCount);
 
     /// <summary>Whether no other worker lives in the store, so nobody has to be told of an append.</summary>
     internal bool IsAlone(string store) {
         return _stores.TryGetValue(store, out var worker) && worker.IsAlone;
+    }
+
+    /// <summary>The id this node is registered under in the store, or <see langword="null"/>.</summary>
+    internal Guid? WorkerId(string store) {
+        return _stores.TryGetValue(store, out var worker) && worker.IsRegistered ? worker.Lease.Id : null;
     }
 
     internal void Reassign(string store) {
@@ -149,7 +165,7 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
     // Journals that are only read as streams still let their old entries go.
     private async Task TendAsync(CancellationToken ct) {
         while (true) {
-            await Task.Delay(JournalStoreWorker.UpkeepInterval, _time, ct).ConfigureAwait(false);
+            await Task.Delay(UpkeepWithoutConsumers, _time, ct).ConfigureAwait(false);
             try {
                 await TidyAsync(ct).ConfigureAwait(false);
             }
@@ -160,16 +176,18 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
     }
 
     private async Task LoopAsync(CancellationToken ct) {
-        IReadOnlyCollection<string>? woken = null;
+        var woken = Everything;
         var counted = 0L;
         while (true) {
             ct.ThrowIfCancellationRequested();
             try {
                 _wasFull = false;
-                if (woken is null || woken.Any(store => !_stores.ContainsKey(store))) await EveryStoreAsync(PollAsync, ct).ConfigureAwait(false);
+                if (woken.Stores is not { } named || named.Any(store => !_stores.ContainsKey(store)))
+                    await EveryStoreAsync(async (scopes, token) => await PollAsync(await StoreAsync(scopes, token).ConfigureAwait(false), woken, token)
+                        .ConfigureAwait(false), ct).ConfigureAwait(false);
                 else
-                    foreach (var store in woken)
-                        await PollAsync(_stores[store], ct).ConfigureAwait(false);
+                    foreach (var store in named)
+                        await PollAsync(_stores[store], woken, ct).ConfigureAwait(false);
 
                 if (JournalTelemetry.BehindObserved && (counted == 0 || Stopwatch.GetElapsedTime(counted) > BehindRefresh)) {
                     counted = Stopwatch.GetTimestamp();
@@ -178,6 +196,8 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) {
                 _logger.LogError(ex, "The journals could not be read; the next poll tries again.");
+                // The round may have ended before the turn of a store that was told to look.
+                foreach (var store in _stores.Values) store.LookNext();
             }
 
             woken = await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, ct).ConfigureAwait(false);
@@ -190,13 +210,9 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
         if (_ownStore is not null) await work(_ownStore, ct).ConfigureAwait(false);
     }
 
-    private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
-        await PollAsync(await StoreAsync(scopes, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-    }
-
-    private async Task PollAsync(JournalStoreWorker store, CancellationToken ct) {
+    private async Task PollAsync(JournalStoreWorker store, Woken woken, CancellationToken ct) {
         try {
-            await store.PollAsync((slice, page) => Start(store, slice, page), ct).ConfigureAwait(false);
+            await store.PollAsync((slice, page) => Start(store, slice, page), woken.Tells(store.Key), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The look into the journals waited for a busy database.");

@@ -21,9 +21,10 @@ For all but the last there is nothing to register or call: the checks come with 
   [client events](/docs/capabilities/events/client-events) stream, the answers of
   [stream handlers](/docs/capabilities/transports/server-streaming) and [journals](/docs/capabilities/journals#reading-it-as-a-stream),
   [ordered streams](/docs/capabilities/events/streams), and gRPC server streaming.
-- **When:** within a second of the change on every node that shares the PostgreSQL database. A notice between the nodes that is
-  lost, and a change nobody announces, such as an expiry, take up to a minute. Without PostgreSQL the second holds on the node
-  that made the change, and the minute on the others.
+- **When:** within a second of the change, on every node of a host that sets
+  [`Elarion:SeveralNodes`](/docs/capabilities/node-hints). A notice between the nodes that is lost, and a change nobody announces,
+  such as an expiry, take up to a minute. Without the setting the second holds on the node that made the change, and the minute on
+  the others.
 - **What the client sees:** a WebSocket is closed with `1008` `revoked`, a TCP peer sees its connection end, and gRPC answers
   `UNAUTHENTICATED`. A stream over HTTP breaks off, so an export never looks complete. The stream of client events ends as it does at
   the expiry of a token. The attempt to open a stream again is answered `401`, also when the host still accepts the cookie.

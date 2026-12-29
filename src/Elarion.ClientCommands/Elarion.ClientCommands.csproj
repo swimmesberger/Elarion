@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>

@@ -16,9 +16,9 @@ const batteries: {
 }[] = [
   {
     seam: 'IHandlerCache',
-    name: 'HybridCache, two tiers',
-    body: 'In-process L1 plus a distributed L2. The recommended L2 is a PostgreSQL UNLOGGED table — reuse the database you already run instead of operating Redis.',
-    packages: 'Elarion.Caching · .PostgreSql',
+    name: 'A cache that hears commits',
+    body: 'Results stay in the memory of the process, and the commit of a command evicts them. With several nodes, every node hears it over the PostgreSQL you already run.',
+    packages: 'Elarion',
     icon: 'bolt',
   },
   {

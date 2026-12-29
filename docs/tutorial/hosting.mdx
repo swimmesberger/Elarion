@@ -57,9 +57,8 @@ vulnerability, and with warnings treated as errors the restore fails on it
 ([Versions an application pins](/docs/reference/packages#versions-an-application-pins)).
 
 <Callout type="info">
-  Handler caching and resilience are opt-in packages — `Elarion.Caching` (`[Cacheable]`/`[CacheInvalidate]`)
-  and `Elarion.Resilience` (`[Resilient]` on handlers). The Elarion core ships neither runtime
-  ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)), so reference each package only when you use it; the
+  Resilience is an opt-in package, `Elarion.Resilience` (`[Resilient]` on handlers). The Elarion core does not ship
+  that runtime ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)), so reference such a package only when you use it; the
   [installation page](/docs/getting-started/installation) lists them. Referencing one is enough: the host registers
   it when a module uses it, and refuses to start when a module uses one that is not referenced.
 </Callout>
@@ -272,6 +271,11 @@ error `ClientEmailTaken`. See
 </Step>
 
 </Steps>
+
+<Callout type="info">
+  This host is one node, which is the default. Set `Elarion:SeveralNodes` to `true` before you start a second copy of it or a worker on
+  the same database, or the nodes do not tell each other what changed. See [Several nodes and hints](/docs/capabilities/node-hints).
+</Callout>
 
 ## What the host owns — and what it doesn't
 

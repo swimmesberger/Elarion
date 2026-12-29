@@ -303,7 +303,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     public async Task FR016_ACommandWhoseHintWasLost_IsFoundInTheNextRound() {
         // No round before the node starts: one that is still running would find the second command.
         await using var node = new CommandNode(
-            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.AddSingleton<ISqlHints, LostHints>()), true);
+            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.ReplaceNodeHints(new LostHints())), true);
         await using var caller = new CommandCaller(node.Host.Services);
         var first = await caller.SendAsync(new UpdateKiosk("4.2"));
         await using var watch = new Watch(caller);
@@ -322,6 +322,30 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         caller.Time.Advance(ClientCommandWatches.Interval);
 
         await watch.HasAsync(first, command, third);
+    }
+
+    // ADR-0322: the round of the only node is long, so what waits behind a paused queue is looked for by its watcher.
+    [Fact]
+    public async Task OnTheOnlyNode_ACommandBehindAPausedQueue_ComesSoonAfterThatGoesOn() {
+        await using var node = await CommandNode.StartAsync(await fixture.CreateHostAsync(StoreHost.Sql,
+            static services => services.AddElarionNodeHints(static options => options.SeveralNodes = false)));
+        await using var caller = new CommandCaller(node.Host.Services);
+        var control = caller.Services.GetRequiredService<IQueueControl>();
+        await using var watch = new Watch(caller);
+        await control.PauseAsync("clients.command", "maintenance", Ct);
+        var command = await caller.SendAsync(new UpdateKiosk("4.2"));
+        await Task.Delay(300, Ct);
+        watch.Commands.Should().BeEmpty();
+        await control.ResumeAsync("clients.command", Ct);
+        var resumedAt = caller.Now;
+
+        await Eventually(() => {
+            caller.Time.Advance(TimeSpan.FromSeconds(1));
+            return watch.Commands.Count > 0;
+        });
+
+        watch.Commands.Should().Equal(command);
+        (caller.Now - resumedAt).Should().BeLessThan(ClientCommandWatches.OnlyNodeInterval / 2);
     }
 
     // The queue finds such a command a moment after its commit, and nothing tells the watcher.
@@ -526,6 +550,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddSeveralNodes();
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlClientCommands();
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
@@ -629,20 +654,5 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(Ct);
-    }
-
-    private sealed class LostHints : ISqlHints {
-        public void Send(string channel, string name) {
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

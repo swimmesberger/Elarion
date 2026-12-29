@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Threading.Channels;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
@@ -19,8 +20,8 @@ namespace Elarion.Identity;
 /// <remarks>
 /// What opens is entered first and asked about after that, so a change that commits after the checks have read finds it in the
 /// list. Without a registered check nothing is entered, and while nothing is open no timer runs and no check is asked. The node
-/// listens to the relay from the first time something opens, once the host has started: without its loops nobody would read
-/// what it hears, and listening costs a database connection.
+/// listens for hints from the first time something opens, once the host has started: without its loops nobody would read
+/// what it hears, and with several nodes listening costs a database connection.
 /// </remarks>
 internal sealed class OpenSignIns(
     IServiceProvider services,
@@ -28,8 +29,11 @@ internal sealed class OpenSignIns(
     IEnumerable<SignInCheckDescriptor> checks,
     TimeProvider? timeProvider = null,
     ClaimsCurrentUserOptions? currentUser = null,
-    ISignInRelay? relay = null,
-    ILogger<OpenSignIns>? logger = null) : BackgroundService, IOpenSignIns, ISignInRelayListener {
+    INodeHints? hints = null,
+    ILogger<OpenSignIns>? logger = null) : BackgroundService, IOpenSignIns, INodeHintListener {
+    /// <summary>The channel of the hints, each the id of a user whose sign-in changed.</summary>
+    internal const string Channel = "elarion_sign_ins";
+
     /// <summary>How often everything is asked about. The spec allows 60 seconds, the reads and the end included.</summary>
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(50);
 
@@ -45,12 +49,13 @@ internal sealed class OpenSignIns(
     private ITimer? _timer;
     private IAsyncDisposable? _listening;
     private bool _running;
+    private volatile bool _isEntering;
 
-    private readonly Channel<string> _changed = Channel.CreateUnbounded<string>(
+    private readonly Channel<string> _changed = System.Threading.Channels.Channel.CreateUnbounded<string>(
         new UnboundedChannelOptions { SingleReader = true });
 
     // One waiting round is enough: it looks at everything.
-    private readonly Channel<bool> _rounds = Channel.CreateBounded<bool>(
+    private readonly Channel<bool> _rounds = System.Threading.Channels.Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
 
     /// <summary>
@@ -89,19 +94,20 @@ internal sealed class OpenSignIns(
     /// <inheritdoc />
     public void AskAgain(string userId) {
         ArgumentException.ThrowIfNullOrEmpty(userId);
-        // What a relay sends reaches this node as well.
-        if (relay is not null) relay.Send(userId);
-        else Changed(userId);
+        // A hint reaches this node as well, once it listens.
+        if (hints is not null) hints.Send(Channel, userId);
+        else Received(userId);
     }
 
     /// <inheritdoc />
-    public void Changed(string userId) {
-        _changed.Writer.TryWrite(userId);
+    public void Received(string text) {
+        _changed.Writer.TryWrite(text);
     }
 
     /// <inheritdoc />
     public void Listening() {
-        _rounds.Writer.TryWrite(true);
+        // Heard from before anything was asked about: what is opening is entered already and asked about next.
+        if (!_isEntering) AskAll();
     }
 
     /// <inheritdoc />
@@ -152,6 +158,10 @@ internal sealed class OpenSignIns(
         base.Dispose();
     }
 
+    private void AskAll() {
+        _rounds.Writer.TryWrite(true);
+    }
+
     private async Task AskChangedAsync(CancellationToken stoppingToken) {
         while (await _changed.Reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false)) {
             var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -174,16 +184,20 @@ internal sealed class OpenSignIns(
     private void Enter(Entry entry) {
         lock (_gate) {
             _open.Add(entry);
-            if (_running && _open.Count == 1) Watch();
+            if (!_running || _open.Count != 1) return;
+
+            _isEntering = true;
+            Watch();
+            _isEntering = false;
         }
     }
 
     // Under the gate, when the list is no longer empty.
     private void Watch() {
         _timer ??= OwnFlow.Start(this, static self => self._time.CreateTimer(
-            static state => ((OpenSignIns)state!).Listening(), self, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
+            static state => ((OpenSignIns)state!).AskAll(), self, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
         _timer.Change(Interval, Interval);
-        _listening ??= relay?.Listen(this);
+        _listening ??= hints?.Listen(Channel, this);
     }
 
     private void Leave(Entry entry) {

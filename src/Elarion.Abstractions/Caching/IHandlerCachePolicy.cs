@@ -3,57 +3,38 @@ using System.Text.Json;
 namespace Elarion.Abstractions.Caching;
 
 /// <summary>
-/// Describes cache behavior for one generated handler/request pair.
+/// How one <c>[Cacheable]</c> handler is cached. Generated for each of them.
 /// </summary>
-/// <typeparam name="TRequest">The handler request type.</typeparam>
-public interface IHandlerCachePolicy<in TRequest> {
+/// <typeparam name="TRequest">The handler's request.</typeparam>
+/// <typeparam name="TResponse">The handler's response.</typeparam>
+public interface IHandlerCachePolicy<in TRequest, TResponse> {
     /// <summary>
     /// Stable prefix identifying the handler and generated key version.
     /// </summary>
-    /// <remarks>
-    /// Changing this value effectively invalidates old entries because new requests use a new
-    /// physical key namespace.
-    /// </remarks>
     string KeyPrefix { get; }
 
-    /// <summary>Duration for cache entries created by this policy.</summary>
+    /// <summary>How long a result is answered at most, counted from the start of the handler that computed it.</summary>
     TimeSpan Expiration { get; }
 
     /// <summary>Logical scope for keys and tags created by this policy.</summary>
     HandlerCacheScope Scope { get; }
 
     /// <summary>
-    /// Logical tags associated with entries created by this policy.
+    /// The tags a result is kept under. A command evicts it with one of them (<see cref="IHandlerCacheInvalidationPolicy.Tags"/>).
     /// </summary>
-    /// <remarks>
-    /// Tags must match the tags used by <see cref="IHandlerCacheInvalidationPolicy"/> for
-    /// mutating handlers that should invalidate these entries.
-    /// </remarks>
     IReadOnlyList<string> Tags { get; }
 
     /// <summary>
-    /// Creates the request-specific key suffix.
-    /// </summary>
-    /// <remarks>
-    /// Generated policies typically build this from selected request properties using
+    /// Creates the request-specific key suffix, which a generated policy builds from the request's properties with
     /// <see cref="HandlerCacheKey"/>.
-    /// </remarks>
+    /// </summary>
     string CreateKey(TRequest request);
-}
 
-/// <summary>
-/// Serializes and deserializes cache payloads for one generated handler/request/response pair.
-/// </summary>
-public interface IHandlerCachePayloadPolicy<in TRequest, TResponse> : IHandlerCachePolicy<TRequest> {
-    /// <summary>
-    /// Serializes the successful handler response into a cache payload.
-    /// </summary>
-    string Serialize(TResponse response, JsonSerializerOptions options);
+    /// <summary>The successful response as what is kept: UTF-8 bytes of JSON in a generated policy.</summary>
+    byte[] Serialize(TResponse response, JsonSerializerOptions options);
 
-    /// <summary>
-    /// Deserializes a cache payload back into the handler response type.
-    /// </summary>
-    TResponse Deserialize(string payload, JsonSerializerOptions options);
+    /// <summary>The response from what <see cref="Serialize"/> returned.</summary>
+    TResponse Deserialize(ReadOnlySpan<byte> payload, JsonSerializerOptions options);
 }
 
 /// <summary>
@@ -65,4 +46,10 @@ public interface IHandlerCacheInvalidationPolicy {
 
     /// <summary>Logical tags invalidated by this policy.</summary>
     IReadOnlyList<string> Tags { get; }
+
+    /// <summary>
+    /// Whether nobody declared this eviction: it is the one every command has for the resources it writes (ADR-0141). When no query
+    /// of the host is cached under them, an implementation need not make the command wait for it.
+    /// </summary>
+    bool IsDefault => false;
 }

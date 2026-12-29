@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
@@ -112,12 +113,15 @@ public static class SqlServiceCollectionExtensions {
         // The session scopes tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with
         // SqlTenantRowsSetting (ADR-0190).
         services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ITenantContext>(),
-            sp.GetService<SqlTenantRowsSetting>()));
+            sp.GetService<SqlTenantRowsSetting>(), sp.GetService<INodeHints>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());
         services.RemoveAll<IUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SqlSession>());
+        // What goes with a commit goes with this session's.
+        services.RemoveAll<ICommitHints>();
+        services.AddScoped<ICommitHints>(sp => sp.GetRequiredService<SqlSession>().CommitHints);
         return services;
     }
 }

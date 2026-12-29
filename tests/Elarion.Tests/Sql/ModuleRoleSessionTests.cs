@@ -2,12 +2,14 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Hosting;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -275,29 +277,21 @@ public sealed class ModuleRoleSessionTests {
             .OpensItsOwnConnection.Should().BeFalse();
     }
 
-    // Spec 0089, FR-011: the listeners on the host's data source, client events across the nodes and the hints, listen
-    // with the module's role; a data source the package builds over a connection string handed to it stays the login's.
+    // Spec 0089, FR-011: the hints between the nodes use the host's data source, so they are sent and heard with the module's role.
     [Fact]
-    public void TheListenersOnTheHostsDataSource_CarryTheRole() {
+    public void TheHintsBetweenTheNodes_CarryTheRole() {
         const string connectionString = "Host=localhost;Database=shop;Username=shop_login";
         var elarion = Builder();
         elarion.UsePostgreSql(connectionString).UseModuleRoles(roles => roles.RunAs = "Shipping");
         elarion.Services.AddSingleton(Composition());
         elarion.Services.AddLogging();
-        elarion.Services.AddElarionPostgreSqlClientEvents();
+        elarion.Services.AddSeveralNodes();
         using var services = elarion.Services.BuildServiceProvider();
 
-        var broadcaster = services.GetRequiredService<Elarion.ClientEvents.PostgreSql.PostgreSqlClientEventBroadcaster>();
+        var hosts = services.GetRequiredService<NpgsqlDataSource>();
 
-        broadcaster.DataSource.Should().BeSameAs(services.GetRequiredService<NpgsqlDataSource>());
-        new NpgsqlConnectionStringBuilder(broadcaster.DataSource.ConnectionString).Options.Should()
-            .Be("-c role=shop_login_shipping");
-
-        var own = new ServiceCollection().AddLogging().AddElarionPostgreSqlClientEvents(connectionString);
-        using var ownServices = own.BuildServiceProvider();
-        new NpgsqlConnectionStringBuilder(ownServices
-                .GetRequiredService<Elarion.ClientEvents.PostgreSql.PostgreSqlClientEventBroadcaster>().DataSource
-                .ConnectionString).Options.Should().BeNullOrEmpty();
+        ((PostgreSqlHints)services.GetRequiredService<INodeHints>()).IsCarriedBy(hosts).Should().BeTrue();
+        new NpgsqlConnectionStringBuilder(hosts.ConnectionString).Options.Should().Be("-c role=shop_login_shipping");
     }
 
     // Spec 0089, FR-015: a module the host does not compose stops the host at start, and the data source refuses to be
