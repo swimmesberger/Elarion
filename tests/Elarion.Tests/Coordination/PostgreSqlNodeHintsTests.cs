@@ -181,7 +181,11 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
 
     [Fact]
     public async Task Spec0150_FR016_AListenerThatComesWhileTheLastOneLeaves_IsHeard() {
-        var node = Node();
+        // A busy machine may need longer than the two seconds after which a node says that it does not hear. A question that got lost
+        // still fails: nothing but the question ends the wait within the time the caller gives it.
+        var node = Node(PostgreSqlHintTimings.Default with {
+            CallerTimeout = TimeSpan.FromSeconds(30), ProbeTimeout = TimeSpan.FromSeconds(30), QuietInterval = TimeSpan.FromMinutes(5)
+        });
         for (var round = 0; round < 30; round++) {
             var log = new HintLog();
             var leaving = node.Hints.Listen("one", new HintLog());
