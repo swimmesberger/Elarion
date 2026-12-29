@@ -251,6 +251,59 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
             "an empty list says the statements were described, which lets the build report one that was not");
     }
 
+    protected override string OwnObjectsStep =>
+        """
+        CREATE TYPE mood AS ENUM ('fine', 'tired');
+        CREATE TYPE "Size" AS (width integer, height integer);
+        CREATE DOMAIN email AS text CHECK (VALUE LIKE '%@%');
+        CREATE SEQUENCE invoice_numbers START 1000;
+        CREATE FUNCTION first_mood() RETURNS mood LANGUAGE sql IMMUTABLE AS $$ SELECT 'fine'::public.mood $$;
+        CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.touched := true; RETURN NEW; END $$;
+        COMMENT ON FUNCTION touch() IS 'The application''s own.';
+        CREATE TABLE orders (
+            id bigserial PRIMARY KEY, no bigint NOT NULL DEFAULT nextval('invoice_numbers'), size "Size", contact email,
+            mood mood NOT NULL DEFAULT first_mood(), touched boolean NOT NULL DEFAULT false
+        );
+        CREATE TRIGGER tr_orders_touch BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION touch();
+        CREATE PROCEDURE clear_orders() LANGUAGE sql AS $$ DELETE FROM public.orders $$;
+        CREATE VIEW fine_orders AS SELECT id FROM orders WHERE mood = 'fine';
+        CREATE SCHEMA reporting;
+        CREATE TABLE reporting.totals (day date PRIMARY KEY, total numeric(12,2) NOT NULL);
+        CREATE FUNCTION reporting.total(day date) RETURNS numeric LANGUAGE sql STABLE AS
+            $$ SELECT t.total FROM reporting.totals t WHERE t.day = $1 $$;
+        """;
+
+    protected override void AddStoresWithObjects(IServiceCollection services) {
+        services.AddElarionQueues(configure: static options => options.RunWorker = false);
+        services.AddElarionPostgreSqlBlobStore();
+    }
+
+    protected override async Task<IReadOnlyList<string>> ObjectsAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(
+            """
+            WITH s AS (SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema')
+            SELECT 'schema ' || s.nspname FROM s
+            UNION ALL
+            SELECT 'relation ' || c.relkind::text || ' ' || s.nspname || '.' || c.relname FROM pg_class c
+            JOIN s ON s.oid = c.relnamespace
+            UNION ALL
+            SELECT 'routine ' || pg_get_functiondef(p.oid) || coalesce(obj_description(p.oid, 'pg_proc'), '') FROM pg_proc p
+            JOIN s ON s.oid = p.pronamespace
+            UNION ALL
+            SELECT 'type ' || t.typtype::text || ' ' || s.nspname || '.' || t.typname FROM pg_type t
+            JOIN s ON s.oid = t.typnamespace
+            UNION ALL
+            SELECT 'trigger ' || pg_get_triggerdef(t.oid) FROM pg_trigger t WHERE NOT t.tgisinternal
+            ORDER BY 1
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(TestToken);
+        var lines = new List<string>();
+        while (await reader.ReadAsync(TestToken)) lines.Add(reader.GetString(0));
+        return lines;
+    }
+
     [Fact]
     public async Task Describe_ReadsTypesKeysChecksEnumsAndComments_AndLeavesOutWhatIsNotTheApplicationsSchema() {
         var connectionString = await CreateDatabaseAsync();

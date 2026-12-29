@@ -69,6 +69,32 @@ public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
         services.AddElarionSqlSettings();
     }
 
+    protected override string OwnObjectsStep =>
+        """
+        CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, touched INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX ix_orders_title ON orders (title);
+        CREATE VIEW titles AS SELECT title FROM orders;
+        CREATE TRIGGER tr_orders_touch AFTER UPDATE OF title ON orders BEGIN
+            UPDATE orders SET touched = 1 WHERE id = NEW.id;
+        END;
+        """;
+
+    // Each of these streams has triggers.
+    protected override void AddStoresWithObjects(IServiceCollection services) {
+        services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs().AddElarionWorkflows();
+    }
+
+    protected override async Task<IReadOnlyList<string>> ObjectsAsync(string connectionString) {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT type || ' ' || name || ' ' || coalesce(sql, '') FROM sqlite_schema ORDER BY 1";
+        await using var reader = await command.ExecuteReaderAsync(TestToken);
+        var lines = new List<string>();
+        while (await reader.ReadAsync(TestToken)) lines.Add(reader.GetString(0));
+        return lines;
+    }
+
     [Fact]
     public async Task Describe_ReadsTheRowIdKeysChecksAndComputedColumns() {
         var connectionString = await CreateDatabaseAsync();

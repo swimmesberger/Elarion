@@ -20,6 +20,16 @@ public interface IMigrationDatabaseTools {
     Task<SchemaSnapshot> DescribeAsync(SchemaDescribeOptions options, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Names what the configured database's schemas hold besides tables and views and a dump writes as an entry of its own
+    /// (PostgreSQL: functions, procedures, aggregates, sequences and types), leaving out the system schemas and what
+    /// extensions own. <c>db dump</c> asks after each stream, to know which stream created what. Returns nothing when the
+    /// provider has no such objects: on SQLite an index and a trigger belong to their table.
+    /// </summary>
+    Task<IReadOnlyList<SchemaObject>> DescribeObjectsAsync(CancellationToken cancellationToken) {
+        return Task.FromResult<IReadOnlyList<SchemaObject>>([]);
+    }
+
+    /// <summary>
     /// Creates an empty throwaway database beside the configured one (PostgreSQL: on the same server; SQLite: a
     /// temporary file), or takes the database <paramref name="connectionString"/> names. Disposing the result drops a
     /// database this call created, and leaves a named one as it is.
@@ -130,6 +140,21 @@ public sealed record SchemaColumnName(SchemaObjectName Table, string Name) {
     }
 }
 
+/// <summary>
+/// An object of the database that is no table and no view, as <see cref="IMigrationDatabaseTools.DescribeObjectsAsync"/> names
+/// it.
+/// </summary>
+/// <param name="Kind">The kind, as the provider's dump tool names it: <c>FUNCTION</c>, <c>SEQUENCE</c>, <c>TYPE</c>, <c>SCHEMA</c>.</param>
+/// <param name="Name">
+/// The schema and the name; a function's name includes the types of its arguments, and a schema is in no schema.
+/// </param>
+public sealed record SchemaObject(string Kind, SchemaObjectName Name) {
+    /// <inheritdoc />
+    public override string ToString() {
+        return Kind + " " + Name;
+    }
+}
+
 /// <summary>What <see cref="IMigrationDatabaseTools.DescribeAsync"/> leaves out.</summary>
 public sealed record SchemaDescribeOptions {
     /// <summary>
@@ -142,22 +167,22 @@ public sealed record SchemaDescribeOptions {
 /// <summary>What <see cref="IMigrationDatabaseTools.DumpAsync"/> writes.</summary>
 public sealed record SchemaDumpOptions {
     /// <summary>
-    /// Only this schema: the baseline script of a module's stream. <see langword="null"/> dumps every schema but
-    /// <see cref="ExcludedSchemas"/>.
+    /// Only this schema: the baseline script of a module's stream. <see langword="null"/>, for the application's stream and
+    /// one that shares its schema, dumps every schema but <see cref="ExcludedSchemas"/>.
     /// </summary>
     public string? Schema { get; init; }
-
-    /// <summary>
-    /// Only these tables, as the database names them: the baseline script of a stream that keeps its tables in a
-    /// shared schema. <see langword="null"/> dumps every table but the excluded ones.
-    /// </summary>
-    public IReadOnlyList<SchemaObjectName>? Tables { get; init; }
 
     /// <summary>The schemas other streams own.</summary>
     public IReadOnlyList<string> ExcludedSchemas { get; init; } = [];
 
     /// <summary>The tables other streams created, as the database names them.</summary>
     public IReadOnlyList<SchemaObjectName> ExcludedTables { get; init; } = [];
+
+    /// <summary>
+    /// The functions, sequences, types and other objects that other streams created, as
+    /// <see cref="IMigrationDatabaseTools.DescribeObjectsAsync"/> names them.
+    /// </summary>
+    public IReadOnlyList<SchemaObject> ExcludedObjects { get; init; } = [];
 
     /// <summary>The plan's history tables, as <see cref="SchemaDescribeOptions.ExcludedHistories"/> names them.</summary>
     public IReadOnlyList<MigrationHistoryLocation> ExcludedHistories { get; init; } = [];

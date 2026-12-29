@@ -3603,6 +3603,17 @@ the upgrade. The second step comes before every other: put each context on the s
   begin their `ShutdownGrace` at once. PostgreSQL is as before.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **`db dump` leaves out the functions, sequences and types that another stream created, not only its tables** (`Elarion.Migrations`,
+  `Elarion.Sql.PostgreSql`). On PostgreSQL, the baseline script of an application with `Elarion.Queues` or
+  `Elarion.Blobs.PostgreSql` also created the functions and the sequence of the queue and the sequence of the blob contents. A new
+  database runs the streams of those packages first, so the script failed there with "already exists". Write a script that
+  has them again with `db dump`, or delete those statements from it; databases that exist never run it. A custom
+  `IMigrationDatabaseTools` names such objects with `DescribeObjectsAsync` and gets the ones to leave out in
+  `SchemaDumpOptions.ExcludedObjects`.
+- **`db dump --stream <name>` writes everything the stream created** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`). For a stream that
+  shares the application's schema, such as the one of `Elarion.Queues`, the script on PostgreSQL held its tables without its functions,
+  types and free sequences, and failed at the first trigger that calls one. **[BREAKING]** for a custom `IMigrationDatabaseTools`:
+  `SchemaDumpOptions.Tables` is gone. Write everything but what `ExcludedSchemas`, `ExcludedTables` and `ExcludedObjects` name.
 - **`EnforceTenantRows()` refuses a connection pooler instead of reading another tenant's rows** (`Elarion.Sql`,
   `Elarion.Sql.PostgreSql`, ADR-0321) **[BREAKING]** for a host whose connection string leads to one. The tenant is a setting of the
   database session. Behind a pooler in transaction mode, such as PgBouncer, and with Npgsql's `Multiplexing=true`, a hand-written

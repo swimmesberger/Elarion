@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+* **Update**: `db dump --stream` writes everything a stream that shares the application's schema created, its functions and types included: [commands](reference/commands.mdx) and the [plan of spec 0023](../specs/0023-sql-schema-workflow.plan.md)
+* **Update**: `db dump` leaves out the functions, sequences and types another stream created, not only its tables: [migrations](capabilities/migrations.mdx) and [commands](reference/commands.mdx) say so, and FR-017 of [spec 0023](../specs/0023-sql-schema-workflow.md) requires it
 * **Decision**: [ADR-0321](decisions/0321-tenant-rows-need-a-session-of-their-own.md), built: `EnforceTenantRows()` refuses a connection pooler, because the policy read the tenant another client had left in the session; [multi-tenancy](capabilities/multi-tenancy.mdx) says what holds behind a pooler, and [spec 0042](../specs/0042-sql-tenant-rows.md) has the requirement
 * **Decision**: accepted [ADR-0322](decisions/0322-what-only-several-nodes-need-rests-on-one.md): what only several nodes need rests on a host of one. It amends [ADR-0225](decisions/0225-the-job-row-is-the-one-durable-wake-up.md), [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md) and [spec 0120](../specs/0120-device-registry.md) (FR-008, FR-011), and [Several nodes and hints](capabilities/node-hints.mdx) says what one node leaves out
 * **Update**: a client event that every node publishes itself stays on its node with `[PublishedOnEveryNode]`: [Ordered streams](capabilities/events/streams.mdx) and [Client events](capabilities/events/client-events.mdx) say so, and [ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md) no longer names the package that is gone
