@@ -128,6 +128,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   state, times and error, and reading it runs no workflow code.
 - **Given** a run that waits, **when** an operator cancels it with undo, **then** the undos of its steps run and the
   run ends as cancelled; cancelled without undo, it ends at once.
+- **Given** a run whose step calls another system, **when** the run is cancelled with undo during the call and the step
+  still answers, **then** that step is recorded and taken back too, also when it was the run's last one.
 - **Given** a run that failed at `deploy`, **when** an operator runs it again from `deploy`, **then** the records from
   `deploy` on are deleted, the run goes on from there, and the audit trail records it.
 - **Given** a stalled run, **when** an operator accepts the change, **then** the run goes on with the new code from
@@ -213,7 +215,10 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   undo.
 - **FR-028**: `IWorkflows.CancelAsync(run, undo)` MUST end a waiting run at once, ask a running step to stop, and
   run the undos when asked to, in an advance of their own that is due at once. An advance that reaches its own end
-  before it sees the cancel MUST keep that end. The answer MUST be a value that says which of these happened.
+  before it sees the cancel MUST keep that end. The answer MUST be a value that says which of these happened. A step whose
+  handler succeeds or fails for good after the request MUST have its record, so that its undo runs, and the run MUST go no
+  further than that step, whether or not the handler was told of the request. A step whose handler stops when it is asked
+  to has no record.
 - **FR-029**: An exception from the method MUST retry the advance, ten attempts in all with growing delays, and MUST
   NOT run an undo. The last attempt, and a run whose workers died in it again and again, MUST end the run as failed.
 
