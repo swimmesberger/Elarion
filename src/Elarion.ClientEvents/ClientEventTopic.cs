@@ -35,6 +35,10 @@ public sealed record ClientEventTopic {
     /// combined with <see cref="AllowAnyResource"/>.</summary>
     public bool PerTenant { get; init; }
 
+    /// <summary>Whether every node publishes the topic's events itself (<c>[PublishedOnEveryNode]</c>), so that an event stays
+    /// on the node that published it. Defaults to <see langword="false"/>: an event goes to every node of the host.</summary>
+    public bool PublishedOnEveryNode { get; init; }
+
     /// <summary>The topic's <c>IClientEventSubscriptionObserver</c> implementation, or <see langword="null"/>
     /// when the topic does not observe its subscriptions. Resolved from a fresh DI scope per callback.</summary>
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]

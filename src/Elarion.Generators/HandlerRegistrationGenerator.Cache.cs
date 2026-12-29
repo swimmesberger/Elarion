@@ -67,9 +67,8 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // [CacheInvalidate] as declared, its tags defaulting to the operation's resources; without it, a command that can
-    // succeed invalidates the resources it writes — its name's prefix and its [Writes] — by default (ADR-0141). The
-    // implicit invalidation is attached only when the host registers a handler cache, so an application without one
-    // pays nothing; a declared one requires the cache, as before.
+    // succeed invalidates the resources it writes — its name's prefix and its [Writes] — by default (ADR-0141). At run
+    // time the default one costs the command nothing when no query of the host is cached under them (spec 0150, FR-026).
     private static CacheInvalidationInfo? ParseCacheInvalidation(
         INamedTypeSymbol classSymbol,
         ITypeSymbol requestType,
@@ -109,6 +108,15 @@ public sealed partial class HandlerRegistrationGenerator {
                 scopeValue = value;
 
         return new CacheInvalidationInfo(tags, scopeValue);
+    }
+
+    // The tags the queries of the assembly are cached under, sorted.
+    private static EquatableArray<string> CacheTagsOf(EquatableArray<HandlerInfo> handlers) {
+        var tags = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var handler in handlers)
+            if (handler.Cacheable is { } cacheable)
+                foreach (var tag in cacheable.Tags) tags.Add(tag);
+        return tags.ToImmutableArray();
     }
 
     private static ImmutableArray<DiagnosticInfo> ValidateCacheMetadata(

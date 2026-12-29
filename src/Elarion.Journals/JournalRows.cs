@@ -121,6 +121,18 @@ internal sealed partial record EndRow {
 
     /// <summary>Whether something waits for its number.</summary>
     public required bool Waits { get; init; }
+
+    /// <summary>Whether a worker of another process is registered in the store, or was when it died.</summary>
+    public required bool Others { get; init; }
+}
+
+/// <summary>What a node that may be the only one learns with the renewal of its lease.</summary>
+[SqlRecord]
+internal sealed partial record RenewalRow {
+    public required bool Renewed { get; init; }
+
+    /// <summary>Whether another worker is registered, one that died included.</summary>
+    public required bool Others { get; init; }
 }
 
 /// <summary>What a journal keeps.</summary>

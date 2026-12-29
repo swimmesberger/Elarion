@@ -28,7 +28,7 @@ gets fixed.
 - **Generators** (`*.Generators`, `netstandard2.0`): incremental Roslyn generators and analyzers, bundled by
   the public package they belong to and not selectable on their own. They emit registration, dispatch,
   mapping and validation code and compile-time diagnostics.
-- **Provider packages** (for example `Elarion.Validation`, `Elarion.Caching`, `Elarion.FeatureFlags.*`,
+- **Provider packages** (for example `Elarion.Validation`, `Elarion.FeatureFlags.*`,
   `Elarion.Resilience`): the default implementation of a seam whose contract is in Abstractions and whose
   decorator is in core. Opt-in siblings, never pulled in by core.
 - **Protocol packages** (`Elarion.JsonRpc`, `Elarion.Grpc`): a wire format and a dispatcher, bound to no host.

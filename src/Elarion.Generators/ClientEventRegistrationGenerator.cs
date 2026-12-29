@@ -14,7 +14,8 @@ namespace Elarion.Generators;
 /// suffix stripped; <c>[ClientEvent("name")]</c> overrides the full name), reads the contract's
 /// <c>[RequirePermission]</c>/<c>[RequireRole]</c>/<c>[RequirePolicy]</c> attributes as subscribe-time requirements (plus
 /// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment, <c>[PerTenant]</c> as the
-/// cut per tenant, and <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
+/// cut per tenant, <c>[PublishedOnEveryNode]</c> as the topic whose events stay on their node, and
+/// <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
 /// <c>Add{Module}ClientEvents(this IServiceCollection)</c> — wired into the module's
 /// <c>ConfigureDefaultServices</c> like the other categories, so a topic exists just by declaring the
 /// contract, and disappears with its module's feature gate.
@@ -37,6 +38,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         "Elarion.Abstractions.ClientEvents.AllowAnyResourceAttribute";
 
     private const string PerTenantAttributeMetadataName = "Elarion.Abstractions.ClientEvents.PerTenantAttribute";
+
+    private const string PublishedOnEveryNodeAttributeMetadataName =
+        "Elarion.Abstractions.ClientEvents.PublishedOnEveryNodeAttribute";
 
     private const string SubscriptionObserverAttributeMetadataName =
         "Elarion.Abstractions.ClientEvents.SubscriptionObserverAttribute`1";
@@ -89,6 +93,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<string> Policies,
         bool AllowAnyResource,
         bool PerTenant,
+        bool PublishedOnEveryNode,
         string? ObserverFqn,
         double? InterestLingerSeconds,
         bool BuilderAvailable,
@@ -142,6 +147,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         string? nameOverride = null;
         var allowAnyResource = false;
         var perTenant = false;
+        var publishedOnEveryNode = false;
         string? observerFqn = null;
         double? interestLingerSeconds = null;
         var permissions = ImmutableArray.CreateBuilder<PermissionRequirement>();
@@ -154,6 +160,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         var policyAttribute = compilation.GetTypeByMetadataName(RequirePolicyAttributeMetadataName);
         var allowAnyResourceAttribute = compilation.GetTypeByMetadataName(AllowAnyResourceAttributeMetadataName);
         var perTenantAttribute = compilation.GetTypeByMetadataName(PerTenantAttributeMetadataName);
+        var publishedOnEveryNodeAttribute = compilation.GetTypeByMetadataName(PublishedOnEveryNodeAttributeMetadataName);
         var observerAttribute = compilation.GetTypeByMetadataName(SubscriptionObserverAttributeMetadataName);
 
         foreach (var attribute in type.GetAttributes()) {
@@ -188,6 +195,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, perTenantAttribute)) {
                 perTenant = true;
             }
+            else if (SymbolEqualityComparer.Default.Equals(attributeClass, publishedOnEveryNodeAttribute)) {
+                publishedOnEveryNode = true;
+            }
             else if (attributeClass.IsGenericType &&
                      SymbolEqualityComparer.Default.Equals(attributeClass.ConstructedFrom, observerAttribute) &&
                      attributeClass.TypeArguments.Length == 1 &&
@@ -213,6 +223,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             policies.ToImmutable(),
             allowAnyResource,
             perTenant,
+            publishedOnEveryNode,
             observerFqn,
             interestLingerSeconds,
             compilation.GetTypeByMetadataName(ClientEventsBuilderMetadataName) is not null,
@@ -326,7 +337,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             foreach (var (fqn, topic, clientEvent) in kvp.Value.OrderBy(static x => x.Topic, StringComparer.Ordinal)) {
                 var topicLiteral = SymbolDisplay.FormatLiteral(topic, true);
                 if (clientEvent.Permissions.Count == 0 && clientEvent.Roles.Count == 0 && clientEvent.Policies.Count == 0 &&
-                    !clientEvent.AllowAnyResource && !clientEvent.PerTenant && clientEvent.ObserverFqn is null) {
+                    !clientEvent.AllowAnyResource && !clientEvent.PerTenant && !clientEvent.PublishedOnEveryNode &&
+                    clientEvent.ObserverFqn is null) {
                     sb.AppendLine($"            events.AddTopic<{fqn}>({topicLiteral});");
                     continue;
                 }
@@ -347,6 +359,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                         $"                .RequirePolicy({SymbolDisplay.FormatLiteral(policy, true)})");
                 if (clientEvent.AllowAnyResource) requirementLines.Add("                .AllowAnyResource()");
                 if (clientEvent.PerTenant) requirementLines.Add("                .PerTenant()");
+                if (clientEvent.PublishedOnEveryNode) requirementLines.Add("                .PublishedOnEveryNode()");
                 if (clientEvent.ObserverFqn is not null) {
                     requirementLines.Add($"                .ObserveSubscriptions<{clientEvent.ObserverFqn}>()");
                     if (clientEvent.InterestLingerSeconds is { } lingerSeconds)

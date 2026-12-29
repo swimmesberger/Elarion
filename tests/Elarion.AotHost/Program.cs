@@ -3,6 +3,7 @@ using Elarion;
 using Elarion.AotHost;
 using Elarion.AotHost.Members;
 using Elarion.AotHost.Notes;
+using Elarion.AotHost.Prices;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
@@ -32,6 +33,7 @@ builder.AddElarion(elarion => elarion
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 MembersModule.AddMembers(builder.Services);
+PricesModule.AddPrices(builder.Services);
 builder.Services.AddElarionPostgreSqlDevices();
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));

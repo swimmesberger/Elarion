@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Coordination;
 using Elarion.Sql;
 
 namespace Elarion.Settings.Sql;
@@ -17,13 +18,13 @@ namespace Elarion.Settings.Sql;
 /// (last write wins).
 /// </para>
 /// <para>
-/// Every successful write is announced through the <see cref="ISqlSettingsChangeNotifier"/>: after commit by default,
-/// or by a <c>NOTIFY</c> in the write's transaction with the PostgreSQL change source.
+/// Every successful write sends a <see cref="SettingsChangeHint"/> with its commit, so the watchers of every node hear of it
+/// when, and only when, it is stored.
 /// </para>
 /// </remarks>
 internal sealed class SqlSettingsStore(
     ISqlSession session,
-    ISqlSettingsChangeNotifier changeNotifier,
+    ICommitHints hints,
     TimeProvider timeProvider) : ISettingsStore {
     /// <inheritdoc />
     public async ValueTask<SettingEntry?> GetAsync(SettingsScope scope, string key,
@@ -169,6 +170,6 @@ internal sealed class SqlSettingsStore(
     }
 
     private ValueTask NotifyAsync(SettingsScope scope, string key, CancellationToken cancellationToken) {
-        return changeNotifier.NotifyAsync(session, scope, key, cancellationToken);
+        return hints.SendAsync(SettingsChangeHint.Channel, SettingsChangeHint.Write(scope, key), cancellationToken);
     }
 }

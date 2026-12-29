@@ -23,10 +23,12 @@ public sealed record Quote(string Symbol, decimal Price, decimal ChangePercent, 
 /// actor's publish path checks <c>IClientEventInterest</c> so unwatched symbols cost nothing on the wire.
 /// This is the ephemeral client-event tier: the payload carries the value itself; a missed event is
 /// superseded by the next one (at-most-once by design), and the <c>Seq</c> the client guards on resolves
-/// any greeting-vs-live-push interleaving. Every node publishes it for its own subscribers, so it stays in the process.
+/// any greeting-vs-live-push interleaving. Every node reads the feed and publishes for its own subscribers, which
+/// <c>[PublishedOnEveryNode]</c> says: the event stays on its node, also in a host that sets <c>Elarion:SeveralNodes</c>.
 /// </summary>
 [ClientEvent(Topic)]
 [AllowAnyResource]
+[PublishedOnEveryNode]
 [SubscriptionObserver<MarketSubscriptionObserver>]
 public sealed record QuoteChanged : IClientEvent {
     /// <summary>The wire topic; the <c>[ClientEvent]</c> override pins it to this const so the actor's
