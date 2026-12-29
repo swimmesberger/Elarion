@@ -7,7 +7,6 @@ using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.MultiTenancy;
@@ -367,7 +366,7 @@ public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options) :
 
 /// <summary>Starts a disposable PostgreSQL container and creates the notes schema once.</summary>
 public sealed class TenantScopingFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -376,18 +375,15 @@ public sealed class TenantScopingFixture : IAsyncLifetime {
     public string ConnectionString { get; private set; } = "";
 
     public async ValueTask InitializeAsync() {
-        PostgreSqlContainer container;
         try {
-            container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
             return;
         }
 
-        _container = container;
-        ConnectionString = container.GetConnectionString();
+        ConnectionString = await _databases.CreateAsync();
 
         // EnsureCreated runs against the model, and the model now carries a query filter that reads the
         // context's tenant — schema creation itself never queries, so no tenant is needed here.
@@ -404,6 +400,6 @@ public sealed class TenantScopingFixture : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }

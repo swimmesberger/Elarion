@@ -5,14 +5,13 @@ using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>Docker-gated PostgreSQL fixture for paging on the session: the orders table with an index on its sort.</summary>
 public sealed class PostgreSqlPagingFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -23,10 +22,9 @@ public sealed class PostgreSqlPagingFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            _dataSource = NpgsqlDataSource.Create(container.GetConnectionString());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            var connectionString = await _databases.CreateAsync();
+            _dataSource = NpgsqlDataSource.Create(connectionString);
 
             await using var command = _dataSource.CreateCommand(
                 """
@@ -60,7 +58,7 @@ public sealed class PostgreSqlPagingFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

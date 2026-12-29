@@ -178,7 +178,7 @@ public sealed class QueueGeneratorTests {
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(static path => Path.GetFileName(path) is not "Elarion.Tests.Fixtures.dll")
-            .Select(static path => MetadataReference.CreateFromFile(path));
+            .Select(static path => SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create("QueueSample", [CSharpSyntaxTree.ParseText(source, parse, cancellationToken: ct)], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var driver = CSharpGeneratorDriver.Create(

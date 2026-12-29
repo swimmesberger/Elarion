@@ -8,7 +8,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Protection;
@@ -238,18 +237,18 @@ public sealed class SqliteProtectedColumnEfTests : ProtectedColumnEfTests, IAsyn
 
 /// <summary>Docker-gated PostgreSQL for the EF-tier scenarios; the schema is created from the generated model.</summary>
 public sealed class PostgreSqlProtectedColumnEfFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
     public string SkipReason { get; private set; } = "";
 
-    public string ConnectionString => _container?.GetConnectionString() ?? throw new InvalidOperationException("Fixture unavailable.");
+    public string ConnectionString { get; private set; } = "";
 
     public async ValueTask InitializeAsync() {
         try {
-            _container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            ConnectionString = await _databases.CreateAsync();
             IsAvailable = true;
         }
         catch (Exception ex) {
@@ -258,7 +257,7 @@ public sealed class PostgreSqlProtectedColumnEfFixture : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 
