@@ -29,6 +29,15 @@ internal static class AmbientCommit {
         if (Transaction.Current is { } ambient) Hook(ambient, state, then);
     }
 
+    /// <summary>
+    /// Wakes somebody now, for a change that was written without a transaction of the session, and once more when a
+    /// <see cref="TransactionScope"/> around it ends.
+    /// </summary>
+    public static void WakeNow<T>(T state, Action<T> wake) {
+        wake(state);
+        Afterwards(state, wake);
+    }
+
     private static void Hook<T>(Transaction ambient, T state, Action<T> then) {
         ambient.TransactionCompleted += (_, _) => then(state);
     }

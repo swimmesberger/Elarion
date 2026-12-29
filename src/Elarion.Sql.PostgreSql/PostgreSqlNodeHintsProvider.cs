@@ -10,9 +10,9 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>The hints between nodes over the host's database, under a store per tenant the catalog's, and who else uses it.</summary>
 internal sealed class PostgreSqlNodeHintsProvider(IServiceProvider services, bool isNamed) : INodeHintsProvider {
     /// <inheritdoc />
-    public INodeHints Create() {
+    public INodeHints? Create() {
         // The start check refuses the host and says what is missing; an exception here would come before it.
-        if (!isNamed) return new InProcessNodeHints(NullLogger<InProcessNodeHints>.Instance);
+        if (!isNamed) return null;
 
         var options = NodeMark.OptionsOf(services);
         // Resolved before the hints exist, so that the container disposes it after them, and what waits can still be sent.

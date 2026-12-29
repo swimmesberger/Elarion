@@ -253,6 +253,7 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
         configurePostgreSql?.Invoke(options);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxPoolSize, 1, nameof(options.MaxPoolSize));
 
+        services.AddElarionTenantScoping();
         if (catalogConnectionString is null) {
             services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
             services.AddProviderOverDataSource(advisoryLockKey, false);

@@ -2,11 +2,11 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
+using Elarion.ConfigurationSections;
 using Elarion.Jobs;
 using Elarion.Sql.Stores;
 using Elarion.Workflows;
 using Elarion.Workflows.Migrations;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
@@ -19,30 +19,28 @@ public static class WorkflowsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IWorkflows"/>, the consumer of every composed <see cref="WorkflowDescriptor"/> on the queue, the
     /// migration stream <c>Elarion.Workflows</c> with the tables of the runs, the purge of ended runs and the sweep of stalled
-    /// ones on a node that runs messages, and <c>workflows check</c> on the command line; the queues and the job store too
-    /// when the host has none. The package's default registration calls it on a host with a SQL database; an application
-    /// calls it only to register the store on a host it composes by hand.
+    /// ones on a node that runs messages, and <c>workflows check</c> on the command line; the queues and the job store too.
+    /// The package's default registration calls it on a host with a SQL database as soon as something uses workflows; an
+    /// application calls it only to set options from code, or on a host it composes by hand.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">
-    /// The host's configuration: <see cref="WorkflowsOptions.SectionName"/>, and the sections of the queues and the job store
-    /// when this call registers them.
+    /// <param name="configure">
+    /// The options from code; the section <see cref="WorkflowsOptions.SectionName"/> of the host's configuration wins over them.
     /// </param>
-    /// <param name="configure">The options from code; the configuration wins over them.</param>
     /// <returns>The service collection.</returns>
-    public static IServiceCollection AddElarionWorkflows(this IServiceCollection services,
-        IConfiguration? configuration = null, Action<WorkflowsOptions>? configure = null) {
+    /// <remarks>
+    /// Safe to call twice: each call adds its options. An <see cref="IWorkflows"/> of its own that the host registered before
+    /// stays, and this adds nothing beside it.
+    /// </remarks>
+    public static IServiceCollection AddElarionWorkflows(this IServiceCollection services, Action<WorkflowsOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
-        var options = services.AddOptions<WorkflowsOptions>();
-        if (configure is not null) options.Configure(configure);
-        if (configuration?.GetSection(WorkflowsOptions.SectionName) is { } section) options.Configure(o => o.ReadFrom(section));
+        SectionOptions.Add<WorkflowsOptions>(services, WorkflowsOptions.SectionName, static (options, section) => options.ReadFrom(section), configure);
+        if (services.Any(static d => d.ServiceType == typeof(IWorkflows)) && services.All(static d => d.ServiceType != typeof(SqlWorkflows)))
+            return services;
 
-        // A run goes on by messages, and its steps can run as jobs (spec 0083, FR-002, FR-012): a host that registered the
-        // queues or the store itself, with its own options, keeps them.
-        if (services.All(static descriptor => descriptor.ServiceType != typeof(IQueueStore)))
-            services.AddElarionQueues(configuration);
-        if (services.All(static descriptor => descriptor.ServiceType != typeof(IJobs)))
-            services.AddElarionJobs(configuration);
+        // A run goes on by messages, and its steps can run as jobs (spec 0083, FR-002, FR-012).
+        services.AddElarionQueues();
+        services.AddElarionJobs();
 
         services.AddElarionHandlerSender();
         services.TryAddSingleton(TimeProvider.System);

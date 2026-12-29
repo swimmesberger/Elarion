@@ -32,17 +32,19 @@ gets fixed.
   `Elarion.Resilience`): the default implementation of a seam whose contract is in Abstractions and whose
   decorator is in core. Opt-in siblings, never pulled in by core.
 - **Protocol packages** (`Elarion.JsonRpc`, `Elarion.Grpc`): a wire format and a dispatcher, bound to no host.
-- **Host packages** (`Elarion.AspNetCore` and its siblings, `Elarion.Connections.Tcp`): bind a protocol or a
-  subsystem to ASP.NET Core, sockets or another hosting environment. A host package may depend on a protocol
+- **Host packages** (`Elarion.AspNetCore` and its siblings, such as `Elarion.Devices.AspNetCore`): bind a protocol or a
+  subsystem to ASP.NET Core or another hosting environment. A host package may depend on a protocol
   package, never the reverse.
 - **Persistence**: the SQL session (`Elarion.Sql` with one provider), without reflection and ready for Native AOT. Every
-  framework store is written on it. `Elarion.Migrations` is a database-neutral core with one provider per database; SQL
-  scripts, C# steps and the EF migrations an application still has run as one plan. EF Core is an adapter with a closed
+  framework store is written on it. It holds the migration plan too: SQL
+  scripts, C# steps and the EF migrations an application still has run as one plan. The stores of what core declares
+  (idempotency keys, shares, role leases) are in `Elarion.Sql.PostgreSql`. EF Core is an adapter with a closed
   list of features (the packages with `EntityFrameworkCore` in their name): it puts a `DbContext` on the session
   ([ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)).
-- **Provider-neutral subsystem cores** (`Elarion.Blobs`, `Elarion.Connections`, `Elarion.ClientEvents`,
-  `Elarion.Settings`, `Elarion.Actors`): each owns its contracts and has PostgreSQL, ASP.NET Core
-  or other adapters as separate packages.
+- **Batteries** (`Elarion.Jobs`, `Elarion.Devices`, `Elarion.Settings`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.Agents`, …): a capability
+  with its contracts, its behavior and its store on the SQL session, in one package. What needs a dependency others should not
+  get is split off and named after it: ASP.NET Core, Npgsql or a cloud SDK
+  ([ADR-0305](decisions/0305-a-package-is-a-battery-and-keeps-its-internals.md)).
 - **npm packages** (`src/elarion-*`): the TypeScript client generator, frontend contributions, web push and
   the installable-app shell. Generated client code imports no application framework.
 - **`samples/`** shows the intended use; **`tests/`** holds one test project, the modules it needs generated (`Elarion.Tests.Fixtures`) and the benchmarks;
@@ -53,7 +55,9 @@ gets fixed.
 - Abstractions holds contracts and core holds behavior, so a contract-only assembly takes no runtime
   dependency ([ADR-0034](decisions/0034-abstractions-holds-contracts-not-implementations.md)).
 - Core stays dependency-light and heavy defaults are opt-in packages, so an application pays only for the
-  providers it uses ([ADR-0017](decisions/0017-dependency-light-core.md)).
+  providers it uses ([ADR-0017](decisions/0017-dependency-light-core.md)). Within a package it pays for what it uses as well: a
+  store registers for a use, not for a reference
+  ([ADR-0306](decisions/0306-a-reference-makes-a-default-available-and-a-use-registers-it.md)).
 - Wiring is generated at compile time instead of scanned at run time, which keeps trimming and NativeAOT
   working and turns mistakes into build errors
   ([ADR-0006](decisions/0006-incremental-source-generator-conventions.md),

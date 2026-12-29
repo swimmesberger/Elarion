@@ -166,6 +166,7 @@ public abstract class JournalTestSupportScenarios {
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             ElarionComposition.Compose(builder, elarion => scenarios.UseDatabase(elarion, database), elarion => {
+                JournalTestsModuleElarionModuleServices.RecordUses(elarion.Services, false);
                 JournalsPackageDefaults.Register(elarion);
                 QueuesPackageDefaults.Register(elarion);
                 elarion.Services.AddSingleton<TimeProvider>(scenarios._clock);

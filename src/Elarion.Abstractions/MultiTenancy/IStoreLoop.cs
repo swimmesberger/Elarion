@@ -11,7 +11,7 @@ namespace Elarion.Abstractions.MultiTenancy;
 /// <remarks>
 /// <para>
 /// A host with one database registers none: a worker then runs its work once, on the application's own scopes, as it
-/// always did, and pays nothing for the seam. Under a store per tenant <c>Elarion.Sql.Tenancy</c> registers it: the
+/// always did, and pays nothing for the seam. Under a store per tenant <c>AddElarionTenantStores</c> registers it: the
 /// work runs once in each tenant store this node serves, a few at a time, with scopes inside that tenant, and every
 /// tenant gets a result.
 /// </para>

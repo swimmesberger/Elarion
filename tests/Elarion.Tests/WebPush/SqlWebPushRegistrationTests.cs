@@ -61,15 +61,15 @@ public sealed class SqlWebPushRegistrationTests {
     }
 
     [Fact]
-    public async Task Spec0123_FR001_WithoutTheQueues_OnlyTheEnqueueFails_AndSaysWhatToAdd() {
+    public async Task Spec0155_FR002_TheOneCall_BringsTheQueuesThePushesAreMessagesOf() {
         var services = CreateServices();
         services.AddElarionSqlWebPush(options => options.Subject = "mailto:ops@example.com");
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
 
         scope.ServiceProvider.GetRequiredService<IWebPushSender>().Should().NotBeNull();
-        FluentActions.Invoking(() => scope.ServiceProvider.GetRequiredService<IWebPushQueue>())
-            .Should().Throw<InvalidOperationException>().WithMessage("*AddElarionQueues*");
+        scope.ServiceProvider.GetRequiredService<IWebPushQueue>().Should().NotBeNull();
+        provider.GetServices<MigrationStream>().Should().ContainSingle(static stream => stream.Name == "Elarion.Queues");
     }
 
     [Fact]
@@ -80,13 +80,15 @@ public sealed class SqlWebPushRegistrationTests {
         services.AddElarionSqlWebPush();
 
         using var provider = services.BuildServiceProvider();
-        var streams = provider.GetServices<MigrationStream>().ToList();
+        var streams = provider.GetServices<MigrationStream>()
+            .Where(static stream => stream.Name.StartsWith("Elarion.WebPush", StringComparison.Ordinal)).ToList();
         streams.Select(stream => (stream.Name, stream.Schema, stream.HistoryTableName, stream.Store)).Should().BeEquivalentTo([
             ("Elarion.WebPush", (string?)null, "elarion_webpush_schema_history", MigrationStore.Tenant),
             // The key pair is the application's: on a store per tenant it is in the catalog (ADR-0160).
             ("Elarion.WebPush.Keys", (string?)null, "elarion_webpush_keys_schema_history", MigrationStore.Catalog)
         ]);
-        provider.GetServices<ICodeMigration>().Select(step => (step.GetType(), step.Version)).Should().BeEquivalentTo([
+        provider.GetServices<ICodeMigration>().Where(static step => step.GetType().Assembly == typeof(WebPushTablesMigration).Assembly)
+            .Select(step => (step.GetType(), step.Version)).Should().BeEquivalentTo([
             (typeof(WebPushTablesMigration), "1"), (typeof(Elarion.WebPush.Sql.Migrations.Keys.VapidKeyTableMigration), "1")
         ]);
         services.Count(descriptor => descriptor.ServiceType == typeof(IHostedService)

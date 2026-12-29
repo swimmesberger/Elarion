@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
@@ -536,6 +537,7 @@ public abstract class JobTestSupportScenarios {
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             ElarionComposition.Compose(builder, elarion => scenarios.UseDatabase(elarion, database), elarion => {
+                elarion.DeclareUse(ElarionCapability.Jobs);
                 JobsPackageDefaults.Register(elarion);
                 var services = elarion.Services;
                 services.AddSingleton(scenarios._script);

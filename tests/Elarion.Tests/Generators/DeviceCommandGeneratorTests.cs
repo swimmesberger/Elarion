@@ -99,8 +99,10 @@ public sealed class DeviceCommandGeneratorTests {
 
         File(result, "GreenhouseClientCommandExtensions.g.cs").Should()
             .Contain("new global::Elarion.Devices.DeviceCommandDescriptor")
-            .And.Contain("new global::Elarion.Abstractions.Connections.ClientCommandDescriptor")
-            .And.Contain("Handler = \"OpenPage\"").And.NotContain("Handler = \"OpenValve\"");
+            .And.Contain("new global::Elarion.Abstractions.Connections.ClientCommandDescriptor");
+        File(result, "Sample_Greenhouse_GreenhouseModuleElarionModuleServices.ClientCommandUses.g.cs").Should()
+            .Contain("ElarionCapability.ClientCommands, Module = \"Greenhouse\", Handler = \"OpenPage\"")
+            .And.Contain("ElarionCapability.Devices, Module = \"Greenhouse\", Handler = \"OpenValve\"");
     }
 
     [Fact]

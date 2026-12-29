@@ -116,6 +116,9 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
 
     /// <inheritdoc />
     public override Task StartAsync(CancellationToken cancellationToken) {
+        // Asked here and not by the registration, which does not know what the host or its configuration says later.
+        if (!_options.CurrentValue.RunWorker) return Task.CompletedTask;
+
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
         _ending = null;

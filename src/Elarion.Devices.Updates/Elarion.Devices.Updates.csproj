@@ -36,6 +36,7 @@
   <ItemGroup>
     <!-- What a build signs; the device client reads it with the same code. -->
     <Compile Include="..\Shared\DeviceReleases\**\*.cs" LinkBase="DeviceReleases"/>
+    <Compile Include="..\Shared\HostRegistrations\**\*.cs" LinkBase="HostRegistrations"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>

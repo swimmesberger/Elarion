@@ -24,7 +24,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// scope (ADR-0142), and the <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c>
 /// resolves. An EF Core context joins the same session with <c>AddElarionDbContext</c>, so swapping databases is a
 /// one-line change here. Keeps <c>Elarion.Sql</c> and
-/// <c>Elarion.Migrations</c> free of any Npgsql reference (ADR-0058).
+/// <c>Elarion.Sql</c> free of any Npgsql reference (ADR-0058).
 /// </summary>
 public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>

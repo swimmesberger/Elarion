@@ -12,6 +12,8 @@ status: stable
 - Amends: [ADR-0227](0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md), which left an encryptor of
   Elarion's own, keyed from a configured secret, for later. This is it, in another shape: the store encrypts, not an
   `IXmlEncryptor`. The rules of ADR-0227 (decisions 1 to 4) stay as they are, for every other place a key ring rests.
+- Amended by: [ADR-0306](0306-a-reference-makes-a-default-available-and-a-use-registers-it.md) (point 7: the master key moves the key
+  ring, not the reference alone; a host without one that names another place keeps its key ring there)
 - Related: [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (framework stores on the SQL
   session), [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (catalog and tenant stores),
   [ADR-0206](0206-a-protected-column-holds-a-protected-value-the-application-protects.md) and

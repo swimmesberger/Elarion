@@ -26,8 +26,11 @@ is such a device in C, for an ESP32.
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
 builder.Services.AddElarionMigrations();                      // creates the tables, those of the queues too
-builder.Services.AddElarionPostgreSqlDevices();
 ```
+
+Referencing `Elarion.Devices` composes its module, which uses the devices, and so the host registers their store.
+`builder.Services.AddElarionPostgreSqlDevices(options => …)` sets options in code, and is the call of a host without the
+composition entry.
 
 `IDevices` is a scoped service. It works on the request's SQL session, with or without EF Core, so whatever it writes is
 part of your unit of work: the device, its code and your own row commit together or not at all. Without a unit of work each
@@ -869,7 +872,7 @@ app.MapGet("/account", ShowAccount)
 
 ## Upgrade from devices without client calls
 
-`Elarion.Devices` brings `Elarion.Connections.PostgreSql` along, which adds one empty table, `elarion_client_calls`, in a stream of
+Devices are asked over their connections, whose calls between nodes add one empty table, `elarion_client_calls`, in a stream of
 its own, `Elarion.Connections`. Under a store per tenant it is in the catalog.
 
 ## Upgrade from devices without configuration and commands

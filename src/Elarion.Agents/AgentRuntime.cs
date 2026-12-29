@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Elarion.Abstractions.Agents;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Agents;
 
@@ -18,6 +19,7 @@ namespace Elarion.Agents;
 /// through <see cref="AgentTurn.AskAsync"/>. Before a model message's tool calls run, it emits
 /// <see cref="AgentToolCallsRequested"/> with their ids.
 /// </remarks>
+[UsesCapability(ElarionCapability.Agents)]
 public interface IAgentRuntime {
     /// <summary>
     /// Runs a turn: sends the message, emits its items through <see cref="AgentTurn.Emit"/>, and returns when the turn

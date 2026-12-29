@@ -138,10 +138,13 @@ public sealed class QueueGeneratorTests {
         foreach (var part in new[] {
                      "Name = \"app.labels\",", "Aliases = new[] { \"app.tags\" },", "Outside = true,", "MaxAttempts = 3,", "RunsAgainWhenLost = false,",
                      "InOrder = true,", "Expires = new global::System.TimeSpan(36000000000L),", "MessageType = typeof(global::Sample.App.Label),",
-                     "string.Concat(\"app.labels:\", ", "Deserialize = static (stored, options) =>", "ElarionCapability.Queues, Module = \"App\", Handler = "
+                     "string.Concat(\"app.labels:\", ", "Deserialize = static (stored, options) =>"
                  })
             Assert.Contains(part, generated);
         Assert.DoesNotContain("OpenAsync", generated);
+        Assert.Contains("ElarionCapability.Queues, Module = \"App\", Handler = \"Sample.App.Label\"",
+            result.GeneratedTrees.Single(static tree => tree.FilePath.EndsWith(".OutsideConsumerUses.g.cs", StringComparison.Ordinal))
+                .GetText(TestContext.Current.CancellationToken).ToString());
     }
 
     [Theory]

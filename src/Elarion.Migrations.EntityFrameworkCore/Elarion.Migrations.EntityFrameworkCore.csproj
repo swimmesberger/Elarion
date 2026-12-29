@@ -5,7 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

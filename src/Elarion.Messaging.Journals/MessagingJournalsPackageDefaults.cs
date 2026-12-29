@@ -17,7 +17,10 @@ public sealed class MessagingJournalsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { IsSql: true } && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IIntegrationEventBus)))
-            elarion.Services.AddElarionDurableEvents(elarion.Configuration);
+        // A bus the host registered itself stays.
+        if ((elarion.Uses(ElarionCapability.EventConsumers) || elarion.Uses(ElarionCapability.IntegrationEvents))
+            && elarion.Database is { IsSql: true }
+            && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IIntegrationEventBus)))
+            elarion.Services.AddElarionDurableEvents();
     }
 }

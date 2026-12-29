@@ -4,6 +4,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
+using Elarion.ConfigurationSections;
 using Elarion.Jobs;
 using Elarion.Jobs.Migrations;
 using Elarion.Jobs.Migrations.Catalog;
@@ -12,7 +13,6 @@ using Elarion.Sql.Stores;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
@@ -22,42 +22,33 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class JobsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IJobs"/> on the scope's SQL session, the jobs as consumers of the queue, and the migration stream
-    /// that creates the job tables. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
+    /// that creates the job tables. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the
+    /// composition entry as soon as something uses jobs.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="configuration">
-    /// The host's configuration; the section <c>Elarion:Jobs</c> (<see cref="JobsOptions.SectionName"/>) is read on top of
-    /// <paramref name="configure"/>, and read again when it changes.
+    /// <param name="configure">
+    /// The options from code. The section <c>Elarion:Jobs</c> (<see cref="JobsOptions.SectionName"/>) of the host's configuration wins
+    /// over them, and is read again when it changes.
     /// </param>
-    /// <param name="configure">The options from code.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <remarks>
     /// The host registers its PostgreSQL or SQLite database for the SQL session, with or without EF Core contexts on it,
-    /// and runs the migration plan, which picks up the stream <c>Elarion.Jobs</c>. A job is a message of the queue: a host that
-    /// did not register <c>AddElarionQueues</c> itself gets it here, with the section <c>Elarion:Queues</c>, whose
-    /// <c>RunWorker</c> keeps a node from running jobs. The application's command line gets <c>jobs status</c>, which reports
-    /// what waits and the stored names the build does not know (<c>dotnet run -- jobs status</c>).
+    /// and runs the migration plan, which picks up the stream <c>Elarion.Jobs</c>. A job is a message of the queue, so this
+    /// registers the queues too; <c>Elarion:Queues:RunWorker</c> keeps a node from running jobs. The application's command
+    /// line gets <c>jobs status</c>, which reports what waits and the stored names the build does not know (<c>dotnet run --
+    /// jobs status</c>). Safe to call twice: each call adds its options. An <see cref="IJobs"/> of its own that the host
+    /// registered before stays, and this adds nothing beside it.
     /// </remarks>
-    public static IServiceCollection AddElarionJobs(
-        this IServiceCollection services,
-        IConfiguration? configuration = null,
-        Action<JobsOptions>? configure = null) {
+    public static IServiceCollection AddElarionJobs(this IServiceCollection services, Action<JobsOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
-
-        var section = configuration?.GetSection(JobsOptions.SectionName);
-        var options = services.AddOptions<JobsOptions>();
-        if (configure is not null) options.Configure(configure);
-        if (section is not null) {
-            // Configuration wins over code, so an operator changes a limit without a release.
-            options.Configure(o => o.ReadFrom(section));
-            services.AddSingleton<IOptionsChangeTokenSource<JobsOptions>>(new JobsOptionsChangeTokenSource(section));
-        }
+        SectionOptions.Add<JobsOptions>(services, JobsOptions.SectionName, static (options, section) => options.ReadFrom(section), configure);
+        if (services.Any(static d => d.ServiceType == typeof(IJobs)) && services.All(static d => d.ServiceType != typeof(SqlJobs))) return services;
 
         services.AddElarionJson();
         services.AddElarionJobContext();
         services.TryAddSingleton(TimeProvider.System);
-        // A job is a message (ADR-0275): a host that registered the queue itself, with its own options, keeps it.
-        if (services.All(static d => d.ServiceType != typeof(IQueueStore))) services.AddElarionQueues(configuration);
+        // A job is a message (ADR-0275).
+        services.AddElarionQueues();
         services.TryAddSingleton<JobRetryPolicies>();
         services.TryAddSingleton<JobEndings>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IQueueHandlerSource, JobConsumers>());
@@ -78,7 +69,8 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddScoped<JobQueues>();
         services.AddElarionAuditing();
         // A schedule's placeholders resolve through the source [NodeTimer] resolves through (spec 0069, FR-005).
-        if (configuration is not null) services.TryAddSingleton<IVariableSource>(new ConfigurationVariableSource(configuration));
+        services.TryAddSingleton<IVariableSource>(static sp =>
+            sp.GetService<IConfiguration>() is { } configuration ? new ConfigurationVariableSource(configuration) : EmptyVariables.Instance);
         // The test support's list and drain (FR-049); nothing resolves it outside a test.
         services.TryAddSingleton<IJobTestSupport>(static sp => new JobTestSupport(sp));
 

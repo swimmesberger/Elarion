@@ -113,6 +113,7 @@ public sealed class EventTestSupportTests {
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             ElarionComposition.Compose(builder, elarion => elarion.UseSqlite(database.ConnectionString), elarion => {
+                EventTestsModuleElarionModuleServices.RecordUses(elarion.Services, false);
                 MessagingJournalsPackageDefaults.Register(elarion);
                 elarion.Services.AddSingleton<TimeProvider>(tests._clock);
                 elarion.Services.AddSingleton(tests._script);

@@ -23,11 +23,14 @@ public sealed class WebhookReceiverStartTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void Spec0160_FR003_AHostOnPostgreSql_ReceivesByReferencingThePackage() {
+    public void Spec0160_FR003_AHostOnPostgreSql_ReceivesWhenAModuleHasAReceiver() {
         var builder = Compose(ElarionDatabaseKind.PostgreSql, true);
         Assert.Single(builder.Services, static service => service.ServiceType == typeof(IWebhookReceivers));
         Assert.Contains(builder.Services, static service => service.ServiceType == typeof(IElarionEndpointContributor));
         Assert.Contains(builder.Services, static service => service.ServiceType == typeof(QueueWorker));
+
+        var unused = Compose(ElarionDatabaseKind.PostgreSql, false);
+        Assert.DoesNotContain(unused.Services, static service => service.ServiceType == typeof(IWebhookReceivers) || service.ServiceType == typeof(QueueWorker));
     }
 
     [Theory]

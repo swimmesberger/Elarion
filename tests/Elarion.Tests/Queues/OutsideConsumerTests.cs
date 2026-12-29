@@ -621,12 +621,9 @@ public abstract class OutsideConsumerScenarios {
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             ElarionComposition.Compose(builder, elarion => scenarios.UseDatabase(elarion, database), elarion => {
+                elarion.DeclareUse(ElarionCapability.Queues);
                 QueuesPackageDefaults.Register(elarion);
                 scenarios.AddTo(elarion.Services);
-                foreach (var job in elarion.Services.Where(static d => d.ImplementationInstance is ElarionCapabilityUse {
-                             Capability: ElarionCapability.Jobs
-                         }).ToArray())
-                    elarion.Services.Remove(job);
             }, static (services, validate) =>
                 services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
             _host = builder.Build();

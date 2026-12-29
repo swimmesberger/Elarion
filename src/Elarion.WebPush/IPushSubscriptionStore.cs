@@ -30,7 +30,7 @@ public sealed record PushSubscription {
 
 /// <summary>
 /// Stores push subscriptions keyed by endpoint. The default is <see cref="InMemoryPushSubscriptionStore"/>;
-/// <c>Elarion.WebPush.Sql</c> provides the durable <c>elarion_push_subscriptions</c> table on the SQL session.
+/// <c>AddElarionSqlWebPush</c> registers the durable <c>elarion_push_subscriptions</c> table on the SQL session.
 /// </summary>
 public interface IPushSubscriptionStore {
     /// <summary>

@@ -7,6 +7,7 @@ using Elarion.Hosting;
 using Elarion.Mail;
 using Elarion.Mail.Operations;
 using Elarion.Queues;
+using Elarion.WebhookReceivers.AspNetCore;
 using Elarion.Webhooks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,15 +23,19 @@ public sealed class MailRegistrationTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData(ElarionDatabaseKind.PostgreSql, true)]
-    [InlineData(ElarionDatabaseKind.Sqlite, true)]
-    [InlineData(ElarionDatabaseKind.InMemory, false)]
-    public void FR056_AHostOnASqlDatabase_HasTheMailer_ByReferencingThePackage(ElarionDatabaseKind kind, bool has) {
+    [InlineData(ElarionDatabaseKind.PostgreSql, true, true)]
+    [InlineData(ElarionDatabaseKind.Sqlite, true, true)]
+    [InlineData(ElarionDatabaseKind.InMemory, true, false)]
+    [InlineData(ElarionDatabaseKind.PostgreSql, false, false)]
+    public void FR056_AHostOnASqlDatabase_HasTheMailer_WhenSomethingSendsMails(ElarionDatabaseKind kind, bool sends, bool has) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
         builder.Services.AddLogging();
         ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase {
             Kind = kind, ConnectionString = kind == ElarionDatabaseKind.InMemory ? null : "Data Source=unused"
-        }), MailPackageDefaults.Register, static (services, validate) =>
+        }), elarion => {
+            if (sends) elarion.DeclareUse(ElarionCapability.Mail);
+            MailPackageDefaults.Register(elarion);
+        }, static (services, validate) =>
             services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
 
         Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(IMailer)));
@@ -38,7 +43,7 @@ public sealed class MailRegistrationTests {
     }
 
     [Theory]
-    [InlineData(ElarionDatabaseKind.InMemory, "sends mails, and no IMailer is registered")]
+    [InlineData(ElarionDatabaseKind.InMemory, "injects MailBrowser, and no IMailer is registered")]
     [InlineData(ElarionDatabaseKind.Sqlite, null)]
     public void FR048_TheModuleOfTheOperations_NeedsASqlDatabase_AndIsWholeWithOne(ElarionDatabaseKind kind, string? refused) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
@@ -49,6 +54,7 @@ public sealed class MailRegistrationTests {
             else elarion.UseInMemory();
         }, static elarion => {
             MailModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+            MailModuleElarionModuleServices.RecordUses(elarion.Services, false);
             MailPackageDefaults.Register(elarion);
         }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
 
@@ -193,12 +199,55 @@ public sealed class MailRegistrationTests {
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Mail:Receipts"] = "Webhook" });
         builder.Services.AddLogging();
         ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase { Kind = kind, ConnectionString = "Data Source=unused" }),
-            MailPackageDefaults.Register, static (services, validate) =>
+            static elarion => {
+                elarion.DeclareUse(ElarionCapability.Mail);
+                MailPackageDefaults.Register(elarion);
+            }, static (services, validate) =>
                 services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
         var refused = Assert.Throws<InvalidOperationException>(builder.Build).Message;
         Assert.Contains(says, refused);
         Assert.Contains("Elarion.WebhookReceivers.AspNetCore", refused);
         Assert.Contains("resend", refused);
+    }
+
+    [Theory]
+    [InlineData("Webhook", true)]
+    [InlineData("Poll", false)]
+    public void FR031_AComposedHost_ReceivesTheWebhooksOfResend_WhenItsSettingsSaySo(string receipts, bool has) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Elarion:Mail:Receipts"] = receipts, ["Elarion:Mail:Service"] = "Resend" });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, static elarion => elarion.UseDatabase(new ElarionDatabase {
+            Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused"
+        }), static elarion => {
+            // By name, as the generated composition calls them.
+            elarion.DeclareUse(ElarionCapability.Mail);
+            MailPackageDefaults.Register(elarion);
+            WebhookReceiversPackageDefaults.Register(elarion);
+        }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+
+        Assert.Equal(has, builder.Services.Any(static service => service.ServiceType == typeof(IWebhookReceivers)));
+    }
+
+    [Fact]
+    public async Task Spec0155_FR013_WhatTheHostSetInCode_AndItsSettings_BothCount() {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Elarion:Mail:Service"] = "Resend", ["Elarion:Mail:ApiKey"] = "test_key", ["Elarion:Mail:From"] = "a@acme.example"
+        });
+        builder.Services.AddLogging();
+        builder.Services.AddElarionMail(configure: static options => options.KeepDays = 90);
+        ElarionComposition.Compose(builder, static elarion => elarion.UseDatabase(new ElarionDatabase {
+            Kind = ElarionDatabaseKind.Sqlite, ConnectionString = "Data Source=unused"
+        }), static elarion => {
+            elarion.DeclareUse(ElarionCapability.Mail);
+            MailPackageDefaults.Register(elarion);
+        }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+
+        await using var provider = builder.Services.BuildServiceProvider();
+        Assert.Equal((MailService.Resend, "test_key"), await AccountAsync(provider) is { } account ? (account.Service, account.ApiKey) : default);
+        Assert.Equal(90, provider.GetRequiredService<IOptionsMonitor<MailOptions>>().CurrentValue.KeepDays);
+        Assert.Single(builder.Services, static service => service.ServiceType == typeof(IMailer));
     }
 
     private sealed class Receivers : IWebhookReceivers {

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Data.Common;
 using System.Globalization;
 using System.Text;
@@ -372,25 +373,30 @@ internal enum SqlPositionalOutcome {
 
 /// <summary>
 /// The tier's way to execute a command it built: each rewrites an Npgsql command to positional parameters first
-/// (<see cref="SqlPositionalParameters"/>).
+/// (<see cref="SqlPositionalParameters"/>). For the framework's stores that bind a command by hand.
 /// </summary>
-internal static class SqlCommandExecution {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class SqlCommandExecution {
+    /// <summary>Executes <paramref name="command"/> and reads its rows.</summary>
     public static Task<DbDataReader> RunReaderAsync(this DbCommand command, CancellationToken cancellationToken) {
         SqlPositionalParameters.Apply(command);
         return command.ExecuteReaderAsync(cancellationToken);
     }
 
+    /// <summary>Executes <paramref name="command"/> and reads its rows as <paramref name="behavior"/> says.</summary>
     public static Task<DbDataReader> RunReaderAsync(this DbCommand command, System.Data.CommandBehavior behavior,
         CancellationToken cancellationToken) {
         SqlPositionalParameters.Apply(command);
         return command.ExecuteReaderAsync(behavior, cancellationToken);
     }
 
+    /// <summary>Executes <paramref name="command"/> and answers the number of rows it changed.</summary>
     public static Task<int> RunNonQueryAsync(this DbCommand command, CancellationToken cancellationToken) {
         SqlPositionalParameters.Apply(command);
         return command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>Executes <paramref name="command"/> and answers its first value.</summary>
     public static Task<object?> RunScalarAsync(this DbCommand command, CancellationToken cancellationToken) {
         SqlPositionalParameters.Apply(command);
         return command.ExecuteScalarAsync(cancellationToken);

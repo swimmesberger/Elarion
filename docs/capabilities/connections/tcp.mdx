@@ -3,7 +3,7 @@ title: TCP endpoints
 description: Raw-socket listeners and dialers over the same handler/codec seams — framing, runtime endpoint management, TLS, bounded outbound backpressure, deterministic close.
 ---
 
-`Elarion.Connections.Tcp` runs the same handler/codec seams over raw sockets (BCL only, no ASP.NET) —
+`Elarion.Connections` runs the same handler/codec seams over raw sockets (BCL only, no ASP.NET) —
 the shape for devices that speak a proprietary protocol and can't do WebSockets. Because TCP has no
 message boundaries, the adapter owns a **framing seam** — and framing is boundaries only: pick
 `LengthPrefixedTcpFramer`, `DelimitedTcpFramer` (line/telegram framing — an optional start delimiter

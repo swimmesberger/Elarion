@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
@@ -9,9 +10,10 @@ namespace Elarion.Pipeline;
 /// When the owner of a command's unit of work runs it again (ADR-0147): the database aborted the transaction (a
 /// serialization failure or a deadlock, as the concurrency classifiers say), so nothing of it was committed; the scope
 /// owned the transaction, so the whole of it is repeated from its first read; a run is left; and the caller has not
-/// cancelled. One helper, so the owners cannot drift.
+/// cancelled. One helper, so the owners cannot drift: the pipeline's decorators, a workflow's step and a durable object's turn.
 /// </summary>
-internal static class UnitOfWorkRuns {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class UnitOfWorkRuns {
     /// <summary>The number of runs in all a declaration and the host's options allow.</summary>
     public static int Runs(in TransactionDeclaration declaration, TransactionOptions options) {
         var retries = declaration.Retries ?? options.Retries;

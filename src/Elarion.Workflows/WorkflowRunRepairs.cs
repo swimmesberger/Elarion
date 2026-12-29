@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
@@ -40,6 +41,7 @@ internal sealed record WorkflowRunRepair(string From, int Position, IReadOnlyLis
 /// the latest run of its key is reopened, so a key never has two open runs (FR-006). A succeeded run is not run again.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Workflows)]
 internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOfWork, WorkflowRunStore runs,
     IQueueStore queue, IJobs jobs, IJobStore jobStore, IServiceProvider services) {
     /// <summary>Deletes the records of the run from the record <paramref name="step"/> on, and lets the run go on.</summary>

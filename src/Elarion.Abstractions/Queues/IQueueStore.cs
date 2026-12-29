@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Elarion.Abstractions.Queues;
 /// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
 /// application's own.
 /// </remarks>
+[UsesCapability(ElarionCapability.Queues)]
 public interface IQueueStore {
     /// <summary>Writes a message under an id of the caller.</summary>
     ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);

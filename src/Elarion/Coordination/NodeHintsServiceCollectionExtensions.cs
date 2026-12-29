@@ -28,21 +28,30 @@ public static class NodeHintsServiceCollectionExtensions {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<NodeHintsOptions>, NodeHintsConfiguration>(
             static sp => new NodeHintsConfiguration(sp.GetService<IConfiguration>())));
         services.TryAddSingleton<INodeHints>(static sp => {
-            if (!sp.GetRequiredService<IOptions<NodeHintsOptions>>().Value.SeveralNodes)
-                return new InProcessNodeHints(sp.GetService<ILogger<InProcessNodeHints>>() ?? NullLogger<InProcessNodeHints>.Instance);
+            if (sp.GetRequiredService<IOptions<NodeHintsOptions>>().Value.SeveralNodes) {
+                var provider = sp.GetService<INodeHintsProvider>() ?? throw new InvalidOperationException(
+                    $"'{NodeHintsOptions.SeveralNodesKey}' is true, but nothing carries hints between the nodes of this host. PostgreSQL "
+                    + "does. A host without it registers an INodeHints of its own, or runs as one node.");
+                if (provider.Create() is { } hints) return hints;
+            }
 
-            return sp.GetService<INodeHintsProvider>()?.Create() ?? throw new InvalidOperationException(
-                $"'{NodeHintsOptions.SeveralNodesKey}' is true, but nothing carries hints between the nodes of this host. PostgreSQL "
-                + "does. A host without it registers an INodeHints of its own, or runs as one node.");
+            return new InProcessNodeHints(sp.GetService<ILogger<InProcessNodeHints>>() ?? NullLogger<InProcessNodeHints>.Instance);
         });
         // The SQL session, whichever of the two is registered first, takes this one's place.
         services.TryAddScoped<ICommitHints, DirectCommitHints>();
         return services;
     }
 
-    /// <summary>For the package of a database: the hints between the nodes that use it, and the check that finds a second one.</summary>
-    internal static IServiceCollection AddElarionNodeHintsProvider(this IServiceCollection services,
+    /// <summary>
+    /// For the package of a database, not for an application: the hints between the nodes that use it, and the check that finds a
+    /// second one. The first provider that is registered stays.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="provider">Builds what the database brings, once.</param>
+    public static IServiceCollection AddElarionNodeHintsProvider(this IServiceCollection services,
         Func<IServiceProvider, INodeHintsProvider> provider) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(provider);
         services.AddElarionNodeHints();
         services.TryAddSingleton(provider);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, OtherNodesCheck>(static sp => new OtherNodesCheck(

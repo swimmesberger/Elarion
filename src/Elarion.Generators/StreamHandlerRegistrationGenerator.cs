@@ -513,15 +513,6 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             foreach (var entry in entries)
                 sb.AppendLine(
                     $"        {entry.Namespace}.{entry.Name}StreamRegistration.Add{entry.Name}Stream(services);");
-            // What the composition checks at start: the counting and the policy (ADR-0286).
-            foreach (var entry in entries)
-                if (entry.RateLimit is { } rateLimit)
-                    sb.AppendLine(
-                        "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                        + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.RateLimiting, "
-                        + $"Module = {HandlerRegistrationGenerator.FormatStringLiteral(module.Name)}, "
-                        + $"Handler = {HandlerRegistrationGenerator.FormatStringLiteral(entry.Name)}, "
-                        + $"Detail = {HandlerRegistrationGenerator.FormatStringLiteral(rateLimit.Policy)} }});");
             sb.AppendLine("        return services; }\n}");
             spc.AddSource($"{HintNames.Sanitize(module.Namespace + "." + module.Name)}.StreamHandlerExtensions.g.cs",
                 SourceText.From(sb.ToString(), Encoding.UTF8));
@@ -529,6 +520,14 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName,
                 ModuleDefaultsEmitter.AddStreamHandlersMethod, "StreamHandlers",
                 $"{prefix}{module.Name}StreamHandlerExtensions.Add{module.Name}StreamHandlers(services);");
+            // What the composition checks at start: the counting and the policy (ADR-0286).
+            var uses = entries.Where(static entry => entry.RateLimit is not null)
+                .Select(entry => CapabilityUseEmission.OfModule(
+                    "RateLimiting", module.Name, entry.Name, detail: entry.RateLimit!.Policy))
+                .ToList();
+            if (uses.Count > 0)
+                ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                    ModuleDefaultsEmitter.RecordStreamHandlerUsesMethod, "StreamHandlerUses", uses);
         }
     }
 

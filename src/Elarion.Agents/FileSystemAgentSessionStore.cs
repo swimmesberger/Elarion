@@ -8,7 +8,7 @@ namespace Elarion.Agents;
 /// <summary>
 /// The default agent session store (ADR-0207 decision 6): sessions in a base directory on this node's disk, one folder
 /// per session with <c>session.json</c> and the runtime's files under <c>files/</c>. Zero setup for one node; an
-/// application with more nodes registers <c>Elarion.Agents.PostgreSql</c>'s store.
+/// application with more nodes keeps its sessions in PostgreSQL (<c>AddElarionPostgreSqlAgentSessions</c>).
 /// </summary>
 /// <remarks>
 /// Writes to one session are serialized by a lock per session; the runtime writes a session's files from one turn at a

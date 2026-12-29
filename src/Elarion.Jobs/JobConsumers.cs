@@ -105,7 +105,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
         call.Run = run;
         // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope refuses
         // inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
-        if (row?.ScheduleName is not null && store.Key.Length > 0) run.ScheduleInTenant = job.Name;
+        if (row?.ScheduleName is not null && store.Key.Length > 0) run.ScheduledInEveryStore = job.Name;
 
         using var limited = policy.Timeout is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         limited?.CancelAfter(policy.Timeout!.Value);

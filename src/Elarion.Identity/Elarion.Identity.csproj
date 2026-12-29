@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>ASP.NET Core Identity on the SQL session, without EF Core (ADR-0288): the user and role stores UserManager, RoleManager and SignInManager need (claims, logins, tokens, two-factor, lockout, passkeys) over PostgreSQL, for an application's own user and role types with their extra columns, with the people directory and the principal directory over the same tables, shipped as a migration stream of its own. A database whose tables Elarion's earlier EF Core model created, or a stock IdentityDbContext, is taken over without copying a row. Web-framework-free.</Description>
+    <PackageTags>elarion;identity;aspnetcore;authentication;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The stores are written against the SQL session (ADR-0145); the user and role rows are the application's records. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <!-- The Identity user and role types, the store interfaces and IdentityBuilder; no ASP.NET shared framework, no EF Core. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Identity.Stores"/>
+  </ItemGroup>
+
+  <!-- The package's own row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

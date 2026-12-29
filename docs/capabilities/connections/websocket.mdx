@@ -185,7 +185,7 @@ cancellation closes the link, calls `OnClosedAsync`, and unregisters it without 
 
 For tests, choose the lowest faithful tier: `SimulatedClientConnection` for kernel/observer work,
 `InMemoryTcpLink` (or loopback TCP) for a framed TCP lifecycle, and the separate
-`Elarion.Connections.AspNetCore.Simulation` package's `WebSocketTestHost` for a real Kestrel upgrade,
+`Elarion.Testing.AspNetCore` package's `WebSocketTestHost` for a real Kestrel upgrade,
 handshake, codec, and close path — see [Simulation & testing](/docs/capabilities/connections/testing).
 
 ## Per-connection settings and bindings

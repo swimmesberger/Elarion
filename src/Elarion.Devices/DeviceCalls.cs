@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Hosting;
 using Elarion.AmbientTenant;
 
 namespace Elarion.Devices;
@@ -21,6 +22,7 @@ namespace Elarion.Devices;
 /// Result&lt;ValveReading&gt; reading = await calls.CallAsync(valve.Id, new ReadValve(3), cancellationToken: ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceCalls {
     /// <summary>Asks the device and waits for its answer.</summary>
     /// <typeparam name="TResult">What the device answers; inferred from <paramref name="call"/>.</typeparam>

@@ -1,9 +1,12 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Settings;
 
 /// <summary>
 /// The registered setting definitions: the single declaration the resolver, the manager, the describe API, and the
 /// configuration projection all work from. Settings that are not declared here cannot be read or written.
 /// </summary>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingDefinitionCatalog {
     /// <summary>Every registered definition, ordered by key.</summary>
     IReadOnlyList<SettingDefinition> All { get; }
