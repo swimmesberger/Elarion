@@ -4,7 +4,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.EntityFrameworkCore.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -127,7 +126,7 @@ public sealed class IdentityMailTests {
         builder.Services.AddSingleton(_ => connection); // the database lives as long as the host
         builder.Services.AddDbContext<AccountsDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<SqliteConnection>()));
         builder.Services.AddSingleton<TimeProvider>(_clock);
-        builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AccountsDbContext>().AddApiEndpoints();
+        builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddEntityFrameworkStores<AccountsDbContext>().AddApiEndpoints();
         builder.Services.AddAuthorization();
         configure?.Invoke(builder.Services);
 
@@ -199,11 +198,5 @@ public sealed class IdentityMailTests {
 
         public void Dispose() {
         }
-    }
-}
-
-public sealed class AccountsDbContext(DbContextOptions<AccountsDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.ApplyElarionIdentity<ApplicationUser, ApplicationRole, Guid>();
     }
 }

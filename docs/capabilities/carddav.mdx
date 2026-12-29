@@ -137,9 +137,6 @@ address book per viewer would mean re-publishing every viewer's book on every su
 reads the contacts per request instead, as the current user, with the same rules the application's own list queries
 use:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 // the source's handler still decides which address books the user sees
 services.AddElarionCardDavLiveSource<MyContacts, VisibleContacts>();
@@ -174,35 +171,6 @@ internal sealed class VisibleContacts(ISqlSession db, ICurrentUser user) : ICard
 
 `ContactRow` is the [SQL record](/docs/capabilities/sql-mapping) of the table, and `ContactVersion` one of its `id` and
 `version` columns only, so a listing reads no photo.
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// the source's handler still decides which address books the user sees
-services.AddElarionCardDavLiveSource<MyContacts, VisibleContacts>();
-
-internal sealed class VisibleContacts(AppDbContext db) : ICardDavLiveAddressBooks {
-    // name and ETag of every contact the current user sees; no card is written for a listing
-    public IAsyncEnumerable<CardDavLiveMember> ListAsync(string key, CancellationToken ct) =>
-        db.Contacts.WhereAuthorized(Verbs.Read)
-            .Select(c => new CardDavLiveMember(c.Id + ".vcf", c.Version.ToString()))
-            .AsAsyncEnumerable();
-
-    // the named contacts the user sees (all of them for a query), as Contacts
-    public async IAsyncEnumerable<CardDavLiveContact> GetAsync(string key, IReadOnlyCollection<string>? names,
-        DavContentPurpose purpose, [EnumeratorCancellation] CancellationToken ct) {
-        var ids = names?.Select(n => Guid.Parse(n[..^4])).ToList();
-        await foreach (var c in db.Contacts.WhereAuthorized(Verbs.Read)
-                           .Where(c => ids == null || ids.Contains(c.Id)).AsAsyncEnumerable().WithCancellation(ct))
-            yield return new CardDavLiveContact(c.Id + ".vcf", c.Version.ToString(),
-                ToContact(c, withPhoto: purpose != DavContentPurpose.Query));
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 `TAddressBooks` is resolved from the request's scope, so it takes `ISqlSession` or the `DbContext`, and `ICurrentUser`. The framework
 writes each `Contact` as vCard 3.0 with the rules of published contacts (a UID and a name to show), under the member

@@ -1,0 +1,267 @@
+Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource : interface
+Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource.Grants { get; } : System.Linq.IQueryable<Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity>
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity : class
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.Operation { get; set; } : System.String
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.PrincipalId { get; set; } : System.String
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.PrincipalKind { get; set; } : System.String
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.ResourceId { get; set; } : System.String
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.ResourceType { get; set; } : System.String
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantEntity.ctor()
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantsModelBuilderExtensions : static class
+Elarion.Authorization.EntityFrameworkCore.ResourceGrantsModelBuilderExtensions.ApplyElarionResourceGrants(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder) : Microsoft.EntityFrameworkCore.ModelBuilder
+Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> : interface
+Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey>.Claims { get; } : System.Linq.IQueryable<Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>>
+Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey>.Grants { get; } : Elarion.Abstractions.Authorization.IPermissionGrants
+Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey>.Roles { get; } : System.Linq.IQueryable<Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey>>
+Elarion.EntityFrameworkCore.Authorization.IPrincipalQueryAuthorizer<TEntity> : interface
+Elarion.EntityFrameworkCore.Authorization.IPrincipalQueryAuthorizer<TEntity>.GetPrincipalRelation<TKey>(Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> directory, Elarion.Abstractions.Authorization.ResourceOperation operation) : System.Linq.Expressions.Expression<System.Func<TEntity, TKey, System.Boolean>>
+Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> : interface
+Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>.GetFilter(Elarion.Abstractions.Identity.ICurrentUser user, Elarion.Abstractions.Authorization.ResourceOperation operation) : System.Linq.Expressions.Expression<System.Func<TEntity, System.Boolean>>
+Elarion.EntityFrameworkCore.Authorization.IQuerySetSource : interface
+Elarion.EntityFrameworkCore.Authorization.IQuerySetSource.Set<T>() : System.Linq.IQueryable<T>
+Elarion.EntityFrameworkCore.Authorization.IQuerySetSource.Unfiltered<T>() : System.Linq.IQueryable<T>
+Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey> : class
+Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>.PrincipalId { get; set; } : TKey
+Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>.Type { get; set; } : System.String
+Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>.Value { get; set; } : System.String
+Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>.ctor()
+Elarion.EntityFrameworkCore.Authorization.PrincipalDirectoryExtensions : static class
+Elarion.EntityFrameworkCore.Authorization.PrincipalDirectoryExtensions.HoldersOf<TKey>(Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> directory, System.String permission) : System.Linq.IQueryable<TKey>
+Elarion.EntityFrameworkCore.Authorization.PrincipalDirectoryExtensions.MembersOf<TKey>(Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> directory, System.String role) : System.Linq.IQueryable<TKey>
+Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey> : class
+Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey>.PrincipalId { get; set; } : TKey
+Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey>.Role { get; set; } : System.String
+Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey>.ctor()
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizerExtensions : static class
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizerExtensions.Matches<TEntity>(Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, TEntity entity, Elarion.Abstractions.Identity.ICurrentUser user, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Boolean
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers : static class
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.AllOf<TEntity>(Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>[] authorizers) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.AnyOf<TEntity>(Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>[] authorizers) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.ForOperations<TEntity>(Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, Elarion.Abstractions.Authorization.ResourceOperation[] operations) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.ForUser<TEntity, TKey>(System.Linq.Expressions.Expression<System.Func<TEntity, TKey, System.Boolean>> relation) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.From<TEntity>(System.Func<Elarion.Abstractions.Identity.ICurrentUser, Elarion.Abstractions.Authorization.ResourceOperation, System.Linq.Expressions.Expression<System.Func<TEntity, System.Boolean>>> filter) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.RequireUserId<TEntity, TKey>() : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.Rows<TEntity>(System.Linq.Expressions.Expression<System.Func<TEntity, System.Boolean>> predicate) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.UnlessClaim<TEntity>(System.String claimType, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> then) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.UnlessClaim<TEntity>(System.String claimType, System.String value, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> then) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.Unrestricted<TEntity>() : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.Via<TEntity, TOwner>(System.Linq.Expressions.Expression<System.Func<TEntity, System.Collections.Generic.IEnumerable<TOwner>>> owners, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TOwner> owner, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> ownerOperation) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.Via<TEntity, TOwner>(System.Linq.Expressions.Expression<System.Func<TEntity, TOwner>> reference, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TOwner> owner, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> ownerOperation) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.Via<TEntity, TOwner>(System.Linq.IQueryable<TOwner> owners, System.Linq.Expressions.Expression<System.Func<TEntity, TOwner, System.Boolean>> joins, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TOwner> owner, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> ownerOperation) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.When<TEntity>(System.Func<Elarion.Abstractions.Identity.ICurrentUser, System.Boolean> condition, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> then) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.WhenPermission<TEntity>(System.String permission, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> then) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryAuthorizers.WhenRole<TEntity>(System.String role, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> then) : Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QuerySets : static class
+Elarion.EntityFrameworkCore.Authorization.QuerySets.Of<T>() : System.Linq.IQueryable<T>
+Elarion.EntityFrameworkCore.Authorization.QuerySets.Resolve(System.Linq.Expressions.Expression expression, Elarion.EntityFrameworkCore.Authorization.IQuerySetSource source) : System.Linq.Expressions.Expression
+Elarion.EntityFrameworkCore.Authorization.QuerySets.Unfiltered<T>() : System.Linq.IQueryable<T>
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions : static class
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions.WhereAuthorized<TEntity>(System.Linq.IQueryable<TEntity> source, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, Elarion.Abstractions.Identity.ICurrentUser user, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Linq.IQueryable<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions.WhereAuthorizedFor<TKey, TEntity>(System.Linq.IQueryable<TKey> principals, System.Linq.IQueryable<TEntity> rows, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> directory, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Linq.IQueryable<TKey>
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions.WhereAuthorizedForAll<TKey, TEntity>(System.Linq.IQueryable<TKey> principals, System.Linq.IQueryable<TEntity> rows, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey> directory, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Linq.IQueryable<TKey>
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions.WhereAuthorizedVia<TEntity, TOwner, TKey>(System.Linq.IQueryable<TEntity> source, System.Linq.Expressions.Expression<System.Func<TEntity, TKey>> ownerKey, System.Linq.IQueryable<TOwner> owners, System.Linq.Expressions.Expression<System.Func<TOwner, TKey>> ownerId, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TOwner> authorizer, Elarion.Abstractions.Identity.ICurrentUser user, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Linq.IQueryable<TEntity>
+Elarion.EntityFrameworkCore.Authorization.QueryableAuthorizationExtensions.WhereNotAuthorized<TEntity>(System.Linq.IQueryable<TEntity> source, Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<TEntity> authorizer, Elarion.Abstractions.Identity.ICurrentUser user, System.Nullable<Elarion.Abstractions.Authorization.ResourceOperation> operation) : System.Linq.IQueryable<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions : static class
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteInsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IAsyncEnumerable<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteInsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IEnumerable<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteInsertReadBackAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IReadOnlyCollection<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IAsyncEnumerable<TEntity> entities, System.Action<Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>> configure, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IAsyncEnumerable<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IEnumerable<TEntity> entities, System.Action<Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>> configure, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IEnumerable<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertReadBackAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IReadOnlyCollection<TEntity> entities, System.Action<Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>> configure, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.ElarionBulkOperationsDbSetExtensions.ExecuteUpsertReadBackAsync<TEntity>(Microsoft.EntityFrameworkCore.DbSet<TEntity> set, System.Collections.Generic.IReadOnlyCollection<TEntity> entities, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Int64>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity> : class
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.DoNothing() : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.Match<TKey>(System.Linq.Expressions.Expression<System.Func<TEntity, TKey>> key) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetAllExcept<TProperties>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperties>> properties) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperties<TProperties>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperties>> properties) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperty<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperty>> property, System.Linq.Expressions.Expression<System.Func<TEntity, TEntity, TProperty>> value) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.SetProperty<TProperty>(System.Linq.Expressions.Expression<System.Func<TEntity, TProperty>> property, TProperty value) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>.Where(System.Linq.Expressions.Expression<System.Func<TEntity, TEntity, System.Boolean>> condition) : Elarion.EntityFrameworkCore.BulkOperations.UpsertBuilder<TEntity>
+Elarion.EntityFrameworkCore.EfCoreProvider : enum
+Elarion.EntityFrameworkCore.EfCoreProvider.Npgsql : Elarion.EntityFrameworkCore.EfCoreProvider
+Elarion.EntityFrameworkCore.EfCoreProvider.Portable : Elarion.EntityFrameworkCore.EfCoreProvider
+Elarion.EntityFrameworkCore.ElarionModelBuilderExtensions : static class
+Elarion.EntityFrameworkCore.ElarionModelBuilderExtensions.UseElarionEnumStringConversions(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, System.Reflection.Assembly[] entityAssemblies) : Microsoft.EntityFrameworkCore.ModelBuilder
+Elarion.EntityFrameworkCore.EntityConfigurationAttribute : class
+Elarion.EntityFrameworkCore.EntityConfigurationAttribute.Scopes { get; } : System.Collections.Generic.IReadOnlyList<System.String>
+Elarion.EntityFrameworkCore.EntityConfigurationAttribute.ctor(System.String[] scopes)
+Elarion.EntityFrameworkCore.Expressions.Expr : static class
+Elarion.EntityFrameworkCore.Expressions.Expr.AllOf<T>(System.Collections.Generic.IEnumerable<System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>> predicates) : System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>
+Elarion.EntityFrameworkCore.Expressions.Expr.AllOf<T>(System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>[] predicates) : System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>
+Elarion.EntityFrameworkCore.Expressions.Expr.AnyOf<T>(System.Collections.Generic.IEnumerable<System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>> predicates) : System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>
+Elarion.EntityFrameworkCore.Expressions.Expr.AnyOf<T>(System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>[] predicates) : System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>
+Elarion.EntityFrameworkCore.Expressions.Expr.Captured<T>(T value) : System.Linq.Expressions.Expression
+Elarion.EntityFrameworkCore.Expressions.Expr.Expand<T, TResult>(System.Linq.Expressions.Expression<System.Func<T, TResult>> expression) : System.Linq.Expressions.Expression<System.Func<T, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Expr.Expand<T1, T2, T3, T4, TResult>(System.Linq.Expressions.Expression<System.Func<T1, T2, T3, T4, TResult>> expression) : System.Linq.Expressions.Expression<System.Func<T1, T2, T3, T4, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Expr.Expand<T1, T2, T3, TResult>(System.Linq.Expressions.Expression<System.Func<T1, T2, T3, TResult>> expression) : System.Linq.Expressions.Expression<System.Func<T1, T2, T3, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Expr.Expand<T1, T2, TResult>(System.Linq.Expressions.Expression<System.Func<T1, T2, TResult>> expression) : System.Linq.Expressions.Expression<System.Func<T1, T2, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Expr.Inline(System.Linq.Expressions.LambdaExpression lambda, System.Linq.Expressions.Expression[] arguments) : System.Linq.Expressions.Expression
+Elarion.EntityFrameworkCore.Expressions.Expr.Not<T>(System.Linq.Expressions.Expression<System.Func<T, System.Boolean>> predicate) : System.Linq.Expressions.Expression<System.Func<T, System.Boolean>>
+Elarion.EntityFrameworkCore.Expressions.Rule : static class
+Elarion.EntityFrameworkCore.Expressions.Rule.Create<TInput, TResult>(System.Linq.Expressions.Expression<System.Func<TInput, TResult>> expression) : Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule.Create<TInput1, TInput2, TInput3, TInput4, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TInput4, TResult>> expression) : Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule.Create<TInput1, TInput2, TInput3, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TResult>> expression) : Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule.Create<TInput1, TInput2, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TResult>> expression) : Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult> : class
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>.Compiled { get; } : System.Func<TInput, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>.Expression { get; } : System.Linq.Expressions.Expression<System.Func<TInput, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>.Invoke(TInput input) : TResult
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>.ToString() : System.String
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput, TResult>.ctor(System.Linq.Expressions.Expression<System.Func<TInput, TResult>> expression)
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult> : class
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>.Compiled { get; } : System.Func<TInput1, TInput2, TInput3, TInput4, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>.Expression { get; } : System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TInput4, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>.Invoke(TInput1 input1, TInput2 input2, TInput3 input3, TInput4 input4) : TResult
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>.ToString() : System.String
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TInput4, TResult>.ctor(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TInput4, TResult>> expression)
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult> : class
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>.Compiled { get; } : System.Func<TInput1, TInput2, TInput3, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>.Expression { get; } : System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>.Invoke(TInput1 input1, TInput2 input2, TInput3 input3) : TResult
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>.ToString() : System.String
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TInput3, TResult>.ctor(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TResult>> expression)
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult> : class
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>.Compiled { get; } : System.Func<TInput1, TInput2, TResult>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>.Expression { get; } : System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TResult>>
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>.Invoke(TInput1 input1, TInput2 input2) : TResult
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>.ToString() : System.String
+Elarion.EntityFrameworkCore.Expressions.Rule<TInput1, TInput2, TResult>.ctor(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TResult>> expression)
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions : static class
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Expand(System.Linq.Expressions.Expression expression) : System.Linq.Expressions.Expression
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Expand<T>(System.Linq.IQueryable<T> query) : System.Linq.IQueryable<T>
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Expand<TDelegate>(System.Linq.Expressions.Expression<TDelegate> expression) : System.Linq.Expressions.Expression<TDelegate>
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Invoke<TInput, TResult>(System.Linq.Expressions.Expression<System.Func<TInput, TResult>> expression, TInput input) : TResult
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Invoke<TInput1, TInput2, TInput3, TInput4, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TInput4, TResult>> expression, TInput1 input1, TInput2 input2, TInput3 input3, TInput4 input4) : TResult
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Invoke<TInput1, TInput2, TInput3, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TInput3, TResult>> expression, TInput1 input1, TInput2 input2, TInput3 input3) : TResult
+Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Invoke<TInput1, TInput2, TResult>(System.Linq.Expressions.Expression<System.Func<TInput1, TInput2, TResult>> expression, TInput1 input1, TInput2 input2) : TResult
+Elarion.EntityFrameworkCore.GenerateDbSetsAttribute : class
+Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.Scopes { get; } : System.Collections.Generic.IReadOnlyList<System.String>
+Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.ctor(System.String[] scopes)
+Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute : class
+Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute.ctor()
+Elarion.EntityFrameworkCore.JsonMember : static class
+Elarion.EntityFrameworkCore.JsonMember.Boolean(System.String json, System.String member) : System.Nullable<System.Boolean>
+Elarion.EntityFrameworkCore.JsonMember.Date(System.String json, System.String member) : System.Nullable<System.DateOnly>
+Elarion.EntityFrameworkCore.JsonMember.MaxNumberDigits : System.Int32
+Elarion.EntityFrameworkCore.JsonMember.Number(System.String json, System.String member) : System.Nullable<System.Decimal>
+Elarion.EntityFrameworkCore.JsonMember.Text(System.String json, System.String member) : System.String
+Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions : static class
+Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions.UseElarionJsonMembers(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
+Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions.UseElarionJsonMembers<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping : static class
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsGuid(System.String tenantId) : System.Nullable<System.Guid>
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsInt32(System.String tenantId) : System.Nullable<System.Int32>
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsInt64(System.String tenantId) : System.Nullable<System.Int64>
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsString(System.String tenantId) : System.String
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.CurrentTenantId(Microsoft.EntityFrameworkCore.DbContext context) : System.String
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.IsSystemScope(Microsoft.EntityFrameworkCore.DbContext context) : System.Boolean
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.QueryFilterKey : System.String
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.TenantPropertyAnnotation : System.String
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScopingModelBuilderExtensions : static class
+Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScopingModelBuilderExtensions.ApplyElarionTenantScoping(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, Microsoft.EntityFrameworkCore.DbContext context) : Microsoft.EntityFrameworkCore.ModelBuilder
+Elarion.EntityFrameworkCore.MultiTenancy.ITenantScoped<TTenantId> : interface
+Elarion.EntityFrameworkCore.MultiTenancy.ITenantScoped<TTenantId>.TenantId { get; set; } : TTenantId
+Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor : class
+Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.SavingChanges(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result) : Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>
+Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.SavingChangesAsync(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>>
+Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.ctor(Elarion.Abstractions.MultiTenancy.ITenantContext tenantContext)
+Elarion.EntityFrameworkCore.ProtectedValueConverter : class
+Elarion.EntityFrameworkCore.ProtectedValueConverter.Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder entity, System.String propertyName) : void
+Elarion.EntityFrameworkCore.ProtectedValueConverter.Instance : Elarion.EntityFrameworkCore.ProtectedValueConverter
+Elarion.EntityFrameworkCore.ProtectedValueConverter.ctor()
+Elarion.EntityFrameworkCore.QuerySetsDbContextOptionsExtensions : static class
+Elarion.EntityFrameworkCore.QuerySetsDbContextOptionsExtensions.UseElarionQuerySets(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
+Elarion.EntityFrameworkCore.QuerySetsDbContextOptionsExtensions.UseElarionQuerySets<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
+Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions : static class
+Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions.UseElarionRuleCheck(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
+Elarion.EntityFrameworkCore.RuleCheckDbContextOptionsExtensions.UseElarionRuleCheck<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
+Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions : static class
+Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowAsync<TEntity>(Microsoft.EntityFrameworkCore.DbContext db, System.Object id, Elarion.Abstractions.Coordination.RowLockMode mode, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Boolean>
+Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowAsync<TEntity>(Microsoft.EntityFrameworkCore.DbContext db, System.Object id, Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions options, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Boolean>
+Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowsAsync<TEntity, TKey>(Microsoft.EntityFrameworkCore.DbContext db, System.Collections.Generic.IEnumerable<TKey> ids, Elarion.Abstractions.Coordination.RowLockMode mode, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TKey>>
+Elarion.EntityFrameworkCore.UnitOfWork.DbContextLockExtensions.LockRowsAsync<TEntity, TKey>(Microsoft.EntityFrameworkCore.DbContext db, System.Collections.Generic.IEnumerable<TKey> ids, Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions options, System.Threading.CancellationToken ct) : System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<TKey>>
+Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults : class
+Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults.Register(Elarion.Abstractions.Hosting.IElarionBuilder elarion) : void
+Elarion.EntityFrameworkCore.UnitOfWork.EntityFrameworkUnitOfWorkPackageDefaults.ctor()
+Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions : class
+Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.IgnoreQueryFilters { get; set; } : System.Boolean
+Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.Mode { get; set; } : Elarion.Abstractions.Coordination.RowLockMode
+Elarion.EntityFrameworkCore.UnitOfWork.RowLockOptions.ctor()
+Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute : class
+Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute.Provider { get; set; } : Elarion.EntityFrameworkCore.EfCoreProvider
+Elarion.EntityFrameworkCore.UseElarionEntityFrameworkCoreAttribute.ctor()
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationStepKinds : static class
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationStepKinds.EntityFramework : System.String
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationsOptionsExtensions : static class
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationsOptionsExtensions.AddEntityFrameworkMigrations<TContext>(Elarion.Migrations.MigrationOptions options) : Elarion.Migrations.MigrationOptions
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationsPackageDefaults : class
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationsPackageDefaults.Register(Elarion.Abstractions.Hosting.IElarionBuilder elarion) : void
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkMigrationsPackageDefaults.ctor()
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkSchemaDrift : static class
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkSchemaDrift.Compare(Microsoft.EntityFrameworkCore.DbContext context, Elarion.Migrations.SchemaSnapshot snapshot) : System.Collections.Generic.IReadOnlyList<Elarion.Migrations.SchemaDifference>
+Elarion.Migrations.EntityFrameworkCore.EntityFrameworkSchemaDrift.Describe(Microsoft.EntityFrameworkCore.DbContext context) : Elarion.Migrations.SchemaSnapshot
+Elarion.Paging.IKeysetDefinition<TEntity> : interface
+Elarion.Paging.IKeysetDefinition<TEntity>.ApplyOrder(System.Linq.IQueryable<TEntity> source, System.Boolean forward) : System.Linq.IOrderedQueryable<TEntity>
+Elarion.Paging.IKeysetDefinition<TEntity>.BuildSeek(System.String cursor, System.Boolean forward) : System.Linq.Expressions.Expression<System.Func<TEntity, System.Boolean>>
+Elarion.Paging.IKeysetDefinition<TEntity>.ToEntriesAsync<TDto>(System.Linq.IQueryable<TEntity> query, System.Linq.Expressions.Expression<System.Func<TEntity, TDto>> selector, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Elarion.Paging.KeysetEntry<TDto>>>
+Elarion.Paging.KeysetAttribute<TEntity> : class
+Elarion.Paging.KeysetAttribute<TEntity>.Columns { get; } : System.Collections.Generic.IReadOnlyList<System.String>
+Elarion.Paging.KeysetAttribute<TEntity>.ctor(System.String[] columns)
+Elarion.Paging.KeysetEntry<TDto> : class
+Elarion.Paging.KeysetEntry<TDto>.Cursor { get; set; } : System.String
+Elarion.Paging.KeysetEntry<TDto>.Item { get; set; } : TDto
+Elarion.Paging.KeysetEntry<TDto>.ctor(TDto Item, System.String Cursor)
+Elarion.Paging.QueryablePagingExtensions : static class
+Elarion.Paging.QueryablePagingExtensions.DefaultMaxSize : System.Int32
+Elarion.Paging.QueryablePagingExtensions.ToKeysetPageAsync<TEntity, TDto>(System.Linq.IQueryable<TEntity> source, Elarion.Abstractions.Paging.IKeysetPageRequest request, Elarion.Paging.IKeysetDefinition<TEntity> keyset, System.Linq.Expressions.Expression<System.Func<TEntity, TDto>> selector, System.Int32 maxSize, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<Elarion.Abstractions.Paging.Page<TDto>>
+Elarion.Paging.QueryablePagingExtensions.ToOffsetPageAsync<TEntity, TDto>(System.Linq.IQueryable<TEntity> source, Elarion.Abstractions.Paging.IOffsetPageRequest request, System.Linq.Expressions.Expression<System.Func<TEntity, TDto>> selector, Elarion.Paging.SortMap<TEntity> sort, System.Int32 maxSize, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.Task<Elarion.Abstractions.Paging.OffsetPage<TDto>>
+Elarion.Paging.SortKeySelector<T> : class
+Elarion.Paging.SortKeySelector<T>.By<TKey>(System.Linq.Expressions.Expression<System.Func<T, TKey>> selector, Elarion.Paging.SortNulls nulls) : Elarion.Paging.SortKeySelector<T>
+Elarion.Paging.SortKeySelector<T>.Nulls { get; } : Elarion.Paging.SortNulls
+Elarion.Paging.SortMap<T> : class
+Elarion.Paging.SortMap<T>.Apply(System.Linq.IQueryable<T> source, System.String sort) : System.Linq.IOrderedQueryable<T>
+Elarion.Paging.SortMap<T>.CreateBuilder<TKey>(System.String key, System.Linq.Expressions.Expression<System.Func<T, TKey>> selector, Elarion.Paging.SortDirection direction) : Elarion.Paging.SortMapBuilder<T>
+Elarion.Paging.SortMap<T>.ResolveFamilyKey(System.Int32 family, System.String name) : System.Object
+Elarion.Paging.SortMap<T>.WithFamily(System.String prefix, System.Func<System.String, Elarion.Paging.SortKeySelector<T>> resolve) : Elarion.Paging.SortMap<T>
+Elarion.Paging.SortMapBuilder<T> : class
+Elarion.Paging.SortMapBuilder<T>.Add<TKey>(System.String key, System.Linq.Expressions.Expression<System.Func<T, TKey>> selector, Elarion.Paging.SortDirection direction) : Elarion.Paging.SortMapBuilder<T>
+Elarion.Paging.SortMapBuilder<T>.AddFamily(System.String prefix, Elarion.Paging.SortDirection direction) : Elarion.Paging.SortMapBuilder<T>
+Elarion.Paging.SortMapBuilder<T>.Build() : Elarion.Paging.SortMap<T>
+Elarion.Paging.SortMapBuilder<T>.MaxLevels(System.Int32 levels) : Elarion.Paging.SortMapBuilder<T>
+Elarion.Paging.SortMapBuilder<T>.ThenBy<TKey>(System.Linq.Expressions.Expression<System.Func<T, TKey>> selector, Elarion.Paging.SortDirection direction) : Elarion.Paging.SortMapBuilder<T>
+Elarion.Paging.SortNulls : enum
+Elarion.Paging.SortNulls.Default : Elarion.Paging.SortNulls
+Elarion.Paging.SortNulls.First : Elarion.Paging.SortNulls
+Elarion.Paging.SortNulls.Last : Elarion.Paging.SortNulls
+Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions : static class
+Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContext<TContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContext<TContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.DbContextServiceCollectionExtensions.AddElarionDbContextProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.EntityFrameworkCreateScriptsServiceCollectionExtensions : static class
+Microsoft.Extensions.DependencyInjection.EntityFrameworkCreateScriptsServiceCollectionExtensions.AddEntityFrameworkCreateScripts(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions : static class
+Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceFilterCheck<TDbContext, TEntity, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Linq.Expressions.Expression<System.Func<TEntity, TKey>> key, System.Func<System.Linq.IQueryable<TEntity>, System.Linq.IQueryable<TEntity>> rows) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceGrantFilters<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.DependencyInjection.TenantScopingEntityFrameworkCoreServiceCollectionExtensions : static class
+Microsoft.Extensions.DependencyInjection.TenantScopingEntityFrameworkCoreServiceCollectionExtensions.AddElarionTenantScopingEntityFrameworkCore<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions : static class
+Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContext<TContext>(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
+Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContext<TContext>(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
+Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContextProvider(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
+diagnostic ELAUTH011
+diagnostic ELEFC001
+diagnostic ELEFC002
+diagnostic ELKEY001
+diagnostic ELKEY002
+diagnostic ELKEY003
+diagnostic ELKEY004
+diagnostic ELKEY005
+diagnostic ELRES001
+diagnostic ELRES002
+diagnostic ELRES003
+diagnostic ELRES004
+diagnostic ELRES005
+diagnostic ELRES006
+diagnostic ELTEN001

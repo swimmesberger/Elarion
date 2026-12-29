@@ -22,7 +22,7 @@ is where you pick a backend. Two ship: the durable one, which keeps events in a
 | Durability | survives a crash and a restart | best-effort; events handed over but not delivered are **lost on crash** |
 | How it captures | one entry per event, written in the **same transaction** as your data | a per-scope buffer flushed after the unit of work commits (at once outside one) |
 | Delivery | the workers of any node, each consumer on its own | a hosted channel pump in the publishing process (`EventDispatchPump`) |
-| How often a consumer takes effect | database work of a handler once; a method, `[NoTransaction]` and an actor at least once | at most once |
+| How often a consumer takes effect | database work of a handler once; a method and `[NoTransaction]` at least once | at most once |
 | A consumer that fails | is retried alone, then kept as a dead message | is logged, not retried |
 | Reading an event again | yes, for seven days | no |
 | Database | PostgreSQL or SQLite on the SQL session, with or without EF Core; its tables come from the migration plan | none of its own: it follows the SQL session's transaction, with or without EF Core |
@@ -51,26 +51,10 @@ registers the bus with the journals and queues it stands on, and their workers. 
 [migration streams](/docs/capabilities/migrations#module-migration-streams) `Elarion.Journals` and `Elarion.Queues`. Register
 the plan before `AddElarion`, so the tables exist before the workers start:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp title="Program.cs"
 builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp title="Program.cs"
-builder.Services.AddElarionMigrations();
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
-```
-
-</Tab>
-</DataAccessTabs>
 
 An EF Core context maps nothing of it. The consumers need no inbox here. A host without `builder.AddElarion(…)` calls `AddElarionDurableEvents()`.
 
@@ -96,27 +80,11 @@ The **consumers** are registered by `builder.AddElarion(…)`, per module and fe
   **Publishing writes the entry.** `PublishAsync` inserts it on the scope's session at once, inside the unit of work's
   transaction when one is open — there is no `SaveChanges` to remember:
 
-  <DataAccessTabs>
-  <Tab value="Elarion.Sql">
-
   ```csharp
   await db.InsertAsync(invoice, ct);
   await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
   // the transaction stage commits the invoice and the event together
   ```
-
-  </Tab>
-  <Tab value="EF Core">
-
-  ```csharp
-  db.Invoices.Add(invoice);
-  await db.SaveChangesAsync(ct);
-  await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
-  // the transaction stage commits the invoice and the event together
-  ```
-
-  </Tab>
-  </DataAccessTabs>
 
   If the transaction rolls back, the invoice and the event vanish together. Published outside a transaction, the entry is
   written immediately.
@@ -145,7 +113,7 @@ How often a consumer's work takes effect depends on its transaction:
 | Consumer | Guarantee |
 | --- | --- |
 | Handler form (the default) | The delivery ends in the consumer's own transaction, so its **database work takes effect once**. An effect outside the database can repeat when the process dies between the effect and the commit. |
-| Handler form with `[NoTransaction]`, method form, a method of an [actor](/docs/concepts/actors/integrations) | **At least once**: the end of the delivery is written after the consumer returned. |
+| Handler form with `[NoTransaction]`, method form | **At least once**: the end of the delivery is written after the consumer returned. |
 
 [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates) says what that means for a
 consumer. Its position and its deliveries are stored under its name, so read
@@ -184,9 +152,6 @@ public sealed class SendReceipt(IEmailSender email) : IHandler<OrderPaid> { /* �
 public sealed class OrderView(ISqlSession sql) : IHandler<Batch<OrderEvent>> { /* … */ }
 ```
 
-A method of an actor can have `[ConsumeJournal]` too: each actor then gets the events
-[of its key in order](/docs/concepts/actors/integrations#events-in-order).
-
 The order costs what it costs in [any journal](/docs/capabilities/journals#the-order): two transactions that publish for one
 key wait for each other. An event without a journal has no key and waits for nobody.
 
@@ -216,9 +181,10 @@ Every node that runs the workers delivers events. A node that should only publis
 `PerNode` of the queue `events` to `0` there. On PostgreSQL a publish wakes the other nodes with its commit, so the event does
 not wait for their next poll.
 
-A delivery to an actor with one home or in virtual shards is bound to the [role](/docs/capabilities/coordination) that
-hosts the actor. Only the process that holds the role runs it, and while none holds it, the
-delivery waits without using up an attempt. The consumers of the same event without a role run on any node.
+A delivery cannot choose its node. When what follows from the event has to happen on one, such as the node that is connected to
+a machine, the consumer sends a [message](/docs/capabilities/queues) or a job with `EnqueueOptions.Role`. It is written with the
+end of the delivery, only the process that holds the [role](/docs/capabilities/coordination) handles it, and while none does it
+waits without using up an attempt.
 
 A delivery runs inside the [tenant](/docs/capabilities/multi-tenancy) of the publish. Under a
 [store per tenant](/docs/capabilities/tenant-stores) the event and its deliveries are in that tenant's store, and those of
@@ -278,18 +244,11 @@ builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
 | inside a unit of work on the [SQL session](/docs/concepts/persistence-and-transactions), with or without an EF Core context on the session | after the session commits; never on rollback |
 | after a savepoint, or in a nested unit of work, that is rolled back | never; events published before the savepoint still go when the transaction commits |
 | outside any transaction | **at once**: the writes before it have committed. The journal does the same, since it writes its entry at once |
-| inside a transaction an EF Core context runs itself, off the session (`AddDbContext`, or `Database.BeginTransaction`) | after that transaction commits, when the context has the package's interceptor (below); never on rollback |
+| inside a transaction that is not the session's, for example of a context registered with `AddDbContext` | **at once**: the bus does not see that transaction, and its rollback does not take the event back |
 | on a host without a database (`UseInMemory()`) | at once: that unit of work commits and rolls back nothing |
 
 The buffer takes part in the session's transaction itself, like the settings change notification. A context enlisted
 in the session (`UseDbContext`, `AddElarionDbContext`) needs nothing more, and its events are delivered once.
-
-A context that runs transactions of its own, off the session, needs the package's EF Core transaction interceptor.
-`AddElarionInMemoryEventBus<TContext>()` attaches it to `TContext` for you:
-
-```csharp title="Program.cs"
-builder.Services.AddElarionInMemoryEventBus<ReportingDbContext>();   // plus the interceptor on ReportingDbContext
-```
 
 A publish followed by a `SaveChanges` with no transaction around them does not wait for the save: the event is
 outside a transaction, so it is delivered at once. Publish inside a unit of work (a command, by default) to deliver the
@@ -316,8 +275,8 @@ builder.Services.AddElarionInMemoryEventBus(builder.Configuration);
 ```
 
 If you only need the integration tier (the domain plane is already wired elsewhere), call
-`AddElarionInMemoryIntegrationEventBus()` directly. It registers `IIntegrationEventBus`, the scope buffer, the pump and
-the interceptor, sharing the same `EventSubscriptionRegistry`. Its `<TContext>` overload also attaches the interceptor.
+`AddElarionInMemoryIntegrationEventBus()` directly. It registers `IIntegrationEventBus`, the scope buffer and the pump,
+sharing the same `EventSubscriptionRegistry`.
 
 <Callout type="warn">
   Events handed to the pump but not yet delivered when the process exits are **lost**. Events still held by a

@@ -406,6 +406,29 @@ public class MigrationRunner : IMigrationRunner {
     /// </summary>
     internal Func<string?, CancellationToken, Task>? StreamCompleted { get; set; }
 
+    /// <summary>
+    /// The streams this runner runs; <see langword="null"/>, the default, runs every stream of its set. As with the set,
+    /// every stream still takes part in deciding which stream a step belongs to. <c>db dump --adopted</c> uses it to
+    /// repeat on a throwaway database what a database went through that is older than a store's stream.
+    /// </summary>
+    internal Predicate<PlannedStreamDefinition>? OnlyStreams { get; set; }
+
+    /// <summary>The histories of the plan that record at least one step on the database.</summary>
+    internal async Task<IReadOnlyList<MigrationHistoryLocation>> FindRecordedHistoriesAsync(
+        CancellationToken cancellationToken) {
+        var catalog = DiscoverOrThrow();
+        await using var session = await _database.ConnectAsync(false, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
+        var recorded = new List<MigrationHistoryLocation>();
+        foreach (var stream in InSet(catalog)) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
+            var rows = await LoadIfExistsAsync(session.GetHistory(stream.Definition.Location), cancellationToken);
+            if (rows.Count > 0) recorded.Add(stream.Definition.Location);
+        }
+
+        return recorded;
+    }
+
     /// <summary>The set of steps this runner runs; <see langword="null"/> for both.</summary>
     internal MigrationStore? Store => _store;
 
@@ -418,7 +441,7 @@ public class MigrationRunner : IMigrationRunner {
                     Schema = stream.Location.Schema,
                     ReadSurface = stream.ReadSurface ?? [],
                     Store = stream.Store,
-                    Runs = _store is not { } store || stream.Store == store
+                    Runs = Runs(stream)
                 })
             ]
         };
@@ -426,7 +449,11 @@ public class MigrationRunner : IMigrationRunner {
 
     // The streams of the runner's set, in run order: every stream when it runs both.
     private IEnumerable<PlannedStream> InSet(MigrationCatalog catalog) {
-        return _store is { } store ? catalog.Streams.Where(s => s.Definition.Store == store) : catalog.Streams;
+        return catalog.Streams.Where(s => Runs(s.Definition));
+    }
+
+    private bool Runs(PlannedStreamDefinition stream) {
+        return (_store is not { } store || stream.Store == store) && (OnlyStreams?.Invoke(stream) ?? true);
     }
 
     private PlannedStreamDefinition FindInSet(string? name) {

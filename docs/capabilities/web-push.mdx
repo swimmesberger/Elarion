@@ -97,9 +97,6 @@ nodes after an overwrite.
 Enqueue a notification with `IWebPushQueue` (scoped) wherever the trigger lives: a command handler, a consumer of an
 integration event, a job.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [ConsumeEvent]
 public sealed partial class NotifyOnFailedDeploy(IWebPushQueue push, ISqlSession db) : IHandler<DeployFailed> {
@@ -119,29 +116,6 @@ public sealed partial class NotifyOnFailedDeploy(IWebPushQueue push, ISqlSession
     private static partial SqlQuery<List<string>> Operators();
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[ConsumeEvent]
-public sealed class NotifyOnFailedDeploy(IWebPushQueue push, AppDbContext db) : IHandler<DeployFailed> {
-    public async ValueTask<Result> HandleAsync(DeployFailed e, CancellationToken ct) {
-        var operators = await db.Operators.Select(o => o.UserId).ToListAsync(ct);
-        await push.EnqueueToUsersAsync(operators, new WebPushMessage {
-            Title = "Deploy failed",
-            Body = $"{e.Service}@{e.Version} failed its health check.",
-            Url = $"/deploys/{e.DeployId}",
-            Tag = $"deploy-{e.DeployId}",
-            Urgency = WebPushUrgency.High,
-        }, ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 The call writes **one message for each device** into the queue `webpush.send`, in the handler's transaction, and answers
 how many devices there are. When the transaction rolls back, nothing is sent. A worker then encrypts the

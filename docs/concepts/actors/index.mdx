@@ -1,53 +1,71 @@
 ---
 title: Actors
-description: Decide whether a live in-memory consistency unit deserves an actor, then choose the runtime, durability, placement, and integration model.
+description: One question decides whether a class is an actor, namely whether it guards live memory or a live resource of one process. What an actor is, when to use one, and which block to take instead.
 ---
 
-`Elarion.Actors` turns a plain `[Actor]` class into a keyed, mailbox-protected state machine with a
-source-generated typed facade. It is deliberately a small-to-mid application primitive: virtual
-activation, sequential execution, idle passivation, and optional PostgreSQL snapshots, single-homing, and
-fixed virtual-shard placement, without a clustered actor runtime.
+`Elarion.Actors` turns a plain `[Actor]` class into live memory with an address: one object per key in the process, whose
+calls run one after the other, behind a facade the generator writes. It is activated by its first call and leaves memory when
+nobody has called it for a while.
+
+**An actor lives in one process.** Each process has its own actor for a key, `Get` answers the one of the process that asks,
+and no setting changes that. It keeps nothing: what must outlive the process is in the database. So an actor needs no database,
+and works the same in every host.
 
 <Callout type="warn" title="Default to the database">
-Most applications need zero actors. If the solution sketches cleanly as a table with a version column,
-use optimistic concurrency, constraints, idempotency, jobs, and integration events. An actor is justified only
-when the consistency unit is a live in-memory thing.
+Most applications need zero actors. If the solution sketches cleanly as a table with a version column, use the table. An actor
+is right only when what it guards is alive in memory.
 </Callout>
 
 ## When (not) to use an actor
 
-An actor earns its place in exactly three shapes:
+Two uses remain once the database has done its part:
 
-1. **It owns a stateful external resource** — a TCP session, device command channel, IMAP connection,
-   or per-tenant API client whose calls must be ordered. You cannot row-lock a socket.
-2. **Its state is hot, ephemeral, and loss-tolerant** — live telemetry, presence, progress, or a
-   write-behind buffer. Restart loss is acceptable or naturally repaired by the next reading.
-3. **It is an event-driven decide-once coordinator** — a small state machine that reacts over time and
-   must act once. This is the only shape that normally combines snapshots and single-homing, and a
-   versioned state row may still be simpler.
+1. **It owns a live resource of this process**: the TCP session a device opened to this node, its command channel, the socket of a
+   browser. You cannot row-lock a socket.
+2. **It holds hot values that may be lost**: readings, presence, progress, the last price, a write buffer. A restart loses
+   them, and the next reading repairs it.
 
-| Symptom | Reach for |
+For everything else another block does the job, and it does it on any number of nodes:
+
+| What you need | Take |
 | --- | --- |
-| Two users race to update a record | Optimistic concurrency |
-| A client can send its command twice | `[Idempotent]` |
-| A webhook can arrive twice | A [webhook receiver](/docs/capabilities/receiving-webhooks) |
-| A follow-up must survive the request | Integration event, or a durable job |
-| One import per tenant | A durable job with a `[JobKey]` |
-| One ordered TCP/API session per key | Actor owning the resource |
-| Live, disposable per-key readings | Actor with no snapshot |
-| Act once after a sequence of events | Actor + snapshot, or a versioned state row |
-| Per-key rules and a deadline that must commit with the caller's data | A [durable object](/docs/capabilities/durable-objects) |
+| Two users change one record | A version column and optimistic concurrency |
+| A client sends its command twice | `[Idempotent]` |
+| A webhook arrives twice | A [webhook receiver](/docs/capabilities/receiving-webhooks) |
+| Something follows from a request and must happen | An [integration event](/docs/capabilities/events) or a [job](/docs/capabilities/jobs) |
+| One import at a time per tenant | A job with a `[JobKey]` |
+| Rules, state and a deadline per key, saved with the caller's data | A [durable object](/docs/capabilities/durable-objects) |
+| Decide once after a series of events | A durable object that the consumer of the events calls |
+| State that any node may read | A table |
+| Calls to another system one after the other per tenant or account | A [queue](/docs/capabilities/queues#one-at-a-time-per-key-and-order) with that key, in order |
+| One process in the whole application holds a connection | A worker that asks a [role lease](/docs/capabilities/coordination) |
+| The same for each of many machines or accounts | [A handful of roles](/docs/capabilities/coordination#one-owner-per-key) |
+| One memory that people on every node change together | [One replica](#one-memory-for-everybody) |
+| A command for the node that holds it | A message or a job with `Role` |
+| The latest value or every value, on every node's pages | [Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node) |
 
-An actor keeps its state in memory and writes a snapshot in a commit of its own; a durable object keeps none in memory
-and saves its state in the caller's transaction, with an alarm that runs exactly once.
-[Durable object, actor or Orleans grain](/docs/capabilities/durable-objects#durable-object-actor-or-orleans-grain)
-compares the three.
+An actor is memory with an address, a durable object is a transaction with an address.
+[Durable object, actor or Orleans grain](/docs/capabilities/durable-objects#durable-object-actor-or-orleans-grain) compares
+the three. For batching and "latest value wins" alone, take the [data-rate helpers](/docs/capabilities/data-rate-shaping)
+before you write an actor.
 
-For common loss-tolerant batching and latest-wins publishing, prefer the ready-made
-[data-rate shaping helpers](/docs/capabilities/data-rate-shaping) before writing an actor. For
-allocation-sensitive simulation state where only the latest value per entity matters, use the
-[dirty-flag-and-sweep shape](/docs/capabilities/data-rate-shaping#below-the-helpers-dirty-flag-and-sweep-for-simulation-state)
-with the actor as the state owner.
+<Callout type="warn" title="Several nodes have several actors">
+On three nodes there are three actors for a key. For the two uses above that is right: each node has its own sockets and its own
+readings. **Nothing warns you where it is wrong.** An actor that watches a mailbox handles each mail three times, and one that
+refreshes a token refreshes it three times. What allows only one owner in the whole application belongs to a worker that asks a
+[role lease](/docs/capabilities/coordination).
+</Callout>
+
+### One memory for everybody
+
+Rarely, one memory has to be the truth for the whole application while people on every node change it and wait for the answer: a
+game zone, an auction with too many bids for a transaction each. Run that module in a deployment of its own with **one replica**
+([switch it off](/docs/concepts/modules#switching-a-module-off) in the others), and let the ingress send its paths there.
+
+- **The platform must stop the old replica before it starts the new one**, on Kubernetes `strategy: { type: Recreate }`. By default
+  it starts the new one first, and until the old one is gone there are two truths.
+- **Each deployment and each crash interrupts it and empties the memory.** What must not be lost is a
+  [durable object](/docs/capabilities/durable-objects).
 
 ## The basic shape
 
@@ -62,60 +80,31 @@ public sealed class DeviceSessionActor(
 }
 ```
 
-The generator emits `IDeviceSession : IActorFacade<Guid>`. Callers keep a cheap address, not a live
-activation handle:
+The generator emits `IDeviceSession : IActorFacade<Guid>`. Callers keep a cheap address, not a handle to a living object:
 
 ```csharp
 var device = actors.Get<IDeviceSession>(deviceId);
 var reply = await device.Send(command, ct);
 ```
 
-`Get` never activates anything. The first call activates the actor, calls are serialized through its
-mailbox, and a cold activation passivates after five minutes by default. A facade remains valid across
-passivation, and actor method renames fail at compile time at every call site.
+`Get` never activates anything. The first call activates the actor, its mailbox runs the calls one after the other, and an
+actor nobody calls passivates after five minutes by default. A facade stays valid across passivation, and renaming a method
+of the actor breaks every caller at compile time.
 
-<Cards>
-  <Card title="Runtime and facades" href="/docs/concepts/actors/runtime">
-    Generated contracts, keying, mailboxes, reentrancy, lifecycle, configuration, and worker pools.
-  </Card>
-  <Card title="State and placement" href="/docs/concepts/actors/state-and-placement">
-    PostgreSQL snapshots, query semantics, conflict retry, multi-instance topology, and the actor home.
-  </Card>
-  <Card title="Events, streams, and telemetry" href="/docs/concepts/actors/integrations">
-    Generated event relays, ordered facade streams, activation retention, traces, and metrics.
-  </Card>
-</Cards>
+[Runtime and facades](/docs/concepts/actors/runtime) has the details: generated contracts, keys, mailboxes, reentrancy, the
+life cycle, streams out of an actor, configuration and telemetry.
 
 ## The migration seam
 
-The generated facade is intentionally the same kind of contract as an Orleans grain interface: a
-key-addressed interface of `Task`-shaped methods resolved through a factory.
+The generated facade is intentionally the same kind of contract as an Orleans grain interface: a key-addressed interface of
+`Task`-shaped methods resolved through a factory.
 
 | Elarion.Actors | Orleans |
 | --- | --- |
 | `IActorFacade<Guid>` | `IGrainWithGuidKey` |
 | `actors.Get<IMyActor>(id)` | `grainFactory.GetGrain<IMyActor>(id)` |
 | `[Reentrant]` | `[Reentrant]` |
-| `IActorState<TState>` | `[PersistentState] IPersistentState<TState>` |
 
-Migration is still real work: arguments and results must become serializable, the actor class becomes a
-grain implementation, custom keys need mapping, and placement moves to Orleans. Serializable DTO-shaped
-method signatures keep that seam honest.
-
-{/* Compatibility anchors for links to the former single-page guide. */}
-<span id="when-not-to-use-an-actor" />
-<span id="the-migration-seam-how-a-facade-maps-to-an-orleans-grain" />
-<span id="what-the-generated-facade-looks-like" />
-<span id="keyed-and-singleton-actors" />
-<span id="execution-model-single-threaded-non-reentrant-by-default" />
-<span id="mailbox-cancellation-shutdown" />
-<span id="configuring-an-actor" />
-<span id="wiring" />
-<span id="routing-and-worker-pools-the-akka-router-patterns" />
-<span id="durable-state-snapshots" />
-<span id="designing-applications-around-snapshot-state" />
-<span id="running-on-multiple-instances" />
-<span id="single-homed-actors-the-home-lease" />
-<span id="actors-and-events" />
-<span id="streaming-out-of-an-actor" />
-<span id="observability" />
+Move there, or to Akka.NET or Proto.Actor, when one actor per key must serve the callers of every node, or when the memory of
+all actors is larger than one node. Migration is still real work: arguments and results must become serializable, the class
+becomes a grain, custom keys need a mapping. Methods whose parameters and results are plain DTOs keep that way open.

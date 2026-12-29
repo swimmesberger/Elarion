@@ -211,7 +211,9 @@ Step 2 depends on nothing. A merge that puts a table into a package that did not
 The channel for hints between nodes (ADR-0300, slice 1) goes before the merges, because it changes files that they move. No step
 blocks a release. Steps 1 to 4 belong into one release if they can, so that an application adapts once.
 
-**Built**: steps 1 to 5, with merges 1 to 11. Merges 12 to 16 belong to the designs they name.
+**Built**: steps 1 to 5, with merges 1 to 11. Merges 12 to 16 belong to the designs they name. ADR-0309 is built and took `Elarion.Actors.PostgreSql` away
+(merge 16). ADR-0303 is built and took the four EF Core packages away that go; of merge 12, `UnitOfWork`, `Migrations` and `Authorization` still have to
+go into `Elarion.EntityFrameworkCore`, and merge 13 has nothing in its way any more.
 
 ## Step 3: what blocks a merge
 

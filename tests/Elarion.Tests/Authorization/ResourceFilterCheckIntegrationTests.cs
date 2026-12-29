@@ -5,6 +5,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Authorization;
 using Elarion.Authorization.EntityFrameworkCore;
 using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.Authorization;
 using Elarion.EntityFrameworkCore.Generators;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
@@ -136,6 +137,7 @@ public sealed class ResourceFilterCheckIntegrationTests(ResourceFilterCheckFixtu
         var access = GeneratedFilter(
             """
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
             using Elarion.Tests.Authorization;
 
             namespace Generated;

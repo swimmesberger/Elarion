@@ -5,8 +5,7 @@ namespace Elarion.Sql;
 /// <summary>
 /// The stored side of who a principal is, for the SQL tier (ADR-0288): which roles and which claims each principal holds,
 /// as statements to put into a statement of one's own. It answers "which principals may access this row", where a gate such
-/// as "holds <c>contacts.read</c>" cannot be read off a live <c>ICurrentUser</c>. The LINQ form is
-/// <see cref="IPrincipalDirectory{TKey}"/>.
+/// as "holds <c>contacts.read</c>" cannot be read off a live <c>ICurrentUser</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,8 +13,7 @@ namespace Elarion.Sql;
 /// its rule for any principal (ADR-0292). For a fact no filter states, put the statements into one of your own.
 /// </para>
 /// <para>
-/// <b>The contract is agreement with the live principal</b>, as for <see cref="IPrincipalDirectory{TKey}"/>: for every
-/// principal that can sign in, exactly the roles <c>ICurrentUser.IsInRole</c> answers for and the claims
+/// <b>The contract is agreement with the live principal</b>: for every principal that can sign in, exactly the roles <c>ICurrentUser.IsInRole</c> answers for and the claims
 /// <c>ICurrentUser.HasClaim</c> answers for, those of its roles included. A host that adds roles or claims while it builds
 /// the principal registers a directory of its own that adds them here too.
 /// </para>

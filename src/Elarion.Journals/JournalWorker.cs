@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
@@ -39,7 +38,6 @@ internal sealed class JournalWorker : BackgroundService {
     private readonly bool _runs;
     private readonly ConcurrentDictionary<string, JournalStoreWorker> _stores = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<long, Task> _running = new();
-    private readonly WorkerRoles _roles;
     private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
     private JournalRunner _runner;
@@ -49,8 +47,7 @@ internal sealed class JournalWorker : BackgroundService {
 
     public JournalWorker(IServiceScopeFactory scopes, JournalCatalog catalog, IOptionsMonitor<JournalsOptions> options, TimeProvider time,
         JournalDatabase database, JournalWakeUp wakeUp, JournalHints hints, ILogger<JournalWorker> logger,
-        IEnumerable<IConcurrencyFailureClassifier> classifiers, IStoreLoop? storeLoop = null, JournalsOwnStoreTables? ownTables = null,
-        IRoleLeaseRegistry? roles = null) {
+        IEnumerable<IConcurrencyFailureClassifier> classifiers, IStoreLoop? storeLoop = null, JournalsOwnStoreTables? ownTables = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -63,10 +60,9 @@ internal sealed class JournalWorker : BackgroundService {
         // A host that added the journals before its stores has no tables there, and every append to them says so.
         _ownStore = ownTables is null ? null : storeLoop?.OwnStore;
         _classifiers = [.. classifiers];
-        _roles = new WorkerRoles(roles);
         // Read once: whether this node runs consumers is decided when the host starts.
         _runs = options.CurrentValue.RunWorker;
-        _runner = new JournalRunner(_roles, options, time, logger, _stopping.Token);
+        _runner = new JournalRunner(options, time, logger, _stopping.Token);
     }
 
     /// <summary>Whether this node runs consumers, which a test that runs them itself must not race.</summary>
@@ -96,7 +92,7 @@ internal sealed class JournalWorker : BackgroundService {
     public override Task StartAsync(CancellationToken cancellationToken) {
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
-        _runner = new JournalRunner(_roles, _options, _time, _logger, _stopping.Token);
+        _runner = new JournalRunner(_options, _time, _logger, _stopping.Token);
         _stores.Clear();
         return base.StartAsync(cancellationToken);
     }

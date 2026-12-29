@@ -1,4 +1,6 @@
+using System.Reflection;
 using AwesomeAssertions;
+using Elarion.Abstractions.Authorization;
 using Elarion.EntityFrameworkCore.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -26,7 +28,7 @@ public sealed class ResourceFilterGeneratorTests {
         var source = GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs");
 
         source.Should().Contain(
-            "partial class ContactAccess : global::Elarion.Abstractions.Authorization.IQueryAuthorizer<global::Sample.Domain.Contact>");
+            "partial class ContactAccess : global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<global::Sample.Domain.Contact>");
         source.Should().Contain("public static ContactAccess Specification { get; } = new();");
         source.Should().Contain("if (!user.IsAuthenticated)");
         source.Should().Contain("if (!global::System.Guid.TryParse(user.UserId, out var __key0))");
@@ -704,6 +706,7 @@ public sealed class ResourceFilterGeneratorTests {
     private static string ComposedFilter(string arguments, string body = "") {
         return $$"""
                  using Elarion.Abstractions.Authorization;
+                 using Elarion.EntityFrameworkCore.Authorization;
 
                  namespace Sample.Domain {
                      [ResourceFilter<Contact>({{arguments}})]
@@ -809,6 +812,49 @@ public sealed class ResourceFilterGeneratorTests {
         result.GeneratedTrees.Should().BeEmpty();
     }
 
+    // [ResourceFilter] is read by the session's generator and by this one. For each of its settings: arguments, the same
+    // with the setting written, and a rule of the class where the setting names one.
+    private static readonly Dictionary<string, (string Without, string With)> FilterSettings = new() {
+        ["OwnerProperty"] = ("""TenantProperty = "TenantId" """, """TenantProperty = "TenantId", OwnerProperty = "OwnerId" """),
+        ["TenantProperty"] = ("""OwnerProperty = "OwnerId" """, """OwnerProperty = "OwnerId", TenantProperty = "TenantId" """),
+        ["TenantClaimType"] = ("""TenantProperty = "TenantId" """, """TenantProperty = "TenantId", TenantClaimType = "org" """),
+        ["Shared"] = (
+            """OwnerProperty = "OwnerId", ResourceTypeName = "Contact" """,
+            """OwnerProperty = "OwnerId", ResourceTypeName = "Contact", Shared = true"""),
+        ["ResourceTypeName"] = ("Shared = true", """Shared = true, ResourceTypeName = "Contact" """),
+        ["IdProperty"] = (
+            """Shared = true, ResourceTypeName = "Contact" """,
+            """Shared = true, ResourceTypeName = "Contact", IdProperty = "MemberId" """),
+        ["BypassPermission"] = (
+            """OwnerProperty = "OwnerId" """, """OwnerProperty = "OwnerId", BypassPermission = "contacts.all" """),
+        ["BypassRole"] = ("""OwnerProperty = "OwnerId" """, """OwnerProperty = "OwnerId", BypassRole = "Admin" """),
+        ["Allow"] = ("""OwnerProperty = "OwnerId" """, """OwnerProperty = "OwnerId", Allow = [nameof(Members)]"""),
+        ["Require"] = ("""OwnerProperty = "OwnerId" """, """OwnerProperty = "OwnerId", Require = [nameof(NotArchived)]""")
+    };
+
+    // Whether the host registers the filter is decided by the module's registration, which is one for both sides.
+    private static readonly string[] ReadByTheModuleRegistration = ["Register"];
+
+    [Fact]
+    public void Spec0152_FR010_EverySettingOfTheFilter_ChangesTheRuleOfAnEntityOrIsRefused() {
+        var settings = typeof(ResourceFilterAttribute<>)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Select(property => property.Name)
+            .Except(ReadByTheModuleRegistration)
+            .ToList();
+        settings.Should().BeEquivalentTo(FilterSettings.Keys,
+            "a setting that only the session's generator reads would be ignored on an EF Core entity without a word: make "
+            + "the adapter's generator implement it or refuse it with a diagnostic, and add it here (ADR-0303)");
+
+        foreach (var (setting, (without, with)) in FilterSettings)
+            Outcome(with).Should().NotBe(Outcome(without), $"the setting {setting} has to change what an entity gets");
+
+        static string Outcome(string arguments) {
+            var result = Generate(ComposedContact, ComposedFilter(arguments));
+            return string.Join('\n', result.Diagnostics.Select(d => d.Id).Concat(result.GeneratedTrees.Select(tree => tree.ToString())));
+        }
+    }
+
     [Fact]
     public void ResourceFilter_OverASqlRecord_IsLeftToTheSqlTier() {
         var result = Generate(
@@ -878,7 +924,7 @@ public sealed class ResourceFilterGeneratorTests {
         var owned = GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs");
         var sharedOnly = GetGeneratedSource(result, "Sample_Domain_SharedOnlyAccess.ResourceFilter.g.cs");
 
-        owned.Should().Contain("global::Elarion.Abstractions.Authorization.IPrincipalQueryAuthorizer<global::Sample.Domain.Contact>")
+        owned.Should().Contain("global::Elarion.EntityFrameworkCore.Authorization.IPrincipalQueryAuthorizer<global::Sample.Domain.Contact>")
             .And.Contain("return (__e, __p) => __e.OwnerId == __p || global::System.Linq.Queryable.Any(__grantsQuery,")
             .And.Contain("(__g.PrincipalKind == \"user\" && __g.PrincipalId == __p.ToString())")
             .And.Contain("(__g.PrincipalKind == \"role\" && global::System.Linq.Queryable.Any(__rolesQuery, __r => __r.PrincipalId == __p && __r.Role == __g.PrincipalId))")
@@ -929,6 +975,7 @@ public sealed class ResourceFilterGeneratorTests {
         var source =
             """
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
 
             namespace Sample.Domain {
                 public sealed class Contact {
@@ -1020,16 +1067,16 @@ public sealed class ResourceFilterGeneratorTests {
     }
 
     private sealed class ClaimsDirectory<TKey>(IReadOnlyList<ClaimsUser> users, Func<string, TKey> parse)
-        : Elarion.Abstractions.Authorization.IPrincipalDirectory<TKey>
+        : Elarion.EntityFrameworkCore.Authorization.IPrincipalDirectory<TKey>
         where TKey : notnull {
-        public IQueryable<Elarion.Abstractions.Authorization.PrincipalRole<TKey>> Roles => users
-            .SelectMany(user => user.Roles.Select(role => new Elarion.Abstractions.Authorization.PrincipalRole<TKey> {
+        public IQueryable<Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey>> Roles => users
+            .SelectMany(user => user.Roles.Select(role => new Elarion.EntityFrameworkCore.Authorization.PrincipalRole<TKey> {
                 PrincipalId = parse(user.UserId), Role = role
             }))
             .AsQueryable();
 
-        public IQueryable<Elarion.Abstractions.Authorization.PrincipalClaim<TKey>> Claims => users
-            .SelectMany(user => user.AllClaims.Select(claim => new Elarion.Abstractions.Authorization.PrincipalClaim<TKey> {
+        public IQueryable<Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey>> Claims => users
+            .SelectMany(user => user.AllClaims.Select(claim => new Elarion.EntityFrameworkCore.Authorization.PrincipalClaim<TKey> {
                 PrincipalId = parse(user.UserId), Type = claim.Type, Value = claim.Value
             }))
             .AsQueryable();
@@ -1064,7 +1111,7 @@ public sealed class ResourceFilterGeneratorTests {
     private static IReadOnlyList<MetadataReference> RuntimeReferences() {
         var references = PlatformReferences().ToList();
         references.Add(SharedMetadataReferences.FromFile(
-            typeof(Elarion.Abstractions.Authorization.IQueryAuthorizer<>).Assembly.Location));
+            typeof(Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<>).Assembly.Location));
         return references;
     }
 }

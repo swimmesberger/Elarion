@@ -9,6 +9,9 @@ status: stable
 - Status: Accepted (2026-12-25), and built. Jobs, durable objects and workflows stand on the queue, and integration events are
   kept in a journal; Web Push, streams and actors use them since the last step of the migration
 - Date: 2026-12-25
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) and
+  [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) (actors no longer consume a journal, and
+  `RoleOf` of a consumer goes)
 - Related: [ADR-0147](0147-transaction-declaration-and-repeated-runs.md),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
   [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first),

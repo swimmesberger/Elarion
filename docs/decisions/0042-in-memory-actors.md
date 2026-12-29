@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-06
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (an actor lives in the process that asks and
+  keeps nothing; a state machine per order that has to last is a durable object)
 - Related: [ADR-0025](0025-distributed-scheduler-coordination.md) (the scale positioning this package
   inherits), [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions),
   [ADR-0017](0017-dependency-light-core.md)/[ADR-0034](0034-abstractions-holds-contracts-not-implementations.md)

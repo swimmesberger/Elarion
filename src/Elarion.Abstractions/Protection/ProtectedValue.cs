@@ -5,8 +5,8 @@ namespace Elarion.Abstractions.Protection;
 
 /// <summary>
 /// The value of a protected column: the payload an <see cref="IColumnProtector"/> made of a plaintext, encrypted at rest
-/// (spec 0056, ADR-0206). An EF Core entity or a SQL record declares a secret as a <see cref="ProtectedValue"/> property;
-/// both tiers store it as a text column and never encrypt or decrypt it. The application makes one with
+/// (spec 0056, ADR-0206). A SQL record or an EF Core entity declares a secret as a <see cref="ProtectedValue"/> property;
+/// both store it as a text column and never encrypt or decrypt it. The application makes one with
 /// <see cref="IColumnProtector.Protect"/> and reads its plaintext with <see cref="IColumnProtector.Unprotect"/>, where it
 /// needs it.
 /// </summary>

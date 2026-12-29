@@ -13,6 +13,8 @@
     </PackageReference>
     <PackageReference Include="EFCore.NamingConventions"/>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
+    <!-- Accounts that stay on EF Core use Microsoft's stores (spec 0152, FR-013). -->
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>
     <PackageReference Include="StandardWebhooks.StandardWebhooks"/>
@@ -27,7 +29,6 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces"/>
-    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild"/>
     <PackageReference Include="OpenFeature.Hosting"/>
     <!-- Test-only: validates written workbooks against the Open XML schema and inspects their cells (ADR-0108). -->
     <PackageReference Include="DocumentFormat.OpenXml"/>
@@ -46,6 +47,7 @@
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="Identity/*.sql" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="../device-protocol/vectors.json" Link="device-protocol/vectors.json" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="../device-protocol/releases.json" Link="device-protocol/releases.json" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
@@ -62,7 +64,6 @@
     <ProjectReference Include="../../src/Elarion.Grpc/Elarion.Grpc.csproj"/>
     <ProjectReference Include="../../src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Actors.PostgreSql/Elarion.Actors.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>
@@ -138,7 +139,6 @@
     <ProjectReference Include="../../src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Abstractions.Generators/Elarion.Abstractions.Generators.csproj"/>
@@ -150,7 +150,6 @@
     <ProjectReference Include="../../src/Elarion.Generators.CodeFixes/Elarion.Generators.CodeFixes.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing/Elarion.Auditing.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.OpenFeature/Elarion.FeatureFlags.OpenFeature.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.FeatureManagement/Elarion.FeatureFlags.FeatureManagement.csproj"/>
@@ -161,10 +160,7 @@
     <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>
     <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
-    <ProjectReference Include="../../src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>
-    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity.Generators/Elarion.EntityFrameworkCore.Identity.Generators.csproj"/>
   </ItemGroup>
   <!-- A NuGet consumer gets these targets from the package's buildTransitive folder; a project reference does not, so
        the test host imports them itself. They bundle the pinned Typst binary and copy the test package to

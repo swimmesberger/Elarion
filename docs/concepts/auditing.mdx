@@ -1,6 +1,6 @@
 ---
 title: Audit trail
-description: Declarative, transport-neutral audit records — who performed which action on which resource, with field-level change capture, success records committed atomically with the business transaction.
+description: Declarative, transport-neutral audit records — who performed which action on which resource, with the changed fields, success records committed atomically with the business transaction.
 ---
 
 Auditing in Elarion answers the question every application eventually gets asked: **who did what?** You
@@ -10,9 +10,9 @@ entities.** A successful command's record commits **atomically with the handler'
 and failed attempts are recorded on a detached path that survives the rollback. Under every transport
 identically.
 
-**Field-level changes** (`Street: "Old" → "New"` in the record) are a *separate, optional* layer — not required
-for auditing to work. On Elarion.Sql the handler records them with `IAuditScope.AddChange`; on EF Core they can also be
-captured automatically, turned on per entity.
+**Field-level changes** (`Street: "Old" → "New"` in the record) are *separate and optional*, not required
+for auditing to work: the handler records them with `IAuditScope.AddChange`. Nothing is captured on its own, so a
+password hash cannot end up in the audit log by accident.
 
 It is the same declarative shape as [authorization](/docs/concepts/authorization) and
 [idempotency](/docs/concepts/idempotency): a class-level attribute, generated decorators, a seam-in-Abstractions /
@@ -28,7 +28,7 @@ nothing but the bare who/what/outcome.
 | --- | --- | --- |
 | **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or `[ElarionAuditDefaults]` for a whole assembly or module, [reads included](#auditing-reads) on request) — **always**, nothing on your entities |
 | **The resource** | *which thing was the action about?* (the indexed "browse by resource" view) | nothing for the type: the operation's resource (`properties.update` → `properties`); `IAuditScope.SetResourceId(id)` adds the id, `[Auditable(Resource = …)]` or `SetResource(type, id)` name another type |
-| **The changes** | *which fields changed, old → new?* | `IAuditScope.AddChange(…)` in the handler, or `[Audited]` on an EF Core entity (automatic) |
+| **The changes** | *which fields changed, old → new?* | `IAuditScope.AddChange(…)` in the handler |
 
 ### The resource: type vs. id
 
@@ -61,9 +61,6 @@ with the line item showing up in `Changes`), not the C# class or table name.
 The minimum is one attribute — the record writes itself, no `IAuditScope`, nothing on your entities, and it names
 the operation's resource as its type:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation("properties.update")]
 [Auditable]                            // records the resource type "properties"
@@ -77,32 +74,10 @@ public sealed class UpdatePropertyHandler(ISqlSession db)
 }
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation("properties.update")]
-[Auditable]                            // records the resource type "properties"
-public sealed class UpdatePropertyHandler(AppDbContext db)
-    : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
-    public async ValueTask<Result<PropertyResponse>> HandleAsync(UpdatePropertyCommand request, CancellationToken ct) {
-        var property = await db.Properties.SingleAsync(p => p.Id == request.Id, ct);
-        property.Street = request.Street;
-        return Result<PropertyResponse>.Success(new() { Id = property.Id });
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
-
 That records *"user X performed `properties.update` on a property, succeeded, at T"* — searchable by action and
-by resource type, but not tied to a specific row. To pin **which** property *and* capture the changed fields,
-inject `IAuditScope`, call `SetResourceId` with the id, and add the change (Elarion.Sql) or mark the entity `[Audited]`
-(EF Core) — the resource type stays the `"properties"` the operation's permission (`properties.update`) starts with:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+by resource type, but not tied to a specific row. To pin **which** property *and* record the changed fields,
+inject `IAuditScope`, call `SetResourceId` with the id, and add the change. The resource type stays the
+`"properties"` the operation's permission (`properties.update`) starts with:
 
 ```csharp
 [Operation("properties.update")]   // requires the permission properties.update
@@ -129,26 +104,6 @@ public sealed class UpdatePropertyHandler(ISqlSession db, IAuditScope audit)
 }
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation("properties.update")]   // requires the permission properties.update
-[Auditable]                      // the type is "properties"; SetResourceId below adds the id
-public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
-    : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
-    public async ValueTask<Result<PropertyResponse>> HandleAsync(UpdatePropertyCommand request, CancellationToken ct) {
-        var property = await db.Properties.SingleAsync(p => p.Id == request.Id, ct);
-        property.Street = request.Street;                 // captured old → new automatically ([Audited] on Property)
-        audit.SetResourceId(property.Id.ToString());      // ResourceId under the operation's resource type
-        return Result<PropertyResponse>.Success(new() { Id = property.Id });
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
-
 ## When to use what
 
 - **Just `[Auditable]`** — you need who/action/outcome and the operation's resource type, and nothing more (e.g.
@@ -157,42 +112,19 @@ public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
 - **`[Auditable]` + `SetResourceId(id)`** — you want *"everything done to **this** x"* on x's own history screen.
   `SetResource("equipment", id, parentType: "properties", parentId: propertyId)` names the type as well and adds a
   parent, to also surface the record on the parent aggregate's audit tab.
-- **`audit.AddChange(…)`** — you want the before/after field values, and the write goes through Elarion.Sql, or on EF
-  Core past the change tracker (`ExecuteUpdate`/`ExecuteDelete`/raw SQL), so auto-capture can't see it; the handler
-  records the change explicitly.
-- **`[Audited]` on the entity** — you want the before/after field values, and the write goes through the EF
-  change tracker.
+- **`audit.AddChange(…)`** — you want the before/after field values.
 
 Changes are **independent of the resource axis** — they are recorded whether or not you named a resource.
 
-Reference the durable trail (`Elarion.Auditing`) and, for `[Audited]` EF Core entities, register change capture
-over your `DbContext` (`Elarion.Auditing.EntityFrameworkCore`). When a composed module has an `[Auditable]` handler and
+Reference the durable trail (`Elarion.Auditing`). When a composed module has an `[Auditable]` handler and
 the host names PostgreSQL, `builder.AddElarion(…)` registers the trail; a host with such a handler and no trail refuses
 to start:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 ```csharp
 builder.Services.AddElarionMigrations();                    // creates elarion_audit_log
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString));                       // the SQL session the trail writes on, and the trail
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-builder.Services.AddElarionMigrations();                    // creates elarion_audit_log
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)                         // the SQL session the trail writes on, and the trail
-    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
-
-builder.Services.AddElarionAuditChangeCapture<AppDbContext>();   // only with [Audited] EF Core entities
-```
-
-</Tab>
-</DataAccessTabs>
 
 A module that a package ships cannot know whether its host keeps a trail. Its handlers declare
 `[Auditable(RequiresTrail = false)]`: they are recorded in a host with a trail and run unrecorded in a host without
@@ -282,57 +214,16 @@ One append-only row per audited invocation, with the searchable facts as structu
 | `ParentResourceType` / `ParentResourceId` | Optional aggregate reference — "fire extinguisher X **on property Y**" — so the record surfaces on the parent's audit view without joining domain tables. |
 | `Outcome` / `ErrorKind` | `Succeeded`, `Failed`, or `Denied` (unauthorized/forbidden), plus the error kind. |
 | `CorrelationId` | The current trace id, linking the record to its span. |
-| `Changes` | Field-level `{entity, entityId, property, oldValue, newValue, kind}` diffs (JSON). Empty unless the handler adds them or the EF Core entity is `[Audited]` — the [optional layer below](#automatic-change-capture-optional). |
+| `Changes` | Field-level `{entity, entityId, property, oldValue, newValue, kind}` diffs (JSON). Empty unless the handler adds them. |
 | `Details` | App-supplied string facts (display names, rule ids — keep values free of secrets). |
 
 The classic search — *"alle Änderungen an Feuerlöschern durch Max, letzte Woche"* — is a plain indexed
 `WHERE` over those columns plus [keyset pagination](/docs/capabilities/pagination); querying and display
 stay app-owned (the framework never renders audit UI).
 
-## Automatic change capture (optional)
+## A statement that changes many rows
 
-This layer is for EF Core: it reads the change tracker, which holds a row's original values. Elarion.Sql has no
-tracker, and no automatic capture on purpose; its handlers record a change with `audit.AddChange`, as
-[above](#usage).
-
-Everything above works without this section. This layer only **populates the `Changes` column** — turn it on
-where a record needs "which fields changed," leave it off everywhere else. Opt an entity in with `[Audited]`,
-exclude sensitive columns with `[AuditIgnore]`:
-
-```csharp
-[Audited]
-public sealed class Property {
-    public required Guid Id { get; init; }
-    public required string Street { get; set; }
-
-    [AuditIgnore]                       // never captured, even when it changes
-    public string? InternalNote { get; set; }
-}
-```
-
-While an audited handler runs, a `SaveChangesInterceptor` invokes the registered
-`IAuditChangeContributor`s at **every flush** — the only point where EF still holds original values (a
-mid-handler `SaveChangesAsync` resets them, so a single "read the change tracker before commit" would be
-lossy. The trail also flushes pending writes before materializing the record, so the common
-"mutate and let the commit flush persist" handler still gets its diffs). The default contributor diffs
-`[Audited]` entities: modified properties as old → new pairs, creations and deletions as entity-level facts.
-
-Capture is **opt-in per entity** on purpose: auto-capturing every column is how password hashes end up in
-audit logs, and opt-in keeps framework tables (jobs, idempotency, the audit log itself) out of capture.
-
-Contributors are **additive** (`IEnumerable<>` multi-registration, like `IHandlerContextEnricher`) — the
-composition levers are plain DI:
-
-```csharp
-services.AddElarionAuditChangeContributor<JsonDocumentDiffContributor>();  // add a specialist
-// …or remove the default IAuditChangeContributor descriptor for action-records-only auditing.
-```
-
-**The known hole:** `ExecuteUpdate`/`ExecuteDelete`/raw SQL bypass the change tracker, so the interceptor
-never sees them. The handler covers those paths itself, as every handler on Elarion.Sql does — same scope, same record:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+A set-based statement has no old value per row. Record the change once, with the number of rows it reached:
 
 ```csharp
 var moved = await db.ExecuteAsync(
@@ -345,23 +236,6 @@ audit.AddChange(new AuditChange {
 audit.AddDetail("affectedRows", moved.ToString());
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-var moved = await db.Properties.Where(p => p.PortfolioId == source)
-    .ExecuteUpdateAsync(s => s.SetProperty(p => p.PortfolioId, target), ct);
-audit.AddChange(new AuditChange {
-    Entity = "Property", Property = "PortfolioId",
-    OldValue = source.ToString(), NewValue = target.ToString(),
-    Kind = AuditChangeKind.Modified,
-});
-audit.AddDetail("affectedRows", moved.ToString());
-```
-
-</Tab>
-</DataAccessTabs>
-
 ## Outcome semantics
 
 The transaction makes the outcome paths physically asymmetric, so two thin decorators cooperate:
@@ -370,8 +244,8 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
   A record can never claim an action that rolled back, and a committed action can never lose its record.
   "Recorded" means **durably committed**: an enlisted success record only counts once its transaction
   commits (the trail takes part in the SQL session and is told of the commit at that moment). Before it builds the
-  record the trail asks the session's participants to flush, so changes a handler left for the commit are saved — and
-  captured — first. A commit-phase failure —
+  record the trail asks the session's participants to flush, so changes a handler left for the commit are saved
+  first. A commit-phase failure —
   connection drop, serialization conflict — therefore falls through to the detached failure path below
   instead of leaving no trace, while a failure *after* a successful commit (say, a cache-invalidation
   hiccup) never fabricates a spurious failure record for an action that durably succeeded.

@@ -6,11 +6,9 @@ namespace Elarion.Abstractions.ClientEvents;
 /// <c>HasSubscribers</c> before computing/publishing (cheap, race-free by re-check on the next tick).
 /// </summary>
 /// <remarks>
-/// Interest is deliberately <b>node-local</b> (no cross-node presence protocol at this tier). It is
-/// authoritative for interest-driven producers because the recommended topology routes their live prefixes —
-/// including the events endpoint — to the node that hosts them (the role-holder proxy / the same ingress
-/// rule), so their subscribers terminate where they run. Needing aggregated interest without that routing is
-/// the replace-the-seam tier. For start/stop transitions (open the upstream socket, stop the poll loop) use
+/// Interest is deliberately <b>node-local</b> (no cross-node presence protocol at this tier). It is the answer for a producer
+/// that runs on every node and publishes for its own subscribers. A producer that publishes for all nodes must not ask it,
+/// because a subscriber on another node is not counted. For start/stop transitions (open the upstream socket, stop the poll loop) use
 /// <see cref="IClientEventSubscriptionObserver.OnInterestChangedAsync"/> — it debounces the last-subscriber
 /// departure so a browser reload does not bounce the producer.
 /// </remarks>

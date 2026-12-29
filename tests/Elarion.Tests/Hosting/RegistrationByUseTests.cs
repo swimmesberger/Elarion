@@ -48,9 +48,7 @@ public sealed class RegistrationByUseTests {
     // (ADR-0306, point 7).
     private static readonly string[] StreamsWithoutAUse = [
         // Cookies and antiforgery tokens use the key ring without Elarion seeing it (ADR-0306, point 7).
-        "Elarion.DataProtection",
-        // Goes with its package, which ADR-0309 ends.
-        "Elarion.Actors"
+        "Elarion.DataProtection"
     ];
 
     private static readonly string[] HostedServicesWithoutAUse = [

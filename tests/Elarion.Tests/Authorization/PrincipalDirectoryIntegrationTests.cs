@@ -4,23 +4,24 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Authorization.EntityFrameworkCore;
 using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.Authorization;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Sql.PostgreSql;
 using Elarion.EntityFrameworkCore;
-using Elarion.EntityFrameworkCore.Identity;
 using Elarion.Tests.Identity;
 using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
-/// "Who may access this record" against real PostgreSQL: <c>WhereAuthorizedFor</c> over the Identity-backed principal
-/// directory answers in one statement and agrees with the forward filter for principals built from the same rows.
+/// "Who may access this record" against real PostgreSQL: <c>WhereAuthorizedFor</c> over an application's own principal
+/// directory (<see cref="AccountDirectory"/>) answers in one statement and agrees with the forward filter for principals built from the same rows.
 /// Skips when Docker is unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -37,7 +38,7 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
         services.AddElarionResourceGrantFilters<ReadersDbContext>();
         services.AddElarionPostgreSqlResourceGrants();
         configure?.Invoke(services);
-        services.AddElarionIdentityPrincipalDirectory<ReadersDbContext, ApplicationRole, Guid>();
+        services.TryAddScoped<IPrincipalDirectory<Guid>, AccountDirectory>();
         return services.BuildServiceProvider();
     }
 
@@ -253,7 +254,7 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
     }
 
     [Fact]
-    public async Task ApplicationDirectory_AddsWhatTheHostAddsToThePrincipal_AndIsKeptByTheRegistration() {
+    public async Task ADirectory_AddsWhatTheHostAddsToThePrincipal() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var ct = TestContext.Current.CancellationToken;
         // A host that makes some accounts administrators while it builds the principal mirrors that in its directory.
@@ -275,7 +276,6 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
                 FlaggedAdministratorsDirectory.AdministratorRole, QueryAuthorizers.Unrestricted<Dossier>()),
             QueryAuthorizers.ForUser<Dossier, Guid>((row, userId) => row.OwnerId == userId));
 
-        directory.Should().BeOfType<FlaggedAdministratorsDirectory>("the application's directory is not replaced");
         var readers = await cast.Everyone
             .WhereAuthorizedFor(db.Dossiers.Where(row => row.Id == dossier.Id), rule, directory)
             .ToListAsync(ct);
@@ -441,11 +441,36 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
         };
     }
 
-    /// <summary>The Identity directory, plus the administrator role for every account the host flags.</summary>
+    /// <summary>
+    /// The principals of ASP.NET Core Identity's tables: a principal's roles, and its own claims with those of its roles,
+    /// as Identity's claims factory puts them on a signed-in principal. docs/capabilities/row-rules-on-ef-core.mdx prints it.
+    /// </summary>
+    private sealed class AccountDirectory(ReadersDbContext db, IPermissionGrants? grants = null) : IPrincipalDirectory<Guid> {
+        public IQueryable<PrincipalRole<Guid>> Roles =>
+            from member in db.Set<IdentityUserRole<Guid>>()
+            join role in db.Set<ApplicationRole>() on member.RoleId equals role.Id
+            select new PrincipalRole<Guid> { PrincipalId = member.UserId, Role = role.Name! };
+
+        public IQueryable<PrincipalClaim<Guid>> Claims =>
+            db.Set<IdentityUserClaim<Guid>>()
+                .Select(claim => new PrincipalClaim<Guid> {
+                    PrincipalId = claim.UserId, Type = claim.ClaimType!, Value = claim.ClaimValue!
+                })
+                .Concat(
+                    from member in db.Set<IdentityUserRole<Guid>>()
+                    join claim in db.Set<IdentityRoleClaim<Guid>>() on member.RoleId equals claim.RoleId
+                    select new PrincipalClaim<Guid> {
+                        PrincipalId = member.UserId, Type = claim.ClaimType!, Value = claim.ClaimValue!
+                    });
+
+        public IPermissionGrants Grants => grants ?? PermissionGrants.None;
+    }
+
+    /// <summary>That directory, plus the administrator role for every account the host flags.</summary>
     private sealed class FlaggedAdministratorsDirectory(ReadersDbContext db) : IPrincipalDirectory<Guid> {
         public const string AdministratorRole = "Administrators";
 
-        private readonly IdentityPrincipalDirectory<ReadersDbContext, ApplicationRole, Guid> _stored = new(db);
+        private readonly AccountDirectory _stored = new(db);
 
         public IQueryable<PrincipalRole<Guid>> Roles => _stored.Roles.Concat(
             db.Set<ApplicationUser>()
@@ -553,7 +578,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             builder.HasKey(link => link.Id);
             builder.HasOne(link => link.Dossier).WithMany().HasForeignKey(link => link.DossierId);
         });
-        modelBuilder.ApplyElarionIdentity<ApplicationUser, ApplicationRole, Guid>();
+        modelBuilder.MapAccounts();
         modelBuilder.ApplyElarionResourceGrants();
     }
 }

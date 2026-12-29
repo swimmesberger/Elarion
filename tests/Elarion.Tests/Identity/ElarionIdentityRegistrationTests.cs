@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Identity;
-using Elarion.AspNetCore.Identity;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Sql;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,37 +10,64 @@ using Xunit;
 namespace Elarion.Tests.Identity;
 
 /// <summary>
-/// Registration-shape tests for <c>AddElarionIdentity&lt;TUser, TRole, TDbContext&gt;</c> — the key type is
-/// inferred from the user/role types by ASP.NET Identity itself, so the extension takes no key type parameter.
+/// Accounts that stay on EF Core (spec 0152, FR-013): Microsoft's stores behind <c>AddElarionIdentity</c>, over a context
+/// on the SQL session with the application's own mapping of the seven tables. Against real PostgreSQL; skips when Docker is
+/// unavailable.
 /// </summary>
-public sealed class ElarionIdentityRegistrationTests {
-    public sealed class IdentityTestDbContext(DbContextOptions<IdentityTestDbContext> options) : DbContext(options);
+[Trait("Category", "Integration")]
+public sealed class ElarionIdentityRegistrationTests(PostgreSqlIdentityFixture fixture) : IClassFixture<PostgreSqlIdentityFixture> {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void AddElarionIdentity_RegistersIdentityStoresAndCurrentUser() {
-        var services = new ServiceCollection();
+    public async Task Spec0152_FR013_TheApplicationsMapping_NamesTheTablesOfElarionsOldModel() {
+        var old = await fixture.CreateDatabaseAsync(Ct);
+        await PostgreSqlIdentityMigrationTests.ExecuteAsync(old, PostgreSqlIdentityMigrationTests.EfCoreModel());
+        var mapped = await fixture.CreateDatabaseAsync(Ct);
+        await using (var context = new AccountsDbContext(
+                         new DbContextOptionsBuilder<AccountsDbContext>().UseNpgsql(mapped).Options))
+            await context.Database.EnsureCreatedAsync(Ct);
 
-        var builder = services.AddElarionIdentity<ApplicationUser, ApplicationRole, IdentityTestDbContext>();
+        var expected = await PostgreSqlIdentityMigrationTests.SchemaAsync(old);
 
-        builder.UserType.Should().Be<ApplicationUser>();
-        builder.RoleType.Should().Be<ApplicationRole>();
-        services.Should().Contain(descriptor => descriptor.ServiceType == typeof(UserManager<ApplicationUser>));
-        services.Should().Contain(descriptor => descriptor.ServiceType == typeof(IUserStore<ApplicationUser>));
-        services.Should().Contain(descriptor => descriptor.ServiceType == typeof(ICurrentUser));
+        expected.Should().HaveCountGreaterThan(40);
+        (await PostgreSqlIdentityMigrationTests.SchemaAsync(mapped)).Should().BeEquivalentTo(expected);
     }
 
-    [Fact]
-    public void AddElarionIdentity_HonorsOptedOutTokenProviders() {
-        var withDefaults = new ServiceCollection();
-        withDefaults.AddElarionIdentity<ApplicationUser, ApplicationRole, IdentityTestDbContext>();
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0152_FR013_AUserCreatedInAUnitOfWork_CommitsAndRollsBackWithTheOtherWrites(bool commit) {
+        var database = await fixture.CreateDatabaseAsync(Ct);
+        await PostgreSqlIdentityMigrationTests.ExecuteAsync(database, PostgreSqlIdentityMigrationTests.EfCoreModel());
+        await PostgreSqlIdentityMigrationTests.ExecuteAsync(database, "CREATE TABLE invitations (email text PRIMARY KEY)");
+        await using var host = Host(database);
 
-        var withoutDefaults = new ServiceCollection();
-        withoutDefaults.AddElarionIdentity<ApplicationUser, ApplicationRole, IdentityTestDbContext>(
-            configure: options => options.AddDefaultTokenProviders = false);
+        await using (var scope = host.CreateAsyncScope()) {
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .BeginAsync(UnitOfWorkOptions.Default, Ct);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await users.CreateAsync(
+                new ApplicationUser { UserName = "jane" }, PostgreSqlIdentityFixture.NewPassword())).ThrowOnFailure();
+            await scope.ServiceProvider.GetRequiredService<ISqlSession>()
+                .ExecuteAsync($"INSERT INTO invitations (email) VALUES ('jane@example.test')", Ct);
+            if (commit) await transaction.CommitAsync(Ct);
+        }
 
-        withDefaults.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(DataProtectorTokenProvider<ApplicationUser>));
-        withoutDefaults.Should().NotContain(descriptor =>
-            descriptor.ServiceType == typeof(DataProtectorTokenProvider<ApplicationUser>));
+        var expected = commit ? 1 : 0;
+        (await PostgreSqlIdentityMigrationTests.ScalarAsync(database, "SELECT count(*) FROM users")).Should().Be(expected);
+        (await PostgreSqlIdentityMigrationTests.ScalarAsync(database, "SELECT count(*) FROM invitations")).Should().Be(expected);
+        await using var after = host.CreateAsyncScope();
+        (await after.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByNameAsync("jane") is not null)
+            .Should().Be(commit);
+        after.ServiceProvider.GetRequiredService<ICurrentUser>().Should().NotBeNull();
+    }
+
+    private static ServiceProvider Host(string database) {
+        var services = new ServiceCollection();
+        PostgreSqlIdentityFixture.AddWebParts(services);
+        services.AddElarionPostgreSql(database);
+        services.AddElarionDbContext<AccountsDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddEntityFrameworkStores<AccountsDbContext>();
+        return services.BuildServiceProvider();
     }
 }

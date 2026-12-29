@@ -155,6 +155,10 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
         var excluded = Excluded(options.ExcludedHistories, options.ExcludedTables.Select(t => t.Name));
         var only = options.Tables?.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
+        var script = new StringBuilder();
+        foreach (var column in options.AddedColumns)
+            script.Append(await AddColumnAsync(connection, column, cancellationToken)).Append(";\n\n");
+
         await using var command = connection.CreateCommand();
         command.CommandText =
             """
@@ -162,7 +166,6 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
             ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid
             """;
-        var script = new StringBuilder();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) {
             var table = reader.GetString(0);
@@ -172,6 +175,33 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
         }
 
         return script.ToString();
+    }
+
+    /// <summary>
+    /// The statement that adds <paramref name="column"/> to its table, from the catalog: the type, the default and the
+    /// <c>NOT NULL</c>. SQLite keeps the expression of a computed column only in the text of the table's statement, so
+    /// one is refused by name.
+    /// </summary>
+    private static async Task<string> AddColumnAsync(SqliteConnection connection, SchemaColumnName column,
+        CancellationToken cancellationToken) {
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT type, \"notnull\", dflt_value, hidden FROM pragma_table_xinfo($table) WHERE name = $column COLLATE NOCASE";
+        command.Parameters.AddWithValue("$table", column.Table.Name);
+        command.Parameters.AddWithValue("$column", column.Name);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            throw new InvalidOperationException($"The database has no column {column}.");
+        if (reader.GetInt32(3) != 0)
+            throw new NotSupportedException(
+                $"{column} is a computed column, and SQLite's catalog does not hold its expression apart from its table's "
+                + "statement. Write the baseline script by hand.");
+
+        var type = reader.GetString(0);
+        return $"ALTER TABLE {Quote(column.Table.Name)} ADD COLUMN {Quote(column.Name)}"
+               + (type.Length == 0 ? "" : " " + type)
+               + (reader.IsDBNull(2) ? "" : $" DEFAULT ({reader.GetString(2)})")
+               + (reader.GetInt32(1) != 0 ? " NOT NULL" : "");
     }
 
     public Task ResetAsync(CancellationToken cancellationToken) {

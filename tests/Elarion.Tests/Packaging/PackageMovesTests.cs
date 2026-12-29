@@ -14,7 +14,6 @@ namespace Elarion.Tests.Packaging;
 public sealed class PackageMovesTests {
     // Written down from the packages as they were before the moves. A store that gets a step adds it here.
     private static readonly string[] Streams = [
-        "Elarion.Actors in elarion_actor_schema_history: 1 ActorSnapshotsTableMigration",
         "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration",
         "Elarion.AppPasswords in elarion_app_passwords_schema_history: 1 AppPasswordsTableMigration, 2 AppPasswordsExpiryMigration, "
         + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration",
@@ -25,7 +24,7 @@ public sealed class PackageMovesTests {
         + "2 StagedUploadContentRowsMigration, 3 StagedUploadPlaceMigration",
         "Elarion.ClientCommands in elarion_client_commands_schema_history: 1 ClientCommandTableMigration",
         "Elarion.Connections in elarion_connections_schema_history: 1 ClientCallTableMigration",
-        "Elarion.Coordination in elarion_coordination_schema_history: 1 RoleLeasesTableMigration",
+        "Elarion.Coordination in elarion_coordination_schema_history: 1 RoleLeasesTableMigration, 2 DropHolderAddressMigration",
         "Elarion.DataProtection in elarion_data_protection_schema_history: 1 KeyRingTableMigration",
         "Elarion.Devices in elarion_devices_schema_history: 1 DeviceIdentityTablesMigration, 2 DeviceKeyProtectionMigration, "
         + "3 DevicesTableMigration, 4 DeviceStatusTablesMigration, 5 DeviceLinkNumberMigration",

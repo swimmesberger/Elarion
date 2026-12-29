@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// The single SQLite provider registration for the EF-free tier: <see cref="AddElarionSqlite"/> picks SQLite for
+/// The single SQLite provider registration: <see cref="AddElarionSqlite"/> picks SQLite for
 /// <b>every</b> subsystem at once, mirroring <c>AddElarionPostgreSql</c>. It registers a
 /// <see cref="DbDataSource"/> over <c>Microsoft.Data.Sqlite</c>, the <see cref="ISqlDatabase"/> with the scoped
 /// <see cref="ISqlSession"/> that is the unit of work of every request scope (ADR-0142), the
@@ -21,7 +21,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 public static class ElarionSqliteServiceCollectionExtensions {
     /// <summary>
-    /// Registers SQLite as the provider for the EF-free tier over <paramref name="connectionString"/> (e.g.
+    /// Registers SQLite as the provider over <paramref name="connectionString"/> (e.g.
     /// <c>Data Source=app.db</c>): a <see cref="DbDataSource"/>, the <see cref="ISqlDatabase"/> and the scoped
     /// session that is the unit of work, and the <see cref="IMigrationDatabaseFactory"/> for migrations. Pair with the
     /// neutral <c>AddElarionMigrations(configure)</c>.

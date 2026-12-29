@@ -198,8 +198,7 @@ public sealed partial class HandlerRegistrationGenerator {
         }
         else {
             // A consumer of an event (ADR-0046) or of a journal's entries: keyed by the handler's identity so any number of
-            // consumers — hand-written or generated actor relays — coexist for one type without colliding on the shared
-            // interface. The consumer's descriptor resolves this exact one via GetRequiredKeyedService(key).
+            // consumers coexist for one type without colliding on the shared interface. The consumer's descriptor resolves this exact one via GetRequiredKeyedService(key).
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine($"            typeof({interfaceType}),");
             sb.AppendLine($"            {FormatStringLiteral(handler.ConsumerKey)},");

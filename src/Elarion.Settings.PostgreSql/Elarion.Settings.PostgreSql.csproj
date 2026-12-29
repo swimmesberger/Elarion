@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL LISTEN/NOTIFY change source for Elarion settings: a settings write on one node fires IChangeToken watchers on every node, and a write inside a transaction is notified only on commit (NOTIFY is transactional). The multi-instance companion to the settings store on the SQL session (Elarion.Settings.Sql).</Description>
+    <Description>PostgreSQL LISTEN/NOTIFY change source for Elarion settings: a settings write on one node fires IChangeToken watchers on every node, and a write inside a transaction is notified only on commit (NOTIFY is transactional). The multi-instance companion to the settings store on the SQL session (Elarion.Settings).</Description>
   </PropertyGroup>
 
   <ItemGroup>

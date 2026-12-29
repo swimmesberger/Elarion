@@ -35,10 +35,12 @@ gets fixed.
 - **Host packages** (`Elarion.AspNetCore` and its siblings, such as `Elarion.Devices.AspNetCore`): bind a protocol or a
   subsystem to ASP.NET Core or another hosting environment. A host package may depend on a protocol
   package, never the reverse.
-- **Persistence, two host tiers**: the EF tier (`Elarion.EntityFrameworkCore` and the `*.EntityFrameworkCore`
-  stores) and the EF-free NativeAOT SQL tier (`Elarion.Sql` with one provider). `Elarion.Sql` holds the
-  migration plan too: SQL scripts, C# steps and EF migrations run as one plan. The stores of what core declares
-  (idempotency keys, shares, role leases) are in `Elarion.Sql.PostgreSql`.
+- **Persistence**: the SQL session (`Elarion.Sql` with one provider), without reflection and ready for Native AOT. Every
+  framework store is written on it. It holds the migration plan too: SQL
+  scripts, C# steps and the EF migrations an application still has run as one plan. The stores of what core declares
+  (idempotency keys, shares, role leases) are in `Elarion.Sql.PostgreSql`. EF Core is an adapter with a closed
+  list of features (the packages with `EntityFrameworkCore` in their name): it puts a `DbContext` on the session
+  ([ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)).
 - **Batteries** (`Elarion.Jobs`, `Elarion.Devices`, `Elarion.Settings`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.Agents`, …): a capability
   with its contracts, its behavior and its store on the SQL session, in one package. What needs a dependency others should not
   get is split off and named after it: ASP.NET Core, Npgsql or a cloud SDK
@@ -74,10 +76,9 @@ gets fixed.
   [ADR-0010](decisions/0010-event-bus-is-pub-sub-only.md)).
 - Defaults are sized for ten nodes on one PostgreSQL; beyond that a seam is replaced, a default does not grow
   ([ADR-0025](decisions/0025-distributed-scheduler-coordination.md),
-  [ADR-0056](decisions/0056-postgres-extensions-posture.md)). Actors, role leases and
-  virtual shards follow the same rule: a PostgreSQL lease, not a cluster
-  ([ADR-0048](decisions/0048-single-homed-actors.md), [ADR-0049](decisions/0049-role-leases.md),
-  [ADR-0061](decisions/0061-virtual-sharded-actors.md)).
+  [ADR-0056](decisions/0056-postgres-extensions-posture.md)). A role lease
+  is a row in PostgreSQL and no cluster, and an actor lives in one process
+  ([ADR-0049](decisions/0049-role-leases.md), [ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md)).
 - PostgreSQL is the database the framework is designed for. SQLite is supported as a second-class database that never
   shapes a feature: it gets the closest semantics or goes without
   ([ADR-0226](decisions/0226-postgresql-first-sqlite-second.md)).

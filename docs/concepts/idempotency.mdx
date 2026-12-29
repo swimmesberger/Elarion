@@ -227,9 +227,6 @@ Core ships an in-memory store for dev/test; the durable, atomic guarantee comes 
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
 so it works the same in a host with an EF Core context and in a host without one:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 // The migration plan creates the keys table, before the purge worker starts.
 builder.Services.AddElarionMigrations();
@@ -245,30 +242,6 @@ builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 // wire reads its Idempotency-Key header itself.
 app.UseElarionIdempotencyKey();
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// The migration plan creates the keys table, before the purge worker starts.
-builder.Services.AddElarionMigrations();
-
-// Optional: tune the purge worker's cadence.
-builder.Services.AddElarionPostgreSqlIdempotency(o => o.PollingInterval = TimeSpan.FromMinutes(30));
-
-// The database registers the SQL session, the unit of work; an EF Core context is optional and enlists in it. For a
-// composed [Idempotent] handler this also registers the durable store and the retention purge worker.
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
-
-// Capture the HTTP header into the request scope for [HttpEndpoint] routes (after authentication). The operation
-// wire reads its Idempotency-Key header itself.
-app.UseElarionIdempotencyKey();
-```
-
-</Tab>
-</DataAccessTabs>
 
 The `elarion_idempotency_keys` table is version 1 of the store's own
 [migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.Idempotency`, with its history in

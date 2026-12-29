@@ -73,9 +73,6 @@ there is nothing to map in your `DbContext`.
 The command carries the upload as an [`UploadedFile`](#passing-an-upload-to-a-handler), and the handler keeps it
 through `IUploadedFiles`, which commits only the caller's own pending upload:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation]
 [ProducesError(ErrorCodes.UploadNotFound, ErrorKind.Validation)]
@@ -104,41 +101,6 @@ public sealed class CreateContract(ISqlSession db, IUploadedFiles uploads)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation]
-[ProducesError(ErrorCodes.UploadNotFound, ErrorKind.Validation)]
-[ProducesError(ErrorCodes.UploadContentType, ErrorKind.Validation)]
-public sealed class CreateContract(AppDbContext db, IUploadedFiles uploads)
-    : IHandler<CreateContract.Command, Result<CreateContractResponse>> {
-    public sealed record Command : ICommand {
-        public required string Title { get; init; }
-        public required UploadedFile Attachment { get; init; }   // the id the upload endpoint answered
-    }
-
-    public async ValueTask<Result<CreateContractResponse>> HandleAsync(Command command, CancellationToken ct) {
-        // Promote the pre-uploaded blob in the same transaction as the entity insert.
-        var kept = await uploads.CommitAsync(
-            command.Attachment, new UploadConstraints { ContentTypes = ["application/pdf"] }, ct);
-        if (!kept.IsSuccess) return kept.Error;
-
-        var contract = new Contract {
-            Title = command.Title,
-            AttachmentBlobId = kept.Value.BlobId,       // read it later through IBlobStore
-            AttachmentName = kept.Value.FileName,
-        };
-        db.Contracts.Add(contract);
-        await db.SaveChangesAsync(ct); // commit + insert are atomic
-        return new CreateContractResponse(contract.Id);
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 If the handler rolls back, the blob stays `Pending` and the collector reclaims it after
 `Ttl + SafetyMargin`. The collector deletes only rows still pending, so a commit that lands first wins
@@ -307,9 +269,6 @@ Some uploads are larger than the rest: imported e-mail messages up to 100 MB whe
 else. Raising the endpoint's cap would let every signed-in user stage 100 MB. An **upload policy** raises it for the
 uploads that name it, and can check the record an upload is for **before its bytes arrive**:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 services.AddElarionBlobUploads(o => o.MaxContentLength = 20L * 1024 * 1024);   // the default for every upload
 services.AddElarionUploadPolicy("mail.eml", policy => {
@@ -322,25 +281,6 @@ services.AddElarionUploadPolicy("mail.eml", policy => {
             $"SELECT EXISTS (SELECT 1 FROM drafts WHERE id = {draftId} AND owner_id = {context.User.UserId})", ct);
 });
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-services.AddElarionBlobUploads(o => o.MaxContentLength = 20L * 1024 * 1024);   // the default for every upload
-services.AddElarionUploadPolicy("mail.eml", policy => {
-    policy.MaxBytes = 100L * 1024 * 1024;
-    policy.ContentTypes = ["message/rfc822", "application/octet-stream"];
-    // The draft exists and is the caller's — asked before the body is read.
-    policy.Authorize = static async (context, ct) =>
-        Guid.TryParse(context.ResourceId, out var draftId)
-        && await context.Services.GetRequiredService<AppDbContext>().Drafts
-            .AnyAsync(d => d.Id == draftId && d.OwnerId == context.User.UserId, ct);
-});
-```
-
-</Tab>
-</DataAccessTabs>
 
 The client names the policy, and the record it is for, when it uploads:
 

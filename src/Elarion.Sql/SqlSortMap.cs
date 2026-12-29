@@ -11,8 +11,7 @@ namespace Elarion.Sql;
 /// <remarks>
 /// <para>
 /// The keys, the grammar of a requested sort, the level cap and <see cref="SortKeySet.Validate"/> are those of
-/// <see cref="SortKeySet"/>, which <see cref="SortMap{T}"/> on the EF Core tier shares: a sort reads, refuses and is
-/// exported to the JSON-RPC schema the same on both tiers. Build the map once and keep it in a <c>static readonly</c>
+/// <see cref="SortKeySet"/>, by which a sort is read, refused and exported to the JSON-RPC schema. Build the map once and keep it in a <c>static readonly</c>
 /// field of the handler, where the schema finds its keys.
 /// </para>
 /// <para>

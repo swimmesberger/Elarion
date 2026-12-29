@@ -62,7 +62,6 @@ internal static class ModuleDefaultsEmitter {
     public const string RecordSettingUsesMethod = "RecordSettingUses";
     public const string RecordContractUsesMethod = "RecordContractUses";
     public const string RecordEventConsumerUsesMethod = "RecordEventConsumerUses";
-    public const string RecordActorUsesMethod = "RecordActorUses";
     public const string RecordWebhookReceiverUsesMethod = "RecordWebhookReceiverUses";
 
     public const string ServiceCollectionFqn =
@@ -115,7 +114,6 @@ internal static class ModuleDefaultsEmitter {
         RecordSettingUsesMethod,
         RecordContractUsesMethod,
         RecordEventConsumerUsesMethod,
-        RecordActorUsesMethod,
         RecordWebhookReceiverUsesMethod
     ];
 

@@ -200,9 +200,6 @@ resource-scoped topic too. (Imperative form: `AllowAnyResource()` on the topic o
 **An entitlement.** When the resource gates *who* may observe it — "customer 42's invoices" — implement
 the authorizer; without it (and without `[AllowAnyResource]`), every resource subscription is denied:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 // "May the current user observe customer:42?" — resolved from the request scope like any scoped service.
 internal sealed partial class CustomerScopeAuthorizer(ISqlSession db, ICurrentUser user)
@@ -215,22 +212,6 @@ internal sealed partial class CustomerScopeAuthorizer(ISqlSession db, ICurrentUs
     private static partial SqlQuery<bool> IsMember(Guid customerId, string? userId);
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// "May the current user observe customer:42?" — resolved from the request scope like any scoped service.
-internal sealed class CustomerScopeAuthorizer(AppDbContext db, ICurrentUser user)
-    : IClientEventSubscriptionAuthorizer {
-    public async ValueTask<bool> AuthorizeAsync(ClientEventSubscription subscription, CancellationToken ct) =>
-        TryParseCustomerKey(subscription.Scope.Value, out var customerId)
-        && await db.CustomerMembers.AnyAsync(m => m.CustomerId == customerId && m.UserId == user.UserId, ct);
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 Subscribe-time checks are a UX projection, never the security boundary — the data itself is only ever
 fetched through handlers carrying the real `[Require*]` gates.
@@ -248,7 +229,7 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 
 public sealed class QuoteSubscriptionObserver(IActorSystem actors) : IClientEventSubscriptionObserver {
     // "This is your subscriber" — the sink delivers to exactly that subscriber. Greet it with the
-    // current value (a normal request/reply turn on the owning actor) and the stream is self-converging:
+    // current value (a normal request/reply turn on this node's actor) and the stream is self-converging:
     // "last known value + everything since", on one connection, re-greeted on every reconnect.
     public async ValueTask OnSubscribedAsync(
         ClientEventSubscription sub, IClientEventSubscriberSink sink, CancellationToken ct) {
@@ -272,8 +253,9 @@ subscribed: a handler without `[Operation]` that it sends runs, and an operation
 What the subscriber may see is decided by the topic's requirements, before the observer runs.
 
 Callbacks run detached from the subscribe path (a slow observer never delays the stream) on a fresh DI
-scope, on the node holding the subscription — which for actor-fed topics is the producer's node, because
-the recommended topology routes the live prefixes (including the events endpoint) to the actor home.
+scope, on the node holding the subscription. Greet with what that node knows: its own actor when every node reads the
+source of the values, a row when one node reads it for all
+([Live values on every node](/docs/capabilities/events/streams#live-values-on-every-node)).
 A greeting races live publishes by design; payload contracts carry a monotonic version and the client
 applies through one guard, so ordering resolves client-side.
 
@@ -290,7 +272,7 @@ the element it will eventually not get. So the doctrine splits by what you actua
 - **Every element matters, machine consumer**: integration events in the journal (durable, retried
   per consumer) — not client events.
 - **Every element matters, browser**: publish the *hint* and let the re-query be the ordered, complete
-  read — or, when a single live producer (a homed actor) owns the sequence, use the
+  read — or, when a live producer such as an actor owns the sequence, use the
   [ordered-streams tier](/docs/capabilities/events/streams) (ADR-0052): a real stream contract with
   order, completion, and `Last-Event-ID` resume. It is a separate contract — never bolted onto hints.
 </Callout>
@@ -304,8 +286,8 @@ if (!interest.HasSubscribers(QuoteChanged.Topic, ClientEventScope.Resource(conte
 
 Skipping is safe precisely *because* of the greeting: a watcher that arrives later gets the current value
 on subscribe, so a suppressed publish is never a missed one. Interest is deliberately node-local (no
-cross-node presence protocol at this tier); a publish never returns a subscriber count — interest is a
-separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole pattern.
+cross-node presence protocol at this tier), so a producer that publishes for all nodes must not ask it. A publish
+never returns a subscriber count: interest is a separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole pattern.
 
 ## 5. The browser
 
@@ -385,6 +367,9 @@ builder.Services.AddElarionPostgreSqlClientEvents(options => options.ChannelName
 ```
 
 A host that registered a broadcaster of its own keeps it.
+
+It sends every topic. Values that each node reads and publishes for its own browsers must not travel:
+[live values on every node](/docs/capabilities/events/streams#live-values-on-every-node) says what to do with those.
 
 Every publish becomes a `pg_notify` on one channel; every node holds a dedicated `LISTEN` connection and
 hands received envelopes to its own connected browsers. The publishing node receives its own events through

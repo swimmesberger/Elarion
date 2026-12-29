@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -570,22 +571,49 @@ internal static class BulkWriteExecutor {
         }
     }
 
-    // A transaction of the call's own when the context has none. It is begun through the context's connection, so the
-    // pipeline's commands run in it as in the context's own transaction, and EF's transaction interceptors and logging
-    // see it; disposing it gives the context back as it was, without a transaction and with the connection opened as
-    // often as before. A retrying execution strategy does not refuse it: the strategy refuses a transaction it does
-    // not wrap only for the operations it runs (SaveChanges, queries), and none of the call's commands runs through
-    // it. Under an ambient System.Transactions scope or an enlisted transaction the connection is in a transaction
-    // already.
-    private static async Task<IDbContextTransaction?> BeginOwnTransactionAsync(
+    // A transaction of the call's own when the context has none. It is begun on the provider's connection and handed to
+    // the context, so the pipeline's commands run in it as in the context's own transaction. A begin through EF Core would
+    // be refused on a context on the SQL session (ADR-0303), and this package does not know the session: it stands alone.
+    // A retrying execution strategy does not refuse the transaction: the strategy refuses one it does not wrap only for
+    // the operations it runs (SaveChanges, queries), and none of the call's commands runs through it. Under an ambient
+    // System.Transactions scope or an enlisted transaction the connection is in a transaction already.
+    private static async Task<OwnTransaction?> BeginOwnTransactionAsync(
         BulkCommandPipeline pipeline,
         CancellationToken cancellationToken) {
         var connection = pipeline.Connection;
-        return connection.CurrentTransaction is null &&
-               connection is not ITransactionEnlistmentManager { EnlistedTransaction: not null } &&
-               System.Transactions.Transaction.Current is null
-            ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
-            : null;
+        if (connection.CurrentTransaction is not null ||
+            connection is ITransactionEnlistmentManager { EnlistedTransaction: not null } ||
+            System.Transactions.Transaction.Current is not null)
+            return null;
+
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        DbTransaction? transaction = null;
+        try {
+            transaction = await connection.DbConnection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var joined = await connection.UseTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
+            return new OwnTransaction(connection, transaction, joined!);
+        }
+        catch {
+            if (transaction is not null) await transaction.DisposeAsync().ConfigureAwait(false);
+            await connection.CloseAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // Disposing it gives the context back as it was: without a transaction, and with the connection opened as often as
+    // before. A transaction that was not committed rolls back.
+    private sealed class OwnTransaction(
+        IRelationalConnection connection, DbTransaction transaction, IDbContextTransaction joined) : IAsyncDisposable {
+        public Task CommitAsync(CancellationToken cancellationToken) {
+            return joined.CommitAsync(cancellationToken);
+        }
+
+        public async ValueTask DisposeAsync() {
+            // EF Core does not own a transaction it was handed: disposing its side only lets go of it.
+            await joined.DisposeAsync().ConfigureAwait(false);
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            await connection.CloseAsync().ConfigureAwait(false);
+        }
     }
 
     // In one transaction: the staging table (with the ordinal column for a read-back), the COPY into it, the statement
