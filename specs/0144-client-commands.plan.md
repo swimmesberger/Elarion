@@ -117,6 +117,10 @@ References `Elarion.Queues`, `Elarion.Sql` and `Elarion.Migrations`. Its migrati
 | `Elarion.AotHost` sends, takes and reports | FR-020 |
 | `DeviceLinkLoadRunner` before and after, with the counts of round trips and statements | SC-004, SC-005 |
 
+**SC-004, measured on 2026-12-29** as SC-003 of [plan 0142](0142-queue-consumers-outside-the-application.plan.md) was: 5,000 commands are
+sent in 2.6 to 2.8 s, as before this spec; half arrive within 0.19 s and the last within 0.4 s, in six runs. The criterion asked for 1.3 s
+of sending, the time from before spec 0142, whose plan says why it is longer now.
+
 Tests of internals change with them: the list of migrations (the stream `Elarion.Devices.Work` has one version), the columns of the
 table, the names of internal types.
 

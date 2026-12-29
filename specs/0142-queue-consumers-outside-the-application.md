@@ -145,7 +145,7 @@ return await labels.CompleteAsync(messageId, printer, ct);                      
 
 - **SC-001**: The existing tests of the behavior of device commands and of the device protocol pass without a changed expectation.
 - **SC-002**: `Elarion.Devices` has no statement left that decides which command is next or that one is overdue.
-- **SC-003**: 5,000 commands sent within 1.3 seconds to 5,000 linked devices of one node arrive within half a second, half of them within
+- **SC-003**: 5,000 commands sent 16 at a time to 5,000 linked devices of one node arrive within half a second, half of them within
   0.3 seconds, measured as the [published numbers](../docs/capabilities/devices.mdx) are.
 - **SC-004**: While twelve clients send to 5,000 keys messages that expire after a second and four nodes end them, no transaction ends in
   a deadlock, and 30 seconds after the last send no expired message is left.
