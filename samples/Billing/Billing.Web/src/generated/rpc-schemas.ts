@@ -315,15 +315,15 @@ export const rpcResultSchemas = {
   }),
   "clients.search": z.object({
     items: z.array(z.object({
-      id: z.string().uuid(),
+      id: z.string(),
       number: z.string(),
       name: z.string(),
       email: z.string(),
-      position: z.number().int(),
+      position: z.number(),
     })),
-    page: z.number().int(),
-    size: z.number().int(),
-    total: z.number().int(),
+    page: z.number(),
+    size: z.number(),
+    total: z.number(),
     hasNext: z.boolean(),
     hasPrevious: z.boolean(),
     similar: z.boolean(),
@@ -1087,7 +1087,7 @@ export const rpcErrorDataSchemas = {
   "clients.search": {
     "validation": z.object({
       errors: z.array(z.string()),
-      fieldErrors: z.unknown().optional(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).nullish().optional(),
     }),
   },
   "clients.setTier": {
