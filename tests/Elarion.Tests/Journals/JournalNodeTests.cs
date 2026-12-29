@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
@@ -268,6 +269,32 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
     }
 
     [Fact]
+    public async Task Spec0113_FR012_ANodeThatStartsAnew_CallsNothingForTheSlicesOfItsRegistrationBefore() {
+        await using var node = await fixture.StartAsync(start: false);
+        node.Options.LeaseDuration = TimeSpan.FromSeconds(1);
+        await node.StartAsync();
+        await node.WaitAsync(() => Task.FromResult(node.Worker.SliceCount > 0));
+        var before = node.Worker.WorkerId("");
+
+        // The loop has its slices and reads the new entry, while the renewal finds that the registration is gone.
+        string database;
+        await using (var scope = node.Host.CreateScope()) database = (await scope.Session.GetConnectionAsync(Ct)).Database;
+        using var pause = new PauseBeforeEntries(database);
+        using (SqlCommandListeners.Add(pause)) {
+            await node.AppendAsync(new OrderPaid("a", 1));
+            await pause.Reached.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await using (var scope = node.Host.CreateScope())
+                await scope.Session.ExecuteAsync($"DELETE FROM elarion_journal_workers WHERE id = {before}", Ct);
+            await node.WaitAsync(() => Task.FromResult(node.Worker.WorkerId("") != before));
+            pause.GoOn();
+            await node.DoneAsync("order-state");
+        }
+
+        // A call for a slice of the registration before could not move its position, and the entry would come again.
+        Assert.Equal([1], node.Got("order-state"));
+    }
+
+    [Fact]
     public async Task Spec0113_FR022_AnEntryThatKillsItsProcesses_IsDead_AndTheOthersGoOn() {
         await using var first = await fixture.StartAsync(start: false);
         await using var dead = new DeadNodes(fixture, first);
@@ -411,6 +438,28 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
 
         public void Dispose() {
             Open();
+        }
+    }
+
+    /// <summary>Holds up the loop of a node where it reads the entries of the slices it has, once.</summary>
+    private sealed class PauseBeforeEntries(string database) : ISqlCommandListener, IDisposable {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _goOn = new();
+
+        public Task Reached => _reached.Task;
+
+        public void GoOn() {
+            _goOn.Set();
+        }
+
+        public void OnCommand(DbCommand command) {
+            if (command.Connection?.Database == database && command.CommandText.StartsWith("SELECT * FROM elarion_journal_entries", StringComparison.Ordinal)
+                                                         && _reached.TrySetResult())
+                _goOn.Wait(TimeSpan.FromSeconds(30));
+        }
+
+        public void Dispose() {
+            _goOn.Set();
         }
     }
 

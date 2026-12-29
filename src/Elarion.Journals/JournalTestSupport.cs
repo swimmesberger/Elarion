@@ -71,7 +71,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
                     return true;
                 }, true, ct).ConfigureAwait(false);
                 foreach (var slice in others) store.Ended(slice, true);
-                foreach (var (slice, page) in due) await runner.RunAsync(store, store.Lease, slice, page).ConfigureAwait(false);
+                foreach (var (slice, page) in due) await runner.RunAsync(store, slice.Lease, slice, page).ConfigureAwait(false);
 
                 var calls = reports.Count >= maxCalls
                     ? []

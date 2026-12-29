@@ -3810,6 +3810,10 @@ the upgrade. The second step comes before every other: put each context on the s
   tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
   `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that
   PostgreSQL refuses to connect to (`cannot connect to invalid database`). Erase or reset such a tenant again to drop it.
+- **A node that starts anew calls no journal consumer for nothing** (`Elarion.Journals`, spec 0113). A node whose lease on its consumers
+  ended registers anew. When that happened between the look for new entries and the call, the consumer ran under the new registration for
+  entries that the old one still had. The position could not move, a transaction of the call was rolled back, and the entries came again. What a
+  `[NoTransaction]` consumer had done outside of one was done twice.
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
