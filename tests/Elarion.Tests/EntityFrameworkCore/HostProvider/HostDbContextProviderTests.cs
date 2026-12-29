@@ -8,7 +8,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.EntityFrameworkCore.HostProvider;
@@ -286,7 +285,7 @@ public sealed class SqliteHostDbContextProviderTests : HostDbContextProviderTest
 
 /// <summary>One PostgreSQL container with the module's schemas and a plain table, created as its scripts would.</summary>
 public sealed class PostgreSqlHostProviderFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -296,15 +295,14 @@ public sealed class PostgreSqlHostProviderFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            _container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
             return;
         }
 
-        ConnectionString = _container.GetConnectionString();
+        ConnectionString = await _databases.CreateAsync();
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand("""
@@ -319,7 +317,7 @@ public sealed class PostgreSqlHostProviderFixture : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

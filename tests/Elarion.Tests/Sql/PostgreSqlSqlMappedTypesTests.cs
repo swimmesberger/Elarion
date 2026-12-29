@@ -6,7 +6,6 @@ using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NpgsqlTypes;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
@@ -18,7 +17,7 @@ namespace Elarion.Tests.SqlMapping;
 /// (after the types exist, so the data source loads them).
 /// </summary>
 public sealed class PostgreSqlSqlMappedTypesFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private ServiceProvider? _services;
 
     public bool IsAvailable { get; private set; }
@@ -30,10 +29,9 @@ public sealed class PostgreSqlSqlMappedTypesFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            await using (var setup = NpgsqlDataSource.Create(container.GetConnectionString())) {
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            var connectionString = await _databases.CreateAsync();
+            await using (var setup = NpgsqlDataSource.Create(connectionString)) {
                 await using var command = setup.CreateCommand(
                     """
                     CREATE EXTENSION IF NOT EXISTS citext;
@@ -96,7 +94,7 @@ public sealed class PostgreSqlSqlMappedTypesFixture : IAsyncLifetime {
 
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddElarionPostgreSql(container.GetConnectionString());
+            services.AddElarionPostgreSql(connectionString);
             _services = services.BuildServiceProvider();
             IsAvailable = true;
         }
@@ -107,7 +105,7 @@ public sealed class PostgreSqlSqlMappedTypesFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_services is not null) await _services.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

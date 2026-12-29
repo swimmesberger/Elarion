@@ -34,6 +34,15 @@ npm keeps the trusted publisher per package, so a new or renamed npm package can
 has been published once by hand: adding one to the `publish-npm` matrix needs the step in
 [`RELEASING.md`](../../RELEASING.md#one-time-setup-a-new-npm-package), not an npm token.
 
+## What runs when
+
+- A change of texts alone (`docs/`, `specs/`, `website/`, the Markdown files at the root, the agents' instructions) starts
+  only the repository checks. The list of paths stands in `ci.yml`, `publish.yml` and `firmware.yml`: change it in all
+  three. A text that a test or a package reads stays in it (`docs/reference/packages.mdx`, `.agents/skills/elarion/`).
+- The tests of `Elarion.Tests` run once per commit: in `ci.yml` for a pull request, in `publish.yml` for a push to `main`
+  and a release, where they come before the first package is pushed. Keep them there.
+- `firmware.yml` runs for a pull request that changes what it builds or talks to directly, and for every push to `main`.
+
 ## The repository checks
 
 `check.yml` runs `make check` (the tools' tests and `tools/check_repo.py`) on every push and pull request;
