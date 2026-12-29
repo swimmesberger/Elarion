@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: [plan 0152](../specs/0152-ef-core-is-an-adapter.plan.md) says that `db dump --adopted` keeps a stream with `RunsFirst` in its first run, now that search has one
 * **Update**: built the rest of [spec 0154](../specs/0154-fewer-packages-with-closed-internals.md), merges 12 and 13 of its [plan](../specs/0154-fewer-packages-with-closed-internals.plan.md): the EF Core adapter is one package beside the bulk verbs, and the in-memory event bus is in `Elarion`. [ADR-0305](decisions/0305-a-package-is-a-battery-and-keeps-its-internals.md) says that its whole table is built, and the [package page](reference/packages.mdx) no longer lists locks and transactions of a context that [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) removed
 * **Creation**: the published page [Search](capabilities/search.mdx): a search field over records, similar words, and a recipe for texts and meaning. [Spec 0166](../specs/0166-search-over-an-application-s-records.md) is built; the [migrations](capabilities/migrations.mdx) page says how a type that a migration creates reaches the running host
 * **Update**: a workflow step whose handler answers after a request to stop is recorded and taken back, and the run ends cancelled there: [workflows](capabilities/workflows.mdx) says which step has a record, and FR-028 of [spec 0083](../specs/0083-workflows.md) requires it

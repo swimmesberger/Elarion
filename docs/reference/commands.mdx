@@ -289,9 +289,10 @@ dotnet run -- db dump --adopted
 ```
 
 It uses two throwaway databases. On the first it runs the application's steps without the streams that keep their
-tables beside the application's, then the whole plan, which is what a deployed database went through. On the second it
-runs those streams alone; the tables it finds there are theirs. The script leaves them out and adds each column that only
-the first database has with `ALTER TABLE … ADD COLUMN`.
+tables beside the application's, then the whole plan, which is what a deployed database went through. A stream that runs
+before every other one stays in the first part, so a step may use the function of [search](/docs/capabilities/search). On
+the second database it runs those streams alone; the tables it finds there are theirs. The script leaves them out and adds
+each column that only the first database has with `ALTER TABLE … ADD COLUMN`.
 
 It fails with exit code 1 when a step of the application needs a table that only a stream creates, because that step does
 not run without the stream. Write the script by hand then, with `pg_dump` and an `--exclude-table` for each of the tables,

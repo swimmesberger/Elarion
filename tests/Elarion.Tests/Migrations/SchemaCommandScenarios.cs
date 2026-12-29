@@ -567,7 +567,7 @@ public abstract class SchemaCommandScenarios : IDisposable {
     }
 
     /// <summary>An application whose own stream has <paramref name="scripts"/>, with the adopting stores or without.</summary>
-    private ServiceCollection ApplicationServices(string connectionString, bool stores, params (string FileName, string Text)[] scripts) {
+    protected ServiceCollection ApplicationServices(string connectionString, bool stores, params (string FileName, string Text)[] scripts) {
         var services = new ServiceCollection();
         services.AddLogging();
         AddProvider(services, connectionString);
@@ -579,7 +579,7 @@ public abstract class SchemaCommandScenarios : IDisposable {
         return services;
     }
 
-    private string[] DumpArguments(params string[] options) {
+    protected string[] DumpArguments(params string[] options) {
         return ["db", "dump", .. options, .. DumpTool is { } tool ? new[] { "--tool", tool } : []];
     }
 

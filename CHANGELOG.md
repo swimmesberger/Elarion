@@ -128,8 +128,8 @@ the upgrade. The second step comes before every other: put each context on the s
 - **`db dump --adopted`** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, spec 0152, ADR-0303) writes the baseline
   script of an application whose own steps created a table that a store's stream takes over today: the settings or the accounts that EF
   Core migrations made. On such an application a new database failed with "already exists", and so did a baseline script that `db dump`
-  wrote. The new script leaves those tables out and adds the application's own columns to them. See
-  [Tables a store took over](https://elarion.wimmesberger.dev/docs/reference/commands#tables-a-store-took-over).
+  wrote. The new script leaves those tables out and adds the application's own columns to them. Steps that use `elarion_search_text`
+  run there too. See [Tables a store took over](https://elarion.wimmesberger.dev/docs/reference/commands#tables-a-store-took-over).
 - **`IRoleLease.HoldEnded`: a worker learns that its role ended while it waits** (`Elarion.Abstractions`,
   `Elarion.Sql.PostgreSql`, spec 0157, ADR-0310). A `CancellationToken` of the current hold. It fires when `IsHeld` turns
   false, by default 5 seconds before another node can take the role, also while the database does not answer; a renewal does not fire
