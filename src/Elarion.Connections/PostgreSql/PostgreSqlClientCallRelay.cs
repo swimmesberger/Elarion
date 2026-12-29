@@ -135,6 +135,10 @@ internal sealed class PostgreSqlClientCallRelay(
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
             // The host stops.
         }
+        catch (Exception failure) when (stoppingToken.IsCancellationRequested) {
+            // The same, whatever the database makes of that. The host would throw it from its stop.
+            logger.LogDebug(failure, "Deleting left-over client calls failed while the host stopped.");
+        }
     }
 
     /// <inheritdoc />

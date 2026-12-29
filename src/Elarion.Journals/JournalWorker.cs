@@ -138,6 +138,10 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
         catch (OperationCanceledException) when (loop.IsCancellationRequested) {
             // The host stops; StopAsync waits for the runs.
         }
+        catch (Exception ex) when (loop.IsCancellationRequested) {
+            // The same, whatever the database makes of that. The host would throw it from its stop.
+            _logger.LogDebug(ex, "The journals' worker failed while the host stopped.");
+        }
         finally {
             if (ReferenceEquals(_wakeUp.Worker, this)) _wakeUp.Worker = null;
         }
