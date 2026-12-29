@@ -9,13 +9,29 @@ namespace Elarion.AspNetCore;
 /// generator taking an OpenAPI dependency — a host without the OpenAPI package simply ignores it.
 /// </summary>
 /// <remarks>
-/// A single shared <see cref="Instance"/> is used because the marker is a pure presence flag; the OpenAPI operation
-/// transformer detects it via <c>context.Description.ActionDescriptor.EndpointMetadata.OfType&lt;…&gt;()</c>.
+/// The OpenAPI operation transformer detects the marker via
+/// <c>context.Description.ActionDescriptor.EndpointMetadata.OfType&lt;…&gt;()</c>.
 /// </remarks>
 public sealed class ElarionIdempotentEndpointMetadata {
-    /// <summary>The shared marker instance emitted onto every idempotent generated endpoint.</summary>
+    /// <summary>
+    /// The shared marker of a route that names no request type, as each route of the operation wire: its key is documented
+    /// as optional.
+    /// </summary>
     public static readonly ElarionIdempotentEndpointMetadata Instance = new();
 
     private ElarionIdempotentEndpointMetadata() {
     }
+
+    /// <summary>Creates the marker of a route that serves the handler of <paramref name="requestType"/>.</summary>
+    /// <param name="requestType">The handler's request type.</param>
+    public ElarionIdempotentEndpointMetadata(Type requestType) {
+        ArgumentNullException.ThrowIfNull(requestType);
+        RequestType = requestType;
+    }
+
+    /// <summary>
+    /// The request type of the handler the route serves, by which the document of an HTTP API finds out whether the handler
+    /// refuses a call without a key; <see langword="null"/> for <see cref="Instance"/>.
+    /// </summary>
+    public Type? RequestType { get; }
 }
