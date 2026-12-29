@@ -28,14 +28,14 @@ A command of the same process already wakes the worker when it commits. So on on
 1. **A worker rests** when three things hold: the host is not set up for several nodes, its store is on PostgreSQL, and no other worker is registered in the store, not even one that died. Whether that is so it learns with each renewal
    of its lease, in the same statement. Until the first renewal, and as long as another worker is registered, it does what a worker of several nodes does, whatever the setting says.
 
-2. **A worker of a queue that rests looks when there is a reason.** With each look it asks when the next message comes due: later, after a failed attempt, or at the end of a hold. It looks at that time, when a commit of its process or the end of a run signals it, when
+2. **A worker of a queue that rests looks when there is a reason.** With each look it asks when the next message comes due: later, after a failed attempt, or at the end of a hold, of its queue or of a key ([ADR-0314](0314-a-queue-can-hold-one-key.md)). It looks at that time, when a commit of its process or the end of a run signals it, when
    the node gets a role, and after 30 seconds in any case. It still wakes every `PollingInterval`, compares two times in memory and sends nothing, so a due message starts as late as before at most.
    What is over (expired, or taken by a program that did not report) is known the same way, and is looked for every minute in any case.
 
 3. **A worker of a journal that rests**, and the feed that serves the streams of a node, look when they are signalled and after 30 seconds in any case.
 
 4. **The lease stays, and is renewed every 18 seconds instead of 6 while nothing runs.** Before a run has too little of it left, it is renewed as often as before. Looking for lost workers, returning messages without a run and
-   comparing slices rest, because there is nobody to find. The search for old transactions and for messages without a consumer, which only warns, runs every five minutes.
+   comparing slices rest, because there is nobody to find. The search for old transactions and for messages without a consumer, which only warns, runs every five minutes, and so does the search for holds of keys that are over, which only deletes rows nobody reads.
 
 5. **A commit that may have reached the database counts as one that did.** When a commit throws, nobody knows. The worker is signalled and looks. It is signalled again when an ambient `TransactionScope` ends, because the first signal comes before its commit.
    A single statement without a transaction that throws is not signalled: its caller sends again, and the look after 30 seconds finds what the database has.

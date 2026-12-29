@@ -20,6 +20,7 @@ namespace Elarion.Tests.Queues;
 [Trait("Category", "Integration")]
 public sealed class QueueRestTests(QueueFixture fixture) : IClassFixture<QueueFixture> {
     private const string Single = "tests.single";
+    private const string Keyed = "tests.keyed";
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static void OneNode(IServiceCollection services) {
@@ -171,6 +172,41 @@ public sealed class QueueRestTests(QueueFixture fixture) : IClassFixture<QueueFi
         Assert.Empty(test.Numbers("held"));
 
         await RanAsync(test, "held");
+    }
+
+    [Fact]
+    public async Task AHeldKey_GoesOnWhenItsTimeIsOver_AndTheEarliestHoldFirst() {
+        await using var test = await RestingAsync();
+        var (soon, late) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var over = DateTimeOffset.UtcNow.AddSeconds(3);
+        await ControlAsync(test, control => control.HoldKeyAsync(Keyed, late, over.AddSeconds(2), ct: Ct));
+        await ControlAsync(test, control => control.HoldKeyAsync(Keyed, soon, over, ct: Ct));
+        await test.SendAsync(new KeyedMessage("late", 1, late));
+        await test.SendAsync(new KeyedMessage("soon", 1, soon));
+        await RestsAsync(test);
+        Assert.Empty(test.Numbers("soon"));
+
+        await RanAsync(test, "soon");
+        Assert.True(DateTimeOffset.UtcNow >= over);
+        Assert.Empty(test.Numbers("late"));
+        await RanAsync(test, "late");
+    }
+
+    [Fact]
+    public async Task AHeldKey_GoesOnWhenItIsResumed_AndOneThatIsOverWasNotHeld() {
+        await using var test = await RestingAsync();
+        var key = Guid.CreateVersion7();
+        await ControlAsync(test, control => control.HoldKeyAsync(Keyed, key, DateTimeOffset.UtcNow.AddHours(1), ct: Ct));
+        await test.SendAsync(new KeyedMessage("resumed", 1, key));
+        await RestsAsync(test);
+        Assert.Empty(test.Numbers("resumed"));
+
+        await ControlAsync(test, async control => Assert.True(await control.ResumeKeyAsync(Keyed, key, Ct)));
+        await RanAsync(test, "resumed");
+
+        // The row stays for minutes on a worker that rests.
+        await ControlAsync(test, control => control.HoldKeyAsync(Keyed, key, DateTimeOffset.UtcNow.AddMilliseconds(-1), ct: Ct));
+        await ControlAsync(test, async control => Assert.False(await control.ResumeKeyAsync(Keyed, key, Ct)));
     }
 
     [Fact]

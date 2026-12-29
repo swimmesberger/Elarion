@@ -157,7 +157,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
 
         // No hint tells anybody of these. A send in a transaction above read committed cannot see that nothing is before its
         // command, which is blocked until the queue finds it; and what a node sent whose clock is ahead is not due on this one yet.
-        // Any other that waits is in a queue that is paused, or held until a time.
+        // Any other that waits is in a queue that is paused or held, or its key is held.
         return await queue.PeekAsync(layer.Queue, [layer.KeyOf(principal)], cancellationToken).ConfigureAwait(false) switch {
             [{ State: MessageState.Blocked }] => new NextCommand(null, now),
             [{ State: MessageState.Waiting } waiting] => new NextCommand(null, waiting.DueAt > now ? waiting.DueAt : now + WhilePaused),

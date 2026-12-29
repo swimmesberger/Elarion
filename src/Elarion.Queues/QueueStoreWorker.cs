@@ -159,13 +159,17 @@ internal sealed class QueueStoreWorker(
             // outer query names twice.
             var later = new SqlStatement(
                 $"m.queue = d.queue AND m.state = 'waiting' AND m.due_on_utc > {now} AND m.name {sql.In(_names)}{RoleIsHeld(roles)}");
+            // A message whose key is held is passed over, so it may start when the first hold of its queue ends.
+            var heldKeys = queues.Any(catalog.MayHaveKeys)
+                ? new SqlStatement($", (SELECT min(h.held_until) FROM {tables.K} h WHERE h.queue = d.queue AND h.held_until > {now})")
+                : SqlStatement.Empty;
             return await SessionOf(scope).QueryAsync<DueQueue>(
                     $"""
                      SELECT d.queue, d.fresh, d.suspect, d.alone,
                             CASE WHEN d.fresh OR d.suspect OR d.alone THEN NULL
                                  WHEN d.is_open THEN least(
                                      (SELECT m.due_on_utc FROM {tables.M} m WHERE {later} AND m.losses = 0 {first}),
-                                     (SELECT m.due_on_utc FROM {tables.M} m WHERE {later} AND m.losses > 0 {first}))
+                                     (SELECT m.due_on_utc FROM {tables.M} m WHERE {later} AND m.losses > 0 {first}){heldKeys})
                                  ELSE (SELECT s.held_until FROM {tables.S} s WHERE s.queue = d.queue AND s.paused_on_utc IS NULL)
                             END AS next_on_utc
                      FROM (
