@@ -34,7 +34,7 @@ When adding or changing a generator:
   Generated text is a byte-identical contract, not an incidental implementation detail.
 - **Emit concrete AOT-safe code.** Avoid reflection and open generics in generated hot paths. For
   cross-assembly discovery, emit/read assembly metadata through `MetadataReferencesProvider` using the
-  existing Elarion/EF manifests; never scan referenced symbol trees.
+  existing Elarion/EF manifests; never scan referenced symbol trees. The EF manifest takes no new content (ADR-0303).
 - Add new analyzer diagnostics to `AnalyzerReleases.Unshipped.md` (RS2008) and preserve stable diagnostic
   behavior. Prefer a clear compile-time error over a delayed, silent runtime fallback.
 - A code fix needs the Workspaces API, which a generator assembly must not reference (RS1038): put it in

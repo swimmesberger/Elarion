@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Provider-neutral paging primitives shared by both Elarion persistence tiers: the sort maps and the grammar of a requested sort, keyset definitions, the opaque cursor codec and the page size rule. Paging over EF Core lives in Elarion.EntityFrameworkCore, paging on the SQL session in Elarion.Sql.</Description>
+    <Description>The paging rules every Elarion list shares: the grammar of a requested sort with its allowed keys, the opaque cursor codec and the page size rule. Paging on the SQL session is in Elarion.Sql, paging over an EF Core query in Elarion.EntityFrameworkCore.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

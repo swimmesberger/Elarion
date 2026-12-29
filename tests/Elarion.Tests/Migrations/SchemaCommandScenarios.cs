@@ -52,6 +52,19 @@ public abstract class SchemaCommandScenarios : IDisposable {
     /// <summary>The <c>--tool</c> argument of <c>db dump</c>, when the provider's dump tool needs one.</summary>
     protected virtual string? DumpTool => null;
 
+    /// <summary>
+    /// The first step of an application that is older than the streams of the framework's stores: it creates tables that a
+    /// stream of <see cref="AddAdoptingStores"/> creates today, with a column of its own on each, and tables and a view of
+    /// its own that use them.
+    /// </summary>
+    protected abstract string AdoptedTablesStep { get; }
+
+    /// <summary>Registers the stores whose streams take the tables of <see cref="AdoptedTablesStep"/> over.</summary>
+    protected abstract void AddAdoptingStores(IServiceCollection services);
+
+    /// <summary>The columns of the application's own on tables of a stream, as the command names them.</summary>
+    protected abstract IReadOnlyList<string> AdoptedColumns { get; }
+
     /// <summary>The number of throwaway databases a command left behind; <paramref name="output"/> names the one it made.</summary>
     protected abstract Task<long> CountScratchDatabasesAsync(string connectionString, string output);
 
@@ -145,6 +158,90 @@ public abstract class SchemaCommandScenarios : IDisposable {
         script.Should().Contain("people").And.Contain("email");
         script.Should().NotContain("invoices").And.NotContain("mig_settings").And.NotContain("elarion_schema_history");
         (await CountScratchDatabasesAsync(connectionString, output)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0152_FR023_DumpAdopted_LeavesOutTheTablesAStreamCreates_AndANewDatabaseHasTheDeployedSchema() {
+        // A deployed database: the application's step ran before the stores had a stream, then their streams took over.
+        var deployed = await CreateDatabaseAsync();
+        (string, string)[] old = [("V1__first.sql", AdoptedTablesStep)];
+        (await RunAsync(ApplicationServices(deployed, stores: false, old), "db", "migrate")).ExitCode.Should().Be(0);
+        var takeover = await RunAsync(ApplicationServices(deployed, stores: true, old), "db", "migrate");
+        takeover.ExitCode.Should().Be(0, takeover.Output);
+
+        // A new one runs the streams first, so the application's step finds the table there.
+        var broken = await RunAsync(ApplicationServices(await CreateDatabaseAsync(), stores: true, old), "db", "migrate");
+        broken.ExitCode.Should().Be(1, broken.Output);
+        broken.Output.Should().Contain("already exists");
+
+        var dump = await RunAsync(ApplicationServices(deployed, stores: true, old), DumpArguments("--adopted"));
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        dump.Output.Should().Contain("elarion_settings").And.Contain("add them by hand");
+        foreach (var column in AdoptedColumns) dump.Output.Should().Contain(column);
+        (await CountScratchDatabasesAsync(deployed, dump.Output)).Should().Be(0);
+        var file = Path.Combine(ContentRoot, "Migrations", "B1__baseline.sql");
+        var script = await File.ReadAllTextAsync(file, TestToken);
+        script.Should().NotContain("CREATE TABLE elarion_settings").And.NotContain("CREATE TABLE public.elarion_settings");
+
+        (string, string)[] now = [.. old, (Path.GetFileName(file), script)];
+        var created = await CreateDatabaseAsync();
+        var first = await RunAsync(ApplicationServices(created, stores: true, now), "db", "migrate");
+        first.ExitCode.Should().Be(0, first.Output);
+        first.Output.Should().Contain("baseline  B1__baseline.sql").And.NotContain("V1__first.sql");
+
+        // The command is given the deployed database's plan, the script changes nothing there, and both have one schema.
+        (await RunAsync(ApplicationServices(created, stores: true, now), "db", "snapshot")).ExitCode.Should().Be(0);
+        foreach (var database in new[] { created, deployed }) {
+            var services = ApplicationServices(database, stores: true, now);
+            (await RunAsync(services, "db", "migrate")).Output.Should().Contain("nothing to apply");
+            var status = await RunAsync(services, "db", "status");
+            status.ExitCode.Should().Be(0, status.Output);
+        }
+
+        (await ColumnsAsync(created)).Should().Equal(await ColumnsAsync(deployed));
+    }
+
+    [Fact]
+    public async Task Spec0152_FR023_DumpAdopted_RefusesWhatItCannotDo() {
+        var connectionString = await CreateDatabaseAsync();
+        (string, string)[] old = [("V1__first.sql", AdoptedTablesStep)];
+
+        var given = await RunAsync(ApplicationServices(connectionString, stores: true, old),
+            "db", "dump", "--adopted", "--database", connectionString);
+        given.ExitCode.Should().Be(2);
+        given.Output.Should().Contain("does not take --database");
+        var stream = await RunAsync(ApplicationServices(connectionString, stores: true, old),
+            "db", "dump", "--adopted", "--stream", "Elarion.Settings");
+        stream.ExitCode.Should().Be(2);
+        stream.Output.Should().Contain("does not take --stream");
+
+        var none = await RunAsync(Services(connectionString), "db", "dump", "--adopted");
+        none.ExitCode.Should().Be(2);
+        none.Output.Should().Contain("nothing to leave out");
+
+        // A step that uses a table only the stream creates does not run without the stream.
+        var needing = await RunAsync(ApplicationServices(connectionString, stores: true,
+                ("V1__first.sql", "ALTER TABLE elarion_settings ADD COLUMN note TEXT")),
+            "db", "dump", "--adopted");
+        needing.ExitCode.Should().Be(1);
+        needing.Output.Should().Contain("V1__first.sql").And.Contain("write the baseline script by hand");
+    }
+
+    [Theory]
+    [InlineData("dump")]
+    [InlineData("snapshot")]
+    public async Task Spec0152_FR023_ADatabaseWithAHistory_IsRefused(string verb) {
+        var migrated = await CreateDatabaseAsync();
+        var services = Services(migrated);
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+
+        var refused = await RunAsync(services, "db", verb, "--database", migrated);
+
+        refused.ExitCode.Should().Be(1, refused.Output);
+        refused.Output.Should().Contain("has a migration history").And.Contain("empty database");
+        Directory.EnumerateFiles(ContentRoot, "*", SearchOption.AllDirectories).Should().BeEmpty();
+        (await RunAsync(services, "db", "snapshot", "--database", await CreateDatabaseAsync())).ExitCode.Should().Be(0);
     }
 
     [Fact]
@@ -254,6 +351,38 @@ public abstract class SchemaCommandScenarios : IDisposable {
                 "3", $"INSERT INTO {Table("contacts", "people")} (id, name, email) VALUES (1, 'ada', 'ada@example.org')"));
         });
         return services;
+    }
+
+    /// <summary>An application whose own stream has <paramref name="scripts"/>, with the adopting stores or without.</summary>
+    private ServiceCollection ApplicationServices(string connectionString, bool stores, params (string FileName, string Text)[] scripts) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        AddProvider(services, connectionString);
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            options.AddStepSource(new WrittenScripts(scripts));
+        });
+        if (stores) AddAdoptingStores(services);
+        return services;
+    }
+
+    private string[] DumpArguments(params string[] options) {
+        return ["db", "dump", .. options, .. DumpTool is { } tool ? new[] { "--tool", tool } : []];
+    }
+
+    /// <summary>Every column of every table and view but the histories, a line each.</summary>
+    protected virtual async Task<IReadOnlyList<string>> ColumnsAsync(string connectionString) {
+        var services = ApplicationServices(connectionString, stores: true, ("V1__first.sql", AdoptedTablesStep));
+        await using var provider = services.BuildServiceProvider();
+        var plan = provider.GetRequiredService<IMigrationRunner>().DescribePlan();
+        var schema = await provider.GetRequiredService<IMigrationDatabaseTools>().DescribeAsync(
+            new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] }, TestToken);
+        return [
+            .. schema.Tables
+                .SelectMany(t => t.Columns.Select(c =>
+                    $"{t.QualifiedName}.{c.Name} {c.Type} {(c.Nullable ? "null" : "not null")} {c.Default?.Trim('(', ')')} {c.Comment}"))
+                .Order(StringComparer.Ordinal)
+        ];
     }
 
     protected Task<(int ExitCode, string Output)> RunAsync(IServiceCollection services, params string[] args) {

@@ -25,10 +25,8 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
     /// <remarks>
     /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
     /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>). Handlers opt in with
-    /// <c>[Auditable]</c> or <c>[assembly: ElarionAuditDefaults]</c>. Field-level changes of <c>[Audited]</c> EF Core
-    /// entities come from <c>AddElarionAuditChangeCapture&lt;TDbContext&gt;()</c> in
-    /// <c>Elarion.Auditing.EntityFrameworkCore</c>; without it a record carries the action, the resource and the
-    /// details the handler added.
+    /// <c>[Auditable]</c> or <c>[assembly: ElarionAuditDefaults]</c>. A record carries the action, the resource, and the
+    /// changes and details the handler added (<see cref="IAuditScope.AddChange"/>).
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Configures the opt-in retention; records are kept forever by default.</param>

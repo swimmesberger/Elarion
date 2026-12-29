@@ -3,7 +3,7 @@ using System.Data.Common;
 namespace Elarion.Sql;
 
 /// <summary>
-/// The application's handle on <b>the</b> database the SQL tier talks to — the EF-free tier's counterpart to
+/// The application's handle on <b>the</b> database the SQL tier talks to — the counterpart to
 /// EF Core's <c>DbContext</c>/<c>IDbContextFactory</c> pair. It is the single source of truth for which
 /// <see cref="DbDataSource"/> the tier uses: the scoped <see cref="ISqlSession"/> opens its connection from it,
 /// <see cref="SqlDatabaseExtensions.OpenSessionAsync"/> opens an owning one-shot session from it (the

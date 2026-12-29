@@ -68,7 +68,7 @@ public sealed class OrderView : IHandler<Batch<OrderEvent>> { … }            /
 - **FR-005**: `IEventContext.MessageId` MUST be the same for every consumer and attempt. `IMessageContext.Id` and the
   idempotency key a handler reads MUST be the consumer's own, the same in every attempt.
 - **FR-006**: The queue `events` MUST have places of its own on each node: ten unless its limit says otherwise.
-- **FR-007**: A consumer that names a role MUST run only where the role is held.
+- **FR-007**: Removed by [spec 0157](0157-actors-in-one-process.md): a consumer names no role, and sends a message to one instead.
 - **FR-008**: A delivery MUST run in the tenant of the publish and continue its trace.
 - **FR-009**: A consumer with a new name MUST take over the position and the waiting messages of a former one it lists.
 - **FR-010**: An event type MAY be an entry of a journal; `[ConsumeEvent]` and `[ConsumeJournal]` consumers MUST both get it.

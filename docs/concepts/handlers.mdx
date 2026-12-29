@@ -40,9 +40,6 @@ framework — the *same* use case can be exposed over several [transports](/docs
 or called straight from a test, unchanged. The `GetClient` handler below is the entire "get a client"
 use case: input (`Query`), work (the database query), output (`Result<Response>`).
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 using Elarion.Abstractions;
 using Elarion.Sql;
@@ -64,37 +61,6 @@ public sealed class GetClient(ISqlSession db)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions;
-using Microsoft.EntityFrameworkCore;
-
-[Operation("clients.get")]
-public sealed class GetClient(AppDbContext db)
-    : IHandler<GetClient.Query, Result<GetClient.Response>> {
-    public sealed record Query(Guid Id);
-    public sealed record Response(Guid Id, string Name);
-
-    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Name))
-            .FirstOrDefaultAsync(ct);
-
-        if (client is null) {
-            return AppError.NotFound($"Client {query.Id} was not found.");
-        }
-
-        return client;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 A handler may also be `internal`, with an internal request and response: the generators register and expose it
 exactly like a public one, so the module-private services it injects can stay internal too.
@@ -257,12 +223,8 @@ transports.
 
 ## Accessing data
 
-Handlers query and persist through the `ISqlSession` of [Elarion.Sql](/docs/capabilities/sql-mapping) or the
-concrete `AppDbContext` of [EF Core](/docs/capabilities/entity-framework), injected like any other dependency.
-Elarion does **not** prescribe a repository layer: the session or the context *is* your data-access surface:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+Handlers query and persist through the `ISqlSession` of [Elarion.Sql](/docs/capabilities/sql-mapping), injected like
+any other dependency. Elarion does **not** prescribe a repository layer: the session *is* your data-access surface:
 
 ```csharp
 // Read: one row by its key, or any statement you write
@@ -276,37 +238,14 @@ await db.InsertAsync(new Client { Id = Guid.CreateVersion7(), Name = command.Nam
 `Client` is a `[SqlRecord]`, a partial record whose mapping, key and column list are generated. See
 [SQL mapping](/docs/capabilities/sql-mapping) for declaring one and for the statements.
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// Read: query the generated DbSet directly with EF Core async LINQ
-var client = await db.Clients
-    .Where(c => c.Id == query.Id)
-    .Select(c => new Response(c.Id, c.Name))
-    .FirstOrDefaultAsync(ct);
-
-// Write: add/modify entities and persist
-db.Clients.Add(new Client { Id = Guid.CreateVersion7(), Name = command.Name });
-await db.SaveChangesAsync(ct);
-```
-
-The [EF Core source generator](/docs/capabilities/entity-framework) generates the context's `DbSet`s and
-entity configuration. The context lives in the application's shared persistence layer alongside its
-`[EntityConfiguration]` classes and migrations; there is no context interface.
-
-</Tab>
-</DataAccessTabs>
-
 The database is application logic, accessed directly — not an abstraction to hide behind. You abstract
 intent-only dependencies (another company's API → a port such as `ICollectionsAgency`; mails have [`IMailer`](/docs/capabilities/mail)); you do **not** abstract the database, because
 you depend on its specifics: constraints, indexes, raw SQL. So there is no repository, and no interface of your
-own in front of the session or the context.
+own in front of the session. The same holds for the `DbContext` of an application [on EF Core](/docs/capabilities/entity-framework).
 
 <Callout type="info">
   Wrapping each table in a hand-written `IClientRepository` adds a layer that the session already provides
-  with its key statements and declared queries, and the `AppDbContext` with LINQ, projections and change
-  tracking. Reach for a dedicated abstraction only when a query genuinely needs to be reused or hidden behind
+  with its key statements and declared queries. Reach for a dedicated abstraction only when a query genuinely needs to be reused or hidden behind
   a domain operation.
 </Callout>
 

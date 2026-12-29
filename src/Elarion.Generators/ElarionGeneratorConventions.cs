@@ -132,7 +132,7 @@ internal static class ElarionGeneratorConventions {
     // --- [ResourceFilter] emitted-member contract ---------------------------------------------------------
 
     /// <summary>The <c>IQueryAuthorizer</c> service type a generated filter spec is registered as (open generic FQN).</summary>
-    public const string QueryAuthorizerTypeFqn = "global::Elarion.Abstractions.Authorization.IQueryAuthorizer";
+    public const string QueryAuthorizerTypeFqn = "global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer";
 
     /// <summary>
     /// The static singleton a field-only filter spec exposes (registered <c>AddSingleton</c>). The resource-filter

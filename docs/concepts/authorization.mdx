@@ -243,8 +243,8 @@ hold.
 
 Code that serves no caller sends through `IHandlerSender` and its handlers run, with nothing to call first: an admitted
 operation and a stream operation at every step; **event consumers** of both forms; **jobs**, **schedules**,
-**workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever activated the actor) and **actor
-event relays**; [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
+**workflows**, **durable objects**, **node timers** and **actors** (every turn, whoever activated the
+actor); [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
 a [streamed file](/docs/capabilities/transports/http-endpoints); and application code the framework runs by itself: the
 flush of a write-behind buffer, the publish of a conflater and the write of a staged batch
 ([data-rate shaping](/docs/capabilities/data-rate-shaping)), a client-event subscription observer, a connection
@@ -573,9 +573,6 @@ authentication provider. Two setups, identical handlers:
 
 ### ASP.NET Core Identity
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 The accounts are records of the application, kept on the SQL session by `Elarion.Identity.PostgreSql`, and
 `AddElarionIdentity` maps the current user to the Identity claim types:
 
@@ -595,36 +592,8 @@ builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 // cookie policy, AddAuthorization policies, UseAuthentication/UseElarion stay host-owned
 ```
 
-See [Identity on the SQL session](/docs/capabilities/identity#on-the-sql-session).
-
-</Tab>
-<Tab value="EF Core">
-
-The optional Identity packages wire Identity onto a **plain** `DbContext` (no `IdentityDbContext`
-inheritance) and map the current user to the Identity claim types — `[GenerateElarionIdentity]` (the
-web-free model, in `Elarion.EntityFrameworkCore.Identity`) on the context, `AddElarionIdentity` (the host
-wiring, in `Elarion.AspNetCore.Identity`) in `Program.cs`:
-
-```csharp
-[GenerateDbSets]
-[GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-
-// Program.cs
-builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
-// cookie policy, AddAuthorization policies, UseAuthentication/UseElarion stay host-owned
-```
-
-The generator emits the Identity `DbSet`s (`db.Users`, `db.Roles`, …) and the snake_case model, so the
-context never inherits `IdentityDbContext` — see the [Identity capability](/docs/capabilities/identity).
-
-</Tab>
-</DataAccessTabs>
+See [Identity on the SQL session](/docs/capabilities/identity#on-the-sql-session). Accounts can also
+[stay in an EF Core context](/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity).
 
 ### Entra ID (no ASP.NET Identity)
 
@@ -992,9 +961,6 @@ enough exactly while every holder of the permission may see every record of that
 (a [resource filter](/docs/concepts/resource-authorization)), the two legs divide the work: the handler reads the
 linked record through the rule, and `[VisibleWith]` keeps the permission.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 public sealed record Response(
     Guid Id, string Title,
@@ -1008,25 +974,6 @@ var prospect = await db.QuerySingleOrDefaultAsync<LinkedRecord>(
      WHERE id = {appointment.ProspectId} AND {ProspectAccess.Allows(currentUser, ResourceOperation.Read)}
      """, ct);
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-public sealed record Response(
-    Guid Id, string Title,
-    [property: VisibleWith(ElarionPermissions.Prospects.Read)] LinkedRecord? Prospect);
-
-// In the handler: a prospect the caller's row rule hides is not read, so the member is null.
-var prospect = await db.Prospects
-    .WhereAuthorized(prospectAccess, currentUser)       // IQueryAuthorizer<Prospect>
-    .Where(p => p.Id == appointment.ProspectId)
-    .Select(p => new LinkedRecord(p.Id, p.Name))
-    .FirstOrDefaultAsync(ct);
-```
-
-</Tab>
-</DataAccessTabs>
 
 The row rule runs where the row is read, as one predicate in the query that loads it; a caller without the permission
 never sees the member, whatever the rule says. A row rule declared on the member instead would have to ask the database

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL role leases and fixed role partitions for Elarion (ADR-0049/0062): heartbeat-renewed single-holder election on the app's existing database, with locally cached ownership and advertised holder addresses. Written once against the SQL session (ADR-0145), with or without EF Core; the lease table ships as a migration stream of its own.</Description>
+    <Description>PostgreSQL role leases for Elarion (ADR-0049, ADR-0310): heartbeat-renewed election of the one process that holds a role, on the app's existing database, with locally cached ownership. Written once against the SQL session (ADR-0145), with or without EF Core; the lease table ships as a migration stream of its own.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

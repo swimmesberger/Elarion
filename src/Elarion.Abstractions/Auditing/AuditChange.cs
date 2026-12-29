@@ -17,9 +17,8 @@ public enum AuditChangeKind {
 
 /// <summary>
 /// One field-level change attached to an <see cref="AuditRecord"/>: which property of which entity moved
-/// from <see cref="OldValue"/> to <see cref="NewValue"/>. Produced automatically by the persistence layer's
-/// change contributors for <see cref="AuditedAttribute">[Audited]</see> entities, or added by the handler via
-/// <see cref="IAuditScope.AddChange"/> for paths automatic capture cannot see.
+/// from <see cref="OldValue"/> to <see cref="NewValue"/>. The handler adds it with
+/// <see cref="IAuditScope.AddChange"/>.
 /// </summary>
 /// <remarks>
 /// Values are carried as invariant-formatted strings so records stay serialization- and provider-neutral.
@@ -31,7 +30,7 @@ public sealed record AuditChange {
     /// <summary>The entity type name (CLR simple name by convention, e.g. <c>"Property"</c>).</summary>
     public required string Entity { get; init; }
 
-    /// <summary>The entity's key, invariant-formatted. <see langword="null"/> when unknown at capture time.</summary>
+    /// <summary>The entity's key, invariant-formatted. <see langword="null"/> when it is not known.</summary>
     public string? EntityId { get; init; }
 
     /// <summary>The changed property name; empty for entity-level facts (creation/deletion).</summary>

@@ -54,8 +54,8 @@ public sealed record AuditTrailItem {
     public string? TraceId { get; init; }
 
     /// <summary>
-    /// How many changes the entry holds. Zero says that none were recorded, not that nothing changed: a handler adds them, or
-    /// the change capture of EF Core entities does.
+    /// How many changes the entry holds. Zero says that none were recorded, not that nothing changed: a handler adds them
+    /// with <see cref="IAuditScope.AddChange(AuditChange)"/>.
     /// </summary>
     public required int ChangeCount { get; init; }
 }

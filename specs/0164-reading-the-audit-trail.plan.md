@@ -160,9 +160,8 @@ search provider for trace ids. Labels: `audit.resource.<name>`, `audit.action.<n
 ## Needs from others
 
 - **`package-map`**: `Elarion.Auditing.PostgreSql` carries a module and a UI package.
-- **`ef-adapter`**: that design removes the change capture of `Elarion.Auditing.EntityFrameworkCore`. An entry then has the
-  changes its handler adds to `IAuditScope` and no others. Nothing here depends on which of the two wrote them; the page
-  says "no changes were recorded" and never "nothing changed".
+- **`ef-adapter`**: the change capture of EF Core entities is gone (ADR-0303), so an entry has the changes its handler adds to
+  `IAuditScope` and no others. The page says "no changes were recorded" and never "nothing changed".
 - **`mail-webhooks`**: a delivery stores its trace id and contributes a record page, so an entry leads to the mail it caused.
 - **`search`**: the application's search asks these providers for exact ids. It is no text index and does not compete with
   one.

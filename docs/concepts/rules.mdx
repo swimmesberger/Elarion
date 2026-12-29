@@ -5,8 +5,8 @@ description: Write a domain rule once as an expression, compose it into EF Core 
 
 A rich domain defines rules — "the open amount of an invoice", "is it settled", "is it overdue" — and needs each of
 them twice: inside a query, translated to SQL, and in memory, on an entity that is already loaded. A **rule** holds
-the one expression both use. It lives in `Elarion.Expressions` in the core `Elarion` package, is plain
-`System.Linq.Expressions`, and depends on no ORM; EF Core is where it is most often translated.
+the one expression both use. It lives in `Elarion.EntityFrameworkCore.Expressions` in the package
+`Elarion.EntityFrameworkCore`, because only an EF Core query translates it.
 
 <Callout type="info">
   Why the API is shaped this way, and what was rejected (LINQKit, an EF-only helper, views and computed columns), is
@@ -24,7 +24,7 @@ the one expression both use. It lives in `Elarion.Expressions` in the core `Elar
 `Rule.Create` takes a lambda and infers the types from it. A rule may invoke other rules:
 
 ```csharp
-using Elarion.Expressions;
+using Elarion.EntityFrameworkCore.Expressions;
 
 public static class InvoiceRules {
     public static readonly Rule<Invoice, decimal> Paid =
@@ -82,7 +82,7 @@ other rules, call `Expand()` on the query as well. `Expand()` also works on any 
 | Where the marker is | What EF Core does |
 | --- | --- |
 | A filter, an ordering, a join key | Fails: "The LINQ expression … could not be translated", naming `Invoke`. |
-| The final projection, rule in a static field or property | Fails: "The client projection contains a reference to a constant expression of 'Elarion.Expressions.Rule…' through the instance method 'Invoke'". |
+| The final projection, rule in a static field or property | Fails: "The client projection contains a reference to a constant expression of 'Elarion.EntityFrameworkCore.Expressions.Rule…' through the instance method 'Invoke'". |
 | The final projection, rule in a captured local | **Runs the rule on the client**, on an entity whose navigations were not loaded: the result is silently wrong. |
 
 Keep rules in static fields, as above, and turn on the rule check, so no row can pass silently:
@@ -145,7 +145,7 @@ as one record input, as the booking window [below](#predicates-built-at-run-time
 A rule whose condition lives in another table, with no navigation to it, needs that table's set. Capturing
 `db.Payments` would make the rule a function of the `DbContext`: built per call, passed along by every caller, and
 no longer a static field. Name the set with a placeholder instead. `QuerySets.Of<T>()`
-(`Elarion.Abstractions.Authorization`) stands for the querying context's set of `T`, and `QuerySets.Unfiltered<T>()`
+(`Elarion.EntityFrameworkCore.Authorization`) stands for the querying context's set of `T`, and `QuerySets.Unfiltered<T>()`
 for the same set without the context's query filters:
 
 ```csharp
@@ -159,7 +159,7 @@ var flagged = await db.Invoices.Where(invoice => HasPaymentAbove.Invoke(invoice,
 EF Core puts the context's set in the placeholder's place when the context options call `UseElarionQuerySets()`
 (`Elarion.EntityFrameworkCore`), once per query shape. A context without that call fails the query and names the
 fix. Such a rule translates only: run in memory, the placeholder throws, because a loaded object has no store to
-ask. The same placeholders serve [row rules](/docs/concepts/resource-authorization#visible-through-an-owner-as-part-of-a-rule),
+ask. The same placeholders serve [row rules](/docs/capabilities/row-rules-on-ef-core#visible-through-an-owner-as-part-of-a-rule),
 where they were introduced.
 
 ## Expressions without a rule

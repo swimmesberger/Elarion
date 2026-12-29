@@ -64,9 +64,9 @@ for when each would graduate to its own assembly.
   instead of a check before the insert. The overdue job runs in the transaction of its command, so the status change, its
   `InvoiceOverdue` events, each client's dunning count and each invoice's dunning run commit together. The schema is migration scripts, applied with the framework stores'
   streams by the migration plan before the host reports ready; `dotnet run -- db status`, `db snapshot` and the other
-  database commands run against the configured database. An application that keeps EF Core instead registers its
-  context with `UseDbContext<TContext>(…)` on the same session; see the
-  [Entity Framework Core](../../docs/capabilities/entity-framework.mdx) page.
+  database commands run against the configured database. An application that has an EF Core context registers it
+  with `UseDbContext<TContext>(…)` on the same session and moves its tables one by one; see
+  [Moving from EF Core](../../docs/capabilities/moving-from-ef-core.mdx).
 - **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **A packaged module, adopted** — see [The packaged module](#the-packaged-module).

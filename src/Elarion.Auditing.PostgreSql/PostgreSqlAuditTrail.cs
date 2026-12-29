@@ -14,8 +14,8 @@ namespace Elarion.Auditing.PostgreSql;
 /// <para>
 /// <see cref="RecordAsync"/> is the success path. It first asks the session's participants to write what they hold
 /// back (<see cref="ISqlSessionEnlistment.FlushAsync"/>): an EF Core context saves the handler's pending changes, so
-/// the change capture for <c>[Audited]</c> entities contributes their diffs before the record is built. Then it
-/// inserts the row on the session. Inside the unit of work's transaction the row commits or rolls back with the
+/// a write that fails leaves no success record, and a change the application adds to the scope while a context saves is
+/// in the record. Then it inserts the row on the session. Inside the unit of work's transaction the row commits or rolls back with the
 /// business writes, and the scope counts as recorded only once that transaction committed: the trail takes part in
 /// the session for that (<see cref="AuditRecordPromotion"/>), so a commit-phase failure still reaches the detached
 /// failure record. Without a transaction (a query, read auditing) the insert is durable at once.

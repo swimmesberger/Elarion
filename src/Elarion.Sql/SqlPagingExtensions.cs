@@ -6,8 +6,8 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// Pages a hand-written statement on the SQL session (spec 0031, ADR-0158): an offset page with its total, or a keyset
-/// page with its cursors, in the same <see cref="OffsetPage{T}"/> and <see cref="Page{T}"/> envelopes the EF Core tier
-/// returns, read from the same request contracts. The handler writes its query as it would without paging — one
+/// page with its cursors, in the <see cref="OffsetPage{T}"/> and <see cref="Page{T}"/> envelopes, read from their
+/// request contracts. The handler writes its query as it would without paging — one
 /// <c>SELECT</c> with its filter, no <c>ORDER BY</c>, <c>LIMIT</c> or <c>OFFSET</c> — and the call reads it as a
 /// derived table: it orders by the columns a <see cref="SqlSortMap{T}"/> maps the request's sort to, seeks past a
 /// cursor, limits the rows, and counts with the same text.
@@ -16,7 +16,7 @@ namespace Elarion.Sql;
 /// <para>
 /// Nothing of the request reaches the statement as text: the sort is mapped to generated columns, and the page, the
 /// size and a cursor's values are bound as parameters. A size above <c>maxSize</c> is clamped to it, and a size below
-/// 1 is replaced by <see cref="PageSize.Fallback"/>, as on the EF Core tier.
+/// 1 is replaced by <see cref="PageSize.Fallback"/>.
 /// </para>
 /// <para>
 /// The statement's columns are the record's, as its mapper reads them, so the columns a sort names are in it. A

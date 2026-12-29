@@ -18,10 +18,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 
 - Core packages stay independent of ASP.NET Core, EF Core, and concrete providers. Provider/host packages
   are opt-in siblings, not dependencies pulled into `Elarion` or `Elarion.Abstractions`.
-- Choose a host tier deliberately: EF applications author EF migrations and run them as steps of the one
-  migration plan (`Elarion.Migrations.EntityFrameworkCore`); EF-free NativeAOT hosts pair `Elarion.Sql` with
-  `Elarion.Migrations` and exactly one migration provider. SQL scripts, C# code steps, and EF migrations share
-  one version sequence, history, and lock (ADR-0081).
+- The SQL session is the way to data: a host pairs `Elarion.Sql` with `Elarion.Migrations` and exactly one provider. EF
+  Core is an adapter with a closed list of features (ADR-0303), for an application that has a `DbContext`. Do not add a
+  feature, member, option, attribute or diagnostic to it, nor a reference to EF Core, `IQueryable` or an expression tree
+  anywhere else, without a decision record that changes the list; `tools/check_repo.py` and `AdapterSurfaceTests` hold
+  it. An attribute both read (`[ResourceFilter]`) that gains a setting is implemented by the adapter or refused at build
+  time, never ignored.
+- SQL scripts, C# code steps, and EF migrations share one version sequence, history, and lock (ADR-0081). EF migrations
+  are the steps an application on EF Core still has (`Elarion.Migrations.EntityFrameworkCore`).
 - `Elarion` bundles `Elarion.Generators`, `Elarion.Abstractions` the generator of declared errors, and
   `Elarion.EntityFrameworkCore` its EF generator. A bundled generator runs in every assembly that has its package in
   the restore graph: NuGet hands the compiler the analyzers and the `buildTransitive` files of the whole graph,
@@ -135,7 +139,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   only for lightweight side effects that do not require it.
 - Durable integration delivery is the job store's: one job per consumer, written in the publisher's transaction
   (ADR-0232). A handler-form consumer's job ends in the consumer's own transaction, so its database work takes effect
-  once and no inbox runs; `[NoTransaction]`, method-form and actor consumers run at least once. The inbox and
+  once and no inbox runs; `[NoTransaction]` and method-form consumers run at least once. The inbox and
   `[AllowDuplicates]` matter only on another bus (in-memory, a broker). External side effects still need explicit
   idempotency reasoning, around the job's id or the message id. A delivery is stored under its consumer's name:
   renaming a consumer without `Name` or `Aliases` strands the deliveries that wait.
@@ -151,24 +155,22 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   the module's responsibility.
 
 ### Actors, connections, and live updates
-- **Actor placement API.** Actor placement is `ActorPlacementMode.Local` (default), `SingleHome`, or
-  `VirtualShards` on `[Actor]`/`ActorOptions` (ADR-0061). Do not reintroduce the legacy `SingleHomed` boolean;
-  use `Placement = ActorPlacementMode.SingleHome`.
+- **An actor lives in one process and keeps nothing** (ADR-0309). `Get` answers the actor of the process that asks. Do not add
+  a home, a shard, a snapshot, a proxy or any other setting for where an actor lives: one owner in the whole application is a
+  worker with a role lease, state every node reads is a table or a durable object, and one actor per key for the callers of
+  all nodes is another actor system.
 - **Default to the database.** Optimistic concurrency, constraints, `[Idempotent]`, jobs, and normal
   request/reply solve classical web-app concurrency. An actor is justified only when the consistency unit is
-  a live in-memory thing: a stateful external resource/connection, hot loss-tolerant ephemeral state, or an
-  event-driven decide-once coordinator. If it sketches as a table with a version column, use the table.
-- Actor methods apply a pure state transition, write durable state explicitly when required, then perform a
-  side effect. State records are query contracts: keep interpretation and pure transitions on the state type,
-  not in an activation-only migration. Snapshot conflicts can replay a turn, so side effects before a write
-  must be idempotent or moved after the write. Read the actor state/placement concept before changing actor
-  lifecycle, snapshots, routing, or streaming.
-- An actor gets events one by one with `[ConsumeEvent]`, and in order with `[ConsumeJournal]`, whose journal's `Key` is the
-  actor's key (ADR-0046). What must run on one node says so with a role; it never assumes the node that reads a journal.
+  alive in memory: a live resource such as a connection, or hot values that may be lost. A decision after a series of events
+  is a durable object. If it sketches as a table with a version column, use the table.
+- An actor consumes neither events nor a journal: a delivery reaches one node, and each node has an actor of its own for the key
+  (ADR-0309, `ELACT014`). What follows from an event is kept in a row or in a durable object, and what must run on one node is a
+  message or a job for a role; it never assumes the node that reads a journal.
 - Default to request/reply plus client events. A bidirectional connection is justified only for interactive
   command rates, a connection that is itself state (such as a device link), or server-to-client RPC. The
-  registry is node-local; multi-node ingress is co-located with the actor home/role holder rather than made
-  into an implicit balancer.
+  registry is node-local, and a client call asks a client on any node.
+- A role lease elects one process and routes nothing (ADR-0310). Work for the holder is a message or a job with `Role`. Do not add
+  a proxy between nodes, the address of a node or a partition of roles; a request only the holder can answer is a rule of the ingress.
 - Client events are at-most-once, latest-wins re-query hints. Keep their payloads light and make clients
   converge by re-querying; they are not a durable event plane. Use an ordered stream only when losing a
   message makes the consumer wrong: from a journal when the items are committed facts, from an actor's `StreamHub`
@@ -177,18 +179,20 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Connection adapters own framing and transport lifecycle; codecs own protocol encoding/decoding. Socket-less
   simulated connections are first-class. Use the simulation package for gateway behavior tests; reserve real
   sockets for adapter integration tests.
-- Device pairing/authentication, actor placement, role routing, and cross-node client-event fan-out are
+- Device pairing/authentication, role leases, and cross-node client-event fan-out are
   security/correctness-sensitive seams. Preserve fail-closed behavior; consult the capability and ADR docs
-  before changing identity, leases, proxying, or durable delivery targeting.
+  before changing identity, leases, or the role of a message.
 
 ### Persistence, blobs, and SQL
 
-- Application handlers inject the concrete `DbContext`; do not introduce repositories or an `IAppDbContext`
-  abstraction. The generator owns discovered `DbSet`s and entity configuration application.
-- `Guid` entity keys are client-assigned and use the repository's v7 GUID convention. Preserve the model's
+- Application handlers inject `ISqlSession`; an application on EF Core injects its `DbContext`. Do not introduce
+  repositories or an `IAppDbContext` abstraction on either. In the adapter, the generator owns discovered `DbSet`s and
+  entity configuration application.
+- `Guid` keys are client-assigned and use the repository's v7 GUID convention. In the adapter, preserve the model's
   `ValueGeneratedNever` behavior; explicit configuration or a store-generated default wins where designed.
 - SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
-  provider seams. The EF Core bulk verbs (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249) have no provider
+  provider seams. The bulk verbs of the adapter (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249; on the session
+  it is the copy-in and `UpsertManyAsync`) are no longer extended, have no provider
   seam and reference no other Elarion package: they run on the context's connection and transaction, on PostgreSQL
   only, and their API names no database. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.

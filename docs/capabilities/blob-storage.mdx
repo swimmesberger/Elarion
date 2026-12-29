@@ -120,9 +120,6 @@ The stores compute the SHA-256 of the content while `SaveAsync` streams it and r
 `BlobMetadata.ContentSha256` holds 64 lower-case hex characters. Finding the same file uploaded twice, or
 using the hash as a download's entity tag, then needs no second read of the content:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 var metadata = await blobs.GetMetadataAsync(blobRef, ct);
 var duplicate = await db.RunAsync(IsStored(metadata!.ContentSha256), ct);
@@ -131,17 +128,6 @@ var duplicate = await db.RunAsync(IsStored(metadata!.ContentSha256), ct);
 [SqlQuery("SELECT EXISTS (SELECT 1 FROM documents WHERE content_sha256 = @sha256)")]
 private static partial SqlQuery<bool> IsStored(string? sha256);
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-var metadata = await blobs.GetMetadataAsync(blobRef, ct);
-var duplicate = await db.Documents.AnyAsync(d => d.ContentSha256 == metadata!.ContentSha256, ct);
-```
-
-</Tab>
-</DataAccessTabs>
 
 Copy the hash into your own table when you query by it, as above: the store is not a query model, and
 `stored_blobs` has no index on the column.
@@ -268,9 +254,6 @@ The PostgreSQL store is written once against the [SQL session](/docs/capabilitie
 so it works the same in a host with an EF Core context and in a host without one. Register the database, the
 migration plan and the store:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 builder.Services.AddElarionMigrations();             // creates the blob tables at start
 builder.Services.AddElarionPostgreSqlBlobStore();
@@ -278,22 +261,6 @@ builder.Services.AddElarionPostgreSqlBlobStore();
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("Database")));
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-builder.Services.AddElarionMigrations();             // creates the blob tables at start
-builder.Services.AddElarionPostgreSqlBlobStore();
-
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(builder.Configuration.GetConnectionString("Database"))
-    // Optional: an EF Core context enlists in the same session.
-    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
-```
-
-</Tab>
-</DataAccessTabs>
 
 That is the only wiring: nothing of the store is in your `DbContext`, and it takes no connection argument. Writes run
 on the scope's session, so a save inside a handler's unit of work commits and rolls back with the handler's own writes,

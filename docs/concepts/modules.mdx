@@ -41,7 +41,7 @@ public static partial class ClientsModule {
 ```
 
 The module needs no JSON code for its contract types: the generators write the metadata of its handlers' requests
-and responses, its events, its actors' state and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
+and responses, its events and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
 A `JsonSerializerContext` under the module's namespace, for a shape the generator does not describe, is the module's
 too. The generated registration contributes both to the canonical JSON options, so the module class names neither.
 See [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
@@ -317,27 +317,6 @@ Then add the folder to the npm workspace, add the package to the web application
 the step that generates its client before `tsc -b`, and register its routes with one line
 ([packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client)); exclude `Modules/*/web/**`
 from the application project once ([solution structure](/docs/concepts/solution-structure#a-module-is-one-folder-with-its-ui-package)).
-
-### A packaged module's EF Core context
-
-The template's module keeps its data on the SQL tier. A packaged module that keeps it in an EF Core context registers
-the context without choosing a provider, and references `Elarion.EntityFrameworkCore.UnitOfWork` but no EF Core
-provider package:
-
-```csharp
-public static void ConfigureServices(IServiceCollection services) {
-    services.AddElarionDbContext<TimeTrackingDbContext>(options => options.UseSnakeCaseNamingConvention());
-}
-```
-
-The host names the provider once, after its database, with
-`UseDbContextProvider((options, connection) => options.UseNpgsql(connection))` (or `options.UseSqlite(connection)`), and a
-host that forgets it refuses to start with a sentence that names the context. The context's naming convention stays
-the module's, because the names are those of its migrations; on SQLite a table in the module's schema is named
-`time_tracking_entries`, as its SQLite scripts name it ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider),
-[ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
-The context composes on either database; the module's migration scripts are still written in one dialect, and a
-stream does not yet choose between scripts per database.
 
 ## Opt-in modules
 
