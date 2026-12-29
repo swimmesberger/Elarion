@@ -307,6 +307,8 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         var first = await caller.SendAsync(new UpdateKiosk("4.2"));
         await using var watch = new Watch(caller);
         await watch.HasAsync(first);
+        // The first watcher starts a round, which may let it look once more: over before there is another command to find.
+        await Task.Delay(300, Ct);
         var command = await caller.SendAsync(new UpdateKiosk("4.3"));
         await caller.ReportAsync(first, ClientCommandState.Succeeded);
         await Task.Delay(300, Ct);
