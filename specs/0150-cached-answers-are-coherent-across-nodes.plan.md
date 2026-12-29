@@ -22,12 +22,13 @@ Spikes of 2026-12-28 against HybridCache 11.0.0, Npgsql 10.0.3 and PostgreSQL 18
 - `fetch` with `cache: 'no-cache'` sends `Cache-Control: max-age=0` by itself, for `POST` and `QUERY` too. Measured in Chromium against another origin: a `GET` gets no preflight, and the preflight of the others asks for the same headers as
   without it. A `Cache-Control` header set by hand does cause one. `cache: 'reload'` behaves the same with `no-cache`, but the runtime of Cloudflare Workers takes only `no-store` and `no-cache`.
 
-Two mistakes cost time and are easy to make again in the listening loop, which waits for a notification and must be interrupted to run a statement:
+Three mistakes cost time and are easy to make again in the listening loop, which waits for a notification and must be interrupted to run a statement:
 
 - Never cancel the wait while holding the lock that the notification handler takes.
 - Cancelling runs the loop's continuation inside `Cancel()`. Await the wait with `ConfigureAwait(ConfigureAwaitOptions.ForceYielding)`.
+- Never give Npgsql's `WaitAsync` the token that somebody else cancels. Npgsql 10.0.3 looks at the token and then sets the timeout of its read, and a cancellation in between is forgotten: the wait goes on to its end, here seven seconds, and who asked gets a no after four. Measured on 2026-12-29 with a second thread that cancels as the wait begins: about one in 800 waits. Give it a token of its own and cancel that once the call has returned its task (`PostgreSqlHints.InterruptibleAsync`): none in 187,000.
 
-Cancelling Npgsql's `WaitAsync` is fine: the connection stays open and nothing is lost.
+A `WaitAsync` that reads can be cancelled: the connection stays open and nothing is lost.
 
 ## Interfaces
 
