@@ -670,7 +670,7 @@ internal sealed class JournalStoreWorker {
                 var isMine = candidates[JournalHash.OwnerOf(name, row.Slice, candidates.Length)] == lease.Id;
                 var slice = consumer.Slices[row.Slice];
                 if (row.WorkerId == lease.Id) {
-                    if (slice is null) consumer.Slices[row.Slice] = slice = new WatchedSlice(consumer, row);
+                    if (slice is null) consumer.Slices[row.Slice] = slice = new WatchedSlice(consumer, row, lease);
                     if (isMine) continue;
 
                     if (slice.Busy) slice.LetGo = true;
@@ -729,7 +729,7 @@ internal sealed class JournalStoreWorker {
 
         foreach (var row in taken) {
             var consumer = Array.Find(_consumers, consumer => consumer.Descriptor.Name == row.Consumer)!;
-            consumer.Slices[row.Slice] = new WatchedSlice(consumer, row);
+            consumer.Slices[row.Slice] = new WatchedSlice(consumer, row, lease);
         }
 
         var lost = rows.Count(static row => row.WorkerId is not null);
