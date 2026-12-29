@@ -61,8 +61,9 @@ public interface IJobParentObserver {
     ValueTask EndedAsync(IServiceProvider services, JobEnd end, CancellationToken ct);
 
     /// <summary>
-    /// Whether the parent has recorded how the job ended and would not learn of another answer. The job is then not run
-    /// again (<see cref="JobRetryOutcome.RecordedByParent"/>): what goes on is the parent's to say.
+    /// Whether the parent would not learn of another answer of the job: it has recorded how the job ended, or it has ended
+    /// itself. The job is then not run again (<see cref="JobRetryOutcome.RecordedByParent"/>): what goes on is the parent's to
+    /// say.
     /// </summary>
     /// <param name="services">The scope whose transaction would run the job again.</param>
     /// <param name="parentId">The parent's id.</param>

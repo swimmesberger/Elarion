@@ -72,6 +72,8 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
   failed.
 - **Given** a failed job that is a step of a run which has recorded the failure, **when** an operator retries the job,
   **then** the call is refused and names the run, because the run would not learn of the new answer.
+- **Given** a run that was cancelled while the job of its step ran, and that job, which ended after it, **when** an operator
+  retries the job, **then** the call is refused and names the run.
 
 ### An operator sees what a repair repeats before it does (P1)
 
@@ -195,8 +197,8 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 - **FR-020**: `workflows.runs.retryMany`, `workflows.runs.acceptChangeMany` and `workflows.runs.cancelMany` MUST take the
   filter of the list, refuse an empty one, count without changing when asked to, repair each run on its own, change at most
   a documented number of runs per call, and answer how many changed, how many did not by reason, and where to go on.
-- **FR-021**: A retry of a job whose answer a run has recorded MUST be refused with the run's id, by the operations for one
-  job and for many, and by `IJobs`.
+- **FR-021**: A retry of a job that ran as a step of a run MUST be refused with the run's id once the run has recorded the
+  job's answer or has ended, by the operations for one job and for many, and by `IJobs`.
 - **FR-022**: An operation that changes a run MUST be recorded in the audit trail of a host that has one, with the run or
   the filter and the counts, and without the value of a signal.
 

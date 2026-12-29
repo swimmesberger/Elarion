@@ -147,7 +147,7 @@ public sealed record RetriedJob {
 
     /// <summary>
     /// The workflow run to repair instead, under <see cref="JobRetryOutcome.RecordedByParent"/>: it has recorded how the job
-    /// ended. <see langword="null"/> for every other outcome.
+    /// ended, or has ended itself. <see langword="null"/> for every other outcome.
     /// </summary>
     public JobParent? Parent { get; init; }
 }
@@ -236,8 +236,8 @@ public sealed record RetriedJobs {
     public required int NewerWaits { get; init; }
 
     /// <summary>
-    /// The jobs of workflow steps whose run has recorded how they ended; they stay as they are, and the run is what is
-    /// repaired (<see cref="JobRetryOutcome.RecordedByParent"/>).
+    /// The jobs of workflow steps whose run has recorded how they ended, or has ended itself; they stay as they are, and the
+    /// run is what is repaired (<see cref="JobRetryOutcome.RecordedByParent"/>).
     /// </summary>
     public required int RecordedByParent { get; init; }
 

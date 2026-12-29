@@ -98,8 +98,8 @@ Three operations let a run go on. They differ in what they repeat:
   newer one.
 - **A failed job that holds up its [ordered key](/docs/capabilities/jobs#jobs-of-a-key-in-order)** is skipped when its step runs again. The
   new job takes the last place of the key.
-- **Do not retry the step's job.** The run has recorded how it ended, so [`jobs.retry`](/docs/capabilities/operating-jobs) refuses it and
-  names the run.
+- **Do not retry the step's job.** The run has recorded how it ended, or ended before it, and would not learn of a new answer, so
+  [`jobs.retry`](/docs/capabilities/operating-jobs) refuses it and names the run.
 
 ## Many runs at once
 

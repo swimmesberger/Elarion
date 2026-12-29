@@ -110,7 +110,7 @@ export const labels = {
   "jobs.retry.outcome.Waiting": "The job waits again, due now.",
   "jobs.retry.outcome.NotRetryable": "The job cannot be retried: it has not ended, or it succeeded or was superseded.",
   "jobs.retry.outcome.NewerWaits": "Not retried: a newer job of its key waits in its place.",
-  "jobs.retry.outcome.RecordedByParent": "Not retried: the workflow run has recorded how this step ended and would not learn of a new answer. Let the run go on instead.",
+  "jobs.retry.outcome.RecordedByParent": "Not retried: the workflow run has recorded how this step ended, or has ended itself, and would not learn of a new answer. Let the run go on instead.",
   "jobs.retry.outcome.NotFound": "The job is gone.",
   "jobs.cancel.outcome.Cancelled": "The job is cancelled and never runs.",
   "jobs.cancel.outcome.StopRequested": "The job was asked to stop. It ends as cancelled once its handler stops.",

@@ -421,6 +421,64 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         (await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }))).Outcome.Should().Be(JobRetryOutcome.Waiting);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0165_FR028_AStepsJobANodeOfAnEarlierBuildEnqueued_IsTheRuns(bool succeeds) {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        if (!succeeds) Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The card was declined."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        // One advance: the run waits for its step's job, which has not run.
+        await host.AdvanceRunsAsync();
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        // Such a node writes the parent's id and does not know the column of its resource.
+        (await host.ExecuteAsync($"UPDATE elarion_jobs SET parent_resource = NULL WHERE id = {stepJob}")).Should().Be(1);
+
+        await DrainAsync(host);
+
+        (await GetAsync(host, start.RunId))!.State.Should().Be(succeeds ? WorkflowRunState.Succeeded : WorkflowRunState.Failed,
+            "the run is told of the end of its job");
+        (await host.GetAsync(stepJob)).Parent.Should().Be(new JobParent("workflows.runs", start.RunId));
+        if (!succeeds)
+            (await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }))).Outcome
+                .Should().Be(JobRetryOutcome.RecordedByParent);
+    }
+
+    [Fact]
+    public async Task Spec0165_FR021_TheJobOfAStep_ThatEndedAfterItsRun_IsNotRetried() {
+        var host = await OperationsHostAsync();
+        var tag = Tag();
+        Steps.On(tag, static _ => Task.FromResult(Result<StepValue>.Failure(AppError.Conflict("The mailbox is gone."))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+        var start = await StartAsync(host, tag, "mail:1");
+        await host.AdvanceRunsAsync();
+        var stepJob = StepIds.Of(start.RunId, "mail");
+        // The run is cancelled while the job runs, so the job ends after it and the run records nothing more.
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"running"} WHERE id = {stepJob}");
+        await OkAsync(await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = start.RunId, Undo = false }));
+        await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = {"waiting"} WHERE id = {stepJob}");
+        await DrainAsync(host);
+        var ended = await host.GetAsync(stepJob);
+
+        var retried = await OkAsync(await CallAsync<RetryJob, RetriedJob>(host, new RetryJob { Id = stepJob }));
+        await DrainAsync(host);
+
+        ended.State.Should().Be(JobState.Cancelled, "it failed after it was asked to stop");
+        (await GetAsync(host, start.RunId))!.Steps.Should().ContainSingle().Which.State.Should().Be(WorkflowStepState.Waiting);
+        retried.Should().Be(new RetriedJob {
+            Outcome = JobRetryOutcome.RecordedByParent, Parent = new JobParent("workflows.runs", start.RunId)
+        });
+        Steps.CallsOf(tag).Should().ContainSingle("nobody would read the answer of a second call");
+    }
+
     [Fact]
     public async Task Spec0082_FR007_TheJobOfAStep_IsListedByItsAge_AsEveryJob() {
         var host = await OperationsHostAsync();

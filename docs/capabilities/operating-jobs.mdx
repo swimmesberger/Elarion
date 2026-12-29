@@ -118,7 +118,7 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
 - **Each job is changed on its own.** A job that cannot be retried, such as one that a newer job of its key has
   replaced, stays as it is and does not stop the others.
 - **The answer counts by outcome:** `jobs.retryMany` answers how many jobs were `retried`, were `notRetryable`, had
-  a newer job waiting (`newerWaits`), belong to a workflow run that has recorded how they ended (`recordedByParent`) or were
+  a newer job waiting (`newerWaits`), belong to a workflow run that has recorded how they ended or has ended itself (`recordedByParent`), or were
   gone meanwhile (`notFound`). `jobs.cancelMany` answers `cancelled`,
   `stopRequested`, `alreadyEnded` and `notFound`.
 - **Only the jobs a change can act on are visited:** failed, interrupted and cancelled jobs for a retry; waiting and

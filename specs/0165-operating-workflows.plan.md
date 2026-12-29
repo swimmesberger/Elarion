@@ -45,7 +45,8 @@ works for the registrations, the metadata and trimming. It was not run, and noth
    rows that are there. It misses the rows those nodes write afterwards, whose runs then waited for ever, and at one million
    jobs it kept every statement on the table waiting for 38 seconds, on a busy machine.
 7. **A retry of a step's job is refused where the run has the answer.** Today it runs the handler again and the run never
-   learns of it. The rule is in the job store, so `IJobs.RetryAsync` keeps it too.
+   learns of it. The rule is in the job store, so `IJobs.RetryAsync` keeps it too. A run that has ended has no use for an
+   answer either, also where its step still waits.
 8. **A trace id is stored on the job as a `uuid`, without an index.** Sixteen bytes on a table where every random index
    costs claims (plan 0068). A filter by trace names a range of enqueue times and reads the jobs of it: 40 to 130 ms at one
    million jobs on PostgreSQL 18, with 434 MB of rows. The page takes the range from the record it came from, or the last 31
@@ -57,7 +58,7 @@ works for the registrations, the metadata and trimming. It was not run, and noth
 
 - `AppModuleAttribute.OptIn`; `OptInModulesAttribute(params string[] modules)`, assembly, host only.
 - `IJobStore.EnqueueAsync` takes `JobParent(string Resource, Guid Id)` in place of the parent's id. `IJobEndObserver`
-  becomes `IJobParentObserver` with the `Resource` it answers for, `EndedAsync`, and `HasRecordedAsync(parentId, jobId)`: whether the parent has the job's answer.
+  becomes `IJobParentObserver` with the `Resource` it answers for, `EndedAsync`, and `HasRecordedAsync(parentId, jobId)`: whether the parent has the job's answer or has ended.
 - `JobInfo.TraceId`, `JobInfo.Parent`; `JobFilter.TraceId`.
 - `WorkflowDescriptor`: its signals carry a `ValueField` (plan 0163) once that exists; until then the page offers JSON.
 

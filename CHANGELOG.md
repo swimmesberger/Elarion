@@ -233,7 +233,7 @@ minor releases may include breaking changes.
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0275).
   `IJobStore.EnqueueAsync(command, id, parent, ct)` enqueues a job under an id and for a parent of the caller's, a
   `JobParent(resource, id)`. The `IJobParentObserver` of the resource is told of its end once, in the transaction that ends
-  it (`EndedAsync`), and says whether the parent has recorded that end (`HasRecordedAsync`): `IJobs.RetryAsync` then answers
+  it (`EndedAsync`), and says whether the parent has recorded that end, or has ended itself (`HasRecordedAsync`): `IJobs.RetryAsync` then answers
   `JobRetryOutcome.RecordedByParent` and changes nothing. `IJobStore.DeleteEndedAsync` deletes ended jobs. Workflows run
   their steps through it.
 - **A job keeps the trace it was enqueued in** (`Elarion.Abstractions`, `Elarion.Jobs`, spec 0165). `JobInfo.TraceId` is the

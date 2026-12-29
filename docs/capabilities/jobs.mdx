@@ -895,8 +895,8 @@ JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
   attempts: `IJobContext.Attempt` starts at 1 again, while `JobInfo.Attempts` goes on counting. The job keeps its saved
   state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, `NewerWaits` when
   a newer job of its tenant, name and key waits under `Keep`, `Replace` or `Merge`, and `RecordedByParent` when the job is a
-  step of a [workflow](/docs/capabilities/workflows) run that has recorded how it ended. The run would not learn of a new
-  answer, so [repair the run](/docs/capabilities/operating-workflows) (`JobInfo.Parent`).
+  step of a [workflow](/docs/capabilities/workflows) run that has recorded how it ended, or has ended itself. The run would not learn of
+  a new answer, so [repair the run](/docs/capabilities/operating-workflows) (`JobInfo.Parent`).
 
 Cancelling and retrying inside a unit of work take effect when it commits.
 

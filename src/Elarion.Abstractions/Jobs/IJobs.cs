@@ -108,7 +108,8 @@ public interface IJobs {
     /// of its tenant, name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
     /// <see cref="WhenWaiting.Merge"/>. <see cref="JobRetryOutcome.NotFound"/>, with nothing changed, for a job of another
     /// tenant or of none when called in a tenant. <see cref="JobRetryOutcome.RecordedByParent"/> for the job of a workflow's
-    /// step whose failure the run has recorded: the run would not learn of another answer, so the run is what goes on.
+    /// step whose end the run has recorded, or whose run has ended: the run would not learn of another answer, so the run is
+    /// what goes on.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
 
@@ -506,8 +507,8 @@ public enum JobRetryOutcome {
     NewerWaits,
 
     /// <summary>
-    /// The job ran for a workflow run, which has recorded how it ended and would not learn of another answer; nothing
-    /// changed. Repair the run instead: <see cref="JobInfo.Parent"/> names it.
+    /// The job ran for a workflow run, which has recorded how it ended or has ended itself, and would not learn of another
+    /// answer; nothing changed. Repair the run instead: <see cref="JobInfo.Parent"/> names it.
     /// </summary>
     RecordedByParent,
 

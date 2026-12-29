@@ -49,8 +49,9 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobParentObserver {
 
     /// <inheritdoc />
     /// <remarks>
-    /// The record of a step that failed is what every replay answers, so a job that is run again would do its work and tell
-    /// nobody (spec 0165, FR-021). A run that was deleted after its retention keeps nothing back.
+    /// The record of a step that failed is what every replay answers, and a run that ended before its step's job records nothing
+    /// more, so a job that is run again would do its work and tell nobody (spec 0165, FR-021). A run that was deleted after its
+    /// retention keeps nothing back.
     /// </remarks>
     public async ValueTask<bool> HasRecordedAsync(IServiceProvider services, Guid parentId, Guid jobId, CancellationToken ct) {
         return await services.GetRequiredService<ISqlSession>().QueryValueAsync<bool>(
@@ -58,6 +59,7 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobParentObserver {
                  SELECT EXISTS (
                      SELECT 1 FROM elarion_workflow_steps
                      WHERE run_id = {parentId} AND step_id = {jobId} AND state <> {WorkflowStepStates.Waiting})
+                     OR EXISTS (SELECT 1 FROM elarion_workflow_runs WHERE id = {parentId} AND ended_on_utc IS NOT NULL)
                  """, ct)
             .ConfigureAwait(false);
     }
