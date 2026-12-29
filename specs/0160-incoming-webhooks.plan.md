@@ -32,7 +32,7 @@ The plan for [spec 0160](0160-incoming-webhooks.md). The decisions and the rejec
 - `IWebhookSources`, `WebhookSource(Secrets)` with an optional `TenantId`.
 - `ElarionCapability.WebhookReceivers`, with the next free number, for a module that declares a receiver.
 
-A received webhook is a message of a queue, so what the work on contracts between releases (ADR-0315) says of stored messages holds for it.
+A received webhook is a message of a queue, so what ADR-0315 says of a message a build cannot read holds for it.
 Its members are the framework's and hold the sender's text as it came.
 
 ## Generator
