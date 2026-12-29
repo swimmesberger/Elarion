@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Creation**: the published page [One PostgreSQL](one-postgresql.mdx): what an application keeps in the database it already runs, what that costs, backup and restore, and when to move a part off
 * **Decision**: accepted [ADR-0320](decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md); it is built
 * **Update**: approved [spec 0166](../specs/0166-search-over-an-application-s-records.md) and accepted [ADR-0319](decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)
 

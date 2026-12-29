@@ -5,7 +5,7 @@ description: Extensions are composition, not scale-out — how to run TimescaleD
 
 Specialized workloads — time-series telemetry, vector search, geospatial queries, graphs — trigger the
 reflex to add a second database, and with it a second connection string, a second backup story, a
-second thing that can be down. Elarion's positioning says otherwise: **a PostgreSQL extension changes
+second thing that can be down. Elarion's positioning ([one PostgreSQL](/docs/one-postgresql)) says otherwise: **a PostgreSQL extension changes
 what the one Postgres can do, not how many infrastructure pieces you run.** Adding
 [TimescaleDB](https://www.timescale.com/) or [pgvector](https://github.com/pgvector/pgvector) to your
 existing database is composition, exactly like the `UNLOGGED` L2 cache or `LISTEN/NOTIFY` fan-out —

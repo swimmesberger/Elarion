@@ -1,0 +1,205 @@
+---
+title: One PostgreSQL
+description: What an application can keep and coordinate in the one PostgreSQL it already runs, what that costs, how to back it up and restore it, and when to move a part off.
+icon: Database
+---
+
+A web application tends to collect servers: an object store for files, Redis for the cache, a broker for messages, a job
+server, something that elects a leader. Each has to be installed, secured, updated, monitored and backed up.
+
+Elarion starts from the other end: **what an application has to keep or coordinate goes into the one PostgreSQL it already
+runs, for as long as that is enough.** The defaults are built for one to ten nodes and one database server.
+
+## What runs on it
+
+| You need | Instead of | Use | Package |
+| --- | --- | --- | --- |
+| Files | S3, MinIO | [Blob storage](/docs/capabilities/blob-storage) and resumable [uploads](/docs/capabilities/blob-uploads) | `Elarion.Blobs.PostgreSql` |
+| Work that runs later | A job server | [Durable jobs](/docs/capabilities/jobs) | `Elarion.Jobs` |
+| Work by the clock | cron, Quartz | [Schedules](/docs/capabilities/schedules-and-timers) | `Elarion.Jobs` |
+| Many messages, each worked once | RabbitMQ | [Queues](/docs/capabilities/queues) | `Elarion.Queues` |
+| What happened, read in order and again | Kafka | [Journals](/docs/capabilities/journals) | `Elarion.Journals` |
+| Events between modules that are not lost | A broker | [Integration events](/docs/capabilities/events/backends) | `Elarion.Messaging.Journals` |
+| A process of several steps that survives a crash | A workflow server | [Workflows](/docs/capabilities/workflows) | `Elarion.Workflows` |
+| A state per key, one call at a time | An actor cluster | [Durable objects](/docs/capabilities/durable-objects) | `Elarion.DurableObjects` |
+| A cache all nodes share | Redis | [Handler caching](/docs/capabilities/caching#adding-an-l2-distributed-cache) on an `UNLOGGED` table | `Elarion.Caching.PostgreSql` |
+| Live updates in browsers on every node | Redis pub/sub | [Client events](/docs/capabilities/events/client-events) over `LISTEN/NOTIFY` | `Elarion.ClientEvents.PostgreSql` |
+| Tell one client to do something once, also when it is away now | An MQTT broker | [Client commands](/docs/capabilities/connections/client-commands) | `Elarion.ClientCommands` |
+| Settings that change at run time | A configuration service | [Runtime settings](/docs/concepts/settings) | `Elarion.Settings.Sql`, `Elarion.Settings.PostgreSql` |
+| Encryption keys all nodes share | A shared directory | [The key ring](/docs/capabilities/key-ring), encrypted under a master key | `Elarion.DataProtection.PostgreSql` |
+| One node that does a job for all | ZooKeeper, etcd | [Role leases](/docs/capabilities/coordination) | `Elarion.Coordination.PostgreSql` |
+| A command that is safe to send twice | Keys in Redis | [Idempotency](/docs/concepts/idempotency) | `Elarion.Idempotency.PostgreSql` |
+| Who did what | A log archive | [The audit trail](/docs/concepts/auditing) | `Elarion.Auditing.PostgreSql` |
+| Time series, vectors, maps | A specialized database | [PostgreSQL extensions](/docs/capabilities/postgres-extensions) | none, a recipe |
+
+Take only what you use. Reference the package and name the database once; the package's tables come with the application's
+own [migrations](/docs/capabilities/migrations):
+
+```csharp
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+```
+
+Some packages need a registration call besides. The page of each says so.
+
+## What you gain
+
+- **One transaction.** An order, the job that mails its confirmation, the event other modules react to, the uploaded file
+  and the audit record commit together or not at all. With a broker beside the database, a crash between the two leaves an
+  order without its mail or a mail without its order.
+- **One server to operate:** one thing to update, one set of credentials, one place to look when something is slow.
+- **One backup, from one moment.** The files, the settings and the waiting jobs match the rows that refer to them. See
+  [what a dump does not hold](#what-a-dump-does-not-hold).
+- **One container to develop and test against.** [Tests](/docs/capabilities/testing) run against the real database, not
+  against a stand-in for each server.
+
+## What it costs
+
+- **Everything depends on one server.** When it is down, so are the files and the cache.
+- **The parts share it.** A burst of jobs, a large import and your users' queries compete for the same processor, disk and
+  connections. Put heavy work in a [queue with a limit](/docs/capabilities/jobs#queues-and-limits).
+- **Files make the database large.** They are in every backup, and every replica receives them. Estimate the total first,
+  and plan for an object store when you expect terabytes.
+- **Long queries hold back cleanup** in the whole database ([below](#long-queries)).
+- **More nodes do not make the database faster.** The next step inside this tier is a larger server.
+
+One part can slow the others, so watch for work that waits. These [metrics](/docs/capabilities/telemetry) show it first:
+
+| Metric | What it says |
+| --- | --- |
+| `elarion.queues.waiting` | how many messages wait, by queue: jobs, deliveries of events, steps of workflows and your own |
+| `elarion.queues.start_delay` | how long after its due time a message started |
+| `elarion.journals.behind` | how far a consumer is from the end of its journal |
+
+## Operate it
+
+### Connections
+
+Npgsql keeps a pool in each node, and its default lets one pool grow to 100 connections. PostgreSQL's default allows 100
+for the whole server. Set `Maximum Pool Size` in the connection string so that all nodes together stay below
+`max_connections`, with some left for a migration and for you. Some registrations open a pool of their own; see
+[One shared connection pool](/docs/capabilities/blob-storage#one-shared-connection-pool).
+
+**Connect to the server itself, not to a pooler.** If your provider offers a pooled and a direct address, use the direct
+one. A pooler in transaction mode, such as PgBouncer, supports neither `LISTEN` nor session locks, and Elarion uses both:
+to wake the workers of other nodes, to pass on client events and settings, and to let one node at a time migrate. One to
+ten nodes on one database do not need it. With a database per tenant they may, and there
+[only the tenants' connections go through it](/docs/capabilities/tenant-stores#a-pooler-in-front-of-the-tenants-databases).
+
+### Long queries
+
+PostgreSQL removes old versions of rows only when no open transaction could still see them, whatever that transaction reads.
+A report of ten minutes holds back the cleanup of the whole database for ten minutes, and reports that overlap do so without
+a pause. Queues feel it first, because they delete a row per message. A small application does not notice; one with many
+messages a second and reports all day gets slower.
+
+- **Give reports a login with a time limit.** Set it on the login. Set for the whole server it would also end migrations and
+  backups.
+- **End forgotten transactions**, such as one left open in a database tool.
+- **Watch the oldest transaction.** The worker of the queues
+  [logs a warning](/docs/capabilities/queues#operating-it) about one that is open for more than five minutes.
+
+```sql
+ALTER ROLE reports SET statement_timeout = '5min';
+ALTER ROLE reports SET idle_in_transaction_session_timeout = '1min';
+
+-- the age of the oldest open transaction, in seconds
+SELECT coalesce(extract(epoch FROM max(now() - xact_start)), 0) AS oldest_transaction_seconds
+FROM pg_stat_activity
+WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid();
+```
+
+The login that runs this query needs `pg_read_all_stats`; without it, it sees its own transactions only and answers 0.
+`statement_timeout` limits one statement. From PostgreSQL 17, `transaction_timeout` limits the whole transaction.
+
+### A login that only reads
+
+A report, a colleague or a coding agent that only looks at the data needs no right to change it:
+
+```sql
+CREATE ROLE reader LOGIN PASSWORD '…';
+GRANT pg_read_all_data TO reader;
+ALTER ROLE reader SET default_transaction_read_only = on;
+ALTER ROLE reader SET statement_timeout = '30s';
+ALTER ROLE reader SET idle_in_transaction_session_timeout = '30s';
+```
+
+The missing right to write is the protection. A session can change the three settings for itself, so they only prevent
+accidents. `pg_read_all_data` reads every table, personal data included. Where the reader must not see it, grant `SELECT` on
+single tables instead.
+
+## Backup and restore
+
+A nightly `pg_dump` loses what happened since the last one. When a day of data matters, use point-in-time recovery: managed
+services have it built in, and [pgBackRest](https://pgbackrest.org/) and [Barman](https://pgbarman.org/) do it on a server
+of your own.
+
+```bash
+pg_dump --format=custom --no-unlogged-table-data --file=app.dump "$DATABASE_URL"
+```
+
+`--no-unlogged-table-data` leaves out the content of the cache, which fills itself again.
+
+### What a dump does not hold
+
+- **The master key**, when the [key ring](/docs/capabilities/key-ring) is in the database. Without it, the
+  [secret settings](/docs/concepts/settings#secrets) and [protected columns](/docs/capabilities/protected-columns) of a
+  restored database cannot be read. Keep it apart from the backups: together they are the secrets in the clear.
+- **The key ring itself**, when it rests in a directory, which is the default. Back that directory up too, in another place.
+- **Roles.** They belong to the server. Create the application's login before the restore, and the
+  [module roles](/docs/capabilities/migrations#module-roles) if the host uses them. `pg_dumpall --roles-only` writes them
+  all, with the hashes of their passwords.
+- **Extensions.** The dump names them, and the new server must have them installed.
+- **Other databases.** With a [store per tenant](/docs/capabilities/tenant-stores), each tenant's database is dumped on its
+  own, at another moment than the catalog. Point-in-time recovery takes the whole server back to one moment.
+
+### What a restored database does
+
+<Callout type="warn">
+**It goes on working.** Its waiting jobs, messages, workflows and events run as soon as a host starts on it, and so do the
+schedules that came due since. After a restore from last night, a mail that was sent this morning is sent again. On a copy
+for testing, real customers get mail.
+</Callout>
+
+1. Check the master key before anything starts, with [`key-ring check`](/docs/capabilities/key-ring#restore).
+2. Start the first host with both [workers](/docs/reference/configuration#queues) off. It serves requests and runs nothing itself
+   that waits. Devices, clients with [commands](/docs/capabilities/connections/client-commands) and
+   [outside consumers](/docs/capabilities/queues#a-consumer-outside-the-application) still get what waits for them:
+
+   ```bash
+   Elarion__Queues__RunWorker=false
+   Elarion__Journals__RunWorker=false
+   ```
+
+3. Look at what waits, for example with [`jobs status`](/docs/capabilities/operating-jobs#before-a-deployment-jobs-status),
+   and cancel what must not run again.
+4. Remove the two settings and restart.
+
+On a copy for testing, leave the workers off, or give the copy addresses and credentials that reach nobody.
+
+Restore a backup once before you need to.
+
+## When to move a part off
+
+Move a part when you can name the limit it has reached, not because the application might grow. Where the part sits behind a
+contract, the handlers stay as they are and the host registers something else.
+
+| Part | Sign | What to do |
+| --- | --- | --- |
+| Files | Backups take too long, or replicas fall behind during uploads | `Elarion.Blobs.Azure`, or an `IBlobStore` of your own for another object store. Copy the existing files over |
+| Cache | The cache is a noticeable part of the database's load | [Another `IDistributedCache`](/docs/capabilities/caching#adding-an-l2-distributed-cache), such as Redis, in place of `Elarion.Caching.PostgreSql` |
+| Live updates | Very many small messages a second across the nodes | An `IClientEventBroadcaster` of your own over [Redis or a broker](/docs/capabilities/events/client-events) |
+| Jobs, queues, workflows | You need more starts a second than [one database gives](/docs/capabilities/jobs#what-it-is-not) | A job engine or a broker beside Elarion, for that kind of work only |
+| Events and journals | Other systems read them, or the rate is too high | A broker or a log such as Kafka: an `IIntegrationEventBus` of your own for the events between modules |
+| Reports | Long queries slow your users down | A read replica, with the [session routed per scope](/docs/capabilities/sql-mapping) by your own code. With `hot_standby_feedback` on, its queries still hold back the cleanup on the primary |
+
+Two cases call for another server from the start: several applications that exchange messages, and a load you already know to
+be beyond one server, such as terabytes of media or several regions.
+
+The reasoning is in
+[ADR-0025](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0025-distributed-scheduler-coordination.md)
+(the scale the defaults are built for),
+[ADR-0056](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0056-postgres-extensions-posture.md)
+(extensions) and
+[ADR-0226](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0226-postgresql-first-sqlite-second.md)
+(PostgreSQL first).

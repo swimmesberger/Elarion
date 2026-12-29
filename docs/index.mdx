@@ -188,6 +188,8 @@ use-case boundary, result-based errors, operations for internal APIs, and a thin
 - You want in-process recurring/background work without standing up external job infrastructure.
 - You need realtime, device, or coordination building blocks sized for roughly 1–10 nodes on the
   PostgreSQL your application already runs.
+- You want to run and back up [one PostgreSQL](/docs/one-postgresql) instead of a database, an object store, a cache and a
+  broker.
 
 It is intentionally **not** a thin wrapper around default ASP.NET Core. You trade some convention
 freedom for less host boilerplate, inherent modularity, and a clear line between application policy
