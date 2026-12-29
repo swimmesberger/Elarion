@@ -19,7 +19,7 @@ namespace Elarion.Queues;
 /// free place, sends it to its handler, and ends it in the handler's transaction; a lease per store tells the other nodes
 /// that it lives.
 /// </summary>
-internal sealed class QueueWorker : BackgroundService {
+internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
     // A full node asks again what is due after this long; until then it goes on with the queues it knows to have more.
     private static readonly TimeSpan DueIsFresh = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan WaitingRefresh = TimeSpan.FromSeconds(15);
@@ -44,6 +44,7 @@ internal sealed class QueueWorker : BackgroundService {
     private readonly SemaphoreSlim _polling = new(1, 1);
     private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
+    private Task? _ending;
     private QueueRunner _runner;
     private long _runs;
 
@@ -117,6 +118,7 @@ internal sealed class QueueWorker : BackgroundService {
     public override Task StartAsync(CancellationToken cancellationToken) {
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
+        _ending = null;
         _runner = new QueueRunner(_roles, _options, _logger, _stopping.Token);
         _stores.Clear();
         WarnOfUndeclared();
@@ -160,17 +162,29 @@ internal sealed class QueueWorker : BackgroundService {
     }
 
     /// <summary>
+    /// On SQLite the grace begins here, for every worker of the host at once. The host asks them to stop one after the other, and a handler
+    /// of one may hold the file that another waits for in its stop, so nobody would cancel it.
+    /// </summary>
+    public Task StoppingAsync(CancellationToken cancellationToken) {
+        if (_stores.Values.Any(static store => store.HasOneWriter)) _ending = EndRunsAsync(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// Claims nothing more, lets the running handlers go on for <see cref="QueuesOptions.ShutdownGrace"/>, then cancels them;
     /// what they did not end goes back with its attempt.
     /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken) {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        var runs = Task.WhenAll(_running.Values);
-        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
-        if (!runs.IsCompleted)
-            await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await runs.ConfigureAwait(false);
+        await (_ending ?? EndRunsAsync(cancellationToken)).ConfigureAwait(false);
         QueueTelemetry.ForgetWaiting(this);
         foreach (var store in _stores.Values)
             try {
@@ -179,6 +193,20 @@ internal sealed class QueueWorker : BackgroundService {
             catch (Exception ex) {
                 _logger.LogDebug(ex, "The queue worker could not remove its registration; its lease ends instead.");
             }
+    }
+
+    private async Task EndRunsAsync(CancellationToken ct) {
+        var ended = EndedAsync();
+        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
+        if (!ended.IsCompleted) await Task.WhenAny(ended, Task.Delay(_options.CurrentValue.ShutdownGrace, ct)).ConfigureAwait(false);
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await ended.ConfigureAwait(false);
+
+        // The loop is part of it: on SQLite it may wait for the file that a running handler holds.
+        async Task EndedAsync() {
+            await base.StopAsync(ct).ConfigureAwait(false);
+            await Task.WhenAll(_running.Values).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
