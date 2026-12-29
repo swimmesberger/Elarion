@@ -43,6 +43,7 @@ public sealed class PackageMovesTests {
         "Elarion.Queues.Catalog in elarion_catalog_queues_schema_history: 1 QueueCatalogTablesMigration, 2 QueueCatalogExpiryMigration, "
         + "3 QueueCatalogUnreadableMigration, 4 QueueCatalogKeysMigration",
         "Elarion.ResourceGrants in elarion_resource_grants_schema_history: 1 ResourceGrantsTableMigration",
+        "Elarion.Search in elarion_search_schema_history: 1 SearchTextFunctionMigration",
         "Elarion.Settings in elarion_settings_schema_history: 1 SettingsTableMigration",
         "Elarion.Tenancy in elarion_tenancy_schema_history: 1 TenantCatalogTablesMigration",
         "Elarion.WebDav in elarion_webdav_schema_history: 1 DavStoreTablesMigration",
