@@ -58,7 +58,6 @@ public sealed class PostgreSqlDeclaredQueryTests(PostgreSqlKeyStatementsFixture 
         var bulk = "bulk" + Guid.CreateVersion7().ToString("N")[..8] + "_";
         await using (var setup = fixture.DataSource.CreateCommand(
                          $"""
-                          CREATE INDEX IF NOT EXISTS key_orders_customer ON key_orders (customer);
                           INSERT INTO key_orders (id, customer, status, shipped_at, version)
                           SELECT gen_random_uuid(), '{bulk}' || (g % 2000), 'Open', NULL, 1 FROM generate_series(1, 20000) g;
                           ANALYZE key_orders;

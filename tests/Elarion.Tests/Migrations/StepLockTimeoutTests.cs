@@ -28,6 +28,11 @@ public sealed class StepLockTimeoutTests(PostgreSqlMigrationsFixture fixture)
     private const string Reads = "SELECT count(*) FROM items";
     private const string AddsColumn = "ALTER TABLE items ADD COLUMN a int;";
 
+    // Another runner of this database that asked for the lock; a statement of a session shows until its next one.
+    private const string WaitsForTheMigrationLock =
+        "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() "
+        + "AND query LIKE 'SELECT pg%advisory_lock(%'";
+
     private static CancellationToken TestToken => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -338,7 +343,7 @@ public sealed class StepLockTimeoutTests(PostgreSqlMigrationsFixture fixture)
         await using var other = await HoldAsync(database,
             $"SELECT pg_advisory_xact_lock({PostgreSqlMigrationRunner.DefaultAdvisoryLockKey})");
         var migration = RunAsync(database, new PauseClock(), Scripts(Script("1", AddsColumn)));
-        await UntilAsync(database, "SELECT count(*) = 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())");
+        await UntilAsync(database, WaitsForTheMigrationLock);
 
         // Several times the limit: what is under test is that nothing happens in it.
         await Task.Delay(Limit * 4, TestToken);
@@ -346,6 +351,51 @@ public sealed class StepLockTimeoutTests(PostgreSqlMigrationsFixture fixture)
         await other.ReleaseAsync();
 
         (await migration.WaitAsync(Patience, TestToken)).Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANodeThatWaitsForTheMigrationLock_DoesNotHoldUpAConcurrentIndexOfTheNodeThatHasIt(bool script) {
+        // A statement that waits keeps its snapshot, for which CREATE INDEX CONCURRENTLY waits: PostgreSQL ended one of the
+        // two nodes with "deadlock detected".
+        const string buildsIndex = "CREATE INDEX CONCURRENTLY ix_items_others ON others (id);";
+        var database = await CreateDatabaseWithItemsAsync();
+        var hasTheLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new DelegateCodeMigration("1", "wait for the other node", async (_, ct) => {
+            hasTheLock.TrySetResult();
+            await UntilAsync(database, WaitsForTheMigrationLock).WaitAsync(ct);
+        });
+        Action<MigrationOptions> plan = options => {
+            var index = new DelegateCodeMigration("2", "index", (context, ct) => context.ExecuteSqlAsync(buildsIndex, ct)) {
+                UseTransaction = false
+            };
+            options.AddCodeMigrations(script ? [first] : [first, index]);
+            if (script) options.AddStepSource(new Steps(Script("2", buildsIndex, noTransaction: true)));
+        };
+
+        var migrates = RunAsync(database, new PauseClock(), plan);
+        await hasTheLock.Task.WaitAsync(Patience, TestToken);
+        var waits = RunAsync(database, new PauseClock(), plan);
+
+        (await migrates.WaitAsync(Patience, TestToken)).Should().HaveCount(2);
+        (await waits.WaitAsync(Patience, TestToken)).Should().BeEmpty("the other node applied both");
+        (await ScalarAsync(database, "SELECT indisvalid FROM pg_index WHERE indexrelid = 'ix_items_others'::regclass"))
+            .Should().Be(true);
+    }
+
+    [Fact]
+    public async Task ALimitedWaitForTheMigrationLock_EndsWithASentenceThatNamesTheOption() {
+        var database = await CreateDatabaseWithItemsAsync();
+        await using var other = await HoldAsync(database,
+            $"SELECT pg_advisory_xact_lock({PostgreSqlMigrationRunner.DefaultAdvisoryLockKey})");
+        var options = new MigrationOptions { LockTimeout = TimeSpan.FromMilliseconds(300) };
+        options.AddStepSource(new Steps(Script("1", AddsColumn)));
+
+        var act = () => new PostgreSqlMigrationRunner(database, options).MigrateAsync(TestToken);
+
+        (await act.Should().ThrowAsync<MigrationException>()).Which.Message
+            .Should().Contain("Timed out waiting").And.Contain("migration lock").And.Contain("LockTimeout");
     }
 
     [Fact]

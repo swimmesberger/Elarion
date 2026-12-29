@@ -145,32 +145,52 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
         return Task.FromResult<IMigrationScratchDatabase>(new Scratch(builder.ConnectionString, path, created: true));
     }
 
+    public async Task<IReadOnlyList<SchemaObject>> DescribeObjectsAsync(SchemaDumpOptions options,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
+        await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
+        return [.. (await ReadStatementsAsync(connection, options, cancellationToken)).Select(statement => statement.Object)];
+    }
+
     public async Task<string> DumpAsync(SchemaDumpOptions options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Tool is { Count: > 0 })
             throw new InvalidOperationException("SQLite's schema is dumped in process; --tool is for PostgreSQL's pg_dump.");
 
-        var excluded = Excluded(options.ExcludedHistories, options.ExcludedTables.Select(t => t.Name));
         await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
         var script = new StringBuilder();
         foreach (var column in options.AddedColumns)
             script.Append(await AddColumnAsync(connection, column, cancellationToken)).Append(";\n\n");
 
+        var others = options.ExcludedObjects.ToHashSet();
+        foreach (var (created, sql) in await ReadStatementsAsync(connection, options, cancellationToken))
+            if (!others.Contains(created))
+                script.Append(sql.Replace("\r\n", "\n", StringComparison.Ordinal)).Append(";\n\n");
+
+        return script.ToString();
+    }
+
+    /// <summary>
+    /// The statements of the schema table in the order they build the schema, without the histories and without the tables
+    /// <paramref name="options"/> excludes with everything on them.
+    /// </summary>
+    private static async Task<IReadOnlyList<(SchemaObject Object, string Sql)>> ReadStatementsAsync(
+        SqliteConnection connection, SchemaDumpOptions options, CancellationToken cancellationToken) {
+        var excluded = Excluded(options.ExcludedHistories, options.ExcludedTables.Select(t => t.Name));
         await using var command = connection.CreateCommand();
         command.CommandText =
             """
-            SELECT tbl_name, sql FROM sqlite_schema
+            SELECT tbl_name, upper(type), name, sql FROM sqlite_schema
             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
             ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid
             """;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken)) {
-            if (excluded.Contains(reader.GetString(0))) continue;
+        var statements = new List<(SchemaObject, string)>();
+        while (await reader.ReadAsync(cancellationToken))
+            if (!excluded.Contains(reader.GetString(0)))
+                statements.Add((new SchemaObject(reader.GetString(1), new SchemaObjectName(null, reader.GetString(2))), reader.GetString(3)));
 
-            script.Append(reader.GetString(1).Replace("\r\n", "\n", StringComparison.Ordinal)).Append(";\n\n");
-        }
-
-        return script.ToString();
+        return statements;
     }
 
     /// <summary>

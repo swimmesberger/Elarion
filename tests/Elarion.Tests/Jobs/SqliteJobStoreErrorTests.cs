@@ -1,8 +1,11 @@
+using System.Data;
+using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -121,6 +124,42 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         host.Logs.Entries.Should().NotContain(static entry => entry.Level >= LogLevel.Warning, Logs(host));
     }
 
+    [Fact]
+    public async Task TheEndsOfJobsThatEndTogether_AskForTheFileOneAfterTheOther() {
+        // The driver asks for a busy file every 150 milliseconds. Ends that ask at the same time keep each other from it, although
+        // each needs it for a millisecond only.
+        const int jobs = 12;
+        CountedConnections? connections = null;
+        var host = await HostAsync(configure: services => {
+            // Nothing but the ends writes: the worker renews its lease every fifth of it.
+            services.Configure<QueuesOptions>(static options => (options.MaxConcurrency, options.LeaseDuration) = (jobs, TimeSpan.FromHours(3)));
+            var sqlite = services.Last(static service => service.ServiceType == typeof(DbDataSource));
+            services.AddSingleton<DbDataSource>(provider => connections = new CountedConnections((DbDataSource)sqlite.ImplementationFactory!(provider)));
+        });
+        var held = 0;
+        Script.Default = async call => {
+            Interlocked.Increment(ref held);
+            await Script.GateAsync("all", call.Token);
+            return Result.Success();
+        };
+        for (var number = 0; number < jobs; number++) await host.EnqueueAsync(new NoTransactionJob(Tag()));
+        await host.Worker.PollOnceAsync(Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref held) == jobs, describe: Diagnostics);
+
+        await using (var holder = await BeginWriteLockAsync(host)) {
+            connections!.StartCounting();
+            Script.Release("all");
+            await Wait.UntilAsync(() => connections.Most > 0, describe: Diagnostics);
+            // Time for the others to ask as well.
+            await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+            await RunAsync(holder, "COMMIT");
+        }
+
+        await Wait.UntilAsync(() => host.Worker.RunningCount == 0, describe: Diagnostics);
+        connections.Most.Should().BeLessThan(3, "one end asks at a time, and the upkeep may read beside it");
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"succeeded"}")).Should().Be(jobs, Logs(host));
+    }
+
     private static async Task RunAsync(SqliteConnection connection, string sql) {
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
@@ -167,5 +206,36 @@ public sealed class SqliteJobStoreErrorTests(SqliteJobStoreFixture fixture)
         return string.Join(Environment.NewLine,
             node.Logs.Entries.Where(entry => entry.Level >= from)
                 .Select(static entry => $"{entry.Level}: {entry.Message}"));
+    }
+
+    /// <summary>The host's connections, and how many of them were open at once since the test asked.</summary>
+    private sealed class CountedConnections(DbDataSource inner) : DbDataSource {
+        private readonly Lock _gate = new();
+        private int _open;
+        private int _before;
+        private int _most;
+
+        public override string ConnectionString => inner.ConnectionString;
+
+        public int Most {
+            get {
+                lock (_gate) return _most - _before;
+            }
+        }
+
+        public void StartCounting() {
+            lock (_gate) _before = _most = _open;
+        }
+
+        protected override DbConnection CreateDbConnection() {
+            var connection = inner.CreateConnection();
+            connection.StateChange += (_, change) => {
+                lock (_gate) {
+                    if (change.CurrentState == ConnectionState.Open) _most = Math.Max(_most, ++_open);
+                    else if (change.OriginalState == ConnectionState.Open) _open--;
+                }
+            };
+            return connection;
+        }
     }
 }

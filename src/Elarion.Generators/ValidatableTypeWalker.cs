@@ -392,7 +392,7 @@ internal static class ValidatableTypeWalker {
     /// <c>IEnumerable&lt;T&gt;</c> element types (innermost element for nested collections, matching the
     /// runtime walker's per-item resolution), then returns it when it is walkable, else <see langword="null"/>.
     /// </summary>
-    private static ITypeSymbol? UnwrapWalkTarget(ITypeSymbol type, Context context) {
+    internal static ITypeSymbol? UnwrapWalkTarget(ITypeSymbol type, Context context) {
         var current = type;
         // A self-referential enumerable (class X : IEnumerable<X>) would unwrap forever; the seen-set breaks it.
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -472,7 +472,7 @@ internal static class ValidatableTypeWalker {
     /// <c>[Range]</c>, a single-value rule applies to a present value only, while the BCL attribute would treat
     /// <c>null</c> as one more value to look up and refuse a request that leaves the member out.
     /// </remarks>
-    private static List<string> RenderValidationAttributes(
+    internal static List<string> RenderValidationAttributes(
         IEnumerable<AttributeData> attributes, Context context, bool nullableMember) {
         var result = new List<string>();
         foreach (var attribute in attributes) {

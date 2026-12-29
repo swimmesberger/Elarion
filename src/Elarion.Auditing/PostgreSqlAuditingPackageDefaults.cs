@@ -18,10 +18,13 @@ public sealed class PostgreSqlAuditingPackageDefaults : IElarionPackageDefaults 
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        // A host that registered an audit trail itself (this one with its retention, or its own) keeps it.
-        if (elarion.Uses(ElarionCapability.Auditing)
-            && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
-            && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IAuditTrail)))
+        if (!elarion.Uses(ElarionCapability.Auditing) || elarion.Database is not { Kind: ElarionDatabaseKind.PostgreSql }) return;
+
+        // A host that registered an audit trail of its own keeps it. One that registered this trail before, for its
+        // retention, keeps its options and gets what depends on the database it names here: under a store per tenant, the
+        // tables for the calls in no tenant.
+        if (elarion.Services.All(static descriptor =>
+                descriptor.ServiceType != typeof(IAuditTrail) || descriptor.ImplementationType == typeof(PostgreSqlAuditTrail)))
             elarion.Services.AddElarionPostgreSqlAuditing();
     }
 }

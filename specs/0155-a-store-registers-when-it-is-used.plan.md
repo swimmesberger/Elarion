@@ -112,7 +112,7 @@ whose module is off.
 6. Idempotency (FR-001, FR-008).
 7. Agents, client calls (FR-001).
 8. Settings, app passwords, resource grants, devices, device updates register by themselves (FR-005, FR-013). Jobs and the two
-   device packages leave the exception list when their modules are opt-in (ADR-0317). If that is built first, they are never on it.
+   device packages are not on the exception list, because their modules are opt-in (ADR-0317).
 9. WebDAV, Web Push: the host's one call brings the store (FR-005). For WebDAV that is the registration of a source, because an
    application with live sources alone needs no store.
 10. The published pages and the changelog, with each task.

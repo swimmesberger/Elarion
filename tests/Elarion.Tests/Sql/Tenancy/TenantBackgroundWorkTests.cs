@@ -74,7 +74,7 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
 
     [Fact]
     public async Task TheAuditRetentionPurgeRunsInEveryTenantsStore() {
-        await using var host = await TwoTenantsAsync();
+        await using var host = await TwoTenantsAsync(static services => services.AddScoped<AuditStores>());
         var now = DateTimeOffset.UtcNow;
         foreach (var tenant in new[] { "acme", "globex" }) {
             await using var scope = host.Enter(tenant);

@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -263,6 +265,167 @@ public abstract class JobLeaseTests(IJobStoreFixture fixture) : JobStoreTestBase
         // The run that let go writes the job back as lost; it runs again.
         var again = await host.WaitForAsync(job.Id, info => info.Attempts >= 2);
         again.Attempts.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    [Theory]
+    [InlineData("one statement")]
+    [InlineData("by key")]
+    [InlineData("a limit across nodes")]
+    [InlineData("not again when lost")]
+    public async Task Spec0068_FR034_AWorkerThatStartsAnewWhileItClaims_CallsTheJobOnce_AndLosesNone(string claim) {
+        Assert.SkipUnless(IsPostgreSql, StartsAnewOnPostgreSqlOnly);
+        var host = await ShortLeaseHostAsync(services => {
+            if (claim != "a limit across nodes") return;
+
+            services.AddSeveralNodes();
+            services.Configure<QueuesOptions>(static options => options.ByName["reports"] = new QueueOptions { AcrossNodes = 5 });
+        });
+        var tag = Tag();
+        using var gates = await WorkerGates.OfAsync(host);
+        using var listens = SqlCommandListeners.Add(gates);
+
+        // The claim is on its way under the first registration when the worker gets its second one.
+        gates.TakeOver.Reset();
+        gates.Claim.Reset();
+        var job = claim switch {
+            "by key" => await host.EnqueueAsync(new NoTransactionJob(tag)),
+            "not again when lost" => await host.EnqueueAsync(new FailOnInterruptJob(tag)),
+            _ => await host.EnqueueAsync(new ReportJob(tag))
+        };
+        await Wait.UntilAsync(() => gates.Claims > 0, describe: Diagnostics);
+        await StartAnewAsync(host, gates);
+        gates.Claim.Set();
+
+        // Nobody takes over what the first registration has until a call has ended.
+        await Wait.UntilAsync(() => Script.CallsOf(tag).Count > 0 && host.Worker.RunningCount == 0, describe: Diagnostics);
+        gates.TakeOver.Set();
+
+        var done = await host.WaitForAsync(job.Id, static info => info.State is not (JobState.Running or JobState.Waiting));
+        done.State.Should().Be(JobState.Succeeded, Diagnostics());
+        done.Attempts.Should().Be(1, "a claim that started no call uses up no attempt");
+        Script.CallsOf(tag).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Spec0068_FR035_AWorkerThatLostItsLease_ClaimsNothingUntilItStartsAnew() {
+        Assert.SkipUnless(IsPostgreSql, StartsAnewOnPostgreSqlOnly);
+        var host = await ShortLeaseHostAsync();
+        var (tag, next) = (Tag(), Tag());
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            if (cancelled.Task.IsCompleted) return Result.Success();
+
+            await Task.Delay(Timeout.Infinite, call.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            cancelled.TrySetResult();
+            return Result.Success();
+        });
+        await host.WaitForStateAsync((await host.EnqueueAsync(new NoTransactionJob(tag))).Id, JobState.Running);
+        using var gates = await WorkerGates.OfAsync(host);
+        using var listens = SqlCommandListeners.Add(gates);
+
+        gates.TakeOver.Reset();
+        gates.Renewals.Reset();
+        await cancelled.Task.WaitAsync(Wait.Default, Ct);
+        await Wait.UntilAsync(() => host.Worker.RunningCount == 0, describe: Diagnostics);
+        var before = gates.Claims;
+        var job = await host.EnqueueAsync(new ReportJob(next));
+        await Task.Delay(500, Ct);
+        gates.Claims.Should().Be(before, "it would claim the job and give it back over and over");
+
+        gates.Renewals.Set();
+        gates.TakeOver.Set();
+        (await host.WaitForStateAsync(job.Id, JobState.Succeeded)).Attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Spec0068_FR034_ARunOfALostLeaseThatEndsLate_LeavesTheNextRunOfItsJobAlone() {
+        Assert.SkipUnless(IsPostgreSql, StartsAnewOnPostgreSqlOnly);
+        var host = await ShortLeaseHostAsync();
+        var tag = Tag();
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            // The first call does not listen to its token.
+            if (Script.CallsOf(tag).Count == 1) await Script.GateAsync(tag, CancellationToken.None);
+            else {
+                await Task.Delay(Timeout.Infinite, call.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                cancelled.TrySetResult();
+                call.Token.ThrowIfCancellationRequested();
+            }
+
+            return Result.Success();
+        });
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+        await host.WaitForStateAsync(job.Id, JobState.Running);
+        using var gates = await WorkerGates.OfAsync(host);
+        using (SqlCommandListeners.Add(gates)) await StartAnewAsync(host, gates);
+        await Wait.UntilAsync(() => Script.CallsOf(tag).Count == 2, describe: Diagnostics);
+
+        Script.Release(tag);
+        await Wait.UntilAsync(() => host.Worker.RunningCount == 1, describe: Diagnostics);
+
+        // The rounds that give back what was claimed and never got here come five times within a lease.
+        await Task.Delay(ShortLease, Ct);
+        Script.CallsOf(tag).Should().HaveCount(2, "the job runs already");
+        await using (var scope = host.CreateScope()) await scope.Get<IJobs>().CancelAsync(job.Id, Ct);
+        await cancelled.Task.WaitAsync(Wait.Default, Ct);
+    }
+
+    private const string StartsAnewOnPostgreSqlOnly = "On SQLite a renewal that waits is a busy database, which ends no lease (FR-036).";
+
+    private static readonly TimeSpan ShortLease = TimeSpan.FromSeconds(1);
+
+    private async Task<JobTestHost> ShortLeaseHostAsync(Action<IServiceCollection>? configure = null) {
+        var host = await RunningHostAsync(configure: services => {
+            services.Configure<QueuesOptions>(static options => options.LeaseDuration = ShortLease);
+            configure?.Invoke(services);
+        });
+        await Wait.UntilAsync(() => host.Worker.WorkerIds.Count > 0);
+        return host;
+    }
+
+    // Holds the renewals up for longer than the lease, so the worker registers anew.
+    private async Task StartAnewAsync(JobTestHost host, WorkerGates gates) {
+        var before = host.Worker.WorkerIds[""];
+        gates.Renewals.Reset();
+        await Task.Delay(ShortLease * 1.2, Ct);
+        gates.Renewals.Set();
+        await Wait.UntilAsync(() => host.Worker.WorkerIds[""] != before, describe: Diagnostics);
+    }
+
+    /// <summary>Holds up what the workers of one database send, each kind of statement before a gate of its own.</summary>
+    private sealed class WorkerGates(string database) : ISqlCommandListener, IDisposable {
+        private int _claims;
+
+        public ManualResetEventSlim Claim { get; } = new(true);
+        public ManualResetEventSlim Renewals { get; } = new(true);
+        public ManualResetEventSlim TakeOver { get; } = new(true);
+
+        /// <summary>How many claims came to their gate.</summary>
+        public int Claims => Volatile.Read(ref _claims);
+
+        public static async Task<WorkerGates> OfAsync(JobTestHost host) {
+            await using var scope = host.CreateScope();
+            return new WorkerGates(DatabaseOf(await scope.Session.GetConnectionAsync(Ct)));
+        }
+
+        public void OnCommand(DbCommand command) {
+            if (command.Connection is not { } connection || DatabaseOf(connection) != database) return;
+
+            var text = command.CommandText;
+            if (text.Contains("due AS MATERIALIZED", StringComparison.Ordinal)) {
+                Interlocked.Increment(ref _claims);
+                Claim.Wait(Wait.Default);
+            }
+            else if (text.Contains("UPDATE elarion_queue_workers SET lease_until", StringComparison.Ordinal)) Renewals.Wait(Wait.Default);
+            else if (text.StartsWith("SELECT id FROM elarion_queue_workers WHERE lease_until", StringComparison.Ordinal)) TakeOver.Wait(Wait.Default);
+        }
+
+        // Whoever still waits goes on.
+        public void Dispose() {
+            Claim.Set();
+            Renewals.Set();
+            TakeOver.Set();
+        }
     }
 
     // Waits until the handler's worker renewed its lease <paramref name="count"/> times, seen on a connection of its own.

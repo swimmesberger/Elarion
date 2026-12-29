@@ -102,7 +102,12 @@ public sealed partial record ClientNotFound(Guid ClientId);
 jobs, and event consumers, and gate all of it per module. If a handler "isn't found" at runtime, the cause is its
 namespace not being under a module, the module being switched off, or a build diagnostic you skipped — never a
 missing `AddScoped`. A module is always on unless the host names it in `[assembly: SwitchableModules("Clients")]`;
-only then does `Modules:{Name}:Enabled` switch it off.
+only then does `Modules:{Name}:Enabled` switch it off. The operations and pages with which a person operates a package
+(`Jobs`, `Workflows`, `Settings`, `AuditTrail`, `Mail`, `Devices`, `DeviceUpdates`) are opt-in modules: the host names those it wants,
+`[assembly: OptInModules("Jobs")]`, and grants `ElarionPermissionSets.Jobs.Operate`. Without the line the package works and has
+no operations. Their pages come in the NuGet package and are mounted with a line each, `...jobs(rootRoute)` or
+`...workflows(rootRoute)` (`routes as workflows` of `@swimmesberger/elarion-workflows`), with their `labels` spread into the shell's; name
+your workflows for the page with `workflows.workflow.<name>`. Write no page or handler of your own to look at jobs or runs.
 
 **Modules over assemblies.** A type belongs to the module whose `[AppModule]` namespace contains it, or to the module
 its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is
@@ -739,6 +744,22 @@ the Vite dev server and proxy the operations to the host.
   before `AddElarion`, and map nothing of theirs on the context. Settings and Web Push run on
   PostgreSQL or SQLite, the others on PostgreSQL. A handler adds the changed fields to the audit record with
   `IAuditScope.AddChange`.
+- **A history of a record reads the audit trail through `IAuditTrailReader`,** never from `elarion_audit_log`:
+  `trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = id }, query, ct)` with a query that is an
+  `IKeysetPageRequest`. It checks no permission, so the handler has its own. In a host with tenants it reads the tenant's entries
+  and throws in no tenant: a job over all of them declares `tenant.SystemScope()`, and a person in no tenant needs
+  `ElarionPermissionSets.AuditTrail.ReadAllTenants` for the module's operations. For people who operate the application, name the
+  module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`,
+  and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
+  Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and
+  `audit.field.Invoice.TotalCents`.
+- **A value an administrator changes while the application runs is a setting, not a table and a form.** Declare it in a
+  `[SettingDefinitions]` class of the module with a `Description` and its limits as validation attributes (`[Setting("mail:retries",
+  Default = 5, Description = "…")]`, `[Range(0, 20)]`), and name the module that operates all of them:
+  `[assembly: OptInModules("Settings")]` and `ElarionPermissionSets.Settings.Read` or `Operate`. Mount its
+  page with `...settings(rootRoute)` (`routes as settings` of `@swimmesberger/elarion-settings`, in the NuGet package) and name the
+  settings for it with the labels `settings.mail:retries.label` and `settings.mail:smtp.host.label`. Write an
+  operation of your own only for a change that does more than store a value, and mark that setting `OperatorEditable = false`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a
@@ -949,7 +970,7 @@ the Vite dev server and proxy the operations to the host.
   read is `Confidential = true` with an `ExpiresAt`. A mail that did not arrive is the event `MailUndelivered`; `mailer.FindAsync([id])`
   answers the state. A spam complaint is `MailComplained`, which comes only with `Elarion:Mail:Receipts` set to `Webhook` and the package
   `Elarion.WebhookReceivers.AspNetCore`; write no receiver for Resend yourself. `AddElarionIdentity` sends the mails of ASP.NET Core Identity this way, so write no `IEmailSender` for them. Operators
-  get `mail.list`, `mail.sendAgain` and `mail.settle` with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
+  get `mail.list`, `mail.sendAgain` and `mail.settle` from the opt-in module `Mail`, with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
   `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
 - **The servers of other companies get webhooks from `Elarion.Webhooks`, never from an `HttpClient` in a job or a consumer.** Declare
   `[WebhookEvent("invoice.paid", Description = …)]` with `[RequirePermission(…)]` on a record of its own that implements `IWebhookEvent`, never
@@ -1008,6 +1029,8 @@ the Vite dev server and proxy the operations to the host.
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169). A module's UI package generates with
   `--framework elarion-ui` and imports `use{Module}Client()` from `generated/module-client.js`; never bind the client by hand.
+  To link a record of another module, render `RecordLink` with its resource and id, and `RelatedLinks` on a detail page for its
+  audit entries; the module that owns the resource contributes its page to `shellRecordPages`.
   An answer may come from a server that is newer than the page (ADR-0316): an enum value or a kind the types do not name passes, so
   write `labels[status] ?? status` and give a `switch` over a kind a `default`. An answer with a known member missing or of another type
   throws `RpcResultValidationError`.

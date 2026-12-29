@@ -201,7 +201,8 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - **FR-017**: `db dump` MUST write a baseline script of one stream, named after the stream's newest version, that
   creates everything the stream's steps create on an empty database. The script MUST hold no table, view, function,
   sequence, type or schema that another stream created, because the streams of modules and stores run before the
-  application's on a new database.
+  application's on a new database. It MUST hold the indexes, triggers, columns and constraints that the stream put on a
+  table of another stream, and none that a later stream put on its own tables.
 - **FR-018**: `migration add <name>` MUST write an empty script named `V{UTC timestamp}__{snake_case name}.sql` and
   MUST NOT overwrite an existing file.
 - **FR-019**: `SchemaDrift.CheckAsync` MUST compare a live database with a snapshot by the same rules as `db status`.

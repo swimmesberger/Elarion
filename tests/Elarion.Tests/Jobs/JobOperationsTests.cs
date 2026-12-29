@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
@@ -107,6 +109,52 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
+    public async Task Spec0165_FR016_AJobKeepsTheTraceItWasEnqueuedIn_AndTheListFindsItInANamedTime() {
+        var host = await OperatorHostAsync();
+        using var request = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var traced = await host.EnqueueAsync(new PlainJob(Tag()));
+        request.Stop();
+        Activity.Current = null;
+        var untraced = await host.EnqueueAsync(new PlainJob(Tag()));
+        var trace = request.TraceId.ToHexString();
+        var now = DateTimeOffset.UtcNow;
+        var filter = new JobFilter { TraceId = trace, EnqueuedFrom = now.AddDays(-7), EnqueuedBefore = now.AddMinutes(1) };
+
+        var page = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs { Filter = filter }));
+        var earlier = await OkAsync(await CallAsync<ListJobs, JobPage>(host,
+            new ListJobs { Filter = filter with { EnqueuedBefore = now.AddDays(-1) } }));
+
+        page.Items.Should().ContainSingle().Which.Id.Should().Be(traced.Id);
+        page.Items[0].TraceId.Should().Be(trace);
+        earlier.Items.Should().BeEmpty();
+        (await host.GetAsync(untraced.Id)).TraceId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("nothing", 1, "32 hexadecimal digits")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", null, "enqueuedFrom")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", 32, "31 days")]
+    [InlineData("4bf92f3577b34da6a3ce929d0e0e4736", -1, "enqueuedFrom")]
+    public async Task Spec0165_FR016_AFilterByTrace_WithoutATraceIdOrATime_IsRefused_ByTheListAndByTheChanges(string trace,
+        int? days, string why) {
+        var host = await OperatorHostAsync();
+        var before = Outage;
+        var filter = new JobFilter {
+            TraceId = trace, EnqueuedFrom = days is { } length ? before.AddDays(-length) : null, EnqueuedBefore = days is null ? null : before
+        };
+
+        var list = await CallAsync<ListJobs, JobPage>(host, new ListJobs { Filter = filter });
+        var retry = await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = filter });
+        var cancel = await CallAsync<CancelJobs, CancelledJobs>(host, new CancelJobs { Filter = filter });
+
+        foreach (var error in (AppError[])[list.Error, retry.Error, cancel.Error]) {
+            error.Code.Should().Be(JobsErrors.InvalidRequest);
+            error.Kind.Should().Be(ErrorKind.Validation);
+            error.Message.Should().Contain(why);
+        }
+    }
+
+    [Fact]
     public async Task Spec0082_FR010_RetryMany_RetriesTheFortyOfTheHour_NotTheFiveOfYesterday_AndCountsTheOutcomes() {
         var host = await OperatorHostAsync();
         var outage = await StoreAsync(host, 40, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
@@ -115,7 +163,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = OutageFilter() }));
 
         retried.Should().BeEquivalentTo(new RetriedJobs {
-            Retried = 40, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+            Retried = 40, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 0, NotFound = 0, Matched = 40, More = false
         });
         foreach (var id in outage) {
             var job = await host.GetAsync(id);
@@ -173,6 +221,40 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         (await host.GetAsync(all[0])).State.Should().Be(JobState.Waiting);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0165_FR022_AChangeOfManyJobsWhoseCallerGoesAway_RecordsWhatItDid_AndTheNextCallGoesOn(bool retry) {
+        using var caller = new CancellationTokenSource();
+        var host = await OperatorHostAsync(configure: services => CallObserver.Decorate<IJobs>(services,
+            retry ? nameof(IJobs.RetryAsync) : nameof(IJobs.CancelAsync), calls => {
+                if (calls == 2) caller.Cancel();
+            }));
+        await StoreAsync(host, 5, Plain, retry ? "failed" : "waiting", Outage, ended: retry ? Outage.AddMinutes(1) : null);
+
+        var first = await ChangeAsync(null, caller.Token);
+        var second = await ChangeAsync(first.Next, Ct);
+
+        (first.Changed, first.Matched, first.More).Should().Be((2, 2, true), "the second was begun, and what is begun is finished");
+        (second.Changed, second.Matched, second.More, second.Next).Should().Be((3, 3, false, null));
+        _trail.Records.Should().HaveCount(2);
+        _trail.Records[0].Outcome.Should().Be(AuditOutcome.Succeeded);
+        _trail.Records[0].Details.Should().Contain(retry ? "retried" : "cancelled", "2").And.Contain("matched", "2")
+            .And.Contain("more", "true").And.Contain("interrupted", "true");
+        _trail.Records[1].Details.Should().NotContainKey("interrupted");
+
+        async Task<(int Changed, int Matched, bool More, string? Next)> ChangeAsync(string? after, CancellationToken ct) {
+            var filter = new JobFilter { Name = Plain };
+            if (retry) {
+                var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = filter, After = after }, ct: ct));
+                return (retried.Retried, retried.Matched, retried.More, retried.Next);
+            }
+
+            var cancelled = await OkAsync(await CallAsync<CancelJobs, CancelledJobs>(host, new CancelJobs { Filter = filter, After = after }, ct: ct));
+            return (cancelled.Cancelled, cancelled.Matched, cancelled.More, cancelled.Next);
+        }
+    }
+
     [Fact]
     public async Task Spec0082_FR032_ACountOnlyCall_CountsTheJobsTheChangeWouldLookAt_AndChangesNone() {
         var host = await OperatorHostAsync();
@@ -188,7 +270,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var empty = await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = new JobFilter(), CountOnly = true });
 
         retry.Should().BeEquivalentTo(new RetriedJobs {
-            Retried = 0, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+            Retried = 0, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 0, NotFound = 0, Matched = 40, More = false
         }, "a retry looks at the failed jobs, not at the succeeded or the waiting ones");
         cancel.Should().BeEquivalentTo(new CancelledJobs {
             Cancelled = 0, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, Matched = 2, More = false
@@ -545,11 +627,15 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         return host;
     }
 
-    internal static void ComposeModule(IServiceCollection services, IAuditTrail trail) {
+    // The module as a host composes it, with its sets granted; alsoGrant grants those of another module, since the options of
+    // the first registration are the host's.
+    internal static void ComposeModule(IServiceCollection services, IAuditTrail trail,
+        Action<AuthorizationOptions>? alsoGrant = null) {
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
-        services.AddElarionAuthorization(grants => grants
-            .Grant(Operator, JobSets.Operate)
-            .Grant(Viewer, JobSets.Read));
+        services.AddElarionAuthorization(grants => {
+            grants.Grant(Operator, JobSets.Operate).Grant(Viewer, JobSets.Read);
+            alsoGrant?.Invoke(grants);
+        });
         services.AddScoped<TestCaller>();
         services.AddScoped<ICurrentUser>(static sp => sp.GetRequiredService<TestCaller>().User);
         services.AddSingleton(trail);
@@ -588,7 +674,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     /// when one is given, or in the system scope for <see cref="JobStoreTestBase.SystemCaller"/>.
     /// </summary>
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null) {
+        string role = Operator, string? tenant = null, CancellationToken? ct = null) {
         await using var scope = host.CreateScope();
         scope.Get<TestCaller>().Role = role;
         using var entered = tenant switch {
@@ -597,7 +683,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
             _ => scope.Get<ITenantContext>().Scope(tenant)
         };
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
-        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);
     }
 
     private static Task<T> OkAsync<T>(Result<T> result) {

@@ -26,9 +26,10 @@ the order of the work.
 6. **A wait has no default timeout** and answers nothing when it passes (FR-018).
 7. **An exception from the method is a bug, not a business failure:** the advance is retried and no undo runs
    (FR-029). A failure the method wants to act on is a failed result of a step.
-8. **Operating runs is part of the Jobs module's operations** when both packages are referenced (FR-042), not a second
-   module with its own permission sets. *Instead:* a module `Workflows`. It would give a host two sets to grant for one
-   operator.
+8. **Operating runs is a module `Workflows` of its own**, opt-in, with its own permission sets (FR-042). It shipped as a
+   part of the Jobs module, so that one grant covered jobs and runs; [spec 0165](0165-operating-workflows.md) and
+   [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md) replaced that: a host could not have one
+   without the other, and who may retry a job could repair a run.
 9. **`workflows.runs.signal` exists as an operation** for an operator. An application's own approval is still its own
    command with its own permission, which sends the signal.
 10. **The limits are proposals:** 1 MB an answer, 1,000 steps a run with a warning at 500 (FR-015, FR-016).
@@ -235,7 +236,9 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 - **The client event `workflows.changed`** (per tenant, permission `workflows.runs:get`) names the run, the
   workflow, the step, its position and state, never the key, input, request, answer or error. A step's end is sent
   after its record commits; a rolled-back step announces nothing. A merging feed shared with `jobs.changed` sends at
-  most one event per step per quarter second and one "read again" for more than fifty.
+  most one event per step per quarter second and one "read again" for more than fifty. A change of the run itself is an
+  event with `runState` and no step (added for the page of plan 0165): a run ends in a transaction after its last step's,
+  and a failed advance or a stall writes no step, so a page told of steps alone would go on showing a run that runs.
 - **The changing operations are audited** like the Jobs module's, without a signal's value.
 - **The test host** reads a run with its steps through `host.Workflows`.
 
@@ -273,7 +276,7 @@ a layer uses only the public API of the layer below. Where the sections above sp
   compares the number, so an advance that lost its lease writes nothing. The first statement runs in a transaction,
   because SQLite waits for another writer when a transaction commits and not for a single statement with `RETURNING`.
 - **A step's job is enqueued through `IJobStore`,** with the step id as its id and the run as its parent, and its end is
-  told to `IJobEndObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
+  told to `IJobParentObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
   wakes the run. The trigger, the copy by the next advance and `workflow.step_job_missing` are gone: an ended job's answer
   is in the record already. *Rejected:* the trigger, which was a statement of one package on the table of another.
 - **The queue ends what cannot go on.** Ten attempts, or three lost workers, end the run through the message's

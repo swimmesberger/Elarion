@@ -35,6 +35,9 @@ public sealed class PostgreSqlKeyStatementsFixture : IAsyncLifetime {
                     shipped_at timestamptz NULL,
                     version int NOT NULL
                 );
+                -- Before the first row: PostgreSQL uses no index that was built over updated rows while an older transaction runs
+                -- anywhere on the server, and other tests share it.
+                CREATE INDEX key_orders_customer ON key_orders (customer);
 
                 CREATE TABLE key_order_lines (
                     order_id uuid NOT NULL,

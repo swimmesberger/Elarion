@@ -49,7 +49,7 @@ export {
   type PreviewState,
 } from "./command.js"
 export {createForm, visibleClientError, type Form, type FormOptions, type FormSnapshot} from "./form.js"
-export {classifyError, isErrorView, isPreviewChanged, type ErrorKind, type ErrorView} from "./errors.js"
+export {classifyError, isErrorView, isPreviewChanged, unlessMissing, type ErrorKind, type ErrorView} from "./errors.js"
 export {
   formatPath,
   getPath,
@@ -65,6 +65,21 @@ export {
   type StandardResult,
   type StandardSchemaLike,
 } from "./schema.js"
+export {
+  formatValue,
+  valueFieldSchema,
+  valueLimits,
+  valueToSend,
+  type LabelledSchema,
+  type ValueChoice,
+  type ValueField,
+  type ValueFieldKind,
+  type ValueFieldMember,
+  type ValueShape,
+} from "./value-field.js"
+export {isId, isTraceId, traceTime, type TimeRange} from "./ids.js"
+export {shorten} from "./text.js"
+export {httpBaseUrl, type TransportUrls} from "./transport.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
 export {clientEventSource, decideCall, refusalText, type ClientEvents, type ClientEventSource} from "./gating.js"
 export {
@@ -73,8 +88,11 @@ export {
   durationMinutes,
   durationValue,
   formatDuration,
+  formatTimeSpan,
   fromTimeSpan,
   parseDuration,
+  parseTimeSpan,
+  timeSpanSeconds,
   toTimeSpan,
   type DurationKind,
   type DurationParseOptions,
@@ -83,12 +101,14 @@ export {
   addDays,
   addMonths,
   calendarMonth,
+  instantToWallTime,
   isIsoDate,
   isoDate,
   localDateOrder,
   monthTitle,
   parseLocalDate,
   todayIso,
+  wallTimeToInstant,
   weekdayNames,
   weekdayOf,
   weekStart,

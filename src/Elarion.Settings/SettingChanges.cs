@@ -39,6 +39,7 @@ public sealed class SettingChanges {
         ISettingsManager settings, SettingsScope? scope, CancellationToken cancellationToken) {
         // Every change is checked before any is written, so a refused form writes nothing.
         var refused = new List<SettingDefinition>();
+        var invalid = new List<AppError>();
         var unchanged = new HashSet<Change>(ReferenceEqualityComparer.Instance);
         foreach (var change in _changes) {
             switch (await change.CheckAsync(settings, scope, cancellationToken)) {
@@ -48,10 +49,14 @@ public sealed class SettingChanges {
                 case Verdict.Unchanged:
                     unchanged.Add(change);
                     break;
+                case Verdict.Write when await change.CheckLimitsAsync(settings, cancellationToken) is { } broken:
+                    invalid.Add(broken);
+                    break;
             }
         }
 
         if (refused.Count > 0) return PinnedError(refused);
+        if (invalid.Count > 0) return Together(invalid);
 
         var written = new List<string>();
         foreach (var change in _changes) {
@@ -85,6 +90,19 @@ public sealed class SettingChanges {
             new SettingChangesFailure([.. pinned.Select(static d => d.Key)]));
     }
 
+    // One failure with every value that breaks a limit, so a form can mark them all.
+    private static AppError Together(IReadOnlyList<AppError> invalid) {
+        if (invalid.Count == 1) return invalid[0];
+
+        var fields = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var error in invalid)
+            if (error.Data is ValidationErrorData { FieldErrors: { } broken })
+                foreach (var (field, messages) in broken)
+                    fields[field] = messages;
+
+        return AppError.Validation(string.Join(" ", invalid.Select(static error => error.Message)), fields, SettingErrorCodes.InvalidValue);
+    }
+
     private enum Verdict { Write, Unchanged, Refused }
 
     private abstract class Change {
@@ -92,6 +110,8 @@ public sealed class SettingChanges {
 
         public abstract ValueTask<Verdict> CheckAsync(
             ISettingsManager settings, SettingsScope? scope, CancellationToken cancellationToken);
+
+        public abstract ValueTask<AppError?> CheckLimitsAsync(ISettingsManager settings, CancellationToken cancellationToken);
 
         public abstract ValueTask<AppError?> WriteAsync(
             ISettingsManager settings, SettingsScope? scope, CancellationToken cancellationToken);
@@ -106,6 +126,10 @@ public sealed class SettingChanges {
             if (current.Source != SettingSource.Configuration) return Verdict.Write;
 
             return !IsReset && EqualityComparer<T>.Default.Equals(current.Value, value) ? Verdict.Unchanged : Verdict.Refused;
+        }
+
+        public override ValueTask<AppError?> CheckLimitsAsync(ISettingsManager settings, CancellationToken cancellationToken) {
+            return IsReset ? ValueTask.FromResult<AppError?>(null) : settings.CheckAsync(definition, value, cancellationToken);
         }
 
         public override async ValueTask<AppError?> WriteAsync(

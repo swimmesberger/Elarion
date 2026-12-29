@@ -176,17 +176,21 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
 
     public async Task<string> DumpAsync(SchemaDumpOptions options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(options);
-        var arguments = new List<string> { "--schema-only", "--no-owner", "--no-privileges" };
-        if (options.Schema is not null) {
-            arguments.Add("--schema=" + Pattern(options.Schema));
-            // --schema leaves the extensions out; the tables may need them.
-            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-            await using var command = new NpgsqlCommand("SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY extname", connection);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken)) arguments.Add("--extension=" + Quote(reader.GetString(0)));
-        }
+        // The runner makes the schemas of all streams before the first step, so the first stream seems to have made them.
+        var own = options.Schema is null ? null : SchemaEntry(options.Schema);
+        var others = options.ExcludedObjects.Concat(options.ExcludedSchemas.Select(SchemaEntry))
+            .Where(entry => entry != own).ToHashSet();
+        var script = await RunDumpToolAsync(options, cancellationToken);
+        return WithoutObjects(await WithAdditionsAsync(script, options, others, cancellationToken), others);
 
-        foreach (var schema in options.ExcludedSchemas) arguments.Add("--exclude-schema=" + Pattern(schema));
+        static SchemaObject SchemaEntry(string schema) {
+            return new SchemaObject("SCHEMA", new SchemaObjectName(null, schema));
+        }
+    }
+
+    /// <summary>What the dump tool writes: every entry but those of the tables <paramref name="options"/> excludes.</summary>
+    private async Task<string> RunDumpToolAsync(SchemaDumpOptions options, CancellationToken cancellationToken) {
+        var arguments = new List<string> { "--schema-only", "--no-owner", "--no-privileges" };
         foreach (var table in options.ExcludedTables) arguments.Add("--exclude-table=" + Pattern(table));
         foreach (var history in options.ExcludedHistories)
             arguments.Add("--exclude-table=" + (history.Schema is null ? "*." + Quote(history.TableName) : Pattern(new SchemaObjectName(history.Schema, history.TableName))));
@@ -226,8 +230,7 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
             if (process.ExitCode != 0)
                 throw new InvalidOperationException($"{tool[0]} failed with exit code {process.ExitCode}: {(await error).Trim()}");
 
-            var script = WithoutObjects((await output).Replace("\r\n", "\n", StringComparison.Ordinal), options.ExcludedObjects);
-            return await WithAddedColumnsAsync(script, options.AddedColumns, cancellationToken);
+            return (await output).Replace("\r\n", "\n", StringComparison.Ordinal);
         }
     }
 

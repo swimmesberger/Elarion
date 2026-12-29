@@ -1,9 +1,9 @@
 // The rollouts with their progress, and the releases. The module has no client event, so the page reads the rollouts again
 // from time to time while one runs. Styling is design tokens and Elarion's components only.
 import {useState} from "react"
-import {Plus, RefreshCw} from "lucide-react"
+import {Plus} from "lucide-react"
 import {useQuery} from "@tanstack/react-query"
-import {Button, cn, PageHeader} from "@swimmesberger/elarion-ui"
+import {Button, PageHeader, RefreshButton} from "@swimmesberger/elarion-ui"
 import {useCanCall, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {AddReleaseDialog} from "./AddReleaseDialog.js"
 import {useDeviceUpdatesClient} from "./generated/module-client.js"
@@ -49,10 +49,7 @@ export function UpdatesPage() {
         description={labels.t("deviceUpdates.description")}
         actions={
           <>
-            <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={isFetching}>
-              <RefreshCw aria-hidden className={cn(isFetching && "animate-spin")}/>
-              {labels.t("deviceUpdates.refresh")}
-            </Button>
+            <RefreshButton fetching={isFetching} onClick={refresh}/>
             {mayAdd && (
               <Button size="sm" onClick={() => setAdding(true)}>
                 <Plus aria-hidden/>

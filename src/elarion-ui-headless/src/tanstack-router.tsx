@@ -16,6 +16,19 @@ export interface NavigatingRouter {
   readonly routesById?: unknown
 }
 
+interface RouterTarget {
+  readonly to: string
+  readonly search?: Readonly<Record<string, string>>
+}
+
+// A path with a query as the router takes it. Each value stays the text it is: parsed from the address, an id of digits
+// would be a number, and a long one another number.
+function target(path: string): RouterTarget {
+  const query = path.indexOf("?")
+  if (query < 0) return {to: path}
+  return {to: path.slice(0, query), search: Object.fromEntries(new URLSearchParams(path.slice(query + 1)))}
+}
+
 /**
  * The shell contract's navigation for a TanStack router. Targets are plain paths: links between modules are untyped by
  * design, since a module cannot know the application's route tree. A target that names a module (`module: "Clients",
@@ -23,7 +36,7 @@ export interface NavigatingRouter {
  * needs them and again when the router's routes change.
  */
 export function createRouterNavigation(router: NavigatingRouter): ShellNavigation {
-  const navigate = router.navigate as (options: { readonly to: string; readonly replace?: boolean }) => unknown
+  const navigate = router.navigate as (options: RouterTarget & { readonly replace?: boolean }) => unknown
   let mountsOf: unknown
   let mounts: ModuleMounts = {}
   function currentMounts(): ModuleMounts {
@@ -39,12 +52,13 @@ export function createRouterNavigation(router: NavigatingRouter): ShellNavigatio
 
   function RouterLink({to, replace, module, params, children, ...rest}: ShellLinkProps) {
     // The route tree is the application's; a path from a module is checked by the router at run time.
-    return <Link {...(rest as object)} to={resolve(to, module, params) as never} replace={replace}>{children}</Link>
+    const {to: path, ...query} = target(resolve(to, module, params))
+    return <Link {...(rest as object)} to={path as never} {...(query as object)} replace={replace}>{children}</Link>
   }
   return {
     Link: RouterLink,
     navigate(to, options) {
-      void navigate({to: resolve(to, options?.module, options?.params), replace: options?.replace})
+      void navigate({...target(resolve(to, options?.module, options?.params)), replace: options?.replace})
     },
   }
 }

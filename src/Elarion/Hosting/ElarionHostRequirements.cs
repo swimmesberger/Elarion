@@ -74,6 +74,9 @@ public sealed record ElarionHostRequirement {
     /// <summary>The first use of the capability, which the start check names.</summary>
     internal ElarionCapabilityUse? FirstUse { get; init; }
 
+    /// <summary>The contracts of the capability the module's types inject, by their full names.</summary>
+    internal IReadOnlyList<string> Contracts { get; init; } = [];
+
     /// <summary>
     /// Why the module needs it: <c>required port</c>, the types that use the capability (<c>[Auditable] handlers: AddItem,
     /// RemoveItem</c>, <c>types that inject IJobs: ImportOrders</c>), or <c>written for PostgreSQL</c>.
@@ -222,6 +225,7 @@ public static class ElarionHostRequirements {
                 ServiceFullName = provider.Contract,
                 Handlers = handlers,
                 FirstUse = group.First(),
+                Contracts = [.. group.Select(static use => use.Contract?.FullName).OfType<string>().Distinct(StringComparer.Ordinal)],
                 Reason = ReasonOf(group.Key.Capability, group),
                 Remedy = provider.Remedy,
                 Implementations = implementations,

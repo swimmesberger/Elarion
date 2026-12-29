@@ -57,11 +57,14 @@ public sealed record JobPage {
 /// of a small one.
 /// </summary>
 [Operation(JobsModule.List, Transports = JobsModule.Transports)]
-[Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time), newest first, a page at a time.")]
+[Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time, trace), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
+[ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobPage>> HandleAsync(ListJobs query, CancellationToken ct) {
+        if (query.Filter?.Refusal() is { } refused) return refused;
+
         try {
             var (page, items) = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
 
@@ -141,6 +144,12 @@ public sealed record RetryJob : ICommand {
 public sealed record RetriedJob {
     /// <summary>What <see cref="IJobs.RetryAsync"/> answered.</summary>
     public required JobRetryOutcome Outcome { get; init; }
+
+    /// <summary>
+    /// The workflow run to repair instead, under <see cref="JobRetryOutcome.RecordedByParent"/>: it has recorded how the job
+    /// ended, or has ended itself. <see langword="null"/> for every other outcome.
+    /// </summary>
+    public JobParent? Parent { get; init; }
 }
 
 /// <summary>
@@ -156,7 +165,12 @@ internal sealed class RetryJobHandler(IJobs jobs, IAuditScope audit) : IHandler<
         audit.SetResourceId(command.Id.ToString());
         var outcome = await jobs.RetryAsync(command.Id, ct).ConfigureAwait(false);
         audit.AddDetail("outcome", outcome.ToString());
-        return new RetriedJob { Outcome = outcome };
+        return new RetriedJob {
+            Outcome = outcome,
+            Parent = outcome == JobRetryOutcome.RecordedByParent
+                ? (await jobs.GetAsync(command.Id, ct).ConfigureAwait(false))?.Parent
+                : null
+        };
     }
 }
 
@@ -221,6 +235,12 @@ public sealed record RetriedJobs {
     /// <summary>The jobs a newer job of their key waits in place of; they stay as they are.</summary>
     public required int NewerWaits { get; init; }
 
+    /// <summary>
+    /// The jobs of workflow steps whose run has recorded how they ended, or has ended itself; they stay as they are, and the
+    /// run is what is repaired (<see cref="JobRetryOutcome.RecordedByParent"/>).
+    /// </summary>
+    public required int RecordedByParent { get; init; }
+
     /// <summary>The jobs that were deleted meanwhile.</summary>
     public required int NotFound { get; init; }
 
@@ -254,6 +274,7 @@ public sealed record RetriedJobs {
 [Auditable(RequiresTrail = false)]
 [Description("Lets every failed, interrupted or cancelled durable job that matches a filter wait again, at most 1000 in one call, and counts the outcomes.")]
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
+[ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
     : IHandler<RetryJobs, Result<RetriedJobs>> {
@@ -268,27 +289,29 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
         if (command.CountOnly) {
             ChangeByFilter.RecordCount(audit, ids.Count, more);
             return new RetriedJobs {
-                Retried = 0, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = ids.Count, More = more,
+                Retried = 0, NotRetryable = 0, NewerWaits = 0, RecordedByParent = 0, NotFound = 0, Matched = ids.Count, More = more,
                 Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
             };
         }
 
-        int retried = 0, notRetryable = 0, newerWaits = 0, notFound = 0;
-        foreach (var id in ids)
-            switch (await jobs.RetryAsync(id, ct).ConfigureAwait(false)) {
+        int retried = 0, notRetryable = 0, newerWaits = 0, recordedByParent = 0, notFound = 0;
+        var part = await ChangeByFilter.ChangeAsync(audit, ids, more, command.After, async id => {
+            switch (await jobs.RetryAsync(id, CancellationToken.None).ConfigureAwait(false)) {
                 case JobRetryOutcome.Waiting: retried++; break;
                 case JobRetryOutcome.NotRetryable: notRetryable++; break;
                 case JobRetryOutcome.NewerWaits: newerWaits++; break;
+                case JobRetryOutcome.RecordedByParent: recordedByParent++; break;
                 default: notFound++; break;
             }
+        }, () => [
+            ("retried", retried), ("notRetryable", notRetryable), ("newerWaits", newerWaits), ("recordedByParent", recordedByParent),
+            ("notFound", notFound)
+        ], ct).ConfigureAwait(false);
 
-        var answer = new RetriedJobs {
-            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, NotFound = notFound,
-            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+        return new RetriedJobs {
+            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, RecordedByParent = recordedByParent, NotFound = notFound,
+            Matched = part.Matched, More = part.More, Next = part.Next
         };
-        ChangeByFilter.Record(audit, ids.Count, more,
-            ("retried", retried), ("notRetryable", notRetryable), ("newerWaits", newerWaits), ("notFound", notFound));
-        return answer;
     }
 }
 
@@ -357,6 +380,7 @@ public sealed record CancelledJobs {
 [Auditable(RequiresTrail = false)]
 [Description("Cancels every waiting or running durable job that matches a filter, and every failed one that blocks the jobs of its ordered key, at most 1000 in one call, and counts the outcomes.")]
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
+[ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
     : IHandler<CancelJobs, Result<CancelledJobs>> {
@@ -377,27 +401,60 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
         }
 
         int cancelled = 0, stopRequested = 0, alreadyEnded = 0, notFound = 0;
-        foreach (var id in ids)
-            switch (await jobs.CancelAsync(id, ct).ConfigureAwait(false)) {
+        var part = await ChangeByFilter.ChangeAsync(audit, ids, more, command.After, async id => {
+            switch (await jobs.CancelAsync(id, CancellationToken.None).ConfigureAwait(false)) {
                 case JobCancelOutcome.Cancelled: cancelled++; break;
                 case JobCancelOutcome.StopRequested: stopRequested++; break;
                 case JobCancelOutcome.AlreadyEnded: alreadyEnded++; break;
                 default: notFound++; break;
             }
+        }, () => [
+            ("cancelled", cancelled), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded), ("notFound", notFound)
+        ], ct).ConfigureAwait(false);
 
-        var answer = new CancelledJobs {
+        return new CancelledJobs {
             Cancelled = cancelled, StopRequested = stopRequested, AlreadyEnded = alreadyEnded, NotFound = notFound,
-            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            Matched = part.Matched, More = part.More, Next = part.Next
         };
-        ChangeByFilter.Record(audit, ids.Count, more,
-            ("cancelled", cancelled), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded),
-            ("notFound", notFound));
-        return answer;
     }
 }
 
-// What the two changes by filter share: the refusals, the cursor and the audit record's counts.
+// What a change by filter did: how many it looked at, whether more match, and where to go on.
+internal readonly record struct ChangedPart(int Matched, bool More, string? Next);
+
+// What the changes by filter share: the refusals, the cursor, the change of one after the other and the audit record's counts.
 internal static class ChangeByFilter {
+    /// <summary>
+    /// Changes one after the other, and stops where the caller went away. Each commits on its own, so what was changed is
+    /// answered, and with it recorded, in place of a cancelled call, which leaves no audit entry. A change that throws leaves
+    /// the counts so far for the entry of the failure. <paramref name="change"/> does without the caller's token, so one that
+    /// is begun is finished and counted; <paramref name="counts"/> answers the outcomes so far, by name.
+    /// </summary>
+    public static async ValueTask<ChangedPart> ChangeAsync(IAuditScope audit, IReadOnlyList<Guid> ids, bool more, string? after,
+        Func<Guid, ValueTask> change, Func<(string Name, int Count)[]> counts, CancellationToken ct) {
+        // Nothing has changed yet, so a call that is cancelled here is one.
+        ct.ThrowIfCancellationRequested();
+        var changed = 0;
+        try {
+            foreach (var id in ids) {
+                if (ct.IsCancellationRequested) break;
+
+                await change(id).ConfigureAwait(false);
+                changed++;
+            }
+        }
+        finally {
+            if (changed < ids.Count) {
+                more = true;
+                audit.AddDetail("interrupted", "true");
+            }
+
+            Record(audit, changed, more, counts());
+        }
+
+        return new ChangedPart(changed, more, !more ? null : changed > 0 ? Cursor(ids[changed - 1]) : after);
+    }
+
     // An empty filter (FR-010), or a cursor this change did not answer.
     public static AppError? Refuse(JobFilter filter, string? cursor, out Guid? after) {
         var known = TryReadCursor(cursor, out after);
@@ -405,6 +462,7 @@ internal static class ChangeByFilter {
             return AppError.Validation(
                 "The filter names no part: name a job, a queue, a state, a key or a time range, so the call does not change "
                 + "every job of the store.", JobsErrors.EmptyFilter);
+        if (filter.Refusal() is { } refused) return refused;
 
         return known ? null : AppError.Validation("The cursor is not one this change answered.", JobsErrors.MalformedCursor);
     }

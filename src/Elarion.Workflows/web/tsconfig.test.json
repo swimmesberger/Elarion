@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "tsBuildInfoFile": null,
+    "incremental": false,
+    "rootDir": "."
+  },
+  "include": ["src", "tests"]
+}

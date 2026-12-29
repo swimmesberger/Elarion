@@ -252,6 +252,12 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
                     "The host's unit of work cannot roll back; register the database for the SQL session (AddElarionPostgreSql, AddElarionSqlite) so that a test scope can.");
 
             var transaction = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, cancellationToken);
+            if (!transaction.RollsBack) {
+                await transaction.DisposeAsync();
+                throw new InvalidOperationException(
+                    "A test scope in no tenant has no database to roll back: the host keeps a store per tenant. Begin the scope in a tenant, or run the work with RunInScopeAsync, which commits.");
+            }
+
             return new ElarionTestScope(scope, transaction);
         }
         catch {

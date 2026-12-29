@@ -6,6 +6,7 @@
 import {lazy} from "react"
 import {createRoute, type AnyRoute} from "@tanstack/react-router"
 import {createRouteFactoryGuards, type RouteFactory} from "@swimmesberger/elarion-contributions/tanstack-router"
+import {toAddress} from "./filter.js"
 import {Modules, Permissions, type ModuleVocabulary} from "./generated/vocabulary.js"
 
 const {redirectUnless} = createRouteFactoryGuards<ModuleVocabulary>()
@@ -26,7 +27,14 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "j
     staticData: {elarion: {module: Modules.Jobs}},
     beforeLoad: redirectUnless({module: Modules.Jobs}, "/"),
   })
-  const home = createRoute({getParentRoute: () => jobs, path: "/", component: () => <JobsHome/>})
+  const home = createRoute({
+    getParentRoute: () => jobs,
+    path: "/",
+    validateSearch: toAddress,
+    component: function JobsRoute() {
+      return <JobsHome address={home.useSearch()}/>
+    },
+  })
   const queues = createRoute({
     getParentRoute: () => jobs,
     path: "queues",

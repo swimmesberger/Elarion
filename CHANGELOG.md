@@ -16,6 +16,78 @@ the upgrade. The second step comes before every other: put each context on the s
 `AddDbContext` compiles with the new calls and loses rows and events without an error.
 
 ### Added
+- **A page follows a client event with one hook** (`@swimmesberger/elarion-ui-headless`, spec 0165). `useFollow(topic, …)` reads again
+  what a page shows when an event says that it changed, once for the events of half a second, and at once after a reconnect. The pages of
+  the Jobs and Devices modules use it; an open job is read up to half a second later than before. See
+  [Following a client event](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#following-a-client-event).
+- **A page changes every record of a filter with one hook** (`@swimmesberger/elarion-ui-headless`, spec 0165). `useChangeMany` counts
+  first, asks with the number, changes after a yes, and goes on where more records match than one call changes. The question learns
+  whether it is about a single record (`isOne`). `formatTimeSpan` writes the text of a .NET `TimeSpan` in the reader's language. See
+  [A change of every record of a filter](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#a-change-of-every-record-of-a-filter).
+- **`RefreshButton` and `JsonBlock`** (`@swimmesberger/elarion-ui`), and `shorten` and `traceTime` (`@swimmesberger/elarion-ui-headless`),
+  which the pages of the modules had each written for themselves. The labels `jobs.refresh`, `devices.refresh`, `deviceUpdates.refresh`
+  and `auditTrail.refresh` are gone: an application that replaced one replaces `elarion.action.refresh`.
+- **A list keeps to the filter of the page's address** with `useListFilter(list, "filter", filter)`
+  (`@swimmesberger/elarion-ui-headless`), so a link to what somebody found can be sent and the browser's back button works.
+- **An operator sees why a workflow run does not go on, and lets it go on** (`Elarion.Workflows`, `Elarion.Abstractions`, spec 0165).
+  The module `Workflows` has new operations. `workflows.list` answers the application's workflows with their signals and the form of the
+  signals' values, their schedule, and how many runs are open, in trouble, stalled and failed. `workflows.runs.retry` lets a failed or
+  cancelled run, or an open one whose last advance failed, go on from its record: no step that succeeded runs again.
+  `workflows.runs.retryMany`, `acceptChangeMany` and `cancelMany` change every run of a filter, at most 1,000 per call, and count first
+  with `countOnly`. `retry`, `retryFrom` and `acceptChange` take `preview` and name the steps that would run again. `workflows.runs.list`
+  also filters by trouble, by start and end time and by trace, and `workflows.runs.get` answers the run's trace, the job of each step, the
+  signals the run keeps, and what accepting a change repeats. A stalled run whose input this build cannot read has no change to
+  accept and is refused with `workflows.nothing_to_accept`. An unreadable signal value is refused with the members that are wrong. A
+  role that holds `workflows:read` or `workflows:operate` has the new permissions. The module's page is the UI package
+  `@swimmesberger/elarion-workflows` inside the NuGet package: mount it with `...workflows(rootRoute)`. It shows the workflows, their runs
+  and each run with its steps, and what a repair repeats before it is applied. See
+  [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
+- **Settings can be operated** (`Elarion.Settings`, spec 0163, ADR-0317). The new
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Settings` has the operations `settings.list`,
+  `settings.set` and `settings.reset`: a person sees every setting the application's modules declare, with its limits, the value in force
+  and where it comes from, and changes one. A change names the version it saw, keeps the limits and leaves an audit record. A secret can be
+  replaced and is in no answer, a pinned setting is shown and refused, and so is one with `OperatorEditable = false`. Name the module with
+  `[assembly: OptInModules("Settings")]`, which also keeps the settings in the host's database, and grant
+  `ElarionPermissionSets.Settings.Read` or `Operate`. Its page is the UI package `@swimmesberger/elarion-settings` inside the NuGet
+  package: mount it with `...settings(rootRoute)`. Operations and forms of your own that only list or store settings can go. `SettingSource` is
+  written by its name in JSON; a contract of your own that holds one had its number. See
+  [Operating settings](https://elarion.wimmesberger.dev/docs/capabilities/operating-settings).
+- **A form for a value the server describes** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0163).
+  `ValueFormField` renders the control for an `Elarion.Fields.ValueField`: a number with its limits, a choice, a date, a length of time,
+  the members of a record, or JSON. `valueFieldSchema` checks the value before it is sent, and `valueToSend`, `valueLimits` and
+  `formatValue` serve a page of your own. `useCommandForm` takes a `schema` and `toParams`, for a form that holds other values than its
+  request. `parseTimeSpan` reads the text of a `TimeSpan`, and the context of a search provider has the shell's `labels`. See
+  [A value described by the server](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#a-value-described-by-the-server).
+- **A setting states its limits, and describes itself for a form** (`Elarion.Abstractions`, `Elarion`, `Elarion.Settings`, spec 0163).
+  `[Range(0, 20)]` and the other validation attributes on a `[Setting]` property, and on the members of a record value, are checked by every
+  write (see Changed). `SettingDescription` has a `Field` (`Elarion.Fields.ValueField`: the kind of the value, its limits, its choices and
+  a record's members), `Module`, `ChangedAt`, `ConfigurationKey`, `EnvironmentVariable` and `IsOutOfLimits`. New are
+  `ISettingsManager.SetJsonAsync`, for a caller that knows a setting by its key, `CheckAsync`, and `[Setting(OperatorEditable = false)]`
+  for a setting that only its module's own operation changes. A write inside an audited operation adds its change to the operation's
+  record; a secret's says that it was set, replaced or removed, and holds no value. See
+  [Limits](https://elarion.wimmesberger.dev/docs/concepts/settings#limits).
+- **The audit trail can be read** (`Elarion.Auditing`, `Elarion.Abstractions`, spec 0164, ADR-0318). The new
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AuditTrail` has the operations
+  `auditTrail.list`, `get` and `status`, which find the entries of a record, a person, a time or a trace, show the changed values and say
+  whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Its page is the UI package
+  `@swimmesberger/elarion-audit-trail` inside the NuGet package: mount it with `...auditTrail(rootRoute)`. Name the module with
+  `[assembly: OptInModules("AuditTrail")]` and grant `ElarionPermissionSets.AuditTrail.Read` or `Operate`. Each read leaves an entry of its
+  own, and a caller in a tenant sees that tenant's entries. In a host with tenants, a caller in no tenant needs the permission
+  `auditTrail.allTenants` as well (`ElarionPermissionSets.AuditTrail.ReadAllTenants`) and then sees those of every tenant; do not grant it
+  to people of a tenant, since a sign-in that names no tenant or two is in none. `IAuditTrailReader` gives the entries to a history view of
+  your own, in every host with the trail; it reads in a tenant or in the system scope, and throws in no tenant. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
+  contract. A host with an `IAuditTrail` of its own registers a reader of its own, or does not name the module. `AuditOutcome` and
+  `AuditChangeKind` are written by their names in JSON; a contract of your own that holds one had its number. See
+  [Reading the audit trail](https://elarion.wimmesberger.dev/docs/capabilities/reading-the-audit-trail).
+- **Pages of modules lead to each other** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`,
+  `@swimmesberger/elarion-client-generator`, spec 0164, ADR-0317). A module says with `shellRecordPages` which page shows a record of its
+  resource, and `RecordLink` renders the link on any other module's page; `shellRelatedLinks` and `RelatedLinks` do the same for what else
+  exists about a record or a trace. `useShellSearch(text)` asks the search providers of all modules, and the Jobs, Devices and
+  DeviceUpdates packages find their records by exact ids. `operationsSection` is the navigation section of the operator modules and
+  `navigationTree` groups the items by section. The generator writes `create<Module>Client(transport)` beside the hook, and for a module
+  with HTTP endpoints `use<Module>HttpClient()`; `transport.httpUrl` of the shell says where they are when that is not beside `/rpc`.
+  `useList` takes `requeryOnFocus: false`, and `wallTimeToInstant` and `instantToWallTime` serve a `datetime-local` input. See
+  [Links from record to record](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#links-from-record-to-record).
 - **Stored work a build cannot read waits for one that can** (`Elarion.Queues`, `Elarion.Jobs`, `Elarion.Journals`,
   `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, spec 0161, ADR-0315). After a deployment that changed a type, or one that was
   taken back, a build may meet a message, a job, an integration event or a journal entry with a value or a type it does not know. It used
@@ -67,8 +139,9 @@ the upgrade. The second step comes before every other: put each context on the s
   `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
   `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
   package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
-  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
-  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
+  start anywhere else. The [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Mail` has the operations
+  `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`: name it with `[assembly: OptInModules("Mail")]` and grant
+  `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
   test host. The migration creates `elarion_mails` and `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
 - **The mails of ASP.NET Core Identity go through `IMailer`** (`Elarion.AspNetCore`, spec 0158). In a host with `Elarion.Mail`,
   `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
@@ -254,9 +327,16 @@ the upgrade. The second step comes before every other: put each context on the s
   `ExceptNamePrefix`. See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#dead-messages).
 - **A package builds on jobs without their tables** (`Elarion.Abstractions`, `Elarion.Jobs`, ADR-0275).
-  `IJobStore.EnqueueAsync(command, id, parentId, ct)` enqueues a job under an id and for a parent of the caller's,
-  `IJobEndObserver.EndedAsync` is told of its end once, in the transaction that ends it, and `IJobStore.DeleteEndedAsync`
-  deletes ended jobs. Workflows run their steps through it.
+  `IJobStore.EnqueueAsync(command, id, parent, ct)` enqueues a job under an id and for a parent of the caller's, a
+  `JobParent(resource, id)`. The `IJobParentObserver` of the resource is told of its end once, in the transaction that ends
+  it (`EndedAsync`), and says whether the parent has recorded that end, or has ended itself (`HasRecordedAsync`): `IJobs.RetryAsync` then answers
+  `JobRetryOutcome.RecordedByParent` and changes nothing. `IJobStore.DeleteEndedAsync` deletes ended jobs. Workflows run
+  their steps through it.
+- **A job keeps the trace it was enqueued in** (`Elarion.Abstractions`, `Elarion.Jobs`, spec 0165). `JobInfo.TraceId` is the
+  reference an error message shows, and `jobs.list`, `retryMany` and `cancelMany` filter by `traceId` in a time of at most 31
+  days. The Jobs page has the filter, finds a pasted trace id in the application's search, and shows the way to the jobs of a
+  trace on every page that shows a record with one. A step's job shows its run. The migration stream `Elarion.Jobs` has a
+  version 2.
 - **Jobs of a key in order** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0104, ADR-0260).
   `[JobKey("order", nameof(Command.OrderId), InOrder = true)]` runs the jobs of one key one after another, in the order in
   which their enqueues committed; jobs of other keys run beside them. A job keeps its place through its retries. One that
@@ -605,10 +685,9 @@ the upgrade. The second step comes before every other: put each context on the s
   fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
   refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
   a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
-  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
-  operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
-  its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
-  run's steps. `JobInfo.ParentId` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. The opt-in module `Workflows` has the
+  operations on runs, each with its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
+  run and its steps. `JobInfo.Parent` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
   needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
@@ -2093,6 +2172,55 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The validation attributes of a setting are enforced** (`Elarion.Settings`, `Elarion.Generators`, spec 0163) **[BREAKING]**. An
+  attribute such as `[Range]` on a `[Setting]` property, or on a member of the record that is its value, had no effect. Every write
+  through `ISettingsManager` is now refused a value that breaks one (`settings.invalid_value`). A value that is stored or deployed is read
+  as before. **What to do:** return the refusal of a write as you return `settings.pinned`, and declare the code with
+  `[ProducesError(SettingErrorCodes.InvalidValue, ErrorKind.Validation)]`. A constant default that breaks its own limit is the new
+  build error `ELSDEF009`. A setting whose record has attributes on its members lies in the namespace of a module (`ELVAL004`), and
+  the application references `Elarion.Validation` (`ELVAL002`). An `ISettingsManager` of your own implements `SetJsonAsync` and
+  `CheckAsync`, and an `ISettingDefinitionCatalog` of your own `IsModuleOn`. The version 0 given to `ResetAsync` expects that nothing is stored; it was a conflict in every case. See
+  [Limits](https://elarion.wimmesberger.dev/docs/concepts/settings#limits).
+- **A search provider gets a context** (`@swimmesberger/elarion-ui-headless`, spec 0164, ADR-0317) **[BREAKING]**. `SearchProvider.search` takes
+  `(text, { signal, transport, can })` instead of `(text, signal)`, and a hit may name its module and params, so its path is relative to where
+  the application mounted the module. Write `search: (text, { signal }) => …` where you used the signal. The navigation items of the Jobs,
+  Devices and DeviceUpdates packages name the section `elarion.operations`: a shell that groups its items by section contributes
+  `operationsSection` or uses `navigationTree`, which shows an item of an unknown section at the top.
+- **A record of the audit trail names its tenant** (`Elarion.Abstractions`, `Elarion`, `Elarion.Auditing`, spec 0164,
+  ADR-0318). `AuditRecord.TenantId` is the tenant in force when the record was made, and `null` in no tenant and in the system
+  scope; records from before keep none. The migration stream `Elarion.Auditing` adds the column `tenant_id` and two indexes, by
+  tenant and by trace id. The indexes are built without holding up a write, so the first start after the update takes longer on a
+  large trail. An audit seal covers the tenant from now on; seals made before verify as they did. **What to do:** nothing in a
+  host that does not seal. In one that does, pause a scheduled verification while the update is deployed: a node of the build
+  before does not know the new seals and calls them altered, in a host without tenants too. After a rollback it goes on to do so
+  for as long as such a seal is kept: verify with this build then. No release could seal, so this is for an application that runs a
+  build of `main` from before this change. `AuditTrailVerification.TenantNotCovered` counts the records whose
+  tenant such a node left out of a seal. See
+  [What a record contains](https://elarion.wimmesberger.dev/docs/concepts/auditing#what-a-record-contains).
+- **The id of a workflow's step is another one** (`Elarion.Workflows`, spec 0165), for an application that runs a build of `main` from
+  before this change; no release had workflows. It has the time of its run in front, so a step's job is listed among the jobs of its time.
+  Recorded steps keep theirs. A step that was tried before the update and is tried again after it, or after a rollback, has two ids,
+  so another system that was given the first as an idempotency key does the work again. **What to do:** where a `[NoTransaction]`
+  step or its job hands its id (`IJobContext.JobId`) to another system, let the runs that are in such a step finish it before you update.
+- **The operations on workflow runs are the module `Workflows`** (`Elarion.Workflows`, `Elarion.Jobs`, spec 0165, ADR-0317)
+  **[BREAKING]** for an application that runs a build of `main` from before this change; no release had workflows. They were a
+  part of the module `Jobs`. Their names stay (`workflows.runs.*`). **What to do:** name the module,
+  `[assembly: OptInModules("Jobs", "Workflows")]`, and grant its sets: `ElarionPermissionSets.Jobs` no longer holds a permission on
+  runs, so a role that operates runs gets `ElarionPermissionSets.Workflows.Operate`, or `Workflows.Read` to look. The constants are
+  on `WorkflowsModule` (`WorkflowsModule.CancelRun`), and an MCP tool selection that names `Jobs` names `Workflows` too. A module that
+  references the package of an opt-in module is no longer reported by `ELMOD018`. See
+  [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
+- **The operations of a package are a module the host names** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Jobs`,
+  `Elarion.Devices`, `Elarion.Devices.Updates`, spec 0165, ADR-0317) **[BREAKING]** for an application that runs a build of `main`
+  from before this change; no release had these modules. A host that references one of these packages no
+  longer has its operations, permissions, client event and page by the reference alone. **What to do:** name the modules the
+  application uses on the host's assembly, `[assembly: OptInModules("Jobs", "Devices", "DeviceUpdates")]`. Naming one also registers
+  the store its operations need. A host that names their
+  permission sets (`ElarionPermissionSets.Jobs`) does not compile without the line; one that grants a set by its name in a string
+  does not start; one that only calls the operations gets `404`; and one whose MCP tools or agents name the module does not start, with a message that says so. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
+  `Modules:Jobs:Enabled` removes both. `[AppModule("Name", OptIn = true)]` declares such a module of your own package. A wrong
+  name is `ELMOD036`, and `composition` lists what the host could name as `availableModules`. See
+  [Opt-in modules](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules).
 - **A generated client passes what only a newer server sends** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316). A page that
   stays open through a deployment used to lose a whole list over one enum value it did not know. In a result, an event and the data of a
   declared error, an unknown enum value, an unknown kind of a union with a discriminator, an unknown member and a value outside a declared
@@ -3645,16 +3773,68 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The browser's own parts follow the dark theme** (`@swimmesberger/elarion-ui`). `theme.css` sets `color-scheme`, light by default and dark
+  under `.dark`. The icon of a date field was black on a dark page, and scroll bars and the lists of native selects stayed light. An
+  application that wants another scheme sets `color-scheme` in its own stylesheet, which wins.
+- **A refused settings write answers its error over HTTP** (`Elarion.Settings`). A handler that returned the error of a pinned setting or of a
+  version conflict from `ISettingsManager` answered 500 in a host without reflection-based JSON, because nothing had the metadata of the
+  error's data, `SettingWriteFailure`. The package brings it now; a line for it in a JSON context of your own can go.
+- **A device's audit entries include its cancelled commands** (`Elarion.Devices`, spec 0164). The entry of `devices.commands.cancel` had the
+  device's id under the resource `devices.commands`, so neither the device's entries nor the command's had it. It now names the command, with
+  the device as its parent; the detail `commandId` is gone.
+- **A module's start page with a query has one address** (`@swimmesberger/elarion-contributions`). `~/?day=1` resolved to `/hours/?day=1`
+  where `~/` resolves to `/hours`; it is `/hours?day=1` now.
+- **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing`, ADR-0318). The
+  trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
+  error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too, and so is
+  a call that fails or is refused in a tenant nobody provisioned or a suspended one, which left no record either; the
+  migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host
+  that registers the trail without `AddElarion` registers it after the tenant stores. See
+  [Auditing](https://elarion.wimmesberger.dev/docs/concepts/auditing).
+- **A change of many jobs whose caller goes away is recorded** (`Elarion.Jobs`, spec 0165). `jobs.retryMany`, `jobs.cancelMany` and
+  `jobs.deadMessages.retryMany` had changed up to 1,000 jobs when the connection of the caller ended, and the audit trail held nothing.
+  They now finish the job they are at, stop, and are recorded with the counts so far and the detail `interrupted`. One that fails on the
+  way has the counts in the record of the failure.
+- **Under a store per tenant, a command in no tenant runs when it needs no tenant's store** (`Elarion.Sql`, ADR-0160). Every command begins a unit of work, which asked for a tenant's database first: an operator
+  without a tenant could not block a device or cancel a job of the application, although neither is in a tenant's store. The unit of
+  work of such a command now holds no transaction. A statement on `ISqlSession` is refused as before, also after the command entered a
+  tenant itself, and a preview is refused with `preview.unsupported`. An `ISqlDatabase` of your own that routes per scope may
+  answer `HasDataSource`; the default is `true`. See
+  [Tenant stores](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
+- **`CREATE INDEX CONCURRENTLY` in a migration no longer ends one of two nodes that start together**
+  (`Elarion.Sql.PostgreSql`). A node that waited for the migration lock did so in one statement, whose snapshot the index build of
+  the other node waits for: PostgreSQL ended one of the two with "deadlock detected", and that node did not start. A waiting node now
+  asks for the lock five times a second. A wait that `MigrationOptions.LockTimeout` limits ends with a `MigrationException` that names
+  the option, no longer with the driver's timeout.
 - **Creating and dropping a database has no command timeout** (`Elarion.Sql.PostgreSql`). Provisioning, resetting and erasing a
   tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
   `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that
   PostgreSQL refuses to connect to (`cannot connect to invalid database`). Erase or reset such a tenant again to drop it.
+- **A node that starts anew calls no journal consumer for nothing** (`Elarion.Journals`, spec 0113). A node whose lease on its consumers
+  ended registers anew. When that happened between the look for new entries and the call, the consumer ran under the new registration for
+  entries that the old one still had. The position could not move, a transaction of the call was rolled back, and the entries came again. What a
+  `[NoTransaction]` consumer had done outside of one was done twice.
+- **A node that starts anew calls no job or message handler for nothing** (`Elarion.Queues`, `Elarion.Jobs`). A node whose lease on its
+  messages ended registers anew. When that happened while it claimed messages, their calls ran under the new registration, but the old one
+  still had them. No end could be written, a transaction of the call was rolled back, and the messages ran again as those of a lost worker,
+  or ended as interrupted where they are not to run again. Such messages now wait again before any call, with no attempt used up.
+- **A call that ends after its node lost it leaves the next call of the message alone** (`Elarion.Queues`, `Elarion.Jobs`). When a handler
+  went on after its token was cancelled, and the same node had taken the message over meanwhile, the end of the first call made the node
+  forget the second one. It gave the message back while the handler ran, so the message ran twice at once, and cancelling the job did not
+  reach the handler.
+- **A device can be called as soon as it has the answer to its hello** (`Elarion.Devices.AspNetCore`, spec 0133). The link took calls only
+  after the send of the answer had ended, so a call in that moment was answered `client.not_connected`. It is taken now and goes out
+  after the answer.
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
 - **A host that stops while its database is away ends quietly** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Connections`). When a
   connection failed just after the stop began, the worker of the queues or journals, or the clean-up of client calls, reported it as its
   own failure, and `Host.StopAsync` threw it. It is logged at debug level now.
+- **Jobs and messages that end together on SQLite do not wait on each other** (`Elarion.Queues`, `Elarion.Jobs`). Each end asked
+  for the file by itself, and the driver tries a busy file again only after 150 milliseconds. So 24 jobs that ended at once took
+  one to three seconds, although each needs the file for about a millisecond. The ends of one process now ask one after the other. Nothing
+  changes on PostgreSQL.
 - **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
   `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
   reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
@@ -3686,6 +3866,13 @@ the upgrade. The second step comes before every other: put each context on the s
   shares the application's schema, such as the one of `Elarion.Queues`, the script on PostgreSQL held its tables without its functions,
   types and free sequences, and failed at the first trigger that calls one. **[BREAKING]** for a custom `IMigrationDatabaseTools`:
   `SchemaDumpOptions.Tables` is gone. Write everything but what `ExcludedSchemas`, `ExcludedTables` and `ExcludedObjects` name.
+- **`db dump` keeps what a stream put on tables of other streams** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). An
+  index, a trigger, a column or a constraint that the application had put on a table of the queue or of a module was missing from its
+  baseline script, and the command did not say so. The other way round, `db dump --stream <name>` wrote what the application had put on
+  the stream's tables, and the application's own step then failed on a new database with "already exists". Write such a script again
+  with `db dump`; databases that exist never run it. **[BREAKING]** for a custom `IMigrationDatabaseTools`: `DescribeObjectsAsync` takes
+  the options of the dump, names every entry of it, tables and indexes included, and has no default. A table in `ExcludedObjects` goes
+  alone, one in `ExcludedTables` with everything on it.
 - **`EnforceTenantRows()` refuses a connection pooler instead of reading another tenant's rows** (`Elarion.Sql`,
   `Elarion.Sql.PostgreSql`, ADR-0321) **[BREAKING]** for a host whose connection string leads to one. The tenant is a setting of the
   database session. Behind a pooler in transaction mode, such as PgBouncer, and with Npgsql's `Multiplexing=true`, a hand-written

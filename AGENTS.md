@@ -16,8 +16,9 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
   npm workspace the root `package.json` declares.
 - `tests/`: `Elarion.Tests` (the one test project), `Elarion.Tests.Fixtures` (modules that `Elarion.Generators`
   builds as an application's assembly, for the tests and the benchmarks that need generated code), `Elarion.Benchmarks`,
-  `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs, and `Elarion.AotHost`, the
-  application CI publishes with Native AOT and calls (`aot-smoke.sh`) to check the packages no sample uses.
+  `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs, `Elarion.AotHost`, the
+  application CI publishes with Native AOT and calls (`aot-smoke.sh`) to check the packages no sample uses, and
+  `Elarion.OperatorHost`, which has the packages' operator modules and from which the schemas of their pages are written.
 - `samples/`: applications that show the intended use of the framework.
 - `docs/`: project knowledge beyond the code, and the content source of the documentation website. Two kinds
   of pages, told apart by extension: `.mdx` pages are published and describe shipped behavior; `.md` pages
@@ -62,9 +63,9 @@ npm pack --dry-run --workspace src/elarion-ui        # each npm package you chan
 
 The npm packages and the samples' web apps and UI packages are one npm workspace (root `package.json`, one
 `package-lock.json`, ADR-0199): install at the root, never in a member's folder, and add a new sample web app or UI
-package that links a package with `file:` to `workspaces`. `Elarion.Jobs`,
-`Elarion.Devices` and `Elarion.Devices.Updates` carry their module's UI package (`web/` in the project's folder, a workspace
-member): `dotnet pack` refuses the package while that UI package is not built, so run `npm ci && npm run build` before `dotnet build` when you pack.
+package that links a package with `file:` to `workspaces`. `Elarion.Jobs`, `Elarion.Auditing`,
+`Elarion.Settings`, `Elarion.Workflows`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their module's UI package (`web/` in the
+project's folder, a workspace member): `dotnet pack` refuses the package while that UI package is not built, so run `npm ci && npm run build` before `dotnet build` when you pack.
 
 Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant performance-sensitive changes. The `net11.0`
 build compiles with runtime async (ADR-0092; `ElarionRuntimeAsync=false` opts out); when a change touches async hot paths,

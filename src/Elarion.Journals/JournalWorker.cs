@@ -253,7 +253,7 @@ internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService
         _running[run] = done.Task;
         // The loop's own flow does not travel into the handlers.
         ThreadPool.UnsafeQueueUserWorkItem(static state => _ = state.Worker.RunAsync(state.Store, state.Lease, state.Slice, state.Page, state.Run, state.Done),
-            (Worker: this, Store: store, store.Lease, Slice: slice, Page: page, Run: run, Done: done), false);
+            (Worker: this, Store: store, slice.Lease, Slice: slice, Page: page, Run: run, Done: done), false);
         return true;
     }
 

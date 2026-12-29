@@ -19,6 +19,9 @@
     <!-- Framework audit trail (ADR-0045, ADR-0145): the durable trail on the SQL session, with its own migration
          stream. Handlers opt in with [Auditable]. -->
     <ProjectReference Include="..\..\..\src\Elarion.Auditing\Elarion.Auditing.csproj"/>
+    <!-- Settings the application's people change while it runs (DunningSettings): the declarations and ISettingsManager,
+         which reads the value in force. They are kept in the host's database. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Settings\Elarion.Settings.csproj"/>
     <!-- Declarative request validation (ADR-0027): referencing Elarion.Validation is what activates the
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
          IValidatableInfoResolvers wired through each module's ConfigureDefaultServices. -->

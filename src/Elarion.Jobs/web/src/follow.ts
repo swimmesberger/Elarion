@@ -7,10 +7,8 @@
 // `["jobs.list", params]` for the list. An event touches those keys only. Without client events in the host, or without
 // the permission of `jobs.get` (the topic's), the page subscribes to nothing and the refresh button is the way to read
 // again.
-import {useEffect} from "react"
 import {useQueryClient, type QueryClient} from "@tanstack/react-query"
-import type {ClientEventSource} from "@swimmesberger/elarion-ui-headless"
-import {useCanCall, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {useCanCall, useFollow} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
 import type {JobsMethods} from "./types.js"
 import {isPostponed} from "./format.js"
@@ -23,12 +21,6 @@ export const JOBS_CHANGED = "jobs.changed"
 /** What `jobs.changed` carries: a job as it stands after the change, or, with `readAgain`, no job at all. */
 export type JobChanged = RpcEventPayload<"jobs.changed">
 
-/**
- * How long the list waits after an event before it reads again, in milliseconds: the events of that time are one read.
- * A node sends the changes of a quarter of a second together, so a busy queue costs a read every half second at most.
- */
-export const LIST_READ_DELAY_MS = 500
-
 type Details = JobsMethods["jobs.get"]["result"]
 
 /**
@@ -36,68 +28,29 @@ type Details = JobsMethods["jobs.get"]["result"]
  * its state or attempts, an event that tells to read again, and a reconnect read the job again.
  */
 export function useFollowJob(jobId: string): void {
-  const events = useFollowedEvents()
   const queryClient = useQueryClient()
-  useEffect(() => {
-    if (events === undefined) return
-    const key = ["jobs.get", {id: jobId}] as const
-    const read = () => void queryClient.invalidateQueries({queryKey: key, exact: true})
-    const unsubscribe = events.subscribe(JOBS_CHANGED, (payload) => {
-      const change = readChange(payload)
-      if (change === undefined) return
-      if (change.readAgain) read()
-      else if (change.id === jobId && !patch(queryClient, key, change)) read()
-    })
-    const connected = events.onConnected?.(read)
-    return () => {
-      unsubscribe()
-      connected?.()
-    }
-  }, [events, queryClient, jobId])
+  const key = ["jobs.get", {id: jobId}] as const
+  useFollow<JobChanged>(JOBS_CHANGED, {
+    schema: rpcEventPayloadSchemas[JOBS_CHANGED],
+    allowed: useMayFollow(),
+    concerns: (change) => change.id === jobId && !patch(queryClient, key, change),
+    read: () => queryClient.invalidateQueries({queryKey: key, exact: true}),
+  })
 }
 
-/**
- * Keeps the job list current with the jobs' client events: any event, and a reconnect, read the list again, once per
- * {@link LIST_READ_DELAY_MS} however many events came in that time.
- */
+/** Keeps the job list current with the jobs' client events: any event, and a reconnect, read the list again. */
 export function useFollowJobList(): void {
-  const events = useFollowedEvents()
   const queryClient = useQueryClient()
-  useEffect(() => {
-    if (events === undefined) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const readNow = () => {
-      if (timer !== undefined) clearTimeout(timer)
-      timer = undefined
-      void queryClient.invalidateQueries({queryKey: ["jobs.list"]})
-    }
-    const readSoon = () => {
-      timer ??= setTimeout(readNow, LIST_READ_DELAY_MS)
-    }
-    const unsubscribe = events.subscribe(JOBS_CHANGED, (payload) => {
-      if (readChange(payload) !== undefined) readSoon()
-    })
-    // After a reconnect the list may have missed events: read at once.
-    const connected = events.onConnected?.(readNow)
-    return () => {
-      unsubscribe()
-      connected?.()
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [events, queryClient])
+  useFollow<JobChanged>(JOBS_CHANGED, {
+    schema: rpcEventPayloadSchemas[JOBS_CHANGED],
+    allowed: useMayFollow(),
+    read: () => queryClient.invalidateQueries({queryKey: ["jobs.list"]}),
+  })
 }
 
-// The shell's client events, when the host has them and the user holds the topic's permission (`jobs.get`): a
-// subscription the server would refuse is never made.
-function useFollowedEvents(): ClientEventSource | undefined {
-  const {events} = useShell()
-  const mayGet = useCanCall(useJobsClient(), "jobs.get").allowed
-  return mayGet ? events : undefined
-}
-
-function readChange(payload: unknown): JobChanged | undefined {
-  const parsed = rpcEventPayloadSchemas[JOBS_CHANGED].safeParse(payload)
-  return parsed.success ? parsed.data : undefined
+// Whether the caller holds the topic's permission (`jobs.get`).
+function useMayFollow(): boolean {
+  return useCanCall(useJobsClient(), "jobs.get").allowed
 }
 
 // Takes a change into the shown job when it changes only what the event carries in full: its progress, under the same

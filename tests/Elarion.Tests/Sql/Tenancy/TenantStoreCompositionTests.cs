@@ -146,8 +146,8 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog"],
-                    "only the tenant catalog and the jobs, messages and entries of the whole application belong to no tenant here");
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog", "Elarion.Auditing.Catalog"],
+                    "only the tenant catalog, the jobs, messages and entries of the whole application and the audit records of calls in no tenant belong to no tenant here");
         }
     }
 
