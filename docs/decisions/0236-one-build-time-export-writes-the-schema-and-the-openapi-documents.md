@@ -11,6 +11,8 @@ status: stable
 - Date: 2026-12-18
 - Amends: [ADR-0026](0026-openapi-http-transport.md) (the OpenAPI document is no longer exported by Microsoft's tool,
   and the two exporters were not aligned)
+- Amended by: [ADR-0315](0315-a-released-contract-is-kept-until-somebody-takes-it-back.md) (the export writes one
+  more document and compares them with those of the last release)
 - Related: [ADR-0161](0161-the-operation-wire.md) (the export reads the prefix from the mapped routes),
   [ADR-0214](0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md) (one start writes every
   UI package's schema), [ADR-0233](0233-an-http-api-is-a-named-set-of-endpoints-the-host-maps.md) (one document per HTTP API),

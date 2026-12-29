@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0161: Contracts that outlive a build"
 description: "A build compares the operations, events, HTTP APIs and stored payloads with those of the last release and warns of each change an old client, an old node or an old row does not survive; one table holds the rules, one command accepts a break, and a payload a node cannot read waits for one that can."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0161: Contracts that outlive a build
 

@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0315: A released contract is kept until somebody takes it back"
 description: "The contracts something outside the running build still holds, a client or a row, are one notion with one table of rules; the build compares them with a committed copy of the last release and warns of each break; a break is accepted by changing that copy; a payload a node cannot read waits for a node that can."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T18:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0315: A released contract is kept until somebody takes it back
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Amends: [ADR-0236](0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md) (the export writes one
   more document and compares; the comparison reads the JSON of an OpenAPI document, still without a reference to an OpenAPI

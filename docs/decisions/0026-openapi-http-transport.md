@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-02
+- Amended by: [ADR-0315](0315-a-released-contract-is-kept-until-somebody-takes-it-back.md) (the document of an HTTP
+  API says that a required idempotency key is required)
 - Related: [ADR-0023](0023-canonical-json-serialization.md) (the canonical JSON the schema pipeline reads),
   [ADR-0017](0017-dependency-light-core.md) (opt-in sibling packages carry heavy runtime dependencies),
   [ADR-0021](0021-idempotency.md) (the `[Idempotent]` contract this advertises over HTTP),

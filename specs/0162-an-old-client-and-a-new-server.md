@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0162: An old client and a new server"
 description: "A page that stayed open over a deployment goes on working: a value it does not know passes instead of failing the whole answer, it learns of the new server with its next call and updates itself at the next safe moment, and an error that comes from page and server not fitting together says so."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0162: An old client and a new server
 

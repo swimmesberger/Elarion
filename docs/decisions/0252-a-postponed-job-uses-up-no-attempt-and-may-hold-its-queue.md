@@ -9,6 +9,8 @@ status: stable
 - Status: Accepted
 - Date: 2026-12-21
 - Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (decision 7: which answers are failures)
+- Amended by: [ADR-0315](0315-a-released-contract-is-kept-until-somebody-takes-it-back.md) (a second reason to wait
+  without using up an attempt: the node cannot read the message)
 - Related: [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first, SQLite second)
 
 ## Context

@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0316: A generated client passes what it does not know and hears of a new server"
 description: "The generated client lets a new enum value and a new kind in an answer pass instead of failing the whole answer, its TypeScript types stay closed, and each answer names the build of the server, so a page asks for its own update as soon as the server changed."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T18:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0316: A generated client passes what it does not know and hears of a new server
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 - Amends: [ADR-0083](0083-installable-app-shell.md) (the update watcher has a second trigger)
 - Related: [ADR-0315](0315-a-released-contract-is-kept-until-somebody-takes-it-back.md) (the rules and the check),

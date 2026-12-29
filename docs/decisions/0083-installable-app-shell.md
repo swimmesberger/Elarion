@@ -8,6 +8,8 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-10-08
+- Amended by: [ADR-0316](0316-a-generated-client-passes-what-it-does-not-know-and-hears-of-a-new-server.md) (the
+  update watcher has a second trigger: the build that an answer of the server names)
 - Related: [ADR-0076](0076-web-push.md) (Web Push, whose service-worker module this composes with),
   [ADR-0032](0032-frontend-contribution-model.md) (applications own their payloads and shell composition),
   [ADR-0017](0017-dependency-light-core.md) (opt-in siblings, no heavy defaults), and the
