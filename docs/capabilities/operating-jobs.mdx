@@ -49,7 +49,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 
 - **Permissions:** each operation requires the permission of its own name, such as `jobs.retryMany`. The set `Read`
   holds the six that change nothing, `Operate` holds all eighteen. A role that the host grants every permission
-  (`GrantAll`) holds these too.
+  (`GrantAll`) holds these too. A host with tenants has [one more](#tenants), for the people who work for all of them.
 - **Where they are offered:** on the operation wire and over connections. They become
   [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Jobs`, as for every
   module.
@@ -223,14 +223,30 @@ The operations see what [`IJobs`](/docs/capabilities/jobs#following-cancelling-a
 
 - **In a tenant:** that tenant's jobs. A job of another tenant is not listed, and its id answers as one that does not
   exist. The counts of `jobs.queues.list` are that tenant's jobs.
-- **In no tenant or in the system scope:** every job of the store. Under a
+- **In no tenant, with the permission `jobs.allTenants`,** or in the system scope: every job of the store. Under a
   [store per tenant](/docs/capabilities/tenant-stores) that store is the tenant catalog, which keeps the
   [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
+- **In no tenant without it:** nothing. Every operation but `jobs.schedules.list` is refused with `jobs.tenant_required`.
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("tenant-admin", ElarionPermissionSets.Jobs.Operate)      // in their tenant
+    .Grant("operator",                                              // for the whole application, in no tenant
+        ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Jobs.AllTenants)));
+```
+
+- **It goes beside the permission of an operation** and allows none by itself. Neither `Read` nor `Operate` holds it; a role with
+  every permission (`GrantAll`) does.
+- **Do not grant it to people of a tenant,** and give them no role with every permission. A person whose sign-in names no tenant, or two, is in
+  no tenant too, and with the permission reaches the jobs of all.
+- **In a tenant it changes nothing.**
+- **A host without tenants** does not ask for it. Most applications have none, and need no line for this.
+- **Your code is not asked.** `IJobs` and `ISchedules` answer in no tenant as they always did: a background task is there.
 
 A pause is the store's, for a queue and for a schedule alike, so who may change one depends on how the host keeps its
 tenants:
 
-| Host | A caller in a tenant | A caller in no tenant or the system scope |
+| Host | A caller in a tenant | A caller in no tenant with `jobs.allTenants`, or in the system scope |
 | --- | --- | --- |
 | One store that the tenants share | Is refused: a queue holds the jobs of every tenant, and a schedule's job runs in no tenant. Listing is allowed. | Pauses, resumes and runs for the application. |
 | A store per tenant | Changes the queues and schedules of its own store. | Changes those of the tenant catalog. |
@@ -300,8 +316,8 @@ a job subscribes to it and reads again, or applies the change, without a reload.
   its stream reconnects.
 - **It follows the rule of `jobs.get`.** The topic is [per tenant](/docs/capabilities/events/client-events#per-tenant-topics)
   and needs the permission `jobs.get`: a subscriber in a tenant hears that tenant's jobs, a subscriber in no tenant
-  every job of the store it reads. Under a [store per tenant](/docs/capabilities/tenant-stores) a tenant's job is
-  told to that tenant only.
+  who holds `jobs.allTenants` every job of the store it reads, and one who does not hears nothing. Under a
+  [store per tenant](/docs/capabilities/tenant-stores) a tenant's job is told to that tenant only.
 - **Changes are merged.** Each node keeps the last change of each job for a quarter of a second and then sends it.
   When more than 50 jobs of one tenant changed in that time, the node sends one event `{readAgain: true}` that names
   no job in their place, so a busy queue costs a few events a second and not one per job. On [several nodes](/docs/capabilities/node-hints)
@@ -353,7 +369,8 @@ export const labels = createLabels({
   confirmation. The result shows the counts by outcome, and a further step goes on with the next jobs. Both are off
   while the filter is empty.
 - **A refusal is shown as what it is,** next to the control: a job that cannot be retried, a newer job that waits, a
-  step's job whose workflow run is what has to go on, or a change that would hold for the whole application while the user works in one tenant.
+  step's job whose workflow run is what has to go on, a change that would hold for the whole application while the user works in one
+  tenant, or a user in no tenant who may not see the jobs of all.
 - **Every text is a label** under `jobs.*`. The page has no brand, no layout of its own and one navigation item, which
   the shell places.
 - **The page follows `jobs.changed`.** An open job shows a change of state and progress as it happens, and the list

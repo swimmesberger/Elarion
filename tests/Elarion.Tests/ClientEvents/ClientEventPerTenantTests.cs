@@ -21,6 +21,7 @@ namespace Elarion.Tests.ClientEvents;
 public sealed partial class ClientEventPerTenantTests {
     private const string PerTenantTopic = "test.invoiceChanged";
     private const string SharedTopic = "test.noticeChanged";
+    private const string AllTenants = "invoices.allTenants";
 
     private sealed record InvoiceChanged : IClientEvent {
         public required Guid InvoiceId { get; init; }
@@ -37,6 +38,12 @@ public sealed partial class ClientEventPerTenantTests {
     private static void DefaultTopics(ClientEventsBuilder events) {
         events
             .AddTopic<InvoiceChanged>(PerTenantTopic, static topic => topic.PerTenant())
+            .AddTopic<NoticeChanged>(SharedTopic);
+    }
+
+    private static void TopicsThatAskForAllTenants(ClientEventsBuilder events) {
+        events
+            .AddTopic<InvoiceChanged>(PerTenantTopic, static topic => topic.PerTenant(AllTenants))
             .AddTopic<NoticeChanged>(SharedTopic);
     }
 
@@ -171,6 +178,53 @@ public sealed partial class ClientEventPerTenantTests {
         var resolution = await ResolveAsync(provider, "alice", "tenant-a");
 
         Scopes(resolution).Should().Equal(ClientEventScope.NoTenant, ClientEventScope.User("alice"));
+    }
+
+    [Fact]
+    public async Task Spec0085_FR014_InNoTenant_ATopicThatAsksForAPermission_IsSilentWithoutIt_AndTheOtherTopicsGoOn() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = BuildProvider(configure: TopicsThatAskForAllTenants, configureServices: static services =>
+            services.AddScoped<IPermissionChecker>(static sp => new HolderOnly(sp.GetRequiredService<ICurrentUser>(), "olga", AllTenants)));
+        ClientEventSubscriptionRequest[] both = [
+            new() { Topic = PerTenantTopic }, new() { Topic = SharedTopic }
+        ];
+
+        var rita = await ResolveAsync(provider, "rita", null, both);
+        rita.Status.Should().Be(ClientEventSubscriptionStatus.Resolved, "a refusal would end the stream for every topic of the request");
+        rita.Subscriptions.Select(static s => (s.Topic, s.Scope)).Should().Equal((PerTenantTopic, ClientEventScope.User("rita")),
+            (SharedTopic, ClientEventScope.Global), (SharedTopic, ClientEventScope.User("rita")));
+        Scopes(await ResolveAsync(provider, "olga", null)).Should().Equal(ClientEventScope.NoTenant, ClientEventScope.User("olga"));
+        // In a tenant the permission changes nothing, and a stream the application opens in the system scope is its own.
+        foreach (var user in new[] { "rita", "olga" })
+            Scopes(await ResolveAsync(provider, user, "tenant-a")).Should().Equal(ClientEventScope.Tenant("tenant-a"), ClientEventScope.User(user));
+        Scopes(await ResolveAsync(provider, "rita", null, systemScope: true)).Should().Contain(ClientEventScope.NoTenant);
+
+        var publisher = provider.GetRequiredService<IClientEventPublisher>();
+        using var silent = provider.GetRequiredService<IClientEventSubscriptionSource>().Subscribe(rita.Subscriptions);
+        using var told = await SubscribeAsync(provider, "olga", null);
+        await publisher.PublishAsync(new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.NoTenant, ct);
+        Drain(silent).Should().BeEmpty();
+        Drain(told).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Spec0085_FR014_WithoutAChecker_NobodyHoldsThePermission_AndAHostWithoutTenants_AsksNobody() {
+        await using var tenants = BuildProvider(configure: TopicsThatAskForAllTenants);
+        await using var none = BuildProvider(false, TopicsThatAskForAllTenants);
+
+        Scopes(await ResolveAsync(tenants, "rita", null)).Should().Equal(ClientEventScope.User("rita"));
+        Scopes(await ResolveAsync(none, "rita", null)).Should().Equal(ClientEventScope.NoTenant, ClientEventScope.User("rita"));
+        tenants.GetRequiredService<ClientEventTopicCatalog>().FindByName(PerTenantTopic)!.AllTenantsPermission.Should().Be(AllTenants);
+    }
+
+    [Fact]
+    public async Task Spec0085_FR014_ACallerWithoutAUserId_WhoIsLeftWithNothingToObserve_IsAnsweredNotFound() {
+        await using var provider = BuildProvider(configure: TopicsThatAskForAllTenants, configureServices: static services =>
+            services.AddScoped<ICurrentUser, Nameless>());
+
+        (await ResolveAsync(provider, "", null)).Status.Should().Be(ClientEventSubscriptionStatus.NotFound);
+        var both = await ResolveAsync(provider, "", null, [new() { Topic = PerTenantTopic }, new() { Topic = SharedTopic }]);
+        Scopes(both).Should().Equal(ClientEventScope.Global);
     }
 
     [Fact]
@@ -333,6 +387,28 @@ public sealed partial class ClientEventPerTenantTests {
 
         public string? Resolve() {
             return TenantId;
+        }
+    }
+
+    /// <summary>A signed-in caller whose sign-in carries no user id, such as a service account's.</summary>
+    private sealed class Nameless : ICurrentUser {
+        public string UserId => "";
+
+        public string? Email => null;
+
+        public IReadOnlyList<string> Roles => [];
+
+        public bool IsAuthenticated => true;
+
+        public bool IsInRole(string role) {
+            return false;
+        }
+    }
+
+    /// <summary>One user holds one permission.</summary>
+    private sealed class HolderOnly(ICurrentUser user, string holder, string permission) : IPermissionChecker {
+        public bool Holds(string asked) {
+            return user.UserId == holder && asked == permission;
         }
     }
 

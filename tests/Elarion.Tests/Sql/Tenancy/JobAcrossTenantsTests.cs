@@ -773,8 +773,8 @@ public sealed class SqliteJobAcrossTenantsOneDatabaseTests(SqliteJobStoreFixture
     : JobAcrossTenantsOneDatabaseTests(fixture), IClassFixture<SqliteJobStoreFixture>;
 
 /// <summary>
-/// Jobs stay simple without tenants (spec 0070, FR-015): no public member of the job contracts names a tenant, and the job
-/// store references no tenancy package.
+/// Jobs stay simple without tenants (spec 0070, FR-015): no public member of the job contracts names a tenant, but for the
+/// permission with which a person in no tenant operates the jobs of all, and the job store references no tenancy package.
 /// </summary>
 public sealed class JobContractsNameNoTenantTests {
     [Fact]
@@ -792,9 +792,12 @@ public sealed class JobContractsNameNoTenantTests {
                 .Select(member => $"{type.Name}.{member.Name}")
                 .Prepend(type.Name))
             .Where(static name => name.Contains("Tenant", StringComparison.OrdinalIgnoreCase))
+            .Distinct()
             .ToList();
 
-        named.Should().BeEmpty();
+        // What the operator module names (spec 0082, FR-047): the permission, the generated names of it and of its set, and the
+        // refusal without it. Nobody who writes, enqueues or schedules a job meets them.
+        named.Should().BeEquivalentTo("JobsModule.AllTenants", "Jobs.AllTenants", "JobsErrors.TenantRequired");
     }
 
     [Fact]

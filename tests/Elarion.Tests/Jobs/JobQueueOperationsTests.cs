@@ -310,10 +310,7 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     private async Task<JobTestHost> OperatorHostAsync(bool tenants = false, bool running = false,
         Action<IServiceCollection>? configure = null) {
         var host = await HostAsync(configure: services => {
-            if (tenants) {
-                services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionTenantScoping();
-            }
+            if (tenants) services.AddElarionTenantScoping();
 
             JobOperationsTests.ComposeModule(services, _trail);
             configure?.Invoke(services);
@@ -398,8 +395,11 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
 
+        // The jobs of the catalog are no tenant's (FR-047).
+        var refused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" });
+        refused.Error.Code.Should().Be(JobsErrors.TenantRequired);
         var acmePaused = await CallAsync<PauseQueue, QueueInfo>(host, "acme", new PauseQueue { Name = "default", Note = "acme" });
-        var catalogPaused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" });
+        var catalogPaused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" }, JobOperationsTests.Application);
         var acme = await EnqueueAsync(host, "acme");
         var globex = await EnqueueAsync(host, "globex");
         var worker = host.Services.GetRequiredService<QueueWorker>();
@@ -416,7 +416,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             (await PausesAsync(host, "acme")).Should().Be(1);
             var listed = await CallAsync<ListQueues, QueueList>(host, "acme", new ListQueues());
             listed.Value.Queues.Single(static queue => queue.Name == "default").PauseNote.Should().Be("acme");
-            var catalogList = await CallAsync<ListQueues, QueueList>(host, null, new ListQueues());
+            var catalogList = await CallAsync<ListQueues, QueueList>(host, null, new ListQueues(), JobOperationsTests.Application);
             catalogList.Value.Queues.Should().ContainSingle(static queue => queue.PausedAt != null)
                 .Which.PauseNote.Should().BeNull("the catalog's pause is its own");
         }
@@ -492,8 +492,9 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(TenantHost host, string? tenant,
-        TRequest request) {
+        TRequest request, string role = JobOperationsTests.Operator) {
         await using var scope = host.Enter(tenant);
+        scope.ServiceProvider.GetRequiredService<JobOperationsTests.TestCaller>().Role = role;
         return await scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>()
             .HandleAsync(request, Ct);
     }

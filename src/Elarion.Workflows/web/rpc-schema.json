@@ -2212,6 +2212,11 @@
     },
     "permissions": [
       {
+        "permission": "workflows.allTenants",
+        "resource": "workflows",
+        "verb": "allTenants"
+      },
+      {
         "permission": "workflows.list",
         "resource": "workflows",
         "verb": "list"
@@ -2268,6 +2273,16 @@
       }
     ],
     "permissionSets": [
+      {
+        "id": "workflows:allTenants",
+        "module": "Workflows",
+        "name": "allTenants",
+        "label": "Reach the workflow runs of every tenant",
+        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
+        "permissions": [
+          "workflows.allTenants"
+        ]
+      },
       {
         "id": "workflows:operate",
         "module": "Workflows",

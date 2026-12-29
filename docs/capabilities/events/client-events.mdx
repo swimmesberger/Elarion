@@ -143,7 +143,7 @@ that opens the stream, as it takes the user. Nothing the client sends names a te
 | Subscriber | Receives what was published for |
 | --- | --- |
 | In tenant A | `Tenant("A")`, and its own user |
-| In no tenant, or in the system scope | `NoTenant`, and its own user |
+| In no tenant, or in the system scope | `NoTenant`, and its own user; see below for a topic that asks for a permission |
 | In a host without [multi-tenancy](/docs/capabilities/multi-tenancy) | `NoTenant`, and its own user |
 
 - **Those outside the tenants are told when the publisher says so.** An event for tenant A reaches tenant A only.
@@ -154,13 +154,22 @@ that opens the stream, as it takes the user. Nothing the client sends names a te
 - **A resource works as before:** the application's [subscription authorizer](#4-map-the-endpoint) decides it.
   `[PerTenant]` together with `[AllowAnyResource]` is a build error (`ELCEV004`), because a routing key that every
   tenant can name would cross the tenants.
-- **"In no tenant" is whatever the tenant context says.** A signed-in user whose tenant the resolver did not find
-  is in no tenant too, and receives what was published for `NoTenant`, as the Jobs module's operations let such a
-  caller read every job. A host where every user belongs to a tenant refuses a request whose tenant is not found,
-  and keeps the topic's permission for those who may look across tenants.
+- **"In no tenant" is whatever the tenant context says.** A signed-in user whose tenant the resolver did not find, or
+  whose sign-in names two, is in no tenant too, and receives what was published for `NoTenant`. When that says
+  something about every tenant's records, name the permission of the people who may hear it:
+
+  ```csharp
+  [PerTenant(AllTenantsPermission = "invoices.allTenants"), RequirePermission("invoices", Verbs.Read)]
+  public sealed record InvoiceChanged : IClientEvent { /* … */ }
+  ```
+
+  A subscriber in no tenant who does not hold it receives nothing for `NoTenant`. The subscription is not refused, since
+  one refused topic would end the stream for the others. In a tenant and in a host without multi-tenancy nobody is
+  asked. The events of the Jobs and Workflows modules do this with `jobs.allTenants` and `workflows.allTenants`.
 - The tenant of a stream is fixed when it opens. A page that changes its tenant opens a new stream.
 
-The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerTenant())`. The decision and
+The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerTenant())`, or
+`t.PerTenant("invoices.allTenants")` with the permission. The decision and
 its rejected alternatives are in
 [ADR-0240](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md).
 

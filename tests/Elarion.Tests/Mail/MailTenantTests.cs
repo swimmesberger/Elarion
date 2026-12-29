@@ -1,6 +1,8 @@
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Mail;
+using Elarion.Mail.Operations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
 using Elarion.Testing.PostgreSql;
@@ -8,6 +10,7 @@ using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
+using Elarion.Tests.MultiTenancy;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -142,6 +145,16 @@ public abstract class MailTenantStoreScenarios {
         Assert.Contains("Enter the tenant first", refused.Message);
     }
 
+    [Fact]
+    public async Task Spec0158_FR049_EveryOperationInNoTenant_IsRefused_AlsoWithThePermissionForAllTenants() {
+        await using var host = new TenantMailHost(this);
+        await host.InitializeAsync();
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await using var own = host.Services.CreateAsyncScope();
+        Assert.Equal(OperationsInNoTenant.Of(typeof(MailModule)),
+            await OperationsInNoTenant.RefusedAsync(own.ServiceProvider, typeof(MailModule), MailOperationErrors.TenantRequired, Ct));
+    }
+
     private sealed class TenantMailHost(MailTenantStoreScenarios scenarios) : TenantStoreTestFixture(scenarios.Server, "acme", "globex") {
         private ServiceProvider? _provider;
 
@@ -151,6 +164,7 @@ public abstract class MailTenantStoreScenarios {
                 scenarios.AddTenantStores(services, database);
                 services.AddElarionQueues(configure: static options => options.RunWorker = false);
                 services.AddSingleton(Protection.ProtectionTestKeys.Ephemeral());
+                services.AddSingleton<IPermissionChecker, HoldsEverything>();
                 services.AddElarionMail(configure: static options => options.Service = MailService.Capture);
             }).BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);

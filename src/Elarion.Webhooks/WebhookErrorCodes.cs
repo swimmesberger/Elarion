@@ -38,6 +38,9 @@ public static class WebhookErrorCodes {
     /// <summary>A cursor that the list did not answer.</summary>
     public const string MalformedCursor = "webhooks.malformed_cursor";
 
-    /// <summary>Under a store per tenant, a call in no tenant: the application's own store has no webhooks.</summary>
+    /// <summary>
+    /// The host has tenants, the call is in none, and the caller does not hold <see cref="Operations.WebhooksModule.AllTenants"/>, with
+    /// which a person reaches the webhooks of every tenant. Under a store per tenant also with it: the application's own store has none.
+    /// </summary>
     public const string TenantRequired = "webhooks.tenant_required";
 }

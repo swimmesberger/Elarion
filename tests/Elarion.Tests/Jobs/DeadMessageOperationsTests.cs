@@ -210,10 +210,7 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
 
     private Task<JobTestHost> OperatorHostAsync(bool tenants = false) {
         return HostAsync(configure: services => {
-            if (tenants) {
-                services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionTenantScoping();
-            }
+            if (tenants) services.AddElarionTenantScoping();
 
             TestJobs.AddOrdered(services);
             services.AddSingleton<IQueueHandlerSource, Consumers>();

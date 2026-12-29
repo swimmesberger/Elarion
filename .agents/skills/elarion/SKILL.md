@@ -751,6 +751,9 @@ the Vite dev server and proxy the operations to the host.
   `ElarionPermissionSets.AuditTrail.ReadAllTenants` for the module's operations. For people who operate the application, name the
   module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`,
   and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
+  The same holds for the people who operate jobs, workflows, mails and webhooks of a host **with tenants** from no tenant: beside `Read` or
+  `Operate` they need `ElarionPermissionSets.Jobs.AllTenants` (`Workflows`, `Mail`, `Webhooks`), else each call is refused with
+  `jobs.tenant_required`. Never give it, or `GrantAll`, to people of a tenant. A host without tenants needs no such line.
   Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and
   `audit.field.Invoice.TotalCents`.
 - **A value an administrator changes while the application runs is a setting, not a table and a form.** Declare it in a

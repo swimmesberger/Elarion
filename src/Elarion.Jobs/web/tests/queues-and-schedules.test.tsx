@@ -66,6 +66,13 @@ describe("the queues", () => {
       "This change holds for the whole application, and you are working in one tenant. Make it outside a tenant.")
   })
 
+  it("says what the refusal jobs.tenant_required means, to a person in no tenant (FR-047)", async () => {
+    const server = fakeServer({"jobs.queues.list": () => problem(403, "jobs.tenant_required", "The call is in no tenant.")})
+    renderPage(<QueuesPage/>, {fetch: server.fetch})
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "You are in no tenant. Enter one to see its jobs, or ask for the permission to see those of every tenant.")
+  })
+
   it("offers no pause or resume to a caller who holds only the reading permissions", async () => {
     const server = fakeServer({"jobs.queues.list": () => queues})
     renderPage(<QueuesPage/>, {fetch: server.fetch, permissions: READ})

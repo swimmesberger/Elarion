@@ -24,6 +24,11 @@ namespace Elarion.Abstractions.ClientEvents;
 /// routing key that every tenant shares would cross them (build error <c>ELCEV004</c>). The imperative
 /// equivalent is <c>PerTenant()</c> on the topic's options in <c>AddElarionClientEvents</c>.
 /// </para>
+/// <para>
+/// A publisher that also publishes for <see cref="ClientEventScope.NoTenant"/> tells whoever is in no tenant what happens in all of
+/// them, and a person whose sign-in names no tenant, or two, is in none as well. <see cref="AllTenantsPermission"/> names the
+/// permission it takes to be told.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -36,4 +41,15 @@ namespace Elarion.Abstractions.ClientEvents;
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
-public sealed class PerTenantAttribute : Attribute;
+public sealed class PerTenantAttribute : Attribute {
+    /// <summary>
+    /// The permission (<c>{resource}.{verb}</c>) a subscriber in no tenant needs, in a host with tenants, to receive what is
+    /// published for <see cref="ClientEventScope.NoTenant"/>; <see langword="null"/>, the default, when nobody needs one.
+    /// </summary>
+    /// <remarks>
+    /// Without it the subscription is accepted and stays silent, apart from what is published for the user: the topics of a page
+    /// share one stream, which a refusal would end for all of them. It is not asked of a subscriber in a tenant or in the system
+    /// scope, nor in a host without multi-tenancy.
+    /// </remarks>
+    public string? AllTenantsPermission { get; init; }
+}

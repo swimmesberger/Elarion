@@ -10,6 +10,8 @@ status: stable
 - Date: 2026-12-28
 - Amends: [ADR-0140](0140-the-module-model.md) (the author declares nothing about composition),
   [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md) (a referenced module is composed)
+- Amended by: [ADR-0326](0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md) (the row on tenants: a
+  caller in no tenant needs the module's permission `allTenants`)
 - Related: [ADR-0112](0112-elarion-ships-ui-components.md) and
   [ADR-0214](0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md) to
   [ADR-0216](0216-the-application-places-modules-contributions.md) (UI packages),

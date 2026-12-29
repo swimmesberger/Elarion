@@ -49,7 +49,8 @@ public sealed record WorkflowSummary {
 
     /// <summary>
     /// How many runs the caller sees; <see langword="null"/> in no tenant where the host keeps a store per tenant, since each
-    /// tenant's runs are in its store.
+    /// tenant's runs are in its store, and for a caller in no tenant who may not see the runs of all tenants
+    /// (<see cref="WorkflowsModule.AllTenants"/>).
     /// </summary>
     public WorkflowRunCounts? Runs { get; init; }
 }
@@ -104,8 +105,9 @@ public sealed record WorkflowRunCounts {
 /// that are open, in trouble, stalled and failed, and every other name that stored runs have (spec 0165, FR-012).
 /// </summary>
 /// <remarks>
-/// It reads every run the caller sees once, to count them: 85 ms at a million runs. In no tenant under a store per tenant it
-/// answers without counts and is not refused (FR-024): which workflows there are is the application's, not a tenant's.
+/// It reads every run the caller sees once, to count them: 85 ms at a million runs. In no tenant it answers without counts
+/// under a store per tenant and to a caller without <see cref="WorkflowsModule.AllTenants"/>, and is not refused (FR-024, FR-029):
+/// which workflows there are is the application's, not a tenant's. A name that only stored runs have is left out there.
 /// </remarks>
 [Operation(WorkflowsModule.ListWorkflows, Transports = WorkflowsModule.Transports)]
 [Description("Lists the application's workflows with their signals and the form of the signals' values, their schedule, and how many of their runs are open, in trouble, stalled and failed.")]
@@ -120,7 +122,7 @@ internal sealed class ListWorkflowsHandler(
 
     /// <inheritdoc />
     public async ValueTask<Result<WorkflowList>> HandleAsync(ListWorkflows query, CancellationToken ct) {
-        var hasRuns = !WorkflowRunStore.IsOutsideTenant(services);
+        var hasRuns = WorkflowOperationErrors.OutsideTenant(services) is null;
         var counts = hasRuns
             ? (await runs.CountAsync(ct).ConfigureAwait(false)).ToDictionary(static row => row.Workflow, StringComparer.Ordinal)
             : [];

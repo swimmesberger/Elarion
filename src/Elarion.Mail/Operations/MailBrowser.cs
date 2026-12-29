@@ -21,11 +21,14 @@ internal sealed class MailBrowser(ISqlSession session, MailRecords records, IQue
         .CreateBuilder("newest", MailListRow.SortBy.Id, SortDirection.Descending)
         .Build();
 
-    /// <summary>Under a store per tenant the application's own store has no mails, so a call in no tenant has nothing to read.</summary>
+    /// <summary>
+    /// Why the caller reaches no mail (FR-049): under a store per tenant the application's own store has none, so a call in no tenant
+    /// has nothing to read, and elsewhere a caller in no tenant needs the permission for the mails of all.
+    /// </summary>
     public AppError? TenantMissing() {
         return TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null
-            ? AppError.BusinessRule("The mails are in the stores of the tenants. Call this in a tenant.", MailOperationErrors.TenantRequired)
-            : null;
+            ? AppError.Forbidden("The mails are in the stores of the tenants. Call this in a tenant.", MailOperationErrors.TenantRequired)
+            : NoTenantCaller.Refuse(services, MailModule.AllTenants, "see or change the mails of all tenants", MailOperationErrors.TenantRequired);
     }
 
     public async Task<MailPage> ListAsync(ListMails query, CancellationToken ct) {

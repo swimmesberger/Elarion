@@ -122,7 +122,7 @@ public sealed record WebhookDeliverySummary {
 [Operation(WebhooksModule.ListDeliveries, Transports = WebhooksModule.Transports)]
 [Description("Lists the webhook deliveries that match a filter (endpoint, state, event type, time), newest first, a page at a time, with the attempts, the last status and the next attempt.")]
 [ProducesError(WebhookErrorCodes.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class ListWebhookDeliveriesHandler(WebhookBrowser webhooks) : IHandler<ListWebhookDeliveries, Result<WebhookDeliveryPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookDeliveryPage>> HandleAsync(ListWebhookDeliveries query, CancellationToken ct) {
@@ -163,7 +163,7 @@ public sealed record WebhookDeliveryDetails {
 [Operation(WebhooksModule.GetDelivery, Transports = WebhooksModule.Transports)]
 [Description("Reads one webhook delivery by its id: the state, the attempts, the last status, and the JSON that is sent when the caller may read events of this type.")]
 [ProducesError(WebhookErrorCodes.DeliveryNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class GetWebhookDeliveryHandler(WebhookBrowser webhooks, WebhookCatalog catalog, EndpointAccess access)
     : IHandler<GetWebhookDelivery, Result<WebhookDeliveryDetails>> {
     /// <inheritdoc />
@@ -204,7 +204,7 @@ public sealed record ReplayedWebhookDelivery {
 [Auditable(RequiresTrail = false)]
 [Description("Sends one webhook delivery again, also one that arrived: the same event under the same id. One that waits already is not changed.")]
 [ProducesError(WebhookErrorCodes.DeliveryNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.BusinessRule)]
+[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeGone, ErrorKind.BusinessRule)]
 [ProducesError(WebhookErrorCodes.EndpointOff, ErrorKind.BusinessRule)]

@@ -15,6 +15,9 @@ public sealed record ScheduleList {
 }
 
 /// <summary>Lists the schedules with their definition, next time, last job and pause: what <see cref="ISchedules.ListAsync"/> answers.</summary>
+/// <remarks>
+/// It asks nobody for <see cref="JobsModule.AllTenants"/>: a schedule is the application's, and in a tenant the list answers the same.
+/// </remarks>
 [Operation(JobsModule.ListSchedules, Transports = JobsModule.Transports)]
 [Description("Lists the schedules of the application with their definition, next time, last job and pause.")]
 internal sealed class ListSchedulesHandler(ISchedules schedules) : IHandler<ListSchedules, Result<ScheduleList>> {
@@ -42,8 +45,9 @@ public sealed record PauseSchedule : ICommand {
 /// </summary>
 /// <remarks>
 /// On a host with one database a schedule's job runs in no tenant: the schedule is the application's, not a tenant's, so
-/// a caller in a tenant is refused there (<see cref="JobsErrors.ApplicationWide"/>), and pauses it in no tenant or
-/// in the system scope. Under a store per tenant a tenant pauses the schedule of its own store.
+/// a caller in a tenant is refused there (<see cref="JobsErrors.ApplicationWide"/>), and pauses it in no tenant, with the
+/// permission <see cref="JobsModule.AllTenants"/>, or in the system scope. Under a store per tenant a tenant pauses the schedule of
+/// its own store.
 /// </remarks>
 [Operation(JobsModule.PauseSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
@@ -51,6 +55,7 @@ public sealed record PauseSchedule : ICommand {
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class PauseScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<PauseSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
@@ -87,6 +92,7 @@ public sealed record ResumeSchedule : ICommand {
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class ResumeScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<ResumeSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
@@ -120,6 +126,7 @@ public sealed record RunScheduleNow : ICommand {
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
 internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<RunScheduleNow, Result<EnqueuedJob>> {
     /// <inheritdoc />
@@ -136,10 +143,11 @@ internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope au
     }
 }
 
-// What the schedule operations share: the name's check, the rule of tenants, the answer of an unknown name and the read
+// What the schedule operations share: the rules of tenants, the name's check, the answer of an unknown name and the read
 // after a change.
 internal static class Schedule {
     public static AppError? Refuse(string name, IServiceProvider services) {
+        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
         if (name.Length is 0 or > JobsModule.MaxNameLength)
             return AppError.Validation($"A schedule's name has 1 to {JobsModule.MaxNameLength} characters.",
                 JobsErrors.InvalidRequest);
@@ -147,7 +155,8 @@ internal static class Schedule {
         return JobStores.CrossesTenants(services)
             ? AppError.Forbidden(
                 $"The schedule of '{name}' is the application's: its job runs in no tenant, for every tenant of the store. "
-                + "Pause, resume or run it in no tenant or in the system scope.", JobsErrors.ApplicationWide)
+                + $"Pause, resume or run it in no tenant, with the permission {JobsModule.AllTenants}, or in the system scope.",
+                JobsErrors.ApplicationWide)
             : null;
     }
 

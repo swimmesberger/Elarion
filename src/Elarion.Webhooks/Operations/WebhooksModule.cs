@@ -13,7 +13,13 @@ namespace Elarion.Webhooks.Operations;
 /// <remarks>
 /// <para>
 /// The permission of the operation is not enough to let an event out: who lets an endpoint get one meets the requirements on its declaration
-/// as well. In a tenant the operations reach that tenant's endpoints, in no tenant every one of the store.
+/// as well. In a tenant the operations reach that tenant's endpoints, in the system scope every one of the store.
+/// </para>
+/// <para>
+/// In a host whose tenants share one store a caller who is in none needs the permission <see cref="AllTenants"/> beside that of the
+/// operation, and with it reaches the endpoints of every tenant and creates one that is no tenant's (ADR-0326). It is in the set
+/// <c>webhooks:allTenants</c> alone, so neither of the other two gives it. A host without tenants does not ask for it, and
+/// <c>webhooks.eventTypes.list</c> asks nobody: the event types are the application's.
 /// </para>
 /// <para>
 /// The operations are on the operation wire, over connections and on MCP; the two that answer a secret are not on MCP, where a model would
@@ -26,9 +32,13 @@ namespace Elarion.Webhooks.Operations;
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Webhooks.Read)
 ///     .Grant("admin", ElarionPermissionSets.Webhooks.Operate)));
+///
+/// // Only in a host with tenants, for the people who work for the whole application:
+/// //  .Grant("operator", ElarionPermissionSets.Webhooks.Operate, ElarionPermissionSets.Webhooks.AllTenants)
 /// </code>
 /// </example>
 [AppModule("Webhooks")]
+[DeclarePermission("webhooks", "allTenants")]
 [PermissionSet("read", "Look at webhooks",
     Description = "List the event types, the endpoints and what each of them got. The content of an event needs the permissions of the event as well.",
     Permissions = [
@@ -43,6 +53,10 @@ namespace Elarion.Webhooks.Operations;
         WebhooksModule.DisableEndpoint, WebhooksModule.DeleteEndpoint, WebhooksModule.RotateSecret, WebhooksModule.TestEndpoint,
         WebhooksModule.ReplayEndpoint, WebhooksModule.ReplayDelivery
     ])]
+[PermissionSet("allTenants", "Reach the webhooks of every tenant",
+    Description = "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they "
+                  + "look or also change. Never for a role that people of a tenant have.",
+    Permissions = [WebhooksModule.AllTenants])]
 public static partial class WebhooksModule {
     /// <summary>The largest page a list answers. A larger size is clamped to it.</summary>
     public const int MaxPageSize = 100;
@@ -91,6 +105,17 @@ public static partial class WebhooksModule {
 
     /// <summary>The operation <c>webhooks.deliveries.replay</c>, and its permission.</summary>
     public const string ReplayDelivery = "webhooks.deliveries.replay";
+
+    /// <summary>
+    /// The permission to reach the webhooks of every tenant, for a person who works for the whole application and is in no tenant. It goes
+    /// beside the permission of an operation and allows none by itself. A caller in a tenant reaches that tenant's webhooks, with or
+    /// without it, and a host without tenants does not ask for it.
+    /// </summary>
+    /// <remarks>
+    /// A person whose sign-in names no tenant, or two, is in no tenant as well, so a role that people of a tenant have must not hold it.
+    /// Under a store per tenant there are no webhooks outside a tenant, and it changes nothing.
+    /// </remarks>
+    public const string AllTenants = "webhooks.allTenants";
 
     internal const OperationTransports Transports = SecretTransports | OperationTransports.Mcp;
 

@@ -21,11 +21,14 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
         .CreateBuilder("newest", WebhookDeliveryListRow.SortBy.Id, SortDirection.Descending)
         .Build();
 
-    /// <summary>Under a store per tenant the application's own store has no endpoints, so a call in no tenant has nothing to read.</summary>
+    /// <summary>
+    /// Why the caller reaches no endpoint and no delivery (FR-035): under a store per tenant the application's own store has none, so a
+    /// call in no tenant has nothing to read, and elsewhere a caller in no tenant needs the permission for the webhooks of all.
+    /// </summary>
     public AppError? TenantMissing() {
         return TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null
-            ? AppError.BusinessRule("The webhooks are in the stores of the tenants. Call this in a tenant.", WebhookErrorCodes.TenantRequired)
-            : null;
+            ? AppError.Forbidden("The webhooks are in the stores of the tenants. Call this in a tenant.", WebhookErrorCodes.TenantRequired)
+            : NoTenantCaller.Refuse(services, WebhooksModule.AllTenants, "see or change the webhooks of all tenants", WebhookErrorCodes.TenantRequired);
     }
 
     /// <summary>The endpoint, for a caller that may see it.</summary>

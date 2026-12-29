@@ -66,8 +66,14 @@ public sealed class ClientEventTopicOptions {
     /// <see cref="AllowAnyResource"/>: the pair is refused when the topic is registered. Declarative form:
     /// <c>[PerTenant]</c> on the contract.
     /// </summary>
-    public ClientEventTopicOptions PerTenant() {
+    /// <param name="allTenantsPermission">The permission a subscriber in no tenant needs, in a host with tenants, to receive what is
+    /// published for <see cref="ClientEventScope.NoTenant"/>; <see langword="null"/> when nobody needs one. Without it the subscription
+    /// is accepted and silent (<see cref="PerTenantAttribute.AllTenantsPermission"/>).</param>
+    public ClientEventTopicOptions PerTenant(string? allTenantsPermission = null) {
+        if (allTenantsPermission is not null) ArgumentException.ThrowIfNullOrWhiteSpace(allTenantsPermission);
+
         IsPerTenant = true;
+        AllTenantsPermission = allTenantsPermission;
         return this;
     }
 
@@ -110,6 +116,8 @@ public sealed class ClientEventTopicOptions {
     internal bool AllowsAnyResource { get; private set; }
 
     internal bool IsPerTenant { get; private set; }
+
+    internal string? AllTenantsPermission { get; private set; }
 
     internal bool IsPublishedOnEveryNode { get; private set; }
 

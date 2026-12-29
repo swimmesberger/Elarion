@@ -13,7 +13,7 @@ export const labels = {
   "workflows.empty": "The application has no workflow.",
   "workflows.empty.how": "How to write one",
   "workflows.noRuns": "None of them has a run: none has run yet, or those that ended were deleted.",
-  "workflows.perTenant": "The runs are in the store of each tenant. Enter a tenant to see them.",
+  "workflows.perTenant": "You are in no tenant, and cannot see the runs of all tenants here. Enter a tenant to see its runs.",
   "workflows.retention": "A run that succeeded or was cancelled is deleted {succeeded} after it ended, one that failed after {failed}.",
   "workflows.unknown": "Unknown to this build",
   "workflows.formerNames": "Formerly {names}",
@@ -213,7 +213,7 @@ export const labels = {
   "workflows.notRepaired.workflows.step_undone": "steps were undone",
 
   "workflows.error.notFound": "No run has this id.",
-  "workflows.error.tenantRequired": "The runs are in the store of each tenant. Enter a tenant first.",
+  "workflows.error.tenantRequired": "You are in no tenant, and cannot see the runs of all tenants here. Enter a tenant first.",
   "workflows.error.invalidRequest": "The filter cannot be read this way. A trace needs a time of at most 31 days.",
   "workflows.error.malformedCursor": "This page of the list no longer exists. Start again from the first one.",
   "workflows.error.emptyFilter": "Set a filter first: a change never takes every run of the application.",

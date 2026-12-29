@@ -185,7 +185,11 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
   `.enable`, `.disable`, `.delete`, `.rotateSecret`, `.test` and `.replay`; `webhooks.deliveries.list`, `.get` and `.replay`.
 - **FR-034**: Each MUST require the permission of its name, with the sets `Webhooks.Read` and `Webhooks.Operate`. Those that change
   something MUST be audited, without the secret, and with the server of the URL and not the rest of it, where many receivers have a secret.
-- **FR-035**: A caller in a tenant MUST reach that tenant's endpoints and deliveries only.
+- **FR-035**: A caller in a tenant MUST reach that tenant's endpoints and deliveries only. In a host with tenants a caller in no tenant MUST be
+  refused with `webhooks.tenant_required` by every operation but `webhooks.eventTypes.list`, unless they hold the permission
+  `webhooks.allTenants`, which is in a set of its own, and MUST then reach those of every tenant; under a store per tenant they MUST be
+  refused with it too. A host without tenants MUST NOT ask for it
+  ([ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md)).
 - **FR-036**: `webhooks.deliveries.get` MUST answer the body only to a caller who meets the requirements of the event type.
 - **FR-037**: `webhooks.endpoints.test` MUST send the event `webhook.test` to that endpoint at once and answer its status and the time it
   took. It MUST work when the endpoint is off, rests or has deliveries waiting, and MUST change nothing about it.
@@ -217,3 +221,4 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 
 - [ADR-0312](../docs/decisions/0312-an-outgoing-webhook-is-a-declared-event-and-a-message-per-endpoint.md)
 - [ADR-0314](../docs/decisions/0314-a-queue-can-hold-one-key.md) for the rest of an endpoint
+- [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md) for a caller in no tenant

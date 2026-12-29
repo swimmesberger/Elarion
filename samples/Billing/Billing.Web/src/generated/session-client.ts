@@ -78,6 +78,7 @@ export const Permissions = {
     "unbilledTime": "invoices.unbilledTime",
   },
   "jobs": {
+    "allTenants": "jobs.allTenants",
     "cancel": "jobs.cancel",
     "cancelMany": "jobs.cancelMany",
     "get": "jobs.get",
@@ -104,6 +105,7 @@ export const Permissions = {
     "runNow": "jobs.schedules.runNow",
   },
   "mail": {
+    "allTenants": "mail.allTenants",
     "cancel": "mail.cancel",
     "get": "mail.get",
     "list": "mail.list",
@@ -126,6 +128,9 @@ export const Permissions = {
     "listTasks": "timeTracking.listTasks",
     "searchTargets": "timeTracking.searchTargets",
   },
+  "webhooks": {
+    "allTenants": "webhooks.allTenants",
+  },
   "webhooks.deliveries": {
     "get": "webhooks.deliveries.get",
     "list": "webhooks.deliveries.list",
@@ -147,6 +152,7 @@ export const Permissions = {
     "list": "webhooks.eventTypes.list",
   },
   "workflows": {
+    "allTenants": "workflows.allTenants",
     "list": "workflows.list",
   },
   "workflows.runs": {
@@ -162,7 +168,7 @@ export const Permissions = {
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "auditTrail.allTenants" | "auditTrail.export" | "auditTrail.get" | "auditTrail.list" | "auditTrail.status" | "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "mail.cancel" | "mail.get" | "mail.list" | "mail.sendAgain" | "mail.settle" | "receipts.get" | "receipts.upload" | "settings.list" | "settings.reset" | "settings.set" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "webhooks.deliveries.get" | "webhooks.deliveries.list" | "webhooks.deliveries.replay" | "webhooks.endpoints.create" | "webhooks.endpoints.delete" | "webhooks.endpoints.disable" | "webhooks.endpoints.enable" | "webhooks.endpoints.get" | "webhooks.endpoints.list" | "webhooks.endpoints.replay" | "webhooks.endpoints.rotateSecret" | "webhooks.endpoints.test" | "webhooks.endpoints.update" | "webhooks.eventTypes.list" | "workflows.list" | "workflows.runs.acceptChange" | "workflows.runs.acceptChangeMany" | "workflows.runs.cancel" | "workflows.runs.cancelMany" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retry" | "workflows.runs.retryFrom" | "workflows.runs.retryMany" | "workflows.runs.signal"
+export type PermissionName = "auditTrail.allTenants" | "auditTrail.export" | "auditTrail.get" | "auditTrail.list" | "auditTrail.status" | "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "jobs.allTenants" | "jobs.cancel" | "jobs.cancelMany" | "jobs.deadMessages.get" | "jobs.deadMessages.list" | "jobs.deadMessages.remove" | "jobs.deadMessages.retry" | "jobs.deadMessages.retryMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "mail.allTenants" | "mail.cancel" | "mail.get" | "mail.list" | "mail.sendAgain" | "mail.settle" | "receipts.get" | "receipts.upload" | "settings.list" | "settings.reset" | "settings.set" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "webhooks.allTenants" | "webhooks.deliveries.get" | "webhooks.deliveries.list" | "webhooks.deliveries.replay" | "webhooks.endpoints.create" | "webhooks.endpoints.delete" | "webhooks.endpoints.disable" | "webhooks.endpoints.enable" | "webhooks.endpoints.get" | "webhooks.endpoints.list" | "webhooks.endpoints.replay" | "webhooks.endpoints.rotateSecret" | "webhooks.endpoints.test" | "webhooks.endpoints.update" | "webhooks.eventTypes.list" | "workflows.allTenants" | "workflows.list" | "workflows.runs.acceptChange" | "workflows.runs.acceptChangeMany" | "workflows.runs.cancel" | "workflows.runs.cancelMany" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retry" | "workflows.runs.retryFrom" | "workflows.runs.retryMany" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string
