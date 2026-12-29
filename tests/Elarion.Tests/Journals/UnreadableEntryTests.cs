@@ -96,6 +96,7 @@ public abstract class UnreadableEntryScenarios(bool postgreSql) {
 
     private Task<TwoBuilds> StartAsync(Action<IServiceCollection> older) {
         return new TwoBuilds(postgreSql, elarion => {
+            JournalTestsModuleElarionModuleServices.RecordUses(elarion.Services, false);
             JournalsPackageDefaults.Register(elarion);
             QueuesPackageDefaults.Register(elarion);
             elarion.Services.AddSingleton(_script);
