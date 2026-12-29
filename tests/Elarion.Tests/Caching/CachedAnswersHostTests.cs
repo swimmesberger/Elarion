@@ -123,7 +123,7 @@ public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigration
             var id = $"n{note}";
             for (var round = 1; round <= rounds; round++) {
                 var before = There.QueryAsync(id);
-                (await Here.SendAsync(new RenameCacheNote.Command(id, round.ToString()))).IsSuccess.Should().BeTrue();
+                await Here.SucceedAsync(new RenameCacheNote.Command(id, round.ToString()));
                 if (!before.IsCompleted) Interlocked.Increment(ref overlapped);
                 // Whatever was committed before has arrived.
                 (await There.CatchUpAsync()).Should().BeTrue();
@@ -159,9 +159,9 @@ public sealed class PostgreSqlSeveralNodesCachedAnswersTests(PostgreSqlMigration
         var channel = (PostgreSqlHints)Here.Services.GetRequiredService<INodeHints>();
         var own = channel.Statements;
 
-        (await Here.SendAsync(new WriteUnreadDeclared.Command(Id, "a"))).IsSuccess.Should().BeTrue();
+        await Here.SucceedAsync(new WriteUnreadDeclared.Command(Id, "a"));
         channel.Statements.Should().Be(own, "the transaction of the command carried it");
-        (await Here.SendAsync(new WriteUnread.Command(Id, "b"))).IsSuccess.Should().BeTrue();
+        await Here.SucceedAsync(new WriteUnread.Command(Id, "b"));
 
         await Wait.UntilAsync(() => hints.Heard.Count == 2, describe: () => string.Join(", ", hints.Heard));
         hints.Heard.Should().Equal("""["global:tag:cacheOfAnotherHost"]""", """["global:tag:cacheUnread"]""");
@@ -218,10 +218,10 @@ public sealed class PostgreSqlOneNodeCachedAnswersTests(PostgreSqlMigrationsFixt
         }
 
         var before = network.Received;
-        (await node.SendAsync(new WriteUnread.Command(Id, "cccc"))).IsSuccess.Should().BeTrue();
+        await node.SucceedAsync(new WriteUnread.Command(Id, "cccc"));
         var without = network.Received - before;
         before = network.Received;
-        (await node.SendAsync(new RenameCacheNote.Command(Id, "dddd"))).IsSuccess.Should().BeTrue();
+        await node.SucceedAsync(new RenameCacheNote.Command(Id, "dddd"));
         var with = network.Received - before;
         (await node.QueryAsync(Id)).Should().Be("dddd");
         before = network.Received;
