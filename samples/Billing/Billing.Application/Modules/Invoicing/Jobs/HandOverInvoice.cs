@@ -11,7 +11,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 /// Hands an invoice that stayed unpaid through every reminder over to the collections agency, and marks it
 /// <see cref="InvoiceStatus.InCollections"/>: the last step of <see cref="Workflows.InvoiceDunning"/>, run as this job.
 /// </summary>
-[Job("invoicing.handOverInvoice")]
+[Job("invoicing.handOverInvoice", Retry = CollectionsAgencyPolicy.Name)]
 // The agency is another system: the job runs at least once, with the step's id as its id in every attempt, which the
 // agency recognises a repeated handover by.
 [NoTransaction]

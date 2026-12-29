@@ -31,6 +31,7 @@ Client events are one tier in the event story; pick by *who must see the fact an
 | --- | --- |
 | Browsers to refresh within ~a second of a committed change | **Client events** (this page) |
 | A server-side reaction that must not be missed (email, billing, sync) | An [integration event](/docs/capabilities/events) — durable, retried per consumer |
+| The server of another company | A [webhook event](/docs/capabilities/webhooks) — a contract of its own, signed, tried again for three days |
 | A change that must commit atomically with the command | A [domain event](/docs/capabilities/events) — same transaction |
 | Live progress of one long-running command | Client events, [the ephemeral tier](#progress-the-ephemeral-tier) |
 | One request returns a lazy export, token output, or tail query | [`IStreamHandler`](/docs/capabilities/transports/server-streaming) — a cold request response |

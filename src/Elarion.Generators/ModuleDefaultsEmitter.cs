@@ -37,7 +37,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddFeatureFlagsMethod = "AddFeatureFlags";
     public const string AddJsonTypeInfoResolverMethod = "AddJsonTypeInfoResolver";
     public const string AddClientConstantsMethod = "AddClientConstants";
-    public const string AddProtectedColumnsMethod = "AddProtectedColumns";
+    public const string AddInjectedCapabilitiesMethod = "AddInjectedCapabilities";
     public const string AddSettingDefinitionsMethod = "AddSettingDefinitions";
     public const string AddPortsMethod = "AddPorts";
     public const string AddNodeTimersMethod = "AddNodeTimers";
@@ -48,6 +48,8 @@ internal static class ModuleDefaultsEmitter {
     public const string AddClientCallsMethod = "AddClientCalls";
     public const string AddOutsideConsumersMethod = "AddOutsideConsumers";
     public const string AddClientCommandsMethod = "AddClientCommands";
+    public const string AddWebhookEventsMethod = "AddWebhookEvents";
+    public const string AddWebhookReceiversMethod = "AddWebhookReceivers";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -71,7 +73,7 @@ internal static class ModuleDefaultsEmitter {
         AddFeatureFlagsMethod,
         AddJsonTypeInfoResolverMethod,
         AddClientConstantsMethod,
-        AddProtectedColumnsMethod,
+        AddInjectedCapabilitiesMethod,
         AddSettingDefinitionsMethod,
         AddPortsMethod,
         AddNodeTimersMethod,
@@ -81,7 +83,9 @@ internal static class ModuleDefaultsEmitter {
         AddDeviceKindsMethod,
         AddClientCallsMethod,
         AddOutsideConsumersMethod,
-        AddClientCommandsMethod
+        AddClientCommandsMethod,
+        AddWebhookEventsMethod,
+        AddWebhookReceiversMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

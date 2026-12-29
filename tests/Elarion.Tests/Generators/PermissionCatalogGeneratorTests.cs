@@ -429,12 +429,12 @@ public sealed class PermissionCatalogGeneratorTests {
         trustedPlatformAssemblies.Should().NotBeNull();
         // Elarion.Jobs ships the module Jobs (spec 0082), and Elarion.Workflows a part of it (spec 0083), whose permissions
         // and sets a compilation that references them aggregates, and so do the test suite's own fixture modules; the
-        // tests' modules are the only ones of their compilation.
+        // tests' modules are the only ones of their compilation. Elarion.Mail and Elarion.Webhooks ship a module each as well.
         return trustedPlatformAssemblies!
             .Split(Path.PathSeparator)
             .Where(static path =>
                 Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll" or "Elarion.Devices.dll" or "Elarion.Devices.Updates.dll"
-                    or "Elarion.Tests.Fixtures.dll"))
+                    or "Elarion.Mail.dll" or "Elarion.Webhooks.dll" or "Elarion.Tests.Fixtures.dll"))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }

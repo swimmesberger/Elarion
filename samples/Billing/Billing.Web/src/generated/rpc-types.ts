@@ -226,7 +226,7 @@ export interface RpcMethods {
     invoiceId: string
   }
     result: {
-    status: string
+    mail?: ("Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured") | null | undefined
     sentAt?: string | null | undefined
   }
     errors: {
@@ -312,7 +312,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -346,7 +346,7 @@ export interface RpcMethods {
       enqueuedAt: string
       startedAt?: string | null | undefined
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -438,7 +438,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -499,7 +499,7 @@ export interface RpcMethods {
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
       lastError?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown
@@ -747,6 +747,170 @@ export interface RpcMethods {
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
+  "mail.cancel": {
+    params: {
+    id: string
+  }
+    result: {
+    wasCancelled: boolean
+    state: "Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "mail.not_found": { kind: "not_found"; data: undefined }
+      "mail.tenant_required": { kind: "business_rule"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "mail.get": {
+    params: {
+    id: string
+  }
+    result: {
+    mail: {
+      id: string
+      state: "Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured"
+      recipient: string
+      subject?: string | null | undefined
+      confidential: boolean
+      createdAt: string
+      expiresAt: string
+      acceptedAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      complainedAt?: string | null | undefined
+      failureCode?: string | null | undefined
+      failureMessage?: string | null | undefined
+      wait?: {
+        until: string
+        attempts: number
+        reason?: string | null | undefined
+        ofAccount: boolean
+        inDoubtSince?: string | null | undefined
+      } | null | undefined
+      traceId?: string | null | undefined
+    }
+    sender?: string | null | undefined
+    replyTo?: string | null | undefined
+    text?: string | null | undefined
+    html?: string | null | undefined
+    files: ({
+      fileName: string
+      contentType: string
+      size: number
+      sha256: string
+      contentId?: string | null | undefined
+      isDeleted: boolean
+    })[]
+    unsubscribe?: string | null | undefined
+    onceKey?: string | null | undefined
+    againOf?: string | null | undefined
+    sentAgainAs?: string | null | undefined
+    service?: number | null | undefined
+    serviceAccount?: string | null | undefined
+    serviceMailId?: string | null | undefined
+    isFollowed: boolean
+    followProblem?: string | null | undefined
+    canBeSentAgain: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "mail.not_found": { kind: "not_found"; data: undefined }
+      "mail.tenant_required": { kind: "business_rule"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "mail.list": {
+    params: {
+    filter?: {
+      state?: ("Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured") | null | undefined
+      recipient?: string | null | undefined
+      createdFrom?: string | null | undefined
+      createdBefore?: string | null | undefined
+    } | null | undefined
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      state: "Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured"
+      recipient: string
+      subject?: string | null | undefined
+      confidential: boolean
+      createdAt: string
+      expiresAt: string
+      acceptedAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      complainedAt?: string | null | undefined
+      failureCode?: string | null | undefined
+      failureMessage?: string | null | undefined
+      wait?: {
+        until: string
+        attempts: number
+        reason?: string | null | undefined
+        ofAccount: boolean
+        inDoubtSince?: string | null | undefined
+      } | null | undefined
+      traceId?: string | null | undefined
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "mail.malformed_cursor": { kind: "validation"; data: undefined }
+      "mail.tenant_required": { kind: "business_rule"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "mail.sendAgain": {
+    params: {
+    id: string
+  }
+    result: {
+    id: string
+    state: "Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured"
+    outcome: "Added" | "AlreadyEnqueued"
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "mail.content_gone": { kind: "business_rule"; data: undefined }
+      "mail.invalid_account": { kind: "business_rule"; data: undefined }
+      "mail.no_account": { kind: "business_rule"; data: undefined }
+      "mail.not_found": { kind: "not_found"; data: undefined }
+      "mail.not_undelivered": { kind: "business_rule"; data: undefined }
+      "mail.receipt_unknown": { kind: "business_rule"; data: undefined }
+      "mail.sent_meanwhile": { kind: "business_rule"; data: undefined }
+      "mail.tenant_required": { kind: "business_rule"; data: undefined }
+      "mail.uncertain": { kind: "business_rule"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "mail.settle": {
+    params: {
+    id: string
+    wasSent: boolean
+  }
+    result: {
+    state: "Waiting" | "Accepted" | "Sent" | "Delivered" | "Bounced" | "Failed" | "Expired" | "Uncertain" | "Cancelled" | "Captured"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "mail.not_found": { kind: "not_found"; data: undefined }
+      "mail.not_uncertain": { kind: "business_rule"; data: undefined }
+      "mail.tenant_required": { kind: "business_rule"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "receipts.get": {
     params: {
     receiptId: string
@@ -926,6 +1090,417 @@ export interface RpcMethods {
       } }
     }
   }
+  "webhooks.deliveries.get": {
+    params: {
+    id: string
+  }
+    result: {
+    delivery: {
+      id: string
+      eventId: string
+      endpointId: string
+      eventType: string
+      state: "Waiting" | "Delivered" | "Failed" | "Skipped"
+      attempts: number
+      replays: number
+      createdAt: string
+      lastAttemptAt?: string | null | undefined
+      lastStatus?: number | null | undefined
+      lastProblem?: ("Address" | "Connection" | "Certificate" | "Time") | null | undefined
+      lastDurationMs?: number | null | undefined
+      nextAttemptAt?: string | null | undefined
+      deliveredAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      traceId?: string | null | undefined
+    }
+    body?: string | null | undefined
+    isBodyHidden: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.delivery_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.deliveries.list": {
+    params: {
+    filter?: {
+      endpointId?: string | null | undefined
+      state?: ("Waiting" | "Delivered" | "Failed" | "Skipped") | null | undefined
+      eventType?: string | null | undefined
+      createdFrom?: string | null | undefined
+      createdBefore?: string | null | undefined
+    } | null | undefined
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      eventId: string
+      endpointId: string
+      eventType: string
+      state: "Waiting" | "Delivered" | "Failed" | "Skipped"
+      attempts: number
+      replays: number
+      createdAt: string
+      lastAttemptAt?: string | null | undefined
+      lastStatus?: number | null | undefined
+      lastProblem?: ("Address" | "Connection" | "Certificate" | "Time") | null | undefined
+      lastDurationMs?: number | null | undefined
+      nextAttemptAt?: string | null | undefined
+      deliveredAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      traceId?: string | null | undefined
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.malformed_cursor": { kind: "validation"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.deliveries.replay": {
+    params: {
+    id: string
+  }
+    result: {
+    wasStarted: boolean
+    delivery: {
+      id: string
+      eventId: string
+      endpointId: string
+      eventType: string
+      state: "Waiting" | "Delivered" | "Failed" | "Skipped"
+      attempts: number
+      replays: number
+      createdAt: string
+      lastAttemptAt?: string | null | undefined
+      lastStatus?: number | null | undefined
+      lastProblem?: ("Address" | "Connection" | "Certificate" | "Time") | null | undefined
+      lastDurationMs?: number | null | undefined
+      nextAttemptAt?: string | null | undefined
+      deliveredAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      traceId?: string | null | undefined
+    }
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.delivery_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.endpoint_off": { kind: "business_rule"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.create": {
+    params: {
+    url: string
+    description: string
+    eventTypes: string[]
+  }
+    result: {
+    endpoint: {
+      id: string
+      url: string
+      description: string
+      eventTypes: string[]
+      state: "Enabled" | "Disabled"
+      disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+      stateAt: string
+      failingSince?: string | null | undefined
+      lastSuccessAt?: string | null | undefined
+      restsUntil?: string | null | undefined
+      restReason?: string | null | undefined
+      previousSecretUntil?: string | null | undefined
+      createdAt: string
+    }
+    secret: string
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.address": { kind: "validation"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.invalid_description": { kind: "validation"; data: undefined }
+      "webhooks.invalid_event_type": { kind: "validation"; data: undefined }
+      "webhooks.invalid_url": { kind: "validation"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+      "webhooks.too_many_endpoints": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.delete": {
+    params: {
+    id: string
+  }
+    result: unknown
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.disable": {
+    params: {
+    id: string
+  }
+    result: {
+    id: string
+    url: string
+    description: string
+    eventTypes: string[]
+    state: "Enabled" | "Disabled"
+    disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+    stateAt: string
+    failingSince?: string | null | undefined
+    lastSuccessAt?: string | null | undefined
+    restsUntil?: string | null | undefined
+    restReason?: string | null | undefined
+    previousSecretUntil?: string | null | undefined
+    createdAt: string
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.enable": {
+    params: {
+    id: string
+  }
+    result: {
+    id: string
+    url: string
+    description: string
+    eventTypes: string[]
+    state: "Enabled" | "Disabled"
+    disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+    stateAt: string
+    failingSince?: string | null | undefined
+    lastSuccessAt?: string | null | undefined
+    restsUntil?: string | null | undefined
+    restReason?: string | null | undefined
+    previousSecretUntil?: string | null | undefined
+    createdAt: string
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "concurrency.webhook_endpoint": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.get": {
+    params: {
+    id: string
+  }
+    result: {
+    id: string
+    url: string
+    description: string
+    eventTypes: string[]
+    state: "Enabled" | "Disabled"
+    disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+    stateAt: string
+    failingSince?: string | null | undefined
+    lastSuccessAt?: string | null | undefined
+    restsUntil?: string | null | undefined
+    restReason?: string | null | undefined
+    previousSecretUntil?: string | null | undefined
+    createdAt: string
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.list": {
+    params: {
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      url: string
+      description: string
+      eventTypes: string[]
+      state: "Enabled" | "Disabled"
+      disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+      stateAt: string
+      failingSince?: string | null | undefined
+      lastSuccessAt?: string | null | undefined
+      restsUntil?: string | null | undefined
+      restReason?: string | null | undefined
+      previousSecretUntil?: string | null | undefined
+      createdAt: string
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.malformed_cursor": { kind: "validation"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.replay": {
+    params: {
+    id: string
+    since: string
+  }
+    result: {
+    count: number
+    remaining: number
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.endpoint_off": { kind: "business_rule"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.rotateSecret": {
+    params: {
+    id: string
+  }
+    result: {
+    endpoint: {
+      id: string
+      url: string
+      description: string
+      eventTypes: string[]
+      state: "Enabled" | "Disabled"
+      disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+      stateAt: string
+      failingSince?: string | null | undefined
+      lastSuccessAt?: string | null | undefined
+      restsUntil?: string | null | undefined
+      restReason?: string | null | undefined
+      previousSecretUntil?: string | null | undefined
+      createdAt: string
+    }
+    secret: string
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "concurrency.webhook_endpoint": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.test": {
+    params: {
+    id: string
+  }
+    result: {
+    wasTaken: boolean
+    status?: number | null | undefined
+    problem?: ("Address" | "Connection" | "Certificate" | "Time") | null | undefined
+    durationMs?: number | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.endpoints.update": {
+    params: {
+    id: string
+    url: string
+    description: string
+    eventTypes: string[]
+  }
+    result: {
+    id: string
+    url: string
+    description: string
+    eventTypes: string[]
+    state: "Enabled" | "Disabled"
+    disabledReason?: ("Person" | "Gone" | "Failing") | null | undefined
+    stateAt: string
+    failingSince?: string | null | undefined
+    lastSuccessAt?: string | null | undefined
+    restsUntil?: string | null | undefined
+    restReason?: string | null | undefined
+    previousSecretUntil?: string | null | undefined
+    createdAt: string
+  }
+    errors: {
+      "concurrency.webhook_endpoint": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "webhooks.address": { kind: "validation"; data: undefined }
+      "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
+      "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
+      "webhooks.invalid_description": { kind: "validation"; data: undefined }
+      "webhooks.invalid_event_type": { kind: "validation"; data: undefined }
+      "webhooks.invalid_url": { kind: "validation"; data: undefined }
+      "webhooks.tenant_required": { kind: "business_rule"; data: undefined }
+    }
+  }
+  "webhooks.eventTypes.list": {
+    params: unknown
+    result: {
+    items: ({
+      name: string
+      description?: string | null | undefined
+      module: string
+      canBeChosen: boolean
+    })[]
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "workflows.runs.acceptChange": {
     params: {
     id: string
@@ -992,7 +1567,7 @@ export interface RpcMethods {
     dueAt?: string | null | undefined
     input: unknown
     error?: {
-      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+      kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
       message: string
       code: string
       data?: unknown
@@ -1010,7 +1585,7 @@ export interface RpcMethods {
       until?: string | null | undefined
       answer?: unknown
       error?: {
-        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired" | "RateLimited"
         message: string
         code: string
         data?: unknown

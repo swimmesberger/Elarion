@@ -104,10 +104,11 @@ public sealed partial class HandlerRegistrationGenerator {
         ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         var tuning = FindAttribute(classSymbol, ConsumeQueueAttributeMetadataName);
         var message = MessageOf(requestType);
+        var queue = message is INamedTypeSymbol marked ? FindAttribute(marked, QueueAttributeMetadataName) : null;
+        // A webhook that was received is the message of a queue too, one its receiver declares (ADR-0313).
+        var received = queue is null && message is INamedTypeSymbol webhook ? FindAttribute(webhook, WebhookReceiverGenerator.AttributeMetadataName) : null;
         if (message is not INamedTypeSymbol messageType
-            || FindAttribute(messageType, QueueAttributeMetadataName) is not { } queue
-            || queue.ConstructorArguments.Length == 0
-            || queue.ConstructorArguments[0].Value is not string name) {
+            || (received is null && (queue is null || queue.ConstructorArguments.Length == 0 || queue.ConstructorArguments[0].Value is not string))) {
             if (tuning is not null)
                 diagnostics.Add(DiagnosticInfo.Create(ConsumeQueueDescriptor, AttributeLocation(tuning, classDecl), handlerFqn,
                     $"its request '{Short(requestType)}' is no message of a queue; mark the message with [Queue(\"name\")], or "
@@ -121,11 +122,13 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         // The message may lie in another compilation, where its attribute has no place to point at.
-        var location = queue.ApplicationSyntaxReference?.SyntaxTree is { } tree && classDecl.SyntaxTree is { } own && tree == own
-            ? AttributeLocation(queue, classDecl)
+        var declaration = (queue ?? received)!;
+        var location = declaration.ApplicationSyntaxReference?.SyntaxTree is { } tree && classDecl.SyntaxTree is { } own && tree == own
+            ? AttributeLocation(declaration, classDecl)
             : classDecl.Identifier.GetLocation();
         var problems = new List<DiagnosticInfo>();
-        var declared = ReadQueue(messageType, queue, location, problems);
+        var declared = queue is not null ? ReadQueue(messageType, queue, location, problems) : WebhookReceiverGenerator.QueueOf(messageType);
+        var name = declared?.Name ?? "";
         foreach (var problem in problems) diagnostics.Add(problem);
         var usable = declared is not null;
 
@@ -140,7 +143,7 @@ public sealed partial class HandlerRegistrationGenerator {
             usable = false;
         }
 
-        if (isDead) usable &= CheckQueueName(name + DeadSuffix, "name of the dead messages of");
+        if (isDead && usable) usable &= CheckQueueName(name + DeadSuffix, "name of the dead messages of");
         if (tuning is not null)
             foreach (var named in tuning.NamedArguments) {
                 var problem = named.Key switch {

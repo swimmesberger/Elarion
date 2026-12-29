@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Elarion.Abstractions.Webhooks;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -97,6 +98,23 @@ public abstract class ElarionWebTestFixture : ElarionTestFixture {
         // A request over HTTP commits: the next test scope starts from a reset.
         MarkCommitted();
         return new HttpClient(server.CreateHandler(context => context.User = caller)) { BaseAddress = server.BaseAddress };
+    }
+
+    /// <summary>
+    /// Sends a webhook to the receiver of <typeparamref name="TWebhook"/>, signed with the secret the host has for it, as
+    /// <see cref="ElarionWebhookTestExtensions.SendWebhookAsync{TWebhook}"/> does. Its handler runs with
+    /// <c>Queues.RunDueAsync()</c>.
+    /// </summary>
+    /// <typeparam name="TWebhook">The record with <c>[WebhookReceiver]</c>.</typeparam>
+    /// <param name="body">The body, as the sender writes it.</param>
+    /// <param name="id">The id of the webhook, to send one twice; a new one without it.</param>
+    /// <param name="account">The account of the sender, for sources that know some.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The answer of the host.</returns>
+    public async Task<HttpResponseMessage> SendWebhookAsync<TWebhook>(string body, string? id = null, string? account = null,
+        CancellationToken cancellationToken = default) where TWebhook : ReceivedWebhook {
+        using var client = CreateClient();
+        return await client.SendWebhookAsync<TWebhook>(Services, body, id, account, cancellationToken);
     }
 
     /// <inheritdoc />
