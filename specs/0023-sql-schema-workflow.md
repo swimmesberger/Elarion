@@ -199,7 +199,8 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   the warning `ELSQL030`, and the project MUST build.
 - **FR-016**: `db reset` MUST refuse outside the Development environment unless `--force` is given.
 - **FR-017**: `db dump` MUST write a baseline script of one stream, named after the stream's newest version, that
-  creates the stream's tables on an empty database.
+  creates the stream's tables on an empty database. The script MUST hold no table, view, function, sequence or
+  type that another stream created, because the streams of modules and stores run before the application's on a new database.
 - **FR-018**: `migration add <name>` MUST write an empty script named `V{UTC timestamp}__{snake_case name}.sql` and
   MUST NOT overwrite an existing file.
 - **FR-019**: `SchemaDrift.CheckAsync` MUST compare a live database with a snapshot by the same rules as `db status`.

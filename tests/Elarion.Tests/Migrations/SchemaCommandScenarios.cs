@@ -65,6 +65,18 @@ public abstract class SchemaCommandScenarios : IDisposable {
     /// <summary>The columns of the application's own on tables of a stream, as the command names them.</summary>
     protected abstract IReadOnlyList<string> AdoptedColumns { get; }
 
+    /// <summary>
+    /// A step of an application that has one of everything the database keeps in a schema: its own objects have to stay in
+    /// its baseline script.
+    /// </summary>
+    protected abstract string OwnObjectsStep { get; }
+
+    /// <summary>Registers the stores of the framework whose streams create more than tables.</summary>
+    protected abstract void AddStoresWithObjects(IServiceCollection services);
+
+    /// <summary>Every object of the database with its definition, a line each, sorted.</summary>
+    protected abstract Task<IReadOnlyList<string>> ObjectsAsync(string connectionString);
+
     /// <summary>The number of throwaway databases a command left behind; <paramref name="output"/> names the one it made.</summary>
     protected abstract Task<long> CountScratchDatabasesAsync(string connectionString, string output);
 
@@ -326,6 +338,41 @@ public abstract class SchemaCommandScenarios : IDisposable {
         exitCode.Should().Be(0, output.ToString());
         var path = Path.Combine(ContentRoot, "Migrations", "V20261207093015__add_status_to_orders.sql");
         (await File.ReadAllTextAsync(path, TestToken)).Should().Be("-- AddStatusToOrders\n");
+    }
+
+    [Fact]
+    public async Task Dump_LeavesOutWhatTheStoresStreamsCreate_AndANewDatabaseStartsFromIt() {
+        var replayed = await CreateDatabaseAsync();
+        (string, string)[] steps = [("V1__first.sql", OwnObjectsStep)];
+        var replay = await RunAsync(StoreServices(replayed, steps), "db", "migrate");
+        replay.ExitCode.Should().Be(0, replay.Output);
+
+        var dump = await RunAsync(StoreServices(replayed, steps),
+            ["db", "dump", .. DumpTool is { } tool ? new[] { "--tool", tool } : []]);
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        const string file = "B1__baseline.sql";
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", file), TestToken);
+
+        // A new database runs the streams of the stores first, then the baseline script in place of the application's step.
+        var created = await CreateDatabaseAsync();
+        var migrate = await RunAsync(StoreServices(created, [.. steps, (file, script)]), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        migrate.Output.Should().Contain(file).And.NotContain("V1__first.sql");
+        (await ObjectsAsync(created)).Should().Equal(await ObjectsAsync(replayed));
+        script.Should().NotContain("elarion_");
+    }
+
+    private ServiceCollection StoreServices(string connectionString, (string FileName, string Text)[] scripts) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        AddProvider(services, connectionString);
+        AddStoresWithObjects(services);
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            options.AddStepSource(new WrittenScripts(scripts));
+        });
+        return services;
     }
 
     protected ServiceCollection Services(string connectionString, bool withoutBilling = false) {

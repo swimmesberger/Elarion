@@ -257,8 +257,8 @@ and `ELSQL030` for that build ([SQL mapping](/docs/capabilities/sql-mapping#read
 
 Migrates a throwaway database like `db snapshot` and writes a
 [baseline script](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script) of one stream: its
-schema, or its tables when it shares the application's schema, without the history tables and the tables of other
-streams. Embed the file unchanged.
+schema, or its tables when it shares the application's schema, without the history tables and without what other streams
+created: tables and views, and on PostgreSQL also functions, sequences and types. Embed the file unchanged.
 
 - **PostgreSQL**: runs `pg_dump --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`,
   `PGUSER`, `PGPASSWORD` and `PGDATABASE`, never on the command line. The `pg_dump` must be able to dump the server's

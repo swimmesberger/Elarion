@@ -3478,6 +3478,13 @@ the upgrade. The second step comes before every other: put each context on the s
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **`db dump` leaves out the functions, sequences and types that another stream created, not only its tables** (`Elarion.Migrations`,
+  `Elarion.Sql.PostgreSql`). On PostgreSQL, the baseline script of an application with `Elarion.Queues` or
+  `Elarion.Blobs.PostgreSql` also created the functions and the sequence of the queue and the sequence of the blob contents. A new
+  database runs the streams of those packages first, so the script failed there with "already exists". Write a script that
+  has them again with `db dump`, or delete those statements from it; databases that exist never run it. A custom
+  `IMigrationDatabaseTools` names such objects with `DescribeObjectsAsync` and gets the ones to leave out in
+  `SchemaDumpOptions.ExcludedObjects`.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

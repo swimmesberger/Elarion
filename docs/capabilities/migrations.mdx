@@ -955,7 +955,9 @@ Give it the version of the last step it holds: `B20261201120000__baseline.sql` i
 stream (or `--stream <name>`) with the database's own tool and writes `Migrations/B{newest version}__baseline.sql`;
 embed it **unchanged**. On PostgreSQL it runs `pg_dump`, which must be on the `PATH` (`--tool "<command line>"` runs
 another, for example inside a container); the connection reaches it through the `PG*` environment variables. On
-SQLite it dumps in process.
+SQLite it dumps in process. The script leaves out what the other streams created: their tables and views, and on
+PostgreSQL also their functions, sequences and types. A new database runs the streams of the modules and of the
+framework's stores, such as the queues, before your baseline script, so those objects are there already.
 
 ```bash
 dotnet run -- db dump                       # the application's stream
@@ -970,7 +972,8 @@ A new database goes another way: the store's stream runs first and creates the t
 your own columns to them ([how it finds them](/docs/reference/commands#tables-a-store-took-over)). Indexes, constraints
 and triggers of your own on these tables you add to the script by hand; the command says so.
 
-By hand, from a database the plan migrated, the same dump is:
+By hand, from a database the plan migrated, the same dump is as follows, for an application whose plan has only its own
+stream. With the stream of a store, use `db dump`: `pg_dump` has no option that leaves a function or a type out.
 
 ```bash
 # PostgreSQL: the whole database, without the two history tables
