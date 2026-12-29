@@ -237,7 +237,7 @@ internal sealed partial class SqlQueueStore {
 
     private SqlStatement Taken(QueueStoreCall store, StoreDialect sql, QueueHandlerDescriptor? of, Guid id, string takenBy) {
         var ofName = of is null ? SqlStatement.Empty : new SqlStatement($" AND name {sql.In(NamesOf(of.Name))}");
-        return new SqlStatement($"id = {id} AND taken_by = {takenBy} AND state = 'running'{ofName}{TenantLabel.Matches(store.Tenant)}");
+        return new SqlStatement($"id = {id} AND {MessageHolder.Outside(takenBy).Has}{ofName}{TenantLabel.Matches(store.Tenant)}");
     }
 
     /// <inheritdoc />
