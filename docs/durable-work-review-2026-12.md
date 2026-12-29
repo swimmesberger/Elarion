@@ -183,8 +183,8 @@ composed" exists as a state today. If it does, small; if not, it is a change to 
 ADR. Measure what the Jobs module adds to the native binary before deciding.
 
 **Done (2026-12-28).** The state did not exist, so it became a decision
-([ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md)): `Jobs`, `Workflows`, `Devices`, `DeviceUpdates`, `Settings` and
-`AuditTrail` serve nothing until the host names them in `[assembly: OptInModules]`. The operations on runs left the Jobs module for one of
+([ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md)): `Jobs`, `Workflows`, `Devices`, `DeviceUpdates`, `Settings`,
+`AuditTrail` and `Mail` serve nothing until the host names them in `[assembly: OptInModules]`. The operations on runs left the Jobs module for one of
 their own. What the module added to a native binary was not measured. The UI package's files are still copied for a host that does not name the
 module, and the export of the schema says so.
 

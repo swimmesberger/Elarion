@@ -1769,6 +1769,25 @@ public sealed class ModuleBootstrapperTransportTests {
             .Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0158_FR048_Bootstrapper_ComposesThePackagedMailModule_OnlyWhenTheHostNamesIt(bool named) {
+        var mail = SharedMetadataReferences.FromFile(typeof(Elarion.Mail.Operations.MailModule).Assembly.Location);
+
+        var generated = RunGenerator(HostSource + (named ? "\n[assembly: Elarion.Abstractions.Modules.OptInModules(\"Mail\")]" : ""),
+            [mail], out var compilationWithGenerated).ReplaceLineEndings("\n");
+
+        foreach (var operation in new[] { "mail.list", "mail.get", "mail.sendAgain", "mail.settle", "mail.cancel" })
+            generated.Contains($"(\"{operation}\", ", StringComparison.Ordinal).Should().Be(named, operation);
+        generated.Contains("MailModuleElarionModuleServices.ConfigureDefaultServices(services);", StringComparison.Ordinal).Should().Be(named);
+        // The package sends the mails either way.
+        Slice(generated, "internal static void Compose(").Should().Contain("        global::Elarion.Mail.MailPackageDefaults.Register(elarion);");
+        compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
     [Fact]
     public void Bootstrapper_ConsumesReferencedAssemblyManifest() {
         var manifestReference = CompileToImage(ManifestOnlySource(), "Sample.ManifestOnly");

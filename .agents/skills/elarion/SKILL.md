@@ -104,7 +104,7 @@ jobs, and event consumers, and gate all of it per module. If a handler "isn't fo
 namespace not being under a module, the module being switched off, or a build diagnostic you skipped — never a
 missing `AddScoped`. A module is always on unless the host names it in `[assembly: SwitchableModules("Clients")]`;
 only then does `Modules:{Name}:Enabled` switch it off. The operations and pages with which a person operates a package
-(`Jobs`, `Workflows`, `Devices`, `DeviceUpdates`) are opt-in modules: the host names those it wants,
+(`Jobs`, `Workflows`, `Settings`, `AuditTrail`, `Mail`, `Devices`, `DeviceUpdates`) are opt-in modules: the host names those it wants,
 `[assembly: OptInModules("Jobs")]`, and grants `ElarionPermissionSets.Jobs.Operate`. Without the line the package works and has
 no operations. Their pages come in the NuGet package and are mounted with a line each, `...jobs(rootRoute)` or
 `...workflows(rootRoute)` (`routes as workflows` of `@swimmesberger/elarion-workflows`), with their `labels` spread into the shell's; name
@@ -968,7 +968,7 @@ the Vite dev server and proxy the operations to the host.
   read is `Confidential = true` with an `ExpiresAt`. A mail that did not arrive is the event `MailUndelivered`; `mailer.FindAsync([id])`
   answers the state. A spam complaint is `MailComplained`, which comes only with `Elarion:Mail:Receipts` set to `Webhook` and the package
   `Elarion.WebhookReceivers.AspNetCore`; write no receiver for Resend yourself. `AddElarionIdentity` sends the mails of ASP.NET Core Identity this way, so write no `IEmailSender` for them. Operators
-  get `mail.list`, `mail.sendAgain` and `mail.settle` with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
+  get `mail.list`, `mail.sendAgain` and `mail.settle` from the opt-in module `Mail`, with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
   `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
 - **The servers of other companies get webhooks from `Elarion.Webhooks`, never from an `HttpClient` in a job or a consumer.** Declare
   `[WebhookEvent("invoice.paid", Description = …)]` with `[RequirePermission(…)]` on a record of its own that implements `IWebhookEvent`, never

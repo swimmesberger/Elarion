@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: the module of [mail](capabilities/mail.mdx) is an [opt-in module](concepts/modules.mdx) like those of the other packages that work without theirs: [spec 0158](../specs/0158-mail.md), [ADR-0317](decisions/0317-a-battery-s-operator-module-is-opt-in.md)
 * **Decision**: a person in no tenant reads the audit trail of all tenants only with the permission `auditTrail.allTenants`, and `IAuditTrailReader` refuses to read in no tenant: point 2 of [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md), [spec 0164](../specs/0164-reading-the-audit-trail.md) and [Reading the audit trail](capabilities/reading-the-audit-trail.mdx). The second seal layout stays as decided
 * **Update**: [receiving webhooks](capabilities/receiving-webhooks.mdx) after a review of the endpoint: a scheme makes the expected signature once per secret, a rename keeps the memory of the ids, and a secret needs 24 bytes. [Spec 0160](../specs/0160-incoming-webhooks.md) has the three rules
 * **Update**: [mail](capabilities/mail.mdx) takes the webhooks of Resend: how to set them up, the event MailComplained, and what a poll cannot see. The plans of [spec 0158](../specs/0158-mail.md) and [spec 0160](../specs/0160-incoming-webhooks.md) say what is stored of a webhook and in which order the handler looks

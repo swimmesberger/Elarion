@@ -89,8 +89,9 @@ minor releases may include breaking changes.
   `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
   `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
   package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
-  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
-  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
+  start anywhere else. The [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `Mail` has the operations
+  `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`: name it with `[assembly: OptInModules("Mail")]` and grant
+  `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
   test host. The migration creates `elarion_mails` and `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
 - **The mails of ASP.NET Core Identity go through `IMailer`** (`Elarion.AspNetCore`, spec 0158). In a host with `Elarion.Mail`,
   `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
