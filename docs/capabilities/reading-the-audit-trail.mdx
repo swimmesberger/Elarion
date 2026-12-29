@@ -76,7 +76,11 @@ entry, the oldest first, with the changed values and the details as JSON in a co
 out, the reads of the trail included.
 
 It is written while it is read, so its size does not matter. When it fails on the way the response is cut off, which a client reports
-as a failed download. A text a spreadsheet would run as a formula gets a leading apostrophe.
+as a failed download.
+
+Nothing in it runs as a formula, also where a spreadsheet splits a line at the semicolon, as Excel does in German. A cell that begins
+like a formula gets a leading apostrophe, and so does what follows a semicolon, a tab or a line break inside a cell. In the two JSON columns a
+semicolon is written `\u003b`, which a JSON parser reads as one.
 
 ## The page
 

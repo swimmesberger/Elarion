@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
@@ -408,6 +409,58 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
             """"""
             ,,"[{""entity"":""Invoice"",""property"":""Note"",""oldValue"":""a \""quoted\"", old"",""newValue"":""=HYPERLINK(1)"",""kind"":""Modified""}]","{""grund"":""Übertrag""}"
             """""");
+    }
+
+    [Fact]
+    public async Task Spec0164_FR021_NothingRunsAsAFormula_InASpreadsheetThatSplitsElsewhere_AndTheFileHoldsTheSame() {
+        await using var host = await HostAsync();
+        const string text = "x;=1+1;\"=2+2&\"\"\n=3+3\t=4+4\r\n@x";
+        await SeedAsync(host, Entry("invoices.update", "invoices", text, Now.AddMinutes(-1)) with {
+            Changes = [new AuditChange { Entity = "Invoice", Property = "Note", OldValue = "Bob;=HYPERLINK(1);x", NewValue = text, Kind = AuditChangeKind.Modified }],
+            Details = new Dictionary<string, string> { ["filter;=5+5"] = "\\;=6+6" }
+        });
+
+        var file = Encoding.UTF8.GetString((await ExportAsync(host, new ExportAuditTrail { From = Now.AddDays(-1), Before = Now }))[3..]);
+
+        foreach (var separator in (char[])[',', ';', '\t'])
+            Cells(file, separator).SelectMany(static row => row).Where(static cell => cell.Length > 0 && "=+-@\t\r".Contains(cell[0]))
+                .Should().BeEmpty($"a spreadsheet may split at {(int)separator}");
+        var row = Cells(file, ',')[1];
+        row.Should().HaveCount(15);
+        row[7].Replace("'", "").Should().Be(text, "the guard is the only thing added");
+        JsonDocument.Parse(row[13]).RootElement[0].GetProperty("newValue").GetString().Should().Be(text);
+        JsonDocument.Parse(row[13]).RootElement[0].GetProperty("oldValue").GetString().Should().Be("Bob;=HYPERLINK(1);x");
+        JsonDocument.Parse(row[14]).RootElement.GetProperty("filter;=5+5").GetString().Should().Be("\\;=6+6");
+    }
+
+    // As a spreadsheet reads a file: a quote opens a quoted part only at the start of a cell, and what follows its end is text.
+    private static List<List<string>> Cells(string file, char separator) {
+        var rows = new List<List<string>> { new() };
+        var cell = new StringBuilder();
+        var (quoted, start) = (false, true);
+        for (var i = 0; i < file.Length; i++) {
+            var letter = file[i];
+            if (quoted) {
+                if (letter != '"') cell.Append(letter);
+                else if (i + 1 < file.Length && file[i + 1] == '"') cell.Append(file[++i]);
+                else quoted = false;
+            }
+            else if (letter == '"' && start) (quoted, start) = (true, false);
+            else if (letter == separator || letter is '\n' or '\r') {
+                rows[^1].Add(cell.ToString());
+                cell.Clear();
+                start = true;
+                if (letter == separator) continue;
+                if (letter == '\r' && i + 1 < file.Length && file[i + 1] == '\n') i++;
+                rows.Add([]);
+            }
+            else {
+                cell.Append(letter);
+                start = false;
+            }
+        }
+
+        return rows;
     }
 
     [Fact]

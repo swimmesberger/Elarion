@@ -20,7 +20,11 @@ internal static class AuditTrailCsv {
 
     // A spreadsheet takes a cell that begins with one of these for a formula.
     private static readonly SearchValues<char> FormulaStarts = SearchValues.Create("=+-@\t\r");
-    private static readonly SearchValues<char> NeedQuotes = SearchValues.Create(",\"\r\n");
+
+    // Where a spreadsheet may begin a cell inside one of ours. In a language that writes a comma in its numbers it splits a
+    // .csv at the semicolon, and since a line begins without a quote, no quote after that protects anything.
+    private static readonly SearchValues<char> OtherSeparators = SearchValues.Create(";\t\r\n");
+    private static readonly SearchValues<char> NeedQuotes = SearchValues.Create(",;\"\t\r\n");
 
     // The names of the members instead of the numbers the columns hold, and letters as letters: the file is for people.
     private static readonly AuditTrailCsvJsonContext Json = new(new JsonSerializerOptions {
@@ -58,11 +62,17 @@ internal static class AuditTrailCsv {
         Cell(line, record.CorrelationId);
         Cell(line, record.Changes.Count == 0
             ? null
-            : JsonSerializer.Serialize(record.Changes, Json.IReadOnlyListAuditChange));
+            : JsonCell(JsonSerializer.Serialize(record.Changes, Json.IReadOnlyListAuditChange)));
         Cell(line, record.Details.Count == 0
             ? null
-            : JsonSerializer.Serialize(record.Details, Json.IReadOnlyDictionaryStringString));
+            : JsonCell(JsonSerializer.Serialize(record.Details, Json.IReadOnlyDictionaryStringString)));
         line.Append("\r\n");
+    }
+
+    // The same JSON without a character a spreadsheet splits at: a semicolon is in a text only, where it can be escaped, and
+    // the serializer escapes a tab and a line break itself.
+    private static string JsonCell(string json) {
+        return json.Replace(";", "\\u003b", StringComparison.Ordinal);
     }
 
     private static void Cell(StringBuilder line, string? text) {
@@ -77,7 +87,14 @@ internal static class AuditTrailCsv {
 
         line.Append('"');
         if (guard) line.Append('\'');
-        line.Append(text).Replace("\"", "\"\"", line.Length - text.Length, text.Length).Append('"');
+        foreach (var letter in text) {
+            line.Append(letter);
+            if (letter == '"') line.Append('"');
+            // Whatever comes next: a quote before the formula would not keep a spreadsheet from it.
+            else if (OtherSeparators.Contains(letter)) line.Append('\'');
+        }
+
+        line.Append('"');
     }
 }
 

@@ -99,7 +99,9 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
   `QueryUnbufferedAsync`: nothing else runs on the scope's session while the response is written, so no transaction and no batches
   are needed. One line per entry with the changes as JSON in one column. It leaves nothing out, the reads of the trail included: a
   file that leaves entries out without saying so is no evidence. A cell that starts with `=`, `+`, `-`, `@`, a
-  tab or a carriage return gets a leading apostrophe. The response is chunked, so an abort is seen by the client; the
+  tab or a carriage return gets a leading apostrophe. A spreadsheet in a language with a decimal comma splits at the semicolon and
+  then ignores the quotes, so a text also gets an apostrophe after each semicolon, tab and line break, and the JSON columns write
+  a semicolon as `\u003b`, which leaves them valid. The response is chunked, so an abort is seen by the client; the
   entry of FR-008 is written before the first byte.
 - `AuditLogRow`'s remark that nothing reads the table goes.
 

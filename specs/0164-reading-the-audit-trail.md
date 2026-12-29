@@ -113,8 +113,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 - **Given** a month with two hundred thousand entries, **when** an auditor exports it, **then** they receive one CSV file
   with an entry per line and its changes, and the application's memory does not grow with the number of entries.
-- **Given** a changed value that begins with `=`, **when** the file is opened in a spreadsheet, **then** it is shown as text
-  and not run as a formula.
+- **Given** a changed value that begins with `=`, or that has a `=` after a semicolon or a line break, **when** the file is
+  opened in a spreadsheet, whether it splits at the comma or at the semicolon, **then** nothing is run as a formula.
 - **Given** an export without a time range, **when** it is asked for, **then** it is refused with a sentence that says so.
 
 ### From a record to its entries and back (P2)
@@ -179,7 +179,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
   file, oldest first, with the changes and details of each entry. It leaves nothing out: the entries that reading the trail made
   are in it.
 - **FR-020**: The export MUST be written as it is read, and a failure on the way MUST NOT look like a complete file.
-- **FR-021**: A text that a spreadsheet would run as a formula MUST be written so that it does not.
+- **FR-021**: A text that a spreadsheet would run as a formula MUST be written so that it does not, also in a spreadsheet
+  that splits the file at the semicolon. The changes and the details MUST stay JSON that a parser reads as the same values.
 
 ### Tenants
 
