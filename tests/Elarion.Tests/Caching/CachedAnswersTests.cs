@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
@@ -8,6 +9,7 @@ using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.Caching;
 using Elarion.ClientEvents;
@@ -65,7 +67,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
     public async Task Spec0150_FR001_ACommand_EvictsHereBeforeItAnswers_AndThereWithinASecond() {
         for (var i = 0; i < 20; i++) {
             var name = $"name {i}";
-            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            await Here.SucceedAsync(new RenameCacheNote.Command(Id, name));
             var answered = Stopwatch.GetTimestamp();
 
             (await Here.QueryAsync(Id)).Should().Be(name);
@@ -92,7 +94,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
             whileOpen.Add(await There.QueryAsync(Id));
         };
 
-        (await Here.SendAsync(new RenameCacheNoteWithin.Command(Id, "new"))).IsSuccess.Should().BeTrue();
+        await Here.SucceedAsync(new RenameCacheNoteWithin.Command(Id, "new"));
 
         // Once in the inner command and once in the outer one, each on both nodes.
         whileOpen.Should().Equal("old", "old", "old", "old");
@@ -111,7 +113,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
 
     [Fact]
     public async Task Spec0150_FR002_ANestedCommandThatIsRolledBackAlone_EvictsNothing() {
-        (await Here.SendAsync(new RenameCacheNoteWithin.Command(Id, "never", CommandEnd.Fails))).IsSuccess.Should().BeTrue();
+        await Here.SucceedAsync(new RenameCacheNoteWithin.Command(Id, "never", CommandEnd.Fails));
 
         await NothingWasEvictedAsync();
     }
@@ -194,7 +196,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
         for (var round = 1; round <= EventRounds; round++) {
             var name = $"round {round}";
             await There.QueryAsync(Id);
-            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            await Here.SucceedAsync(new RenameCacheNote.Command(Id, name));
             await publisher.PublishAsync(new CacheNoteChanged { Id = Id }, ClientEventScope.Global, Ct);
             while ((await page.Events.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Ct)).Topic != CacheHost.Topic) { }
 
@@ -208,7 +210,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
         for (var round = 1; round <= 100; round++) {
             var name = $"round {round}";
             await There.QueryAsync(Id);
-            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            await Here.SucceedAsync(new RenameCacheNote.Command(Id, name));
 
             (await There.QueryCurrentAsync(Id)).Should().Be(name);
         }
@@ -228,7 +230,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
     [Fact]
     public async Task Spec0150_FR010_ManyWhoAskForACurrentAnswer_AfterAChange_RunTheHandlerOnce() {
         await There.QueryAsync(Id);
-        (await Here.SendAsync(new RenameCacheNote.Command(Id, "new"))).IsSuccess.Should().BeTrue();
+        await Here.SucceedAsync(new RenameCacheNote.Command(Id, "new"));
         var reads = There.Probe.Reads;
 
         (await Task.WhenAll(Enumerable.Range(0, 1000).Select(_ => Task.Run(() => There.QueryCurrentAsync(Id), Ct))))
@@ -242,7 +244,7 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
         for (var round = 1; round <= 100; round++) {
             var name = $"round {round}";
             await There.QueryAsync(Id);
-            (await Here.SendAsync(new RenameCacheNote.Command(Id, name))).IsSuccess.Should().BeTrue();
+            await Here.SucceedAsync(new RenameCacheNote.Command(Id, name));
 
             (await There.QueryAsWorkAsync(Id)).Should().Be(name);
         }
@@ -259,12 +261,14 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
     private protected sealed class CacheHost : IAsyncDisposable {
         public const string Topic = "cacheNotes.changed";
 
+        private readonly CommandFailures _failures = new();
         private readonly ServiceProvider _services;
 
         public CacheHost(Action<IServiceCollection> configure, bool hasModule = true) {
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(Probe);
+            services.AddSingleton<IUnitOfWorkFailureTranslator>(_failures);
             configure(services);
             services.AddElarionHandlerCaching();
             services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(CacheEventsContext.Default));
@@ -307,6 +311,13 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
             return SendAsync<TRequest, string>(request);
         }
 
+        /// <summary>Sends a command that has to succeed, and fails the test with what refused it.</summary>
+        public async Task SucceedAsync<TRequest>(TRequest request) where TRequest : notnull {
+            var result = await SendAsync(request);
+            if (!result.IsSuccess)
+                Assert.Fail($"{request} failed with {result.Error.Code}: {result.Error.Message}{Environment.NewLine}{_failures}");
+        }
+
         public async Task<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, string? idempotencyKey = null,
             DispatchScopeContext? asked = null)
             where TRequest : notnull {
@@ -326,6 +337,20 @@ public abstract partial class CachedAnswersTests : IAsyncLifetime {
 
         public ValueTask DisposeAsync() {
             return _services.DisposeAsync();
+        }
+    }
+
+    /// <summary>Keeps the exceptions behind the failed results. The result of a lock timeout names neither the statement nor the lock.</summary>
+    private sealed class CommandFailures : IUnitOfWorkFailureTranslator {
+        private readonly ConcurrentQueue<Exception> _exceptions = new();
+
+        public AppError? Translate(UnitOfWorkFailureContext context) {
+            _exceptions.Enqueue(context.Exception);
+            return null;
+        }
+
+        public override string ToString() {
+            return string.Join(Environment.NewLine, _exceptions);
         }
     }
 }
