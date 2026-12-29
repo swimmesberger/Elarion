@@ -41,7 +41,7 @@ public sealed partial class HandlerRegistrationGenerator {
         var validationWalk = compilation.GetTypeByMetadataName(ElarionValidationExtensionsMetadataName) is null
             ? null
             : new ValidatableTypeWalker.Context(compilation.Assembly);
-        var scopeFactMap = BuildServiceScopeFactMap(serviceScopeFacts);
+        var scopeFactMap = ServiceScopeFacts.Map(serviceScopeFacts);
         // [VisibleWith] response members (ADR-0103): one memoized type walk for every handler of this pass, and none
         // at all when the compilation cannot see the attribute.
         var visibilityWalk = compilation.GetTypeByMetadataName(VisibleWithAttributeMetadataName) is { } visibleWith
@@ -409,9 +409,6 @@ public sealed partial class HandlerRegistrationGenerator {
     // A handler whose constructor injects a variant contract is registered behind the async-resolving proxy so the
     // contract's variant is awaited (per user) before the handler is built. Returns the distinct variant contracts
     // the handler depends on, in constructor-parameter order; empty for the common (no-variant) case.
-    private const string FromKeyedServicesAttributeFqn =
-        "Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute";
-
     private static EquatableArray<string> GetVariantContractDeps(
         INamedTypeSymbol classSymbol,
         HashSet<string>? variantContracts,
@@ -429,7 +426,7 @@ public sealed partial class HandlerRegistrationGenerator {
             // A [FromKeyedServices(...)] parameter pins a specific keyed implementation — DI resolves it
             // directly, bypassing variant selection — so it must not force the proxy (or warm a switch the
             // handler never consults; with no default and no allocation that warm would even fail the call).
-            if (IsKeyedServiceParameter(parameter))
+            if (InjectedService.IsKeyed(parameter))
                 continue;
 
             var parameterFqn = parameter.Type.ToDisplayString(fmt);
@@ -459,66 +456,6 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         return 0;
-    }
-
-    /// <summary>One [Service] class's lifetime facts: every contract FQN plus its own FQN, with the scope.</summary>
-    private static EquatableArray<ServiceScopeFact> GetServiceScopeFacts(GeneratorAttributeSyntaxContext ctx) {
-        if (ctx.TargetSymbol is not INamedTypeSymbol classSymbol)
-            return EquatableArray<ServiceScopeFact>.Empty;
-
-        var serviceAttr = ServiceContractResolver.FindServiceAttribute(classSymbol);
-        if (serviceAttr is null)
-            return EquatableArray<ServiceScopeFact>.Empty;
-
-        var scope = 0;
-        foreach (var named in serviceAttr.NamedArguments)
-            if (named.Key == "Scope" && named.Value.Value is int declared)
-                scope = declared;
-
-        var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
-        var builder = ImmutableArray.CreateBuilder<ServiceScopeFact>();
-        foreach (var contract in ServiceContractResolver.ResolveContractFqns(classSymbol, serviceAttr, fmt))
-            builder.Add(new ServiceScopeFact(contract, scope));
-        builder.Add(new ServiceScopeFact(classSymbol.ToDisplayString(fmt), scope));
-        return builder.ToImmutable();
-    }
-
-    private static EquatableArray<ServiceScopeFact> FlattenServiceScopeFacts(
-        ImmutableArray<EquatableArray<ServiceScopeFact>> groups) {
-        if (groups.IsDefaultOrEmpty)
-            return EquatableArray<ServiceScopeFact>.Empty;
-
-        return groups
-            .SelectMany(static group => group.AsImmutableArray)
-            .Distinct()
-            .OrderBy(static fact => fact.Fqn, StringComparer.Ordinal)
-            .ThenBy(static fact => fact.ScopeValue)
-            .ToImmutableArray();
-    }
-
-    // A contract declared by two [Service] classes with DIFFERENT scopes is ambiguous: drop it to Unknown
-    // (ELSG012) rather than trusting either declaration.
-    private static IReadOnlyDictionary<string, int> BuildServiceScopeFactMap(
-        EquatableArray<ServiceScopeFact> facts) {
-        var map = new Dictionary<string, int>(StringComparer.Ordinal);
-        var conflicted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var fact in facts) {
-            if (conflicted.Contains(fact.Fqn))
-                continue;
-
-            if (map.TryGetValue(fact.Fqn, out var existing)) {
-                if (existing != fact.ScopeValue) {
-                    map.Remove(fact.Fqn);
-                    conflicted.Add(fact.Fqn);
-                }
-
-                continue;
-            }
-
-            map[fact.Fqn] = fact.ScopeValue;
-        }
-
-        return map;
     }
 
     private static void VerifySingletonHandler(
@@ -591,7 +528,7 @@ public sealed partial class HandlerRegistrationGenerator {
             return;
 
         foreach (var parameter in constructor.Parameters) {
-            if (IsKeyedServiceParameter(parameter)) {
+            if (InjectedService.IsKeyed(parameter)) {
                 // A keyed registration's lifetime is invisible here; conservative — verify or keep scoped.
                 diagnostics.Add(DiagnosticInfo.Create(
                     SingletonHandlerUnverifiableDependencyDescriptor, location, handlerFqn,
@@ -625,14 +562,6 @@ public sealed partial class HandlerRegistrationGenerator {
                    or "global::Microsoft.Extensions.Logging.ILoggerFactory"
                || fqn.StartsWith("global::Microsoft.Extensions.Logging.ILogger<", StringComparison.Ordinal)
                || fqn.StartsWith("global::Microsoft.Extensions.Options.IOptions<", StringComparison.Ordinal);
-    }
-
-    private static bool IsKeyedServiceParameter(IParameterSymbol parameter) {
-        foreach (var attribute in parameter.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == FromKeyedServicesAttributeFqn)
-                return true;
-
-        return false;
     }
 
     // The constructor DI resolves: the public instance constructor with the most parameters (greedy selection).

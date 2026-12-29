@@ -10,23 +10,32 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// <c>[NodeTimer]</c> (spec 0069, FR-025, FR-028, FR-029, FR-035, FR-036): a method with the attribute gets a descriptor
+/// <c>[NodeTimer]</c> (spec 0069, FR-025, FR-028, FR-029, FR-035, FR-036, FR-039, FR-040): a method with the attribute gets a descriptor
 /// with a direct call in its module's registration, behind the module's switch, and a method the timer service could not
 /// call or a value it could not read is <c>ELJOB011</c>, pointing to <c>[Schedule]</c> for a cron expression.
 /// </summary>
 public sealed class NodeTimerGeneratorTests {
+    private const string Provider = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.";
+    private const string Keyed = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.";
+
     private const string Preamble =
         """
         using System;
         using System.Threading;
         using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.DependencyInjection;
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Scheduling;
+        using Microsoft.Extensions.DependencyInjection;
 
         #nullable enable
         namespace Sample.Catalog {
             [AppModule("Catalog")]
             public static class CatalogModule { }
+
+            public interface IPrices { }
+            public interface IStock { }
 
         """;
 
@@ -81,11 +90,64 @@ public sealed class NodeTimerGeneratorTests {
             .And.NotContain("TryAddScoped");
     }
 
+    [Fact]
+    public void Spec0069_FR039_AMethod_TakesServicesOfTheRunsScope_InTheOrderOfItsParameters() {
+        var registration = File(Run(Service(
+            """
+            [NodeTimer("5m")]
+            public async Task RefreshAsync([FromServices] IPrices prices, CancellationToken ct, [FromKeyedServices("night")] IStock? stock = null)
+                => await Task.Yield();
+            """)), "CatalogNodeTimerExtensions.g.cs");
+
+        registration.Should().Contain("InvokeAsync = static (provider, ct) => new global::System.Threading.Tasks.ValueTask("
+                                      + "provider.GetRequiredService<global::Sample.Catalog.PriceCache>().RefreshAsync("
+                                      + Provider + "GetRequiredService<global::Sample.Catalog.IPrices>(provider), ct, "
+                                      + Keyed + "GetKeyedService<global::Sample.Catalog.IStock>(provider, \"night\"))),")
+            .And.NotContain("CreateScope", "the run already has one");
+    }
+
+    [Theory]
+    [InlineData("[FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Catalog.IPrices>(provider)")]
+    [InlineData("[FromServices] IPrices? service = null", Provider + "GetService<global::Sample.Catalog.IPrices>(provider)")]
+    [InlineData("[FromKeyedServices(\"night\")] IStock service", Keyed + "GetRequiredKeyedService<global::Sample.Catalog.IStock>(provider, \"night\")")]
+    [InlineData("[Microsoft.AspNetCore.Mvc.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Catalog.IPrices>(provider)")]
+    public void Spec0069_FR039_AStaticMethod_GetsTheServiceItsParameterNames(string parameter, string expected) {
+        File(Run(Service($"[NodeTimer(\"5m\")]\npublic static ValueTask WarmAsync({parameter}) => default;")), "CatalogNodeTimerExtensions.g.cs")
+            .Should().Contain($"InvokeAsync = static (provider, ct) => global::Sample.Catalog.PriceCache.WarmAsync({expected}),");
+    }
+
+    [Theory]
+    [InlineData("[Service(Scope = ServiceScope.Singleton)]", "IPrices, IStock", "'Sample.Catalog.IPrices', 'Sample.Catalog.IStock'")]
+    [InlineData("[Service(typeof(IStock), Scope = ServiceScope.Singleton)]", "IPrices, IStock", "'Sample.Catalog.IStock'")]
+    public void Spec0069_FR040_ASingletonRegisteredOnlyUnderItsInterfaces_IsReported_BecauseTheTimerWouldRunOnAnother(
+        string service, string interfaces, string contracts) {
+        var diagnostic = Run(ServiceOf(service, interfaces), expectErrors: true).Diagnostics.Should().ContainSingle().Which;
+
+        diagnostic.Id.Should().Be("ELJOB011");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture)
+            .Should().Contain($"its type is a singleton that is registered only as {contracts}, so the timer would run on another instance")
+            .And.Contain("add AsSelf = true");
+    }
+
+    [Theory]
+    [InlineData("[Service(Scope = ServiceScope.Singleton)]", "")]
+    [InlineData("[Service(Scope = ServiceScope.Singleton, AsSelf = true)]", "IPrices")]
+    [InlineData("[Service(typeof(PriceCache), typeof(IPrices), Scope = ServiceScope.Singleton)]", "IPrices")]
+    [InlineData("[Service]", "IPrices")]
+    [InlineData("", "IPrices")]
+    public void Spec0069_FR040_AClassTheTimerReaches_OrOneThatKeepsNothing_IsNotReported(string service, string interfaces) {
+        Run(ServiceOf(service, interfaces)).Diagnostics.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("public void Refresh() { }", "it returns 'void'; a node timer returns Task or ValueTask")]
     [InlineData("public Task<int> RefreshAsync() => Task.FromResult(1);", "Task<int>'; a node timer returns Task or ValueTask")]
-    [InlineData("public ValueTask RefreshAsync(int count) => default;", "it takes 'int'; a node timer takes nothing or a CancellationToken")]
-    [InlineData("public ValueTask RefreshAsync(CancellationToken ct, CancellationToken other) => default;", "takes nothing or a CancellationToken")]
+    [InlineData("public ValueTask RefreshAsync(int count) => default;", "it takes 'int'; a node timer takes one CancellationToken and services")]
+    [InlineData("public ValueTask RefreshAsync(CancellationToken ct, CancellationToken other) => default;",
+        "it takes 'System.Threading.CancellationToken'; a node timer takes one CancellationToken")]
+    [InlineData("public ValueTask RefreshAsync([FromServices] IPrices prices, IStock stock) => default;",
+        "it takes 'Sample.Catalog.IStock'; a node timer takes one CancellationToken and services, each marked with [FromServices] or [FromKeyedServices]")]
+    [InlineData("public ValueTask RefreshAsync([FromServices] ref IPrices prices) => default;", "it takes 'Sample.Catalog.IPrices'")]
     [InlineData("public ValueTask RefreshAsync<T>() => default;", "it is generic")]
     [InlineData("private ValueTask RefreshAsync() => default;", "private or protected")]
     public void Spec0069_FR029_AMethodTheTimerCannotCall_IsReported_SayingWhy(string method, string reason) {
@@ -207,8 +269,19 @@ public sealed class NodeTimerGeneratorTests {
     public void IrrelevantEdit_ReusesTimerOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new NodeTimerGenerator(),
-            Service("[NodeTimer(\"5m\", InitialDelay = \"30s\")]\npublic ValueTask RefreshAsync(CancellationToken ct) => default;"),
+            Service("[NodeTimer(\"5m\", InitialDelay = \"30s\")]\npublic ValueTask RefreshAsync([FromServices] IPrices prices, CancellationToken ct) => default;"),
             "NodeTimers", "NodeTimersCombined");
+    }
+
+    private static string ServiceOf(string attribute, string interfaces) {
+        return Preamble + $$"""
+                                {{attribute}}
+                                public sealed class PriceCache {{(interfaces.Length == 0 ? "" : ": " + interfaces)}} {
+                                    [NodeTimer("5m")]
+                                    public ValueTask RefreshAsync() => default;
+                                }
+                            }
+                            """;
     }
 
     private static string Service(string members) {

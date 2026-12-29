@@ -25,10 +25,54 @@ The rules are mechanical:
 - Every public `Task`, `Task<T>`, `ValueTask`, `ValueTask<T>`, or `IAsyncEnumerable<T>` method is mirrored.
   Lifecycle methods stay private to the runtime.
 - The facade appends an optional caller-side `CancellationToken` when the actor method has none.
+- A parameter with `[FromServices]` or `[FromKeyedServices]` is a service. The facade leaves it out, and
+  [each call gets its own](#services-in-a-method).
 - Results pass through untouched and exceptions rethrow unwrapped with the actor-side stack trace.
 
 Use `Get<TFacade>(key)` for `string`, `Guid`, `long`, and `int` keys, or
-`GetByKey<TFacade,TKey>(key)` for another `notnull` key. Each activation owns a DI scope.
+`GetByKey<TFacade,TKey>(key)` for another `notnull` key.
+
+The constructor takes singletons, and services by their key with `[FromKeyedServices]`. A parameter with the default `null` is
+optional. What the constructor takes lives as long as the activation, so a service the build knows to be scoped or transient fails it
+(`ELACT015`); a [method takes it](#services-in-a-method) instead.
+
+### Services in a method
+
+A method names the services it needs as parameters:
+
+```csharp
+[Actor]
+public sealed class PressActor(IActorContext<string> context)
+{
+    private double _last;
+
+    public async Task<Result> Report(double temperature, [FromServices] IDurableObjects objects, CancellationToken ct)
+    {
+        var overheats = temperature > 90 && _last <= 90;
+        _last = temperature;
+        if (!overheats) return Result.Success();              // most readings end here, in memory
+
+        return await objects.Get<IMaintenancePlan>(context.Key).OverheatedAsync(temperature, ct);
+    }
+}
+
+// a caller sees no service
+await actors.Get<IPress>("press-4").Report(95.2, ct);
+```
+
+All services of a call come from one DI scope, which ends before the caller has the answer. Another call has another scope, also
+when the actor is `[Reentrant]` and the two interleave. A service with a key takes `[FromKeyedServices("…")]` instead of the attribute, and
+a parameter with the default `null` is `null` when the service is not registered.
+
+The scope costs about 1 kB of memory per call and no database connection, because the session takes one with its first statement. A
+reading that stays in memory therefore takes no connection. Methods without a service have no scope.
+
+Two kinds of methods have no call the scope could belong to, and the build refuses a service there (`ELACT016`): one that returns
+`IAsyncEnumerable<T>`, because it is read after the call has ended, and those of `IActorLifecycle`. Take `IServiceScopeFactory` in
+the constructor and create the scope where the service is used, as [`OnActivateAsync` does below](#begin-warm-from-a-row).
+
+`[FromServices]` is in the namespace `Elarion.Abstractions.DependencyInjection`. `Microsoft.AspNetCore.Mvc` has an attribute with the same name,
+and either of them works on an actor's method. A file that imports both namespaces has to write one of them out.
 
 ## Execution model
 
@@ -48,12 +92,10 @@ Turns still never execute concurrently, but state can change across an `await`. 
 `ConfigureAwait(false)` in actor code that touches actor state; `ELACT006` flags it. Prefer events or
 short, acyclic actor calls over relying on reentrancy to hide call cycles.
 
-Interleaved turns run in the activation's one DI scope, and a scope serves one flow at a time. They therefore share
-what that scope keeps for the flow it serves: the unit of work, the [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit),
-the depth of nested domain-event publishes, and the chain of running [durable object](/docs/capabilities/durable-objects)
-calls. A second turn that calls a durable object the first turn is still inside is refused at once, as a call back to
-a running object is, instead of waiting for it. A turn that needs work of its own (a transaction, after-commit work, a
-durable object call) creates a scope for it with `IServiceScopeFactory` and sends its handlers there.
+A scope serves one flow at a time, so interleaved turns must not share one. A [service parameter](#services-in-a-method) comes from
+the scope of its call; keep it, and a scope you create yourself, out of the fields. Each turn then has its own unit of work, its own
+[after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and its own
+[durable object](/docs/capabilities/durable-objects) calls.
 
 ## Mailbox, cancellation, and lifecycle
 
@@ -91,25 +133,61 @@ public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScope
 
     public ValueTask OnDeactivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
 
-    public async Task Report(MachineReading reading, CancellationToken ct)
+    public async Task Report(MachineReading reading, [FromServices] ISqlSession db, CancellationToken ct)
     {
         _last = reading;
         if (time.GetUtcNow() - _saved < TimeSpan.FromSeconds(10)) return;
 
-        await using var scope = scopes.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<ISqlSession>().UpsertAsync(reading, ct);
+        await db.UpsertAsync(reading, ct);
         _saved = time.GetUtcNow();
     }
 }
 ```
 
-Load and save use a scope of their own, because the actor's scope lives as long as the actor and a connection should not. Many
+Load and save each use a scope of their own. `OnActivateAsync` creates it, and `Report` has [that of its call](#services-in-a-method). Many
 actors that write often share one [`WriteBehindBuffer`](/docs/capabilities/data-rate-shaping), which writes their rows in one
 statement. On several nodes each node has an actor for the key, so either every node may write the row, and the last one
 wins, or one node does: the holder of a [role lease](/docs/capabilities/coordination).
 
 When a call must not return before its state is stored, or the state must commit with the caller's data, it is no longer an
 actor but a [durable object](/docs/capabilities/durable-objects).
+
+## Use the durable blocks
+
+What has to last goes into a [durable object](/docs/capabilities/durable-objects), a [queue](/docs/capabilities/queues), a
+[journal](/docs/capabilities/events/backends#events-in-order), a [job](/docs/capabilities/jobs) or a row. Their services are scoped, because
+they write through the database session of a scope. A method takes `IDurableObjects`, `IQueue<T>`, `IJournal<T>`, `IJobs`, `IHandlerSender` or
+`ISqlSession` as a [service parameter](#services-in-a-method), as `PressActor` does there.
+
+The session keeps its connection until its scope ends. For a service of the constructor that would be when the actor passivates,
+five minutes after its last call by default, so every idle actor would keep one connection of the pool. The build therefore
+refuses a scoped service there (`ELACT015`). It knows the framework's services, EF Core contexts and the `[Service]` classes of the
+assembly. It cannot see that you registered a service by hand as scoped. `ISqlDatabase` holds no connection, so an actor may take it;
+in an application with a [database per tenant](/docs/capabilities/tenant-stores), a method takes it as a parameter as well.
+
+A [role lease](/docs/capabilities/coordination) is a singleton with the role as its key, so the constructor takes it:
+`[FromKeyedServices("press-line")] IRoleLease line`.
+
+A turn is a piece of work of its own, whoever called it:
+
+- **The caller's transaction stays with the caller.** What a turn writes commits on its own, and a command that calls an actor and
+  then rolls back undoes neither the turn's writes nor the actor's fields. Call the actor
+  [after the commit](/docs/concepts/persistence-and-transactions#work-after-the-commit) when it must hear only of what happened. To write in the caller's
+  transaction, call the durable block from the command itself.
+- **Two calls to durable blocks are two transactions.** Send a handler through `IHandlerSender` when they have to commit together.
+- **The caller's user is not there.** Pass what the turn has to know as an argument.
+- **The caller's tenant is not there either,** in an application with many tenants in one instance. Put its id into the key, so that two
+  tenants never share an actor, and enter it on the first line. The services look for the tenant when they are used, so it does not
+  matter that they were created before:
+
+```csharp
+public async Task Report(Reading reading, [FromServices] ITenantContext tenants, [FromServices] IQueue<Reading> readings,
+    CancellationToken ct)
+{
+    using var entered = tenants.Scope(context.Key.TenantId);
+    await readings.EnqueueAsync(reading, ct);
+}
+```
 
 ## Events
 

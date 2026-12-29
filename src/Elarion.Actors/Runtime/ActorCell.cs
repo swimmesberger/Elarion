@@ -379,6 +379,10 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         return new StreamRetention(this);
     }
 
+    AsyncServiceScope IActorActivation.CreateScope() {
+        return _scopeFactory.CreateAsyncScope();
+    }
+
     private void ReleaseStreamRetention() {
         if (Interlocked.Decrement(ref _streamRetentions) != 0) return;
 

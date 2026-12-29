@@ -137,13 +137,6 @@ public sealed partial class HandlerRegistrationGenerator {
     // The policy and the operation's name, which the stage passes to what counts.
     internal sealed record RateLimitInfo(string Policy, string Operation);
 
-    // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
-    // Consumed by the singleton-handler dependency verification (ELSG011/ELSG012).
-    internal sealed record ServiceScopeFact(
-        string Fqn,
-        int ScopeValue
-    );
-
     // Audit attachment (ADR-0045): Action is the compile-resolved wire name ("{module}.{operation}" — an
     // explicit [Operation("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
     // schema agree); Module is the owning module's name (null when unscoped).

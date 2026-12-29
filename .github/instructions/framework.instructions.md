@@ -170,6 +170,12 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   request/reply solve classical web-app concurrency. An actor is justified only when the consistency unit is
   alive in memory: a live resource such as a connection, or hot values that may be lost. A decision after a series of events
   is a durable object. If it sketches as a table with a version column, use the table.
+- What an actor takes in its constructor lives as long as the actor (ADR-0323, `ELACT015`). A method takes a scoped service as a
+  `[FromServices]` parameter, from the scope of its call. A public service that a package registers per scope gets its line in
+  `ServiceLifetimeKnowledge`; `ServiceLifetimeKnowledgeTests` compares the two.
+- The class that keeps what its `[NodeTimer]` method loads is a singleton, and the method takes the scoped service it loads from as a
+  `[FromServices]` parameter, from the scope of the run (ADR-0324). Nothing else takes services in a method: a handler and a durable
+  object are created for each call and use their constructor.
 - An actor consumes neither events nor a journal: a delivery reaches one node, and each node has an actor of its own for the key
   (ADR-0309, `ELACT014`). What follows from an event is kept in a row or in a durable object, and what must run on one node is a
   message or a job for a role; it never assumes the node that reads a journal.

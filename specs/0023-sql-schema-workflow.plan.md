@@ -114,16 +114,23 @@ application's services:
   (`pg_depend.deptype = 'e'`), partitions and the history tables are left out. A column with a `nextval(` default is
   an identity. `CHECK (col IN (…))` and `CHECK (col = ANY (ARRAY[…]))` give the column's values. Dump runs `pg_dump
   --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
-  `PGDATABASE`, never on the command line; a stream in its own schema is dumped with `--schema`, any other as the whole
-  database without the tables of other streams and the history tables, which `--exclude-table` leaves out. A stream that
-  shares the application's schema is not dumped with `--table`, which would write its tables without its functions, types
-  and free sequences. What the database had before the plan ran belongs to no stream, so no script holds it. `pg_dump` has no such option for functions and types, and it writes the sequence of a
-  serial column whose table is excluded, so `WithoutObjects` removes those entries from the script by the comment `pg_dump`
-  writes before each one (`-- Name: …; Type: FUNCTION; Schema: …`); `DescribeObjectsAsync` names them the same way. A
-  custom-format dump with `pg_restore --use-list` would need a second tool beside the one `--tool` names.
+  `PGDATABASE`, never on the command line; it always dumps the whole database without the history tables, and
+  `WithoutObjects` removes the entries of other streams from the script by the comment `pg_dump` writes before each one
+  (`-- Name: …; Type: FUNCTION; Schema: …`). `DescribeObjectsAsync` runs `pg_dump` after each stream and reads the same
+  comments, and once before the first, because what the database had before the plan ran belongs to no stream. So it knows
+  every kind of entry and spells its name as the dump does; a catalog query would need a branch per kind and miss the next
+  one. The options of `pg_dump` do not tell streams apart: none leaves a function or a type out,
+  `--exclude-table` and `--exclude-schema` also drop the index another stream put on the table, `--schema` leaves out what
+  the stream put on a table in another schema, and `--table` its functions and types. Besides the history tables, only
+  `--adopted` uses `--exclude-table`: there the application's old indexes and constraints have to go with the table. A custom-format
+  dump with `pg_restore --use-list` would need a second tool beside the one `--tool` names.
+  Columns and checks are no entries: `pg_dump` writes them inside `CREATE TABLE`. `WithAdditionsAsync` reads the ones the
+  stream gave another stream's table from the catalog and adds an `ALTER TABLE` for each before the first table; a default
+  that reads a sequence follows at the end, since the sequences come with the tables.
 - **SQLite**: a temporary file; `Redirect` replaces `DbDataSource`, `IMigrationDatabaseFactory` and the tools.
   Describe reads `sqlite_schema` and `PRAGMA table_xinfo`, `index_list` and `index_info`; a single `INTEGER PRIMARY
-  KEY` of a rowid table is an identity. Dump writes the `sql` of `sqlite_schema` in order. Reset deletes the file
+  KEY` of a rowid table is an identity. Dump writes the `sql` of `sqlite_schema` in order, without the objects of other
+  streams, and first an `ALTER TABLE … ADD COLUMN` for each column on a table of another stream. Reset deletes the file
   with its `-wal`, `-shm` and `-journal` files.
 
 ## The commands
@@ -133,8 +140,9 @@ an option a command does not take. Each command builds a provider from a copy of
 (`IServiceCollection` copied descriptor by descriptor), so no hosted service starts and the builder stays usable.
 `db snapshot` and `db dump` share `BuildOnScratchAsync`: it creates the scratch database, builds a second provider
 redirected to it, sets the runner's internal `StreamCompleted` hook to describe the database after each stream and
-attributes each new table, and for a dump each new function, sequence and type, to that stream, migrates, describes,
-and passes the provider to the dump before the scratch database is dropped. `db status` compares the plan with the snapshot's steps (`Stale`) before it compares the
+attributes each new table and column, and for a dump each new entry of the dump, to that stream, migrates, describes,
+and passes the provider to the dump before the scratch database is dropped. A dump runs the plan only up to its stream, so
+what a later stream puts on the tables is not there yet. `db status` compares the plan with the snapshot's steps (`Stale`) before it compares the
 database, and the database only when nothing is pending.
 
 ## The generator
@@ -170,7 +178,7 @@ generated property is mapped like a declared one.
 | Check records when building | `SqlSchemaSnapshotGeneratorTests`: `AMatchingRecord_HasNoDiagnostic`, `WithoutASnapshot_NothingIsChecked`, `ATableTheSnapshotLacks_IsReported`, `AColumnTheTableLacks_IsReportedOnTheProperty`, `AType_IsCheckedAgainstTheColumn`, `Nullability_IsCheckedAgainstTheColumn`, `AViewsColumns_AreNotCheckedForNullability`, `AKey_MustBeThePrimaryKeyOrAUniqueKey`, `AnEnumStoredByName_IsCheckedAgainstTheValuesTheColumnAllows`, `OnSqlite_TheDeclaredTypesAffinityIsChecked` |
 | Know when the snapshot is old | `AStaleSnapshot_WarnsOnce_AndSwitchesTheDriftCheckOff`, `AScriptChangedSinceTheSnapshot_MakesItStale_AndOtherSqlFilesDoNot`, `AScriptWithOnlyAnotherLineEnding_IsNotStale`, `AnUnreadableSnapshot_Warns_AndSwitchesTheDriftCheckOff` |
 | Generate a record from the schema | `ARecordFromTheSchema_GetsAPropertyForEveryColumnItDoesNotDeclare`, `…_WithoutASnapshot_Warns_AndKeepsTheBuildGoing`, `…_WithATableTheCurrentSnapshotLacks_OrAColumnItCannotMap_IsAnError`, `…_DeclaresAJsonColumnItself`, `…_OnSqlite_TakesTheRowIdAsAGeneratedKey`, `…_RefusesAPropertyNameThatCollides` |
-| Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `Dump_LeavesOutWhatTheStoresStreamsCreate_AndANewDatabaseStartsFromIt` (PostgreSQL and SQLite), `PostgreSqlDumpFilterTests`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
+| Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `Dump_LeavesOutWhatTheStoresStreamsCreate_AndANewDatabaseStartsFromIt` and `Dump_HasWhatTheApplicationPutOnTheTablesOfOtherStreams_AndANewDatabaseStartsFromIt` (PostgreSQL and SQLite), `PostgreSqlDumpFilterTests`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
 | Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors; FR-025: the folder of the prefix, another assembly's project, exit code 2 when it is not found, the warnings for an unread `--output` and for no script source; FR-027: a script that covers the snapshot's stream, one that lacks tables and a view refused, written with `--partial`, a table excluded from migrations, the line without a snapshot); `MigrationAddTests` (FR-025 for an empty script: the host's `Migrations/`, another assembly's project, exit code 2, the unread `--output`, a module's stream and an unknown one); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
 | Compare an EF Core model with the snapshot | `EntityFrameworkSchemaDriftTests` (an agreeing context, a renamed column, nullability, type, a unique key the database lacks, a table one side knows, a quoted PascalCase table in a schema, another provider, the store types, SQLite's case-insensitive names against a real database, `db status` and `db snapshot` on SQLite with a drifted second context, the line of the context that matches, the snapshot's tables no model maps beside the compared ones and the note `db status` prints for the SQL tier's table); `PostgreSqlSchemaCommandTests.SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling` (the models against the catalog's own description, the drifted context failing `db status`; FR-027: a baseline script of one context refused against the snapshot `db snapshot` wrote, naming the other context's table) |
 | Check a live database in a test | `samples/EdgeTelemetry`: `TelemetryApiTests` compares the database the host migrated with the committed snapshot through `SchemaDrift.CheckAsync` |
