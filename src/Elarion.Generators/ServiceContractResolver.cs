@@ -54,6 +54,15 @@ internal static class ServiceContractResolver {
         return DistinctPreservingOrder(interfaces);
     }
 
+    /// <summary>The value of the <c>ServiceScope</c> the attribute declares; scoped, the default, without one.</summary>
+    public static int ReadScope(AttributeData serviceAttr) {
+        foreach (var named in serviceAttr.NamedArguments)
+            if (named.Key == "Scope" && named.Value.Value is int scope)
+                return scope;
+
+        return 0;
+    }
+
     /// <summary>Whether <c>[Service(AsSelf = true)]</c> asks for the implementation type to be registered too.</summary>
     public static bool ReadAsSelf(AttributeData serviceAttr) {
         foreach (var named in serviceAttr.NamedArguments)

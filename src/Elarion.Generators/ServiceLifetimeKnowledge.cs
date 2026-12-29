@@ -18,7 +18,7 @@ internal static class ServiceLifetimeKnowledge {
     }
 
     // ServiceScope: Scoped = 0, Singleton = 1, Transient = 2. Only Singleton is safe to capture.
-    private const int SingletonScope = 1;
+    internal const int SingletonScope = 1;
 
     // Framework services registered singleton (verified registrations). Fully-qualified format WITHOUT the
     // global:: prefix is not used here — entries match ISymbol.ToDisplayString(FullyQualifiedFormat).

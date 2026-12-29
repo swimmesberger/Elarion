@@ -4,11 +4,15 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace Elarion.Generators;
 
 /// <summary>
-/// A constructor parameter that generated code fills from the container itself, because it creates the instance without
-/// reflection: the service's type, the key of <c>[FromKeyedServices]</c> as a C# expression (null without one), and whether
-/// the parameter works without the service. It answers what the container would answer for the same parameter.
+/// A parameter that generated code fills from the container itself, of a constructor or of a method that says which of its
+/// parameters are services: the service's type, the key of <c>[FromKeyedServices]</c> as a C# expression (null without one),
+/// and whether the parameter works without the service. It answers what the container would answer for the same parameter
+/// of a constructor.
 /// </summary>
 internal sealed record InjectedService(string TypeFqn, string? Key, bool IsOptional) {
+    private const string FromServices = "Elarion.Abstractions.DependencyInjection.FromServicesAttribute";
+    // What a project with ASP.NET Core may write instead. As a plain parameter it would be a value the caller has to pass.
+    private const string MvcFromServices = "Microsoft.AspNetCore.Mvc.FromServicesAttribute";
     private const string FromKeyedServices = "Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute";
     private const string Extensions = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions";
     private const string KeyedExtensions = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions";
@@ -25,6 +29,18 @@ internal sealed record InjectedService(string TypeFqn, string? Key, bool IsOptio
     /// <summary>Whether <c>[FromKeyedServices]</c> is on <paramref name="parameter"/>.</summary>
     public static bool IsKeyed(IParameterSymbol parameter) {
         return KeyAttribute(parameter) is not null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="parameter"/> of a method says that it is a service, with <c>[FromServices]</c> or
+    /// <c>[FromKeyedServices]</c>.
+    /// </summary>
+    public static bool IsMarked(IParameterSymbol parameter) {
+        foreach (var attribute in parameter.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() is FromServices or MvcFromServices or FromKeyedServices)
+                return true;
+
+        return false;
     }
 
     /// <summary>The expression that asks the provider named <paramref name="services"/> for the service.</summary>

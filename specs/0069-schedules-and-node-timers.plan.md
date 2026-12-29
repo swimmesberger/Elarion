@@ -146,6 +146,12 @@ no inspector. `ElarionCapability.Scheduling` goes; the service is registered whe
 - The composition document lists the timers since the removal (`nodeTimers`). No sample uses one: none has work a
   process repeats for itself, and none was invented for the sake of an example; the published pages show one.
 
+**Added later: services (FR-039, FR-040, ADR-0324).** The example on the pages did not work: nothing had run it, and each run filled a
+scoped instance that nobody read. The generator passes marked parameters from the `provider` that `InvokeAsync` already gets, with
+`InjectedService`, which actors and durable objects use too. `ServiceContractResolver` says whether the container knows the class as itself.
+The example is now `PriceListCache` in `Elarion.Tests.Fixtures/Timers`, built with the generators as an application's code is, and
+`NodeTimerTests` runs it twice.
+
 ## Tenants (FR-022 to FR-024)
 
 The worker already goes through every store, so a schedule row and its jobs are the tenant's. `ITenantLoop` checks the

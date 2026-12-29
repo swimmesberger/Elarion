@@ -1,3 +1,4 @@
+using Elarion.Abstractions.DependencyInjection;
 using Elarion.Abstractions.Jobs;
 
 namespace Elarion.Abstractions.Scheduling;
@@ -8,12 +9,17 @@ namespace Elarion.Abstractions.Scheduling;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It goes on a method of a service in a module that returns <see cref="Task"/> or <see cref="ValueTask"/> and takes
-/// nothing or a <see cref="CancellationToken"/>; another shape, a generic method or an interval the build cannot read is
-/// <c>ELJOB011</c>, and so is a cron expression, which belongs to <see cref="ScheduleAttribute"/>. The method runs when
+/// It goes on a method of a service in a module that returns <see cref="Task"/> or <see cref="ValueTask"/>. The method
+/// takes a <see cref="CancellationToken"/> and services, marked with <see cref="FromServicesAttribute"/> or
+/// <c>[FromKeyedServices]</c>, from the scope of the run. Another shape, a generic method or an interval the build cannot read
+/// is <c>ELJOB011</c>, and so is a cron expression, which belongs to <see cref="ScheduleAttribute"/>. The method runs when
 /// the host starts, or after <see cref="InitialDelay"/>, and again when <see cref="Interval"/> has passed since the end
 /// of the run before, so two runs on one node never overlap. Each run has a scope of its own and runs as an application
 /// call; it needs no database. A run that throws is logged, and the timer goes on.
+/// </para>
+/// <para>
+/// A class that keeps what the timer loads is a singleton, with <c>AsSelf = true</c> when it has an interface (ADR-0324).
+/// Without <c>[Service]</c> the module registers it as a scoped service, and what a run put into it ends with the run.
 /// </para>
 /// <para>
 /// Every value accepts a configuration placeholder, <c>${Key}</c> or <c>${Key:-default}</c>. A changed value takes effect
@@ -23,9 +29,11 @@ namespace Elarion.Abstractions.Scheduling;
 /// <example>
 /// <code>
 /// [Service(Scope = ServiceScope.Singleton)]
-/// public sealed class PriceCache(IServiceScopeFactory scopes) {
+/// public sealed class PriceCache {
 ///     [NodeTimer("5m")]
-///     public async ValueTask RefreshAsync(CancellationToken ct) { … }
+///     public async Task RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct) =&gt; Current = await lists.LoadAsync(ct);
+///
+///     public PriceList? Current { get; private set; }
 /// }
 ///
 /// [NodeTimer("${Catalog:RefreshInterval:-5m}", InitialDelay = "30s", Enabled = "${Catalog:Refresh:-true}")]

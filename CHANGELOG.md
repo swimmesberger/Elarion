@@ -47,11 +47,16 @@ the upgrade. The second step comes before every other: put each context on the s
   it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
   role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
   own, such as a fake in a test, has to add the member.
-- **An actor's method takes services as parameters** (`Elarion.Actors`, `Elarion.Generators`, spec 0157, ADR-0323).
+- **The method of a node timer takes services as parameters** (`Elarion.Abstractions`, `Elarion.Generators`, spec 0069, ADR-0324).
+  `[NodeTimer("5m")] RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct)` gets them from the scope of the run, so a singleton
+  that keeps a list in memory loads it through a scoped service. `[FromKeyedServices]` asks by a key. A singleton that is registered only
+  under its interfaces is `ELJOB011`, because the timer would run on another instance; add `AsSelf = true`. See
+  [Node timers](https://elarion.wimmesberger.dev/docs/capabilities/schedules-and-timers#node-timers).
+- **An actor's method takes services as parameters** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0157, ADR-0323).
   `Report(double temperature, [FromServices] IDurableObjects objects, CancellationToken ct)` is `Report(double temperature, CancellationToken ct)`
   in the facade. Each call gets the services from a DI scope of its own, which ends before the caller has the answer;
   `[FromKeyedServices]` asks by a key. A stream method and the methods of `IActorLifecycle` cannot take one (`ELACT016`). The attribute
-  has the name of the one in `Microsoft.AspNetCore.Mvc`, so a file that imports both namespaces writes one of them out. See
+  is in the namespace `Elarion.Abstractions.DependencyInjection` and has the name of the one in `Microsoft.AspNetCore.Mvc`, so a file that imports both namespaces writes one of them out. See
   [Services in a method](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#services-in-a-method).
 - **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
   transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`

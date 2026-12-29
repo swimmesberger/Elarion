@@ -149,6 +149,19 @@ See [Modules › Reading across modules](/docs/concepts/modules#reading-across-m
 
 See [Services](/docs/concepts/services).
 
+### `[FromServices]`
+
+- **Package:** `Elarion.Abstractions` (`Elarion.Abstractions.DependencyInjection`) · **Applies to:** parameter of a method of an [`[Actor]`](#actor) or of one
+  with [`[NodeTimer]`](#nodetimer)
+- **Triggers:** the parameter is a service, from a DI scope that ends with the call. So an object that lives longer than a call uses a scoped
+  service without keeping it. With the default `null` it is optional. `[FromKeyedServices]` does the same for a service with a key.
+- **Actor:** the generated facade leaves the parameter out, and each call has
+  [a scope of its own](/docs/concepts/actors/runtime#services-in-a-method). Not on a method that returns `IAsyncEnumerable<T>` or a method of
+  `IActorLifecycle` (`ELACT016`).
+- **Node timer:** the scope is that of [the run](/docs/capabilities/schedules-and-timers#node-timers).
+- `Microsoft.AspNetCore.Mvc` has an attribute of the same name, and either works in these two places. A file that imports both namespaces has to
+  write one of them out.
+
 ### `[GenerateContractSetRegistration]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** method (a `static partial` extension method the generator implements)
@@ -614,8 +627,10 @@ A node timer runs in every process; work of the application is a [`[Schedule]`](
   host starts, or after `InitialDelay`, and again when the interval has passed since the end of the run before. Nothing
   is stored, a run that a crash cuts off is lost, and the host needs no database. For work the application must do
   once, use `[Job]` with [`[Schedule]`](#schedule).
-- The method returns `Task` or `ValueTask`, takes nothing or a `CancellationToken`, and is not generic. Its class is in
-  a module; the module registers it as a scoped service, and a static method needs no instance.
+- The method returns `Task` or `ValueTask` and is not generic. It takes a `CancellationToken` and services, marked with
+  [`[FromServices]`](#fromservices) or `[FromKeyedServices]`, from the scope of the run.
+- Its class is in a module. A class that keeps what the timer loads is a `[Service(Scope = ServiceScope.Singleton)]`, with `AsSelf = true` when it has an
+  interface; without `[Service]` the module registers it as a scoped service. A static method needs no instance.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -744,11 +759,6 @@ A [command to a device](/docs/capabilities/devices#commands) is declared with [`
 
 - **Package:** `Elarion.Actors` · **Applies to:** class (alongside `[Actor]`)
 - **Triggers:** opts the actor into Orleans-style turn-based interleaving: while one message awaits, the mailbox may start another, but turns never run in parallel (an exclusive scheduler serializes every continuation). State observed across an `await` may have been changed by an interleaved message; `ConfigureAwait(false)` in the actor's own code escapes the scheduler and forfeits the guarantee (flagged by `ELACT006`; libraries the actor calls may use it internally without harm).
-
-### `[FromServices]`
-
-- **Package:** `Elarion.Actors` · **Applies to:** parameter of a public method of an `[Actor]` class
-- **Triggers:** the parameter is a service. The generated facade leaves it out, and each call gets it from [a DI scope of its own](/docs/concepts/actors/runtime#services-in-a-method) that ends before the caller has the answer. With the default `null` it is optional. `[FromKeyedServices]` does the same for a service with a key. Not on a method that returns `IAsyncEnumerable<T>` or a method of `IActorLifecycle` (`ELACT016`).
 
 See [Actors](/docs/concepts/actors).
 

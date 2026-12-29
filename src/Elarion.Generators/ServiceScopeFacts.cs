@@ -60,11 +60,7 @@ internal static class ServiceScopeFacts {
         if (serviceAttr is null)
             return EquatableArray<ServiceScopeFact>.Empty;
 
-        var scope = 0;
-        foreach (var named in serviceAttr.NamedArguments)
-            if (named.Key == "Scope" && named.Value.Value is int declared)
-                scope = declared;
-
+        var scope = ServiceContractResolver.ReadScope(serviceAttr);
         var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
         var builder = ImmutableArray.CreateBuilder<ServiceScopeFact>();
         foreach (var contract in ServiceContractResolver.ResolveContractFqns(classSymbol, serviceAttr, fmt))

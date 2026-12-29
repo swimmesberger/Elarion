@@ -109,7 +109,7 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
     }
 
     /// <summary>
-    /// Creates the DI scope of this call, from which a generated work item takes the <see cref="FromServicesAttribute"/>
+    /// Creates the DI scope of this call, from which a generated work item takes the <c>[FromServices]</c>
     /// parameters of its method (ADR-0323). The work item disposes it inside <see cref="InvokeAsync"/>, so it ends before the
     /// caller has the answer. Only a running turn has one.
     /// </summary>

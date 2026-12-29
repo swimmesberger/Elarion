@@ -252,7 +252,7 @@ public sealed class ActorRegistrationGeneratorTests {
     [Fact]
     public void Spec0157_FR015_AMethod_TakesServicesTheFacadeDoesNotShow() {
         var generated = AllGenerated(Generate(ActorWith("IClock clock", """
-            public Task<int> Count(string shelf, [Elarion.Actors.FromServices] IPrices prices, System.Threading.CancellationToken ct,
+            public Task<int> Count(string shelf, [Elarion.Abstractions.DependencyInjection.FromServices] IPrices prices, System.Threading.CancellationToken ct,
                 [FromKeyedServices("night")] IClock? night = null) => Task.FromResult(0);
             """)));
 
@@ -267,9 +267,9 @@ public sealed class ActorRegistrationGeneratorTests {
     }
 
     [Theory]
-    [InlineData("[Elarion.Actors.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
-    [InlineData("[Elarion.Actors.FromServices] IPrices? service = null", Provider + "GetService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
-    [InlineData("[Elarion.Actors.FromServices] IServiceProvider service", Provider + "GetRequiredService<global::System.IServiceProvider>(scope.ServiceProvider)")]
+    [InlineData("[Elarion.Abstractions.DependencyInjection.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
+    [InlineData("[Elarion.Abstractions.DependencyInjection.FromServices] IPrices? service = null", Provider + "GetService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
+    [InlineData("[Elarion.Abstractions.DependencyInjection.FromServices] IServiceProvider service", Provider + "GetRequiredService<global::System.IServiceProvider>(scope.ServiceProvider)")]
     [InlineData("[FromKeyedServices(Shift.Night)] IClock service", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(scope.ServiceProvider, (global::Sample.Orders.Shift)(1))")]
     [InlineData("[Microsoft.AspNetCore.Mvc.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
     public void Spec0157_FR015_AMethod_GetsTheServiceItsParameterNames(string parameter, string expected) {
@@ -285,9 +285,9 @@ public sealed class ActorRegistrationGeneratorTests {
     }
 
     [Theory]
-    [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> Watch([Elarion.Actors.FromServices] IPrices prices) => null!;", "Watch", "the stream is read")]
+    [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> Watch([Elarion.Abstractions.DependencyInjection.FromServices] IPrices prices) => null!;", "Watch", "the stream is read")]
     [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> Watch([FromKeyedServices(\"a\")] IPrices prices) => null!;", "Watch", "the stream is read")]
-    [InlineData("public ValueTask OnActivateAsync([Elarion.Actors.FromServices] IPrices prices, System.Threading.CancellationToken ct) => default;", "OnActivateAsync", "IActorLifecycle")]
+    [InlineData("public ValueTask OnActivateAsync([Elarion.Abstractions.DependencyInjection.FromServices] IPrices prices, System.Threading.CancellationToken ct) => default;", "OnActivateAsync", "IActorLifecycle")]
     [InlineData("public ValueTask OnDeactivateAsync([Microsoft.AspNetCore.Mvc.FromServices] IPrices prices, System.Threading.CancellationToken ct) => default;", "OnDeactivateAsync", "IActorLifecycle")]
     public void Spec0157_FR015_AServiceWhereNoCallCouldHaveAScope_FailsTheBuild(string method, string name, string reason) {
         var diagnostic = Generate(ActorWith("IClock clock", method, "Elarion.Actors.IActorLifecycle"), allowedDiagnosticIds: ["ELACT016"]).Diagnostics
@@ -507,7 +507,7 @@ public sealed class ActorRegistrationGeneratorTests {
                 public sealed class OrderFulfillmentActor {
                     public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
 
-                    public System.Threading.Tasks.Task<int> Count(string shelf, [Elarion.Actors.FromServices] System.TimeProvider time) =>
+                    public System.Threading.Tasks.Task<int> Count(string shelf, [Elarion.Abstractions.DependencyInjection.FromServices] System.TimeProvider time) =>
                         System.Threading.Tasks.Task.FromResult(0);
                 }
             }

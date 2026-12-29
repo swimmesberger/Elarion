@@ -10,6 +10,8 @@ status: stable
 - Status: Accepted (2026-12-29)
 - Date: 2026-12-29
 - Amends: [ADR-0042](0042-in-memory-actors.md) ("DI": which services a constructor may name, and how they are resolved)
+- Amended by: [ADR-0324](0324-a-node-timer-takes-the-services-of-a-run-as-parameters.md) (decision 2: `[FromServices]` lives in
+  `Elarion.Abstractions.DependencyInjection`, because node timers take it too)
 - Related: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (what lasts belongs to a durable block),
   [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) (a role lease is registered by its role),
   [ADR-0066](0066-low-allocation-connection-dispatch.md) (the same rule for a singleton handler),

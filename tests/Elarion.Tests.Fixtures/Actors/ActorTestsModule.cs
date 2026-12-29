@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.DependencyInjection;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.MultiTenancy;
