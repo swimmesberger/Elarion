@@ -133,7 +133,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     }
 
     [Fact]
-    public async Task Spec0165_FR016_AStoreOfVersion1_GetsTheTrace_AndTheResourceOfTheParentsItHas() {
+    public async Task Spec0165_FR016_AStoreOfVersion1_GetsTheColumns_AndItsRowsAreNotRewritten() {
         var connectionString = await CreateDatabaseAsync();
         await MigrateAsync(static services => {
             services.AddElarionMigrationStream(JobsMigrations.Stream);
@@ -147,12 +147,17 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                     (gen_random_uuid(), 'plain', 'default', '', 'failed', now(), NULL)
              """);
 
+        const string rows = "SELECT string_agg(name || ' ' || ctid::text || ' ' || xmin::text, ', ' ORDER BY name) FROM elarion_jobs";
+        var before = await ScalarAsync<string>(connectionString, rows);
+
         await MigrateAsync(static services =>
             services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs());
 
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(name || ':' || coalesce(parent_resource, '-') || ':' || coalesce(trace_id::text, '-'), ' ' ORDER BY name) FROM elarion_jobs"))
-            .Should().Be("plain:-:- step:workflows.runs:-");
+            .Should().Be("plain:-:- step:-:-");
+        (await ScalarAsync<string>(connectionString, rows))
+            .Should().Be(before, "the lock of the ALTER TABLE is not held for as long as the rows take");
 
         async Task MigrateAsync(Action<IServiceCollection> stores) {
             var services = new ServiceCollection();

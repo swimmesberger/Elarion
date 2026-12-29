@@ -216,6 +216,11 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 - **FR-027**: The page MUST offer only what the caller may do, and MUST say what an empty list means and how long ended runs
   are kept.
 
+### While a deployment runs
+
+- **FR-028**: A job that a node of an earlier build enqueued for a run's step MUST be that run's, as one of this build is, and
+  the change of the job table MUST NOT rewrite the jobs that are there.
+
 ## Success criteria
 
 - **SC-001**: A host that references jobs, workflows, devices, settings and the audit trail and names no module of them has

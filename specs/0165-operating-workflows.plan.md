@@ -40,7 +40,10 @@ works for the registrations, the metadata and trimming. It was not run, and noth
    carries the fingerprint of what the person saw. Nothing is written twice, and a run that went on is noticed.
 6. **A job keeps its parent's resource name.** `ParentId` alone does not say whose it is, and `Elarion.Jobs` must not know
    workflows. With `workflows.runs` stored beside it, the jobs page links to the parent through the record pages of
-   ADR-0317 and knows nothing more.
+   ADR-0317 and knows nothing more. A row without the name is a run's: only the workflows enqueued jobs for a parent before,
+   and the nodes of such a build go on to do so while a deployment runs. *Instead:* the migration writes the name into the
+   rows that are there. It misses the rows those nodes write afterwards, whose runs then waited for ever, and at one million
+   jobs it kept every statement on the table waiting for 38 seconds, on a busy machine.
 7. **A retry of a step's job is refused where the run has the answer.** Today it runs the handler again and the run never
    learns of it. The rule is in the job store, so `IJobs.RetryAsync` keeps it too.
 8. **A trace id is stored on the job as a `uuid`, without an index.** Sixteen bytes on a table where every random index
@@ -75,8 +78,8 @@ works for the registrations, the metadata and trimming. It was not run, and noth
   handlers, as the two device packages do already; the capabilities `JobsPackageDefaults` declares per operation move
   behind that test. Their refusals no longer advise to switch the module off.
 - `JobsModule` loses `[DeclarePermission("workflows.runs", …)]` and the runs in its sets.
-- `Elarion.Jobs`: stream version with `trace_id uuid` and `parent_resource`, where existing rows with a parent get
-  `workflows.runs`, the only parent there has been. The same for the catalog's tables.
+- `Elarion.Jobs`: stream version with `trace_id uuid` and `parent_resource`, which rewrites no row. The same for the
+  catalog's tables.
 - `Elarion.Workflows`: `[assembly: ModulePart("Jobs")]` and the suppression of `ELMOD011` go; `Operations/WorkflowsModule.cs`
   with the sets. New: `ListWorkflows`, `RetryRun`, `RetryRuns`, `AcceptRunChanges`, `CancelRuns`.
 - `WorkflowRunRepairs.RetryAsync`: position after the last record, or that of the last record when it is a failed step;
@@ -108,6 +111,8 @@ operations on runs.
   ADR-0317 describes; the first test shows it on the state before.
 - Runs: the scenarios with the workflow test host and PostgreSQL, and those of FR-017 to FR-021 on SQLite as well.
 - A crash between a preview and its confirmed call, and an advance that starts in between.
+- Two builds: a job whose row has a parent and no resource, as a node of the build before writes it, ends and is retried.
+- A change of many whose token is cancelled while its second item is under way.
 - The page against a fake transport, one test per scenario of the page and the empty state.
 
 ## Slices

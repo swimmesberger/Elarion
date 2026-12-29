@@ -38,13 +38,16 @@ internal static class JobsMigrations {
     /// trace the job was enqueued in, as the sixteen bytes it is. The trace has no index, which every enqueue would write in
     /// a place of its own: who looks for one names a range of time.
     /// </summary>
+    /// <remarks>
+    /// The rows that are there keep a parent without a resource, which <see cref="JobRow.JobParentOf"/> reads. Writing it here
+    /// would hold the lock of the <c>ALTER TABLE</c> for as long as every such row takes, while the nodes of the earlier build
+    /// enqueue and end jobs, and would miss the rows they write afterwards.
+    /// </remarks>
     public static string ParentAndTrace(MigrationStepContext context, string jobs) {
         var trace = StoreDatabase.PostgreSqlOrSqlite(context.Connection, StoreName) == StoreProvider.PostgreSql ? "uuid" : "TEXT";
-        // Only the workflows enqueued jobs for a parent before the column was there.
         return $"""
                 ALTER TABLE {jobs} ADD COLUMN trace_id {trace};
                 ALTER TABLE {jobs} ADD COLUMN parent_resource {(trace == "uuid" ? "character varying(128)" : trace)};
-                UPDATE {jobs} SET parent_resource = 'workflows.runs' WHERE parent_id IS NOT NULL;
                 """;
     }
 

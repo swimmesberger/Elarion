@@ -98,9 +98,13 @@ internal sealed partial record JobRow {
         };
     }
 
+    // The resource of a parent whose row names none. Until version 2 of the tables only the workflows enqueued jobs for a
+    // parent, and a node of such a build goes on to write rows without it while a deployment runs.
+    private const string UnnamedParentResource = "workflows.runs";
+
     /// <summary>What a job was enqueued for, from its two columns.</summary>
     public static JobParent? JobParentOf(string? resource, Guid? id) {
-        return resource is not null && id is { } parent ? new JobParent(resource, parent) : null;
+        return id is { } parent ? new JobParent(resource ?? UnnamedParentResource, parent) : null;
     }
 
     // An open job without a message is one whose message is gone from a queue store that was emptied by hand.
