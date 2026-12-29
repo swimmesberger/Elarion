@@ -3814,6 +3814,14 @@ the upgrade. The second step comes before every other: put each context on the s
   ended registers anew. When that happened between the look for new entries and the call, the consumer ran under the new registration for
   entries that the old one still had. The position could not move, a transaction of the call was rolled back, and the entries came again. What a
   `[NoTransaction]` consumer had done outside of one was done twice.
+- **A node that starts anew calls no job or message handler for nothing** (`Elarion.Queues`, `Elarion.Jobs`). A node whose lease on its
+  messages ended registers anew. When that happened while it claimed messages, their calls ran under the new registration, but the old one
+  still had them. No end could be written, a transaction of the call was rolled back, and the messages ran again as those of a lost worker,
+  or ended as interrupted where they are not to run again. Such messages now wait again before any call, with no attempt used up.
+- **A call that ends after its node lost it leaves the next call of the message alone** (`Elarion.Queues`, `Elarion.Jobs`). When a handler
+  went on after its token was cancelled, and the same node had taken the message over meanwhile, the end of the first call made the node
+  forget the second one. It gave the message back while the handler ran, so the message ran twice at once, and cancelling the job did not
+  reach the handler.
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
