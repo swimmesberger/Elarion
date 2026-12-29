@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination;
 using Elarion.Sql;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.Options;
@@ -50,7 +51,10 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
     // A node streams a journal of the store.
     public const string Watched = "?";
 
-    public bool ReachesOthers => hints.ReachesOtherNodes && options.CurrentValue.WakeOtherNodes;
+    /// <summary>Whether the host is set up for several nodes, whatever this node tells them.</summary>
+    public bool HasSeveralNodes => hints.ReachesOtherNodes;
+
+    public bool ReachesOthers => HasSeveralNodes && options.CurrentValue.WakeOtherNodes;
 
     /// <summary>Entries were appended. The other nodes do not hear of it when they have neither a consumer nor a stream.</summary>
     public void Committed(string store) {
@@ -76,8 +80,23 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
         wakeUp.Signal(store);
     }
 
+    /// <summary>Something may have been appended that nobody tells of: this node looks, its streams too.</summary>
+    public void LookHere(string store) {
+        wakeUp.Signal(store);
+        wakeUp.Feeds?.Signal(store);
+    }
+
+    /// <summary>
+    /// As <see cref="WorkersChanged"/> and <see cref="LookHere"/>, after a commit of which nobody knows whether it happened.
+    /// </summary>
+    public void MayBeCommitted(string store) {
+        wakeUp.Worker?.Reassign(store);
+        LookHere(store);
+    }
+
+    // The only node hears on it too that another one was at work without its knowing (ADR-0300, point 12).
     public IAsyncDisposable? Listen(JournalWorker worker) {
-        return ReachesOthers ? hints.Listen(Channel, new Listener(worker, wakeUp)) : null;
+        return ReachesOthers || !HasSeveralNodes ? hints.Listen(Channel, new Listener(worker, wakeUp)) : null;
     }
 
     private sealed class Listener(JournalWorker worker, JournalWakeUp wakeUp) : INodeHintListener {
@@ -101,17 +120,25 @@ internal sealed class JournalHints(JournalWakeUp wakeUp, IOptionsMonitor<Journal
     }
 }
 
-/// <summary>What a scope's transaction did to a journal, told to <see cref="JournalHints"/> once it committed.</summary>
+/// <summary>
+/// What a scope's transaction did to a journal, told to <see cref="JournalHints"/> once it committed. A commit that failed may have
+/// reached the database all the same, and a <see cref="System.Transactions.TransactionScope"/> commits after the session let go of
+/// it. This node then looks, which costs a statement at most, because a worker that rests would find the entry late (ADR-0322).
+/// </summary>
 internal sealed class JournalCommitted(JournalHints hints, ISqlSession session, ISqlSessionEnlistment enlistment) : ISqlSessionParticipant {
     private string? _appended;
     private string? _changed;
+    private bool _isCommitting;
     private bool _enlisted;
 
     /// <summary>Whether the open transaction wrote the rows of a consumer, which are not there until it commits.</summary>
     public bool Prepared { get; private set; }
 
     public void Appended(string store) {
-        if (session.CurrentTransaction is null) hints.Committed(store);
+        if (session.CurrentTransaction is null) {
+            hints.Committed(store);
+            AmbientCommit.Afterwards((hints, store), static appended => appended.hints.LookHere(appended.store));
+        }
         else {
             Enlist();
             _appended = store;
@@ -119,7 +146,10 @@ internal sealed class JournalCommitted(JournalHints hints, ISqlSession session, 
     }
 
     public void Changed(string store) {
-        if (session.CurrentTransaction is null) hints.WorkersChanged(store);
+        if (session.CurrentTransaction is null) {
+            hints.WorkersChanged(store);
+            AmbientCommit.Afterwards((hints, store), static changed => changed.hints.MayBeCommitted(changed.store));
+        }
         else {
             Enlist();
             _changed = store;
@@ -138,6 +168,7 @@ internal sealed class JournalCommitted(JournalHints hints, ISqlSession session, 
 
     /// <inheritdoc />
     public ValueTask FlushAsync(CancellationToken cancellationToken) {
+        _isCommitting = true;
         return ValueTask.CompletedTask;
     }
 
@@ -146,6 +177,10 @@ internal sealed class JournalCommitted(JournalHints hints, ISqlSession session, 
         if (committed) {
             if (_changed is not null) hints.WorkersChanged(_changed);
             if (_appended is not null) hints.Committed(_appended);
+        }
+        else if (_isCommitting) {
+            if (_changed is not null) hints.MayBeCommitted(_changed);
+            if (_appended is not null) hints.LookHere(_appended);
         }
 
         Forget();
@@ -167,6 +202,7 @@ internal sealed class JournalCommitted(JournalHints hints, ISqlSession session, 
     private void Forget() {
         _appended = null;
         _changed = null;
+        _isCommitting = false;
         Prepared = false;
     }
 }

@@ -61,7 +61,10 @@ internal sealed class JournalFeeds : IAsyncDisposable {
 
     public int Resets => _database.Resets;
 
-    private bool ReachesOthers => _hints.ReachesOtherNodes && Options.WakeOtherNodes;
+    /// <summary>Whether the host is set up for several nodes, whatever this node tells them.</summary>
+    public bool HasSeveralNodes => _hints.ReachesOtherNodes;
+
+    private bool ReachesOthers => HasSeveralNodes && Options.WakeOtherNodes;
 
     /// <summary>How many feeds run, for the tests.</summary>
     internal int Count {
@@ -75,7 +78,8 @@ internal sealed class JournalFeeds : IAsyncDisposable {
     /// <param name="journal">The journal.</param>
     public JournalFeed Enter(string store, string journal) {
         lock (_lock) {
-            _listening ??= ReachesOthers ? _hints.Listen(JournalHints.Channel, new Listener(this)) : null;
+            // The only node hears on it too that another one was at work without its knowing (ADR-0300, point 12).
+            _listening ??= ReachesOthers || !HasSeveralNodes ? _hints.Listen(JournalHints.Channel, new Listener(this)) : null;
             if (!_feeds.TryGetValue((store, journal), out var feed)) {
                 _feeds[(store, journal)] = feed = new JournalFeed(this, store, journal);
                 // The first reader's request does not travel into what serves the others.
@@ -114,11 +118,28 @@ internal sealed class JournalFeeds : IAsyncDisposable {
         if (ReachesOthers) _hints.Send(JournalHints.Channel, store + JournalHints.Watched);
     }
 
+    /// <summary>
+    /// That a worker of another process is registered in the store, one that died included, which only a host that is not set up for
+    /// several nodes asks.
+    /// </summary>
+    public SqlStatement HasOthers(string store, JournalTables tables) {
+        if (HasSeveralNodes) return SqlStatement.Verbatim("1 = 1");
+
+        return _wakeUp.Worker?.WorkerId(store) is { } own
+            ? new SqlStatement($"EXISTS (SELECT 1 FROM {tables.W} w WHERE w.id <> {own})")
+            : new SqlStatement($"EXISTS (SELECT 1 FROM {tables.W} w)");
+    }
+
     /// <summary>The scope of a statement on a feed's store.</summary>
     public AsyncServiceScope CreateScope(string? tenant, out IDisposable? inTenant) {
         var scope = _scopes.CreateAsyncScope();
         inTenant = TenantLabel.Enter(scope.ServiceProvider, tenant);
         return scope;
+    }
+
+    /// <summary>Whether the store is on PostgreSQL, where only this host's processes write.</summary>
+    public async ValueTask<bool> IsPostgreSqlAsync(ISqlSession session, CancellationToken ct) {
+        return (await _database.DialectAsync(session, ct).ConfigureAwait(false)).IsPostgreSql;
     }
 
     public void Failed(Exception exception, string journal) {
@@ -175,6 +196,9 @@ internal sealed class JournalFeed(JournalFeeds feeds, string store, string journ
 
     private readonly CancellationTokenSource _ended = new();
     private readonly StoreSignal _signal = new();
+    private readonly NextLook _nextLook = new(TimeProvider.System, () => feeds.Options.LongestRest);
+    // Whether only this process appends to the store as far as it knows, which tells the feed then (ADR-0322).
+    private bool _rests;
     private volatile JournalTail _tail = new(0, 0, [], 0);
     private int _resets = feeds.Resets;
 
@@ -203,6 +227,7 @@ internal sealed class JournalFeed(JournalFeeds feeds, string store, string journ
 
     public async Task RunAsync() {
         var told = 0L;
+        var isSignalled = true;
         while (!_ended.IsCancellationRequested)
             try {
                 if (told == 0 || Stopwatch.GetElapsedTime(told) > TellInterval) {
@@ -210,14 +235,19 @@ internal sealed class JournalFeed(JournalFeeds feeds, string store, string journ
                     feeds.TellWatched(store);
                 }
 
-                await LookAsync(_ended.Token).ConfigureAwait(false);
-                await _signal.WaitAsync(feeds.Options.PollingInterval, _ended.Token).ConfigureAwait(false);
+                if (isSignalled || !_rests || _resets != feeds.Resets || _nextLook.IsTime) {
+                    _nextLook.Begin();
+                    await LookAsync(_ended.Token).ConfigureAwait(false);
+                }
+
+                isSignalled = (await _signal.WaitAsync(feeds.Options.PollingInterval, _ended.Token).ConfigureAwait(false)).IsTold;
             }
             catch (OperationCanceledException) when (_ended.IsCancellationRequested) {
                 return;
             }
             catch (Exception ex) {
                 feeds.Failed(ex, journal);
+                isSignalled = true;
                 await Task.WhenAny(Task.Delay(feeds.Options.PollingInterval, _ended.Token)).ConfigureAwait(false);
             }
     }
@@ -230,15 +260,18 @@ internal sealed class JournalFeed(JournalFeeds feeds, string store, string journ
         var resets = feeds.Resets;
         await journals.PrepareAsync(call, ct).ConfigureAwait(false);
         var tables = call.Tables;
+        _rests = false;
         var look = await call.Session.QueryFirstOrDefaultAsync<EndRow>(
                 $"""
                  SELECT j.last_number, j.part,
-                        (SELECT i.seq FROM {tables.I} i WHERE i.journal = j.name ORDER BY i.seq LIMIT 1) IS NOT NULL AS waits
+                        (SELECT i.seq FROM {tables.I} i WHERE i.journal = j.name ORDER BY i.seq LIMIT 1) IS NOT NULL AS waits,
+                        {feeds.HasOthers(store, tables)} AS others
                  FROM {tables.J} j WHERE j.name = {journal}
                  """, ct)
             .ConfigureAwait(false);
         if (look is null) return;
 
+        _rests = !look.Others && await feeds.IsPostgreSqlAsync(call.Session, ct).ConfigureAwait(false);
         var (last, part) = (look.LastNumber, look.Part);
         if (look.Waits) {
             // The worker does it too, on every node that has one; whoever comes second finds nothing left to number.

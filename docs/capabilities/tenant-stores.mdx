@@ -240,8 +240,8 @@ other tenants go on; the next cycle tries it again. The tenants are the ones the
 at the node's plan. The node knows them from its copy of the catalog, so a tenant provisioned on another node is reached
 within `CatalogRefreshInterval`.
 
-The job worker visits every tenant once per `PollingInterval` (one second). On PostgreSQL that
-keeps one connection per tenant open on each node that runs the worker; see
+The job worker visits every tenant once per `PollingInterval` (one second), and the [only node](/docs/capabilities/node-hints#what-one-node-leaves-out) of a host only when something is
+due there. On PostgreSQL that keeps one connection per tenant open on each node that runs the worker; see
 [Connections on PostgreSQL](#connections-on-postgresql).
 
 The [in-memory integration bus](/docs/capabilities/events/backends#in-memory-integration-bus) has no worker in the
@@ -306,8 +306,8 @@ runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the
 must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
 `Max Auto Prepare=0` to the connection string.
 
-The worker of the queues uses every tenant's pool once a second, and so does that of the journals where the host has
-them, so on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
+The worker of the queues uses every tenant's pool once a second, or a few times a minute on the only node of a host, and so does that of the journals where the host has
+them. So on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
 hundred connections. To hold fewer, raise `Elarion:Queues:PollingInterval` and `Elarion:Journals:PollingInterval`, run the
 workers on a few nodes only (`RunWorker` in both sections set to `false` on the others, which still enqueue, append and
 publish), or put the pooler in front.

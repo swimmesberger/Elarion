@@ -24,6 +24,7 @@
     <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
     <Compile Include="..\Shared\StoredError\**\*.cs" LinkBase="StoredError"/>
     <Compile Include="..\Shared\WorkerStores\**\*.cs" LinkBase="WorkerStores"/>
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
   </ItemGroup>
 

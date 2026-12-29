@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Decision**: accepted [ADR-0322](decisions/0322-what-only-several-nodes-need-rests-on-one.md): what only several nodes need rests on a host of one. It amends [ADR-0225](decisions/0225-the-job-row-is-the-one-durable-wake-up.md), [ADR-0270](decisions/0270-a-silent-device-is-marked-offline-once.md) and [spec 0120](../specs/0120-device-registry.md) (FR-008, FR-011), and [Several nodes and hints](capabilities/node-hints.mdx) says what one node leaves out
 * **Update**: [ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) says what a node does with a hint that is not out in time: it tells its own listeners. Found by the review of the finished build
 
 ## 2026-12-28

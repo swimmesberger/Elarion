@@ -2023,10 +2023,20 @@ minor releases may include breaking changes.
 - **A host is one node unless it says that it has several** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Sql.PostgreSql` and every
   package that tells other nodes something, ADR-0300, spec 0150) **[BREAKING]** for a host with more than one process on its database, a worker
   beside the web application included. **What to do:** set `Elarion:SeveralNodes` to `true` on every node. Without it a node tells the others
-  nothing: a job, message or journal entry waits for their next poll, a client call to a client of another node is `client.not_connected`, and
-  a device, client command or withdrawn sign-in reaches the connections of other nodes at the next look, up to a minute later. Nothing is lost or
-  done twice. A node that finds another one a minute after its start logs a warning that names the setting. In return a host of one node holds no listening connection
+  nothing: a job, message or journal entry waits until they look by themselves (after a second, or up to 30 seconds when the node that sent it runs no worker), a client
+  call to a client of another node is `client.not_connected`, a withdrawn sign-in ends the connections of other nodes up to a minute later, and a change to a device or a
+  client command reaches them up to five minutes later. Nothing is lost or done twice. A node that finds another one a minute after its start logs a warning that names the setting. In return a host of one node holds no listening connection
   and sends no `NOTIFY`. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
+- **A host of one node leaves its database alone while nothing happens** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Devices`, `Elarion.ClientCommands`, ADR-0322). With queues
+  and a journal it sends 17 statements a minute instead of 200 on PostgreSQL. A worker looks when a commit of the process tells it to, when the next message comes due, and every 30 seconds
+  in any case; once a second it only looks where `Elarion:SeveralNodes` is set, while another worker is registered in the database, and on SQLite. A message starts as fast as before. What to know:
+  - **`Elarion:Queues:PollingInterval`** is on such a host how late a message that was due later may start, and no longer how often the database is asked. `Elarion:Journals:PollingInterval` likewise.
+  - **A waiting message that you insert by hand**, past `IQueue<T>`, starts within 30 seconds instead of one.
+  - **`Device.LastSeenAt`** is answered from memory and written every five minutes and at a stop, so the column `last_seen_at` lags behind, and a crash may lose those minutes. A
+    device that was not heard since the start of the process is marked offline up to seven minutes after its limit instead of 90 seconds, and so is every device while a second process
+    is connected to the database; otherwise in time as before.
+
+  See [What one node leaves out](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#what-one-node-leaves-out).
 - **A cached answer leaves every node with the commit of the command that changes it** (`Elarion`, `Elarion.Abstractions`, `Elarion.Generators`, ADR-0301, spec 0150)
   **[BREAKING]**. Until now a command evicted on its own node only, so a page that was told to query again could get the old value from another one for as long as
   the entry lived. `[Cacheable]`, `[CacheInvalidate]`, `[Reads]` and `[Writes]` stay as they are. **What to do:**

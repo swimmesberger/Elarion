@@ -682,6 +682,11 @@ The row one running process renews to show that it lives; its messages go to oth
 no lease of its own: the worker and the attempt it was claimed with keep a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
+**Resting worker**:
+A worker of queues or journals that is alone on a host of one node. It asks the database when something is due, when a commit of its process tells it to,
+and twice a minute in any case, and leaves out what only finds other workers (ADR-0322). Its lease goes on.
+_Avoid_: idle worker (which has nothing to do, on any host), sleeping worker, single-node mode
+
 **Job across tenants**:
 A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
 belongs to the tenant it was enqueued in (ADR-0224).
@@ -949,7 +954,8 @@ _Avoid_: device key (which signs a challenge), API token (an app password's), ac
 
 **Contact**:
 Any sign that a device is there: a request it signed in for, a message on its connection, a report, or an open connection
-whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270).
+whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270), on a host of one node
+minutes late, because the node answers it from memory (ADR-0322).
 _Avoid_: heartbeat (one way a device makes contact), ping
 
 **Presence**:
