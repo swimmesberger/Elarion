@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0323: An actor takes only what lives as long as it does"
 description: "What an actor takes in its constructor stays with it until it passivates. A service the build knows to be scoped or transient fails the build (ELACT015), because its database session would keep a pooled connection for that long. A method takes it as a [FromServices] parameter instead, which the facade leaves out and which comes from a scope of the call. A service is asked for by its key, so an actor can take a role lease."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-29T10:45:00Z }
-status: draft
+status: stable
 ---
 # ADR-0323: An actor takes only what lives as long as it does
 
-- Status: Proposed
+- Status: Accepted (2026-12-29)
 - Date: 2026-12-29
 - Amends: [ADR-0042](0042-in-memory-actors.md) ("DI": which services a constructor may name, and how they are resolved)
 - Related: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (what lasts belongs to a durable block),

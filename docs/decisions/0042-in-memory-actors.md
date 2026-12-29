@@ -10,8 +10,8 @@ status: stable
 - Date: 2026-07-06
 - Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (an actor lives in the process that asks and
   keeps nothing; a state machine per order that has to last is a durable object), and
-  [ADR-0323](0323-an-actor-takes-only-what-lives-as-long-as-it-does.md) (proposed: a scoped service in the constructor fails
-  the build, and a method takes it as a parameter)
+  [ADR-0323](0323-an-actor-takes-only-what-lives-as-long-as-it-does.md) (a scoped service in the constructor fails the
+  build, and a method takes it as a parameter)
 - Related: [ADR-0025](0025-distributed-scheduler-coordination.md) (the scale positioning this package
   inherits), [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions),
   [ADR-0017](0017-dependency-light-core.md)/[ADR-0034](0034-abstractions-holds-contracts-not-implementations.md)
