@@ -1,6 +1,6 @@
 ---
 title: Actor runtime and facades
-description: Generated facades, keying, activation, mailboxes, lifecycle, reentrancy, configuration, wiring, and worker-pool patterns.
+description: Generated facades, keys, mailboxes, reentrancy, the life cycle, streams out of an actor, configuration, wiring, worker pools and telemetry.
 ---
 
 ## Generated facades
@@ -66,9 +66,158 @@ There are no drop modes because every message is request/reply. Cancellation rem
 flows into the running method, linked with the call timeout and `IActorContext.Stopping`.
 
 Implement `IActorLifecycle` when activation needs setup or teardown. `OnActivateAsync` runs before the
-first turn; `OnDeactivateAsync` runs after the mailbox drains on passivation or shutdown. Passivation
-drops ordinary fields, so durable state belongs in
-[`IActorState<TState>`](/docs/concepts/actors/state-and-placement).
+first turn; `OnDeactivateAsync` runs after the mailbox drains on passivation or shutdown. Passivation and a restart
+drop every field.
+
+### Begin warm from a row
+
+An actor whose values take a while to come back can begin with the last ones it wrote. The row is an ordinary one of the
+application, loaded in `OnActivateAsync` and written as often as the application can afford to lose:
+
+<DataAccessTabs>
+<Tab value="Elarion.Sql">
+
+```csharp
+[Actor]
+public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScopeFactory scopes, TimeProvider time)
+    : IActorLifecycle
+{
+    private MachineReading? _last;
+    private DateTimeOffset _saved;
+
+    public async ValueTask OnActivateAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        _last = await db.FindAsync(MachineReading.ByKey(context.Key), ct);
+    }
+
+    public ValueTask OnDeactivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
+
+    public async Task Report(MachineReading reading, CancellationToken ct)
+    {
+        _last = reading;
+        if (time.GetUtcNow() - _saved < TimeSpan.FromSeconds(10)) return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ISqlSession>().UpsertAsync(reading, ct);
+        _saved = time.GetUtcNow();
+    }
+}
+```
+
+</Tab>
+<Tab value="EF Core">
+
+```csharp
+[Actor]
+public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScopeFactory scopes, TimeProvider time)
+    : IActorLifecycle
+{
+    private MachineReading? _last;
+    private DateTimeOffset _saved;
+
+    public async ValueTask OnActivateAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        _last = await db.MachineReadings.AsNoTracking().SingleOrDefaultAsync(r => r.MachineId == context.Key, ct);
+    }
+
+    public ValueTask OnDeactivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
+
+    public async Task Report(MachineReading reading, CancellationToken ct)
+    {
+        _last = reading;
+        if (time.GetUtcNow() - _saved < TimeSpan.FromSeconds(10)) return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AppDbContext>().MachineReadings.ExecuteUpsertAsync([reading], ct);
+        _saved = time.GetUtcNow();
+    }
+}
+```
+
+</Tab>
+</DataAccessTabs>
+
+Load and save use a scope of their own, because the actor's scope lives as long as the actor and a connection should not. Many
+actors that write often share one [`WriteBehindBuffer`](/docs/capabilities/data-rate-shaping), which writes their rows in one
+statement. On several nodes each node has an actor for the key, so either every node may write the row, and the last one
+wins, or one node does: the holder of a [role lease](/docs/capabilities/coordination).
+
+When a call must not return before its state is stored, or the state must commit with the caller's data, it is no longer an
+actor but a [durable object](/docs/capabilities/durable-objects).
+
+## Events
+
+An actor consumes no event. A delivery reaches one node, and each node has an actor of its own for a key, so an event
+would change the memory of whichever node happened to run it. `[ConsumeEvent]` in an actor fails the build (`ELACT014`), and
+`[ConsumeJournal]` is an attribute of handlers only.
+
+What follows from an event is kept where every node finds it:
+
+- **In a row or in a [durable object](/docs/capabilities/durable-objects).** Consume the event in a handler, which writes it
+  in the transaction that ends the delivery. For the events of a key in their order, read
+  [their journal](/docs/capabilities/events/backends#events-in-order).
+- **In work for the one node that owns something live,** such as the connection to a machine. The consumer sends a message
+  [to the role](/docs/capabilities/queues) that node holds:
+
+```csharp
+[ConsumeEvent]
+public sealed class PrintLabel(IQueue<LabelToPrint> labels) : IHandler<ParcelPacked>
+{
+    public async ValueTask<Result> HandleAsync(ParcelPacked packed, CancellationToken ct)
+    {
+        await labels.EnqueueAsync(new LabelToPrint(packed.ParcelId), new EnqueueOptions { Role = "printer" }, ct);
+        return Result.Success();
+    }
+}
+```
+
+An actor that must know on every node what is in a journal gets it from a reader each node runs for itself. It has no position
+that outlives the process, so the actor loads its state from a row first:
+
+```csharp
+public sealed class QuoteFollower(IServiceScopeFactory scopes, IActorSystem actors) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var journal = scope.ServiceProvider.GetRequiredService<IJournalReader<QuoteTicks>>();
+        var entries = await journal.ReadAsync(new JournalReadOptions(), stoppingToken);      // from now on, every key
+        if (!entries.IsSuccess) throw new InvalidOperationException(entries.Error.Message);
+
+        await foreach (var entry in entries.Value.WithCancellation(stoppingToken))
+            if (entry.Value is { } ticks) await actors.Get<IQuoteBoard>(ticks.Symbol).Show(ticks, stoppingToken);
+    }
+}
+```
+
+## Streams out of an actor
+
+A method returning `IAsyncEnumerable<T>` becomes a stream of the facade. The mailbox is the sequencer: attaching is a turn,
+and reading runs outside the mailbox:
+
+```csharp
+private readonly StreamHub<Quote> _quotes = new(new() { ReplayCapacity = 256 });
+
+public IAsyncEnumerable<StreamItem<Quote>> Watch(StreamPosition? resumeAfter) =>
+    _quotes.SubscribeSequenced(new StreamSubscribeOptions
+    {
+        ResumeAfter = resumeAfter
+    });
+```
+
+The method takes no `CancellationToken` (`ELACT012`): the facade adds the reader's.
+
+A reader keeps the activation from passivating while it reads. Shutdown does not wait for readers, so complete or fail every hub
+in `OnDeactivateAsync`; otherwise a reader waits forever on a hub nobody writes to. The next activation has a new hub, and a
+position names its hub, so a reader that comes with an older position is greeted as a new one.
+[Ordered streams](/docs/capabilities/events/streams) has the rules for going on where a reader was, and the SSE endpoint.
+
+Use a stream when a lost item makes the reader wrong. Use client events when a lost hint only makes a view old, and reading
+again repairs it.
 
 ## Configuration
 
@@ -103,10 +252,10 @@ Share a facade across modules only through a `[ModuleContract]`.
 Actor keys are the routing function. Common router patterns become ordinary key selection:
 
 ```csharp
-// Identity affinity: all work for one device is serialized.
+// Identity affinity: all work of this process for one device is serialized.
 var twin = actors.Get<IDeviceTwin>(deviceId);
 
-// Partition-affine pool: bounded parallelism while preserving per-entity ordering.
+// Partition-affine pool: bounded parallelism, the work of this process for one entity stays in order.
 const int poolSize = 8;
 var worker = actors.Get<IImportWorker>(
     (int)((uint)entityId.GetHashCode() % poolSize));
@@ -115,3 +264,22 @@ var worker = actors.Get<IImportWorker>(
 Prefer partition affinity to round-robin. If ordering or per-worker state does not matter, use a handler
 or service with `Task.WhenAll`/`Parallel.ForEachAsync`, giving each concurrent send a scope of its own (a scope serves
 one flow at a time); stateless parallelism does not need an actor.
+
+## Observability
+
+Register the `Elarion.Actors` ActivitySource and Meter with OpenTelemetry. Each facade call emits a
+client-side `actor.call` span that parents an actor-side `actor.process` span. Actor name, method, and key
+are span attributes; the high-cardinality key is intentionally absent from metrics.
+
+| Metric | Meaning |
+| --- | --- |
+| `actor.message.count` | Outcomes: `ok`, `error`, `canceled`, `timeout`, `abandoned` |
+| `actor.message.duration` | Execution time, excluding queue wait |
+| `actor.message.queue_wait` | Time waiting for the mailbox |
+| `actor.mailbox.pending` | Enqueued or executing calls |
+| `actor.activations.active` | Current live activations |
+| `actor.activations.count` | Total activations and reactivation churn |
+| `actor.activations.failed` | Constructor or activation-hook failures |
+
+Durations are seconds. Exceptions are not wrapped, and activations are not silently restarted, so there
+are no dead-letter or restart metrics.

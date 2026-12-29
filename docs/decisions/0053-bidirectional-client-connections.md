@@ -9,6 +9,8 @@ status: stable
 - Status: Accepted (foundation + WebSocket and TCP adapters + conversation helpers + idle hook shipped;
   SignalR adapter and a JSON-RPC-over-connection protocol deliberately deferred until demand)
 - Date: 2026-07-13
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) ("home-routed composition" goes: an actor that owns
+  a connection lives on the node with the connection, and other nodes use rows and client calls)
 - Amended by: [ADR-0268](0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md)
   (the neutral sink also closes, with a reason and a deadline)
 - Amended by: [ADR-0282](0282-a-client-call-reaches-a-connection-on-any-node-and-is-never-kept.md)

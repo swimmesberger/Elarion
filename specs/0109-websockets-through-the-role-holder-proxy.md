@@ -3,13 +3,16 @@ type: Specification
 title: "Spec 0109: WebSockets through the role-holder proxy"
 description: "A WebSocket opened on any node below a prefix of the role-holder proxy reaches the node that holds the role, over HTTP/1.1 and HTTP/2, so a device or a browser need not know which node is home."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-24T09:00:00Z }
-status: draft
+status: deprecated
 ---
 # Spec 0109: WebSockets through the role-holder proxy
 
+> Replaced by [spec 0157](0157-actors-in-one-process.md): the role-holder proxy is gone, because an actor has no home a socket must
+> reach. A question to a client on another node is a client call, and what the nodes share about a client is in rows.
+
 ## Intent
 
-The published page [Coordination](../docs/capabilities/coordination.mdx#route-http-to-the-holder) is the baseline: a
+The published page [Coordination](../docs/capabilities/coordination.mdx) is the baseline: a
 request below a prefix of the role-holder proxy or the partition-holder proxy is served by the node that holds the
 role, whichever node received it. [Client connections](../docs/capabilities/connections/index.mdx) tells an application
 with several nodes to put its connection routes below those prefixes, so that a connection lives where the actor of its

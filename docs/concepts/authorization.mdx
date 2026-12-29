@@ -243,8 +243,8 @@ hold.
 
 Code that serves no caller sends through `IHandlerSender` and its handlers run, with nothing to call first: an admitted
 operation and a stream operation at every step; **event consumers** of both forms; **jobs**, **schedules**,
-**workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever activated the actor) and **actor
-event relays**; [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
+**workflows**, **durable objects**, **node timers** and **actors** (every turn, whoever activated the
+actor); [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) and the content of
 a [streamed file](/docs/capabilities/transports/http-endpoints); and application code the framework runs by itself: the
 flush of a write-behind buffer, the publish of a conflater and the write of a staged batch
 ([data-rate shaping](/docs/capabilities/data-rate-shaping)), a client-event subscription observer, a connection

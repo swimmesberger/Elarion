@@ -48,3 +48,23 @@ internal sealed class RoleLeasesTableMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the coordination stream: drops the address of the holder, which only the proxy to it read (ADR-0310). The rows
+/// stay, so a role keeps its holder. A node of an older version cannot renew after it and gives its roles up.
+/// </summary>
+internal sealed class DropHolderAddressMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the address of the role's holder";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion role lease store");
+        return context.ExecuteSqlAsync(
+            "ALTER TABLE elarion_role_leases DROP COLUMN IF EXISTS address;", cancellationToken);
+    }
+}

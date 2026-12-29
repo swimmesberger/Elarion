@@ -231,9 +231,8 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         var consumeAttribute = ctx.Attributes[0];
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
-        // [ConsumeEvent] on an [Actor] method is owned by the actor generator (ADR-0046: it emits the
-        // integration-event relay). Yield here so this generator neither double-registers it nor reports a
-        // misleading "not a [Service]".
+        // An actor cannot consume an event, which the actor generator reports (ELACT014, ADR-0309). A second answer from
+        // here would ask for a [Service].
         if (IsOnActorClass(ctx.TargetSymbol)) return null;
 
         if (ctx.TargetSymbol is IMethodSymbol method) {

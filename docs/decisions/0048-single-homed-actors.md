@@ -2,11 +2,17 @@
 type: Architecture Decision Record
 title: "ADR-0048: Single-homed actors — a PostgreSQL home lease, not a cluster"
 description: "Single-homed actors — a PostgreSQL home lease, not a cluster."
-status: stable
+status: deprecated
+superseded_by: 0309
 ---
 # ADR-0048: Single-homed actors — a PostgreSQL home lease, not a cluster
 
-- Status: Accepted
+> Superseded: an actor lives in the process that asks, and there is no home. What replaces each use of it is a table in
+> [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md). The role lease that came from here stays
+> ([ADR-0049](0049-role-leases.md)). The packages behave as decided here until
+> [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
+
+- Status: Superseded by [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) on 2026-12-28
 - Date: 2026-07-11
 - Addendum: the lease mechanism described here was extracted into the generic role-lease primitive by
   [ADR-0049](0049-role-leases.md) (`IRoleLease` in Abstractions, `Elarion.Coordination.PostgreSql`,

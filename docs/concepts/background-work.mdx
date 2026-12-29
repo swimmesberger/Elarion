@@ -69,7 +69,7 @@ afterwards.
 | What you write | An instruction: "tell the ledger" | A fact: "an invoice was created" | A callback |
 | Who runs it | One handler, which the caller names | Every consumer of the event, in any module; the publisher knows none of them | The process that handled the request |
 | Survives a crash | Yes | Yes | No |
-| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]`, a method and an actor at least once | At most once |
+| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]` and a method at least once | At most once |
 | Due later, or after a delay | Yes | No | No |
 | One at a time per thing | `[JobKey]` | No | No |
 | Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
@@ -487,7 +487,7 @@ runs at least once, so its one write must replace the result of an earlier attem
 | --- | --- |
 | change several rows together | one command |
 | let other modules react to a fact | an integration event |
-| have an actor hear of its events in order | a journal, and [`[ConsumeJournal]` on its method](/docs/concepts/actors/integrations#events-in-order) |
+| handle the events of one thing in order | [a journal with a key](/docs/capabilities/events/backends#events-in-order) and a `[ConsumeJournal]` handler |
 | list, join or report on it, also when it has a status | a table and commands |
 | keep live state in memory per key, which may be lost | an [actor](/docs/concepts/actors) |
 

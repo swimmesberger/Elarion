@@ -386,7 +386,7 @@ _Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
 
 **Generated JSON metadata**:
 `{ModuleClass}ElarionJsonMetadata`, the `JsonTypeInfo` metadata Elarion's generator writes for the types the
-framework serializes for a module (handler contracts, events, actor state, `[SqlJson]` properties) and every type
+framework serializes for a module (handler contracts, events, durable object states, `[SqlJson]` properties) and every type
 they reach. Contributed after the module's JSON contexts.
 _Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
 
@@ -593,7 +593,7 @@ _Avoid_: channel, bus (which names the pub/sub mechanism), tier
 **Consumer**:
 Code that reacts to an event, or a handler that reads a journal from a position of its own (`[ConsumeJournal]`). The
 handler form runs the full handler pipeline; the method form is for a lightweight side effect of an event that does not
-need it, and for an actor, which gets events or the entries of its key. A consumer never returns a reply.
+need it. A consumer never returns a reply, and an actor is never one (ADR-0309).
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Delivery**:
@@ -653,8 +653,8 @@ _Avoid_: retry queue, dead letter queue, error topic
 
 **Ordered stream**:
 A stream whose items carry a number, so a reader sees each one in order and goes on where it was; used only when a lost
-message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`) or
-from a journal (`IJournalReader<T>`).
+message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`),
+whose positions name it because every hub counts from 1 (ADR-0309), or from a journal (`IJournalReader<T>`).
 _Avoid_: event stream, feed, client event (a different guarantee)
 
 **Webhook event**:
@@ -710,15 +710,11 @@ _Avoid_: fake mail, sandbox mail, preview
 ### Actors and connections
 
 **Actor**:
-A mailbox-protected, in-memory state machine with a generated typed facade. It is justified only when the
-consistency unit is a live in-memory thing, never as a substitute for a table with a version column.
+A class with a key per instance whose calls run one after the other in the memory of one process, behind a generated typed
+facade. Each process has its own for a key, and it keeps nothing that outlives the process. It is justified only when what it
+guards is alive in memory (a live resource, or hot values that may be lost), never as a substitute for a table with a
+version column (ADR-0309).
 _Avoid_: grain, agent, worker, service
-
-**Placement**:
-Where an actor is activated: `Local` (on whichever node asks, the default, so several nodes may host one
-key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each keyed actor belongs to one of a
-fixed set of role-lease partitions).
-_Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
@@ -869,7 +865,8 @@ _Avoid_: broken run, non-deterministic run
 
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
-`elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.
+`elarion_role_leases`, renewed on the SQL session with or without EF Core. It elects a holder, tells it when its hold ends (`HoldEnded`), and routes
+nothing: work reaches the holder as a message or a job with the role (ADR-0310). It is not a distributed-lock API.
 _Avoid_: leader lock, distributed lock, mutex
 
 **Connection**:
@@ -1154,7 +1151,7 @@ _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
 A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
-trail, the role leases, the actor snapshots, app passwords, the Identity accounts, device identity, the resource grants,
+trail, the role leases, app passwords, the Identity accounts, device identity, the resource grants,
 settings, the key ring, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository

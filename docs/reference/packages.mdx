@@ -9,7 +9,7 @@ and are intentionally absent from this list.
 
 Referencing a package is how a host uses it. A package that registers something publishes a default the host's
 `builder.AddElarion(…)` calls: the validator, the handler cache, the resilience runtime, the job store, the PostgreSQL
-idempotency store, audit trail and actor snapshots, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
+idempotency store and audit trail, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
 registered because the package is referenced and, where it matters, because a composed module uses it or the host
 names PostgreSQL. A module that uses a capability whose package is missing refuses the host at start; see
 [Hosting](/docs/capabilities/hosting#what-the-host-refuses-to-start-without).
@@ -40,7 +40,7 @@ Protocols remain host-neutral where possible; ASP.NET packages own only their wi
 | `Elarion.JsonRpc` | Handlers need the MCP tool model, or the transport-neutral JSON-RPC dispatcher (`JsonRpcDispatcher`) for a custom transport, with its envelopes and telemetry. `Elarion.AspNetCore.Mcp` brings it; the operation wire does not use it. |
 | `Elarion.Grpc` | A custom gRPC host needs typed unary or request-driven server-stream invocation, optional inline mapper delegates, one host-configured principal source, a correctly seeded dispatch scope, and stable startup `AppError` → `RpcException` translation without an ASP.NET dependency. |
 | `Elarion.Grpc.AspNetCore` | A grpc-dotnet ASP.NET Core host wants `AddGrpc().AddElarion()` plus `ServerCallContext.InvokeElarionAsync`/`InvokeElarionStreamAsync`, with `HttpContext.User` and `RequestServices` adopted automatically. This is the recommended gRPC host package. |
-| `Elarion.AspNetCore` | An ASP.NET host exposes the [operation wire](/docs/capabilities/transports/operations) (one URL per operation), `[HttpEndpoint]`, files, ordered or request-driven SSE streams, or the role-holder proxy: `app.UseElarion()` (the current-user middleware) and `app.MapElarion()` (every Elarion route). `app.MapElarionHealth()` answers for the host's [health](/docs/capabilities/hosting#health), its database included, and the command `health` asks it. Its `buildTransitive` file copies the UI package of each module referenced as a package into the web application (`ElarionUiPackagesDirectory`) and keeps every module's UI package out of the host's static web assets ([reference it from the application](/docs/concepts/frontend-modules/packaged-ui-modules#reference-it-from-the-application)). |
+| `Elarion.AspNetCore` | An ASP.NET host exposes the [operation wire](/docs/capabilities/transports/operations) (one URL per operation), `[HttpEndpoint]`, files, or ordered or request-driven SSE streams: `app.UseElarion()` (the current-user middleware) and `app.MapElarion()` (every Elarion route). `app.MapElarionHealth()` answers for the host's [health](/docs/capabilities/hosting#health), its database included, and the command `health` asks it. Its `buildTransitive` file copies the UI package of each module referenced as a package into the web application (`ElarionUiPackagesDirectory`) and keeps every module's UI package out of the host's static web assets ([reference it from the application](/docs/concepts/frontend-modules/packaged-ui-modules#reference-it-from-the-application)). |
 | `Elarion.AspNetCore.OpenApi` | `[HttpEndpoint]` routes and the operations of the operation wire should appear in OpenAPI with canonical schema and idempotency metadata. |
 | `Elarion.AspNetCore.Mcp` | Operations should be served as the tools of an MCP server over Streamable HTTP, mounted by `app.MapElarion()`; `UseMcp` chooses the operations it serves as tools and configures it. This is the only package referencing the MCP SDK; it references `Elarion.AspNetCore`. |
 | `Elarion.Agents` | The signed-in user should talk to an agent that calls the application's own operations as that user, through the same pipeline as every other transport: `UseAgents` defines each agent (instructions, the operations it may call, remote MCP servers' tools, skill folders, a model), approvals ask the user before a command runs, and the packaged Agents module offers sessions, models and the AG-UI run endpoint (ADR-0211). It references `AGUI.Abstractions` (MIT), the protocol's event and message types, and needs an agent runtime package. AOT-compatible (ADR-0208). See [agents](/docs/capabilities/agents). |
@@ -96,7 +96,7 @@ provider.
 | `Elarion.WebhookReceivers.AspNetCore` | Another service calls the application when something happened there: `[WebhookReceiver]` on a record and a handler of it. The package checks the signature after Standard Webhooks or with a scheme of the application, stores each webhook once and answers before the handler runs from its queue ([Receiving webhooks](/docs/capabilities/receiving-webhooks)). On PostgreSQL only; `builder.AddElarion(…)` registers it for a host that names PostgreSQL, and `app.MapElarion()` maps the URLs. It brings `Elarion.Queues` and `Elarion.Idempotency.PostgreSql`. NativeAOT-compatible. |
 | `Elarion.Workflows` | A process of several commands must go on after a crash from what it has done: `[Workflow]` on a class whose method sends handlers as named steps, `IWorkflows.StartAsync` in the caller's transaction, each step's answer recorded once and replayed. A run goes on by a message of `Elarion.Queues`, and a step may be a job of `Elarion.Jobs`; it references both. Three tables in a migration stream of its own, on PostgreSQL and SQLite. |
 | `Elarion.DurableObjects` | A small state per key whose calls must run one at a time across nodes, as part of the caller's transaction, with an alarm: `[DurableObject]` classes reached through `IDurableObjects`, one table in a migration stream of its own, alarms as messages of `Elarion.Queues`, which it references. PostgreSQL only: a host on SQLite with a durable object refuses to start. | `Elarion.Abstractions`, `Elarion`, `Elarion.Queues` |
-| `Elarion.Coordination.PostgreSql` | A coarse named role needs heartbeat leases, holder address advertisement, and fail-closed election, with or without EF Core: `AddElarionPostgreSqlRoleLease(…)` renews on a session of its own, and its table is the migration stream `Elarion.Coordination`. |
+| `Elarion.Coordination.PostgreSql` | One process in the whole application holds a coarse named role, elected by a heartbeat lease that fails closed, with or without EF Core: `AddElarionPostgreSqlRoleLease(…)` renews on a session of its own, and its table is the migration stream `Elarion.Coordination`. |
 
 ## Events and browser updates
 
@@ -117,13 +117,12 @@ whose app is closed.
 
 ## Actors, connections, and devices
 
-Default to request/reply plus client events. Add these packages only when a live state machine,
+Default to request/reply plus client events. Add these packages only when live memory, a
 bidirectional connection, or device identity chain is actually the consistency boundary.
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Actors` | A live in-memory resource, hot ephemeral state, or decide-once coordinator needs a keyed mailbox and generated typed facade. Placement is explicit through `ActorPlacementMode.Local`, `SingleHome`, or fixed `VirtualShards` (ADR-0061). |
-| `Elarion.Actors.PostgreSql` | Actor snapshots need PostgreSQL durability/query access, with or without EF Core (registered by `builder.AddElarion(…)` when the host names PostgreSQL, the store writes on a session of its own, and its table is the migration stream `Elarion.Actors`), single-homed actors need the `"actors"` role binding, or virtual-sharded actors need fixed `actors:partition-N` role leases via `AddElarionPostgreSqlActorSharding()`. |
+| `Elarion.Actors` | A live resource or hot values that may be lost need one object per key in the process, whose calls run one after the other, behind a generated typed facade. It needs no database (ADR-0309). |
 | `Elarion.Connections` | A bidirectional client/device link needs the node-local registry, protocol codec seam, client calls, and client-event bridge. |
 | `Elarion.Connections.AspNetCore` | A device/client gateway needs the WebSocket lifecycle adapter with app-owned authentication and codec. |
 | `Elarion.Connections.PostgreSql` | A [client call](/docs/capabilities/connections#on-several-nodes) must reach a client that is connected to another of roughly 1–10 nodes. A host that names PostgreSQL has it by referencing it, and `Elarion.Devices` brings it along. |
@@ -136,7 +135,7 @@ bidirectional connection, or device identity chain is actually the consistency b
 | `Elarion.Devices.Client` | A device runs .NET, or a simulator or a test plays one: it pairs, holds a link or polls, applies configurations, runs commands, answers calls and returns after a lost link, by the [device protocol](/docs/reference/device-protocol). It needs no host and no database, and works under Native AOT. |
 | `Elarion.Devices.Updates` | Devices get [new software](/docs/capabilities/device-updates): releases your build signs, and rollouts that go to a few devices first and stop by themselves. The module `DeviceUpdates` has the operations and carries [the page](/docs/capabilities/device-updates#the-page) for operators as its UI package. Needs `Elarion.Devices` on PostgreSQL. |
 
-Read the [actor decision guide](/docs/concepts/actors) before adding the actor packages.
+Read the [actor decision guide](/docs/concepts/actors) before you add `Elarion.Actors`.
 
 ## Testing
 
