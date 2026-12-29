@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0324: A node timer takes the services of a run as parameters"
 description: "A node timer fills what one process keeps in memory, so its class lives as long as the process, while what it loads from lives as long as a run. A [NodeTimer] method takes such a service as a [FromServices] or [FromKeyedServices] parameter from the scope the run already has. The attribute moves from Elarion.Actors to a namespace of its own in Elarion.Abstractions. A singleton that is registered only under its interfaces is refused (ELJOB011), because the timer would fill another instance."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-29T17:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0324: A node timer takes the services of a run as parameters
 
-- Status: Proposed
+- Status: Accepted (2026-12-29)
 - Date: 2026-12-29
 - Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (decision 10: what the method of a node timer may take) and
   [ADR-0323](0323-an-actor-takes-only-what-lives-as-long-as-it-does.md) (decision 2: where `[FromServices]` lives)
