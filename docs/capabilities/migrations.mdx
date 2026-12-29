@@ -953,9 +953,12 @@ Give it the version of the last step it holds: `B20261201120000__baseline.sql` i
 stream (or `--stream <name>`) with the database's own tool and writes `Migrations/B{newest version}__baseline.sql`;
 embed it **unchanged**. On PostgreSQL it runs `pg_dump`, which must be on the `PATH` (`--tool "<command line>"` runs
 another, for example inside a container); the connection reaches it through the `PG*` environment variables. On
-SQLite it dumps in process. The script leaves out what the other streams created: their tables and views, and on
-PostgreSQL also their functions, sequences, types and schemas. A new database runs the streams of the modules and of the
-framework's stores, such as the queues, before your baseline script, so those objects are there already.
+SQLite it dumps in process. The script holds what the stream created and leaves out what the other streams created:
+their tables and views, and on PostgreSQL also their functions, sequences, types and schemas. A new database runs the
+streams of the modules and of the framework's stores, such as the queues, before your baseline script, so those objects
+are there already. An index, a trigger, a column or a constraint that your steps put on one of those tables is in your
+script. A change to something another stream made is not, such as a column's new type or an index you dropped: add it to
+the script by hand.
 
 ```bash
 dotnet run -- db dump                       # the application's stream

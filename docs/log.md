@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: `db dump` keeps the index, trigger, column or constraint a stream put on a table of another stream: [migrations](capabilities/migrations.mdx) and [commands](reference/commands.mdx) say so, and FR-017 of [spec 0023](../specs/0023-sql-schema-workflow.md) requires it
 * **Decision**: accepted [ADR-0324](decisions/0324-a-node-timer-takes-the-services-of-a-run-as-parameters.md): the method of a node timer takes services as parameters from the scope of the run, and `[FromServices]` lives in `Elarion.Abstractions.DependencyInjection`
 * **Creation**: the proposed [ADR-0324](decisions/0324-a-node-timer-takes-the-services-of-a-run-as-parameters.md): a node timer takes the services of a run as parameters, as an actor does for a call, and `[FromServices]` moves to `Elarion.Abstractions`. The example of the pages [Schedules and node timers](capabilities/schedules-and-timers.mdx) and [Work that runs later](concepts/background-work.mdx) lost what it loaded with each run; it is a singleton now and a test runs it. [Spec 0069](../specs/0069-schedules-and-node-timers.md) has FR-039 and FR-040
 * **Decision**: accepted [ADR-0323](decisions/0323-an-actor-takes-only-what-lives-as-long-as-it-does.md): an actor's constructor takes no scoped service, and a method takes it as a `[FromServices]` parameter from a scope of its call

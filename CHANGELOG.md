@@ -3683,6 +3683,13 @@ the upgrade. The second step comes before every other: put each context on the s
   shares the application's schema, such as the one of `Elarion.Queues`, the script on PostgreSQL held its tables without its functions,
   types and free sequences, and failed at the first trigger that calls one. **[BREAKING]** for a custom `IMigrationDatabaseTools`:
   `SchemaDumpOptions.Tables` is gone. Write everything but what `ExcludedSchemas`, `ExcludedTables` and `ExcludedObjects` name.
+- **`db dump` keeps what a stream put on tables of other streams** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). An
+  index, a trigger, a column or a constraint that the application had put on a table of the queue or of a module was missing from its
+  baseline script, and the command did not say so. The other way round, `db dump --stream <name>` wrote what the application had put on
+  the stream's tables, and the application's own step then failed on a new database with "already exists". Write such a script again
+  with `db dump`; databases that exist never run it. **[BREAKING]** for a custom `IMigrationDatabaseTools`: `DescribeObjectsAsync` takes
+  the options of the dump, names every entry of it, tables and indexes included, and has no default. A table in `ExcludedObjects` goes
+  alone, one in `ExcludedTables` with everything on it.
 - **`EnforceTenantRows()` refuses a connection pooler instead of reading another tenant's rows** (`Elarion.Sql`,
   `Elarion.Sql.PostgreSql`, ADR-0321) **[BREAKING]** for a host whose connection string leads to one. The tenant is a setting of the
   database session. Behind a pooler in transaction mode, such as PgBouncer, and with Npgsql's `Multiplexing=true`, a hand-written

@@ -79,6 +79,33 @@ public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
         END;
         """;
 
+    protected override string BesideObjectsStep =>
+        """
+        CREATE TABLE app_lines (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders (id));
+        CREATE INDEX app_ix_lines ON app_lines (order_id);
+        CREATE VIEW app_orders AS SELECT id FROM orders;
+        CREATE TRIGGER app_tr_lines AFTER INSERT ON app_lines BEGIN
+            UPDATE orders SET touched = 1 WHERE id = NEW.order_id;
+        END;
+        ALTER TABLE orders ADD COLUMN app_note TEXT;
+        CREATE INDEX app_ix_orders ON orders (app_note);
+        CREATE TRIGGER app_tr_orders AFTER INSERT ON orders BEGIN
+            DELETE FROM app_lines WHERE order_id = NEW.id;
+        END;
+        """;
+
+    // SQLite keeps the text of an added column, so these are written as the dump writes them.
+    protected override string OnOtherTablesStep =>
+        """
+        ALTER TABLE elarion_queue_messages ADD COLUMN "note" TEXT DEFAULT ('new') NOT NULL;
+        CREATE INDEX ix_messages_note ON elarion_queue_messages (note);
+        CREATE TRIGGER tr_messages_note AFTER UPDATE OF note ON elarion_queue_messages BEGIN
+            DELETE FROM contacts_people WHERE name = NEW.note;
+        END;
+        ALTER TABLE contacts_people ADD COLUMN "rank" INTEGER;
+        CREATE UNIQUE INDEX ux_people_rank ON contacts_people (rank);
+        """;
+
     // Each of these streams has triggers.
     protected override void AddStoresWithObjects(IServiceCollection services) {
         services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs().AddElarionWorkflows();
