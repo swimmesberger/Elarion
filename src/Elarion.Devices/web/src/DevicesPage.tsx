@@ -2,7 +2,7 @@
 // tokens and Elarion's components only.
 import {useState, type FormEvent} from "react"
 import {Plus} from "lucide-react"
-import {Button, EmptyState, Field, Input, PageHeader, QueryState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextField} from "@swimmesberger/elarion-ui"
+import {Button, EmptyState, Field, Input, PageHeader, QueryState, RefreshButton, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextField} from "@swimmesberger/elarion-ui"
 import {ShellLink, useCanCall, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {Device, DeviceFilter} from "./types.js"
@@ -12,7 +12,7 @@ import {Modules} from "./generated/vocabulary.js"
 import {KindField} from "./KindField.js"
 import {useDeclaredKinds, useKindName} from "./kinds.js"
 import {More, usePagedList} from "./pages.js"
-import {devicesErrorText, DeviceTime, PresenceBadge, Refresh, StateBadge} from "./parts.js"
+import {devicesErrorText, DeviceTime, PresenceBadge, StateBadge} from "./parts.js"
 
 type Filter = Pick<DeviceFilter, "search" | "kind" | "state" | "presence" | "softwareVersion">
 
@@ -38,7 +38,7 @@ export function DevicesPage() {
         description={labels.t("devices.page.description")}
         actions={
           <>
-            <Refresh fetching={list.isFetching} onClick={() => void list.query.refetch()}/>
+            <RefreshButton fetching={list.isFetching} onClick={() => void list.query.refetch()}/>
             {mayCreate && (
               <Button size="sm" onClick={() => setCreating(true)}>
                 <Plus aria-hidden/>

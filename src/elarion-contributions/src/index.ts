@@ -643,7 +643,8 @@ export function resolveModulePath(path: string, mount: string): string {
   if (!isModuleRelativePath(path)) return path
   const base = mount.replace(/\/+$/, "")
   const rest = path.slice(1).replace(/^\/+/, "")
-  if (rest === "") return base === "" ? "/" : base
+  // The module's start page, with or without a query: no slash after the mount.
+  if (rest === "" || rest.startsWith("?")) return `${base === "" ? "/" : base}${rest}`
   return `${base}/${rest}`
 }
 

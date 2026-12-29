@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Journals;
+using Elarion.WorkerStores;
 
 namespace Elarion.Journals;
 
@@ -115,8 +116,15 @@ internal sealed class WatchedConsumer(JournalConsumerDescriptor descriptor, Watc
 /// A slice of a consumer that this worker has. The worker's loop has it while it is idle, and its run while it is
 /// <see cref="Busy"/>.
 /// </summary>
-internal sealed class WatchedSlice(WatchedConsumer consumer, SliceRow row) {
+internal sealed class WatchedSlice(WatchedConsumer consumer, SliceRow row, WorkerLease lease) {
     public WatchedConsumer Consumer => consumer;
+
+    /// <summary>
+    /// The registration that has the slice in the database. The node may have started anew since, and a call under the new one could not
+    /// move the position.
+    /// </summary>
+    public WorkerLease Lease => lease;
+
     public short No { get; } = row.Slice;
     public int Version { get; } = row.Version;
 

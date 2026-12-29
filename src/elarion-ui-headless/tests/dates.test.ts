@@ -1,5 +1,7 @@
 import {describe, expect, it} from "vitest"
 import {
+  instantToWallTime,
+  wallTimeToInstant,
   addDays,
   addMonths,
   calendarMonth,
@@ -82,5 +84,24 @@ describe("a calendar's weeks", () => {
     expect(monthTitle("2026-12-01", "de")).toBe("Dezember 2026")
     expect(weekdayNames("de", 1, "short")[0]).toMatch(/^Mo/)
     expect(weekdayNames("en-US", 7, "short")[0]).toBe("Sun")
+  })
+})
+
+describe("a time of a day in the time zone of the page", () => {
+  it("reads a time as the wall time of the zone the page shows its times in, across daylight saving time", () => {
+    expect(wallTimeToInstant("2026-03-02T14:00", "Europe/Vienna")).toBe("2026-03-02T13:00:00.000Z")
+    expect(wallTimeToInstant("2026-07-01T14:00", "Europe/Vienna")).toBe("2026-07-01T12:00:00.000Z")
+    expect(wallTimeToInstant("2026-07-01T14:00:30", "America/New_York")).toBe("2026-07-01T18:00:30.000Z")
+    expect(wallTimeToInstant("2026-07-01T14:00")).toBe(new Date(2026, 6, 1, 14, 0).toISOString())
+    expect(wallTimeToInstant("yesterday", "UTC")).toBeUndefined()
+  })
+
+  it("writes an instant as the wall time that reads back as it", () => {
+    expect(instantToWallTime("2026-03-02T13:00:00.000Z", "Europe/Vienna")).toBe("2026-03-02T14:00")
+    expect(instantToWallTime("2026-07-01T18:00:30.900Z", "America/New_York")).toBe("2026-07-01T14:00:30")
+    expect(instantToWallTime(new Date(2026, 6, 1, 14, 0))).toBe("2026-07-01T14:00")
+    for (const instant of ["2026-03-29T00:59:00.000Z", "2026-03-29T01:00:00.000Z", "2026-10-25T03:00:00.000Z"]) {
+      expect(wallTimeToInstant(instantToWallTime(instant, "Europe/Vienna"), "Europe/Vienna")).toBe(instant)
+    }
   })
 })

@@ -83,6 +83,12 @@ active or not current has nowhere to run: it throws `TenantStoreUnavailableExcep
 worked in one tenant and then enters another is refused with `TenantScopeViolationException`: a scope is one
 tenant's.
 
+A command sent in no tenant or in the system scope still runs, so an operator without a tenant can work on what the
+catalog holds, such as devices. Its unit of work has no database and holds no transaction: what the command writes on the
+catalog commits statement by statement, as in a tenant, and `ISqlSession` refuses every statement, also after the command
+entered a tenant itself. Such a command cannot be previewed, because nothing would be rolled back. To change a tenant's
+data from there, enter the tenant before you send the command, or use a scope per tenant (`ITenantLoop`).
+
 ## 3. Data that belongs to no tenant
 
 What cannot belong to one tenant goes in the catalog: which tenants a login may enter, a usage figure an
@@ -115,7 +121,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| role leases, app passwords, devices with their codes and keys, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, queues, mails, webhook endpoints with their events, journals with the integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| role leases, app passwords, devices with their codes and keys, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), jobs across tenants and their schedules, the audit records of calls in no tenant, the tenant catalog | jobs and their schedules, queues, mails, webhook endpoints with their events, journals with the integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 ## 4. Provision a tenant
 
@@ -230,7 +236,7 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 | Mail | ends the mails whose time is over, and deletes the old ones; the mails are messages of the tenant's queues |
 | Webhooks | deletes old events and deliveries, and the secrets that sign no more; the deliveries are messages of the tenant's queues |
 | Idempotency keys | purges the expired keys |
-| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |
+| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store. Does the same for the calls in no tenant, whose records are in the catalog |
 | Blobs and staged uploads | deletes the expired pending blobs and upload sessions |
 | Settings | re-protects the secret settings at start |
 
@@ -286,6 +292,10 @@ resolver, the catalog session is the request's session, and the plan runs both s
 another tenant or erasing this one is refused.
 
 ## Settings changes across nodes
+
+An operator works on the settings [of one tenant](/docs/capabilities/operating-settings#in-a-tenant) at a time. `ISettingsManager`
+reads the tenant's store, so a change is in force on every node once it is committed. A watch or an `IOptionsMonitor` on another node
+has to be told of it.
 
 On a host with [several nodes](/docs/capabilities/node-hints) each node listens on one database, the catalog, for all tenants. A setting that is
 written in a tenant's store is told there right after its unit of work has committed, and every node's

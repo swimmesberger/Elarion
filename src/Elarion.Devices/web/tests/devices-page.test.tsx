@@ -2,7 +2,8 @@ import {describe, expect, it, vi} from "vitest"
 import {screen, waitFor, within} from "@testing-library/react"
 import {userEvent} from "@testing-library/user-event"
 import {DevicesPage} from "../src/DevicesPage.js"
-import {DEVICES_CHANGED, READ_DELAY_MS} from "../src/follow.js"
+import {FOLLOW_DELAY_MS} from "@swimmesberger/elarion-ui-headless/react"
+import {DEVICES_CHANGED} from "../src/follow.js"
 import {device, fakeEvents, fakeServer, NOTHING_ELSE, problem, READ, renderPage} from "./harness.js"
 
 describe("the devices", () => {
@@ -81,7 +82,7 @@ describe("the devices", () => {
     change()
     await waitFor(() => expect(server.of("devices.list")).toHaveLength(2), {timeout: 2_000})
     change()
-    await new Promise((resolve) => setTimeout(resolve, READ_DELAY_MS + 200))
+    await new Promise((resolve) => setTimeout(resolve, FOLLOW_DELAY_MS + 200))
     expect(server.of("devices.list")).toHaveLength(2)
     slow = false
     answer({items: [device({name: "After"})], next: null})

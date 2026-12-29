@@ -76,6 +76,18 @@ public static class ElarionCompositionDocument {
             WriteModule(json, module, services, configuration);
         json.WriteEndArray();
 
+        // What the host could name in [assembly: OptInModules] and does not (ADR-0317), so nobody looks for a missing page.
+        json.WriteStartArray("availableModules");
+        foreach (var module in description.AvailableModules.OrderBy(static m => m.Name, StringComparer.Ordinal)) {
+            json.WriteStartObject();
+            json.WriteString("name", module.Name);
+            json.WritePropertyName("assembly");
+            WriteAssembly(json, module.Assembly);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
+
         // A job runs on one node of the cluster, a schedule enqueues it by the clock, and a node timer runs on every node
         // (spec 0069): what a deployment tool needs to know before it scales the host out.
         var jobs = Instances<JobDescriptor>(services).ToList();

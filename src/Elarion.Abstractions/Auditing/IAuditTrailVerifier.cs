@@ -45,6 +45,13 @@ public sealed record AuditTrailVerification {
     /// </summary>
     public required long UnsealedRecords { get; init; }
 
+    /// <summary>
+    /// The sealed records with a tenant whose seal does not cover the tenant (ADR-0318): a change of their tenant alone would
+    /// not show. A node of a build from before tenants were kept leaves them when it seals while a deployment runs; every
+    /// other column of them is covered. A number that keeps growing means that such a node still runs.
+    /// </summary>
+    public long TenantNotCovered { get; init; }
+
     /// <summary>The newest seal; <see langword="null"/> when the trail has none.</summary>
     public AuditSealHead? Head { get; init; }
 }

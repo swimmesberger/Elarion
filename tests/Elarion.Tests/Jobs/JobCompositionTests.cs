@@ -9,6 +9,7 @@ using Elarion.Hosting;
 using Elarion.Jobs;
 using Elarion.Jobs.Operations;
 using Elarion.Migrations;
+using Elarion.Tests.Hosting;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
@@ -128,9 +129,8 @@ public sealed class JobCompositionTests {
 
     // The sentence a host without the job store gets for the module Jobs (spec 0082, FR-001, FR-004).
     private const string WithoutTheStore =
-        "Module Jobs operates the job store, which Elarion.Jobs registers only on a SQL database, and no IJobs is "
-        + "registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the module off by naming it in "
-        + "[assembly: SwitchableModules(\"Jobs\")] and setting Modules:Jobs:Enabled to false.";
+        "Module Jobs needs IJobs, and none is registered: reference Elarion.Jobs, and name a SQL database with UsePostgreSql or "
+        + "UseSqlite, or take \"Jobs\" out of [assembly: OptInModules].";
 
     [Fact]
     public void Spec0082_FR001_AHostThatComposesTheModuleJobs_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {
@@ -145,8 +145,51 @@ public sealed class JobCompositionTests {
 
         var message = act.Should().Throw<InvalidOperationException>().Which.Message;
         message.Should().StartWith("The host cannot start:").And.Contain(WithoutTheStore);
-        message.Split(Environment.NewLine).Count(static line => line.Contains("job store", StringComparison.Ordinal))
-            .Should().Be(1, "one sentence for the module, not one per operation");
+        message.Split(Environment.NewLine).Should().HaveCount(2, "one sentence for the module, not one per operation or per store");
+    }
+
+    [Fact]
+    public void Spec0165_FR009_AHostThatHasTheModuleWorkflowsAlone_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {
+        var builder = Builder(Environments.Development);
+        Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+            ComposeWorkflowsModule(elarion);
+            JobsPackageDefaults.Register(elarion);
+            Elarion.Workflows.WorkflowsPackageDefaults.Register(elarion);
+        });
+
+        var act = () => builder.Build();
+
+        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().Contain(
+            "Module Workflows needs IWorkflows, and none is registered: reference Elarion.Workflows, and name a SQL database with "
+            + "UsePostgreSql or UseSqlite, or take \"Workflows\" out of [assembly: OptInModules].");
+        message.Split(Environment.NewLine).Should().HaveCount(2, "one sentence for the module, not one per operation or per store");
+    }
+
+    [Fact]
+    public void Spec0165_FR008_EveryOperationOfTheModuleWorkflows_RecordsThatItUsesTheWorkflowStore() {
+        var builder = Builder(Environments.Development);
+        Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+            ComposeWorkflowsModule(elarion);
+            Elarion.Workflows.WorkflowsPackageDefaults.Register(elarion);
+        });
+        var handlers = builder.Services
+            .Where(static descriptor => !descriptor.IsKeyedService
+                                        && descriptor.ServiceType.Namespace == typeof(Elarion.Workflows.Operations.WorkflowsModule).Namespace
+                                        && descriptor.ServiceType.GetInterfaces().Any(static type =>
+                                            type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IHandler<,>)))
+            .Select(static descriptor => descriptor.ServiceType.Name)
+            .Distinct()
+            .ToList();
+
+        handlers.Should().NotBeEmpty();
+        builder.Services
+            .Where(static descriptor => descriptor.ServiceType == typeof(Elarion.Abstractions.Hosting.ElarionCapabilityUse))
+            .Select(static descriptor => (Elarion.Abstractions.Hosting.ElarionCapabilityUse)descriptor.ImplementationInstance!)
+            .Where(static use => use is { Module: "Workflows", Capability: Elarion.Abstractions.Hosting.ElarionCapability.Workflows })
+            .Select(static use => use.Handler)
+            .Distinct()
+            .Should().BeEquivalentTo(handlers);
     }
 
     [Fact]
@@ -211,8 +254,16 @@ public sealed class JobCompositionTests {
             Elarion.Abstractions.Result<Elarion.Jobs.Operations.RetriedJobs>>>().Should().NotBeNull();
     }
 
+    // The module Workflows as the generated composition of a host that names it composes it.
+    private static void ComposeWorkflowsModule(Elarion.Abstractions.Hosting.IElarionBuilder elarion) {
+        elarion.NameModules("Workflows");
+        Elarion.Workflows.Operations.WorkflowsModuleElarionModuleServices.RecordUses(elarion.Services, false);
+        Elarion.Workflows.Operations.WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+    }
+
     // The module Jobs as a host's generated composition composes it: gated by its switch, which the host names.
     private static void ComposeJobsModule(Elarion.Abstractions.Hosting.IElarionBuilder elarion) {
+        elarion.NameModules("Jobs");
         Elarion.Modules.ModuleSwitches.EnsureStartable(elarion.Configuration, [new Elarion.Modules.ModuleSwitch { Name = "Jobs", IsSwitchable = true }]);
         var isEnabled = Elarion.Modules.ModuleSwitches.IsEnabled(elarion.Configuration, "Jobs");
         Elarion.Jobs.Operations.JobsModuleElarionModuleServices.RecordUses(elarion.Services, !isEnabled);

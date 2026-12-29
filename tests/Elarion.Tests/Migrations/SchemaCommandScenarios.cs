@@ -71,6 +71,18 @@ public abstract class SchemaCommandScenarios : IDisposable {
     /// </summary>
     protected abstract string OwnObjectsStep { get; }
 
+    /// <summary>
+    /// A step of an application beside a stream that has <see cref="OwnObjectsStep"/>: objects of its own, on the tables of
+    /// that stream too, each with a name that starts with <c>app_</c>.
+    /// </summary>
+    protected abstract string BesideObjectsStep { get; }
+
+    /// <summary>
+    /// A step of an application that gives the tables of other streams what it needs on them: the messages of the queue
+    /// and <c>people</c> of a stream with a schema of its own.
+    /// </summary>
+    protected abstract string OnOtherTablesStep { get; }
+
     /// <summary>Registers the stores of the framework whose streams create more than tables.</summary>
     protected abstract void AddStoresWithObjects(IServiceCollection services);
 
@@ -363,6 +375,66 @@ public abstract class SchemaCommandScenarios : IDisposable {
     }
 
     [Fact]
+    public async Task Dump_HasWhatTheApplicationPutOnTheTablesOfOtherStreams_AndANewDatabaseStartsFromIt() {
+        var replayed = await CreateDatabaseAsync();
+        (string, string)[] steps = [("V1__first.sql", OnOtherTablesStep)];
+        var replay = await RunAsync(WithContacts(StoreServices(replayed, steps)), "db", "migrate");
+        replay.ExitCode.Should().Be(0, replay.Output);
+
+        var dump = await RunAsync(WithContacts(StoreServices(replayed, steps)), DumpArguments());
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        const string file = "B1__baseline.sql";
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", file), TestToken);
+
+        var created = await CreateDatabaseAsync();
+        var migrate = await RunAsync(WithContacts(StoreServices(created, [.. steps, (file, script)])), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        migrate.Output.Should().Contain(file).And.NotContain("V1__first.sql");
+        (await ObjectsAsync(created)).Should().Equal(await ObjectsAsync(replayed));
+    }
+
+    [Fact]
+    public async Task Dump_OfAGivenDatabase_LeavesOutWhatItHeldBefore() {
+        var given = await CreateDatabaseAsync();
+        await ExecuteAsync(given, "CREATE TABLE given_places (id INTEGER PRIMARY KEY, name TEXT);");
+        await ExecuteAsync(given, "CREATE INDEX given_ix_places ON given_places (name);");
+        const string step = """
+            CREATE TABLE people (id INTEGER PRIMARY KEY);
+            ALTER TABLE given_places ADD COLUMN "note" TEXT;
+            CREATE INDEX ix_places_note ON given_places (note);
+            """;
+
+        var (exitCode, output) = await RunAsync(ApplicationServices(given, stores: false, ("V1__first.sql", step)),
+            DumpArguments("--database", given));
+
+        exitCode.Should().Be(0, output);
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", "B1__baseline.sql"), TestToken);
+        script.Should().Contain("people").And.Contain("ix_places_note").And.Contain("ADD COLUMN");
+        script.Should().NotContain("given_ix_places").And.NotMatchRegex("CREATE TABLE [^ ]*given_places");
+    }
+
+    [Fact]
+    public async Task Dump_OfAStreamThatOnlyAddsAColumnToAnothersTable_AddsIt() {
+        var replayed = await CreateDatabaseAsync();
+        (string, string)[] steps = [("V1__first.sql", $"ALTER TABLE {Table("contacts", "people")} ADD COLUMN \"note\" TEXT;")];
+        const string beside = "CREATE TABLE app_notes (id INTEGER);";
+        var replay = await RunAsync(WithContacts(SharingServices(replayed, beside, steps)), "db", "migrate");
+        replay.ExitCode.Should().Be(0, replay.Output);
+
+        var dump = await RunAsync(WithContacts(SharingServices(replayed, beside, steps)), DumpArguments("--stream", "Sharing"));
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        const string file = "B1__baseline.sql";
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", file), TestToken);
+        var created = await CreateDatabaseAsync();
+        var migrate = await RunAsync(WithContacts(SharingServices(created, beside, [.. steps, (file, script)])), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        (await ObjectsAsync(created)).Should().Equal(await ObjectsAsync(replayed));
+        script.Should().NotContain("CREATE ");
+    }
+
+    [Fact]
     public async Task Dump_OfAStreamThatSharesTheApplicationsSchema_HoldsEverythingItCreates_AndNothingElse() {
         const string stream = "Elarion.Queues";
         var dump = await RunAsync(StoreServices(await CreateDatabaseAsync(), [("V1__first.sql", OwnObjectsStep)]),
@@ -405,6 +477,56 @@ public abstract class SchemaCommandScenarios : IDisposable {
 
         exitCode.Should().Be(1, output);
         output.Should().Contain("created nothing; there is nothing to dump");
+    }
+
+    [Fact]
+    public async Task Dump_OfAStream_HasNothingTheApplicationPutOnItsTables() {
+        var replayed = await CreateDatabaseAsync();
+        (string, string)[] steps = [("V1__first.sql", OwnObjectsStep)];
+        var replay = await RunAsync(SharingServices(replayed, BesideObjectsStep, steps), "db", "migrate");
+        replay.ExitCode.Should().Be(0, replay.Output);
+
+        var dump = await RunAsync(SharingServices(replayed, BesideObjectsStep, steps), DumpArguments("--stream", "Sharing"));
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        const string file = "B1__baseline.sql";
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", file), TestToken);
+
+        // A new database runs the stream's baseline script in place of its step, then the application's step.
+        var created = await CreateDatabaseAsync();
+        var migrate = await RunAsync(SharingServices(created, BesideObjectsStep, [.. steps, (file, script)]), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        migrate.Output.Should().Contain(file).And.NotContain("[Sharing] V1__first.sql");
+        (await ObjectsAsync(created)).Should().Equal(await ObjectsAsync(replayed));
+        script.Should().NotContain("app_").And.NotContain("history");
+    }
+
+    /// <summary>
+    /// An application with one step, <paramref name="beside"/>, beside a stream without a schema of its own that has
+    /// <paramref name="scripts"/>.
+    /// </summary>
+    private ServiceCollection SharingServices(string connectionString, string beside,
+        params (string FileName, string Text)[] scripts) {
+        var scope = new MigrationStreamScope(typeof(SchemaCommandScenarios).Assembly, "Sharing.Migrations");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        AddProvider(services, connectionString);
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            options.AddStream(new MigrationStream { Name = "Sharing", HistoryTableName = "sharing_history", Scopes = [scope] });
+            options.AddStepSource(new WrittenScripts(scripts) { Scope = scope });
+            options.AddStepSource(new WrittenScripts(("V7__beside.sql", beside)));
+        });
+        return services;
+    }
+
+    /// <summary>Adds a stream with a schema of its own and the table <c>people</c>.</summary>
+    private ServiceCollection WithContacts(ServiceCollection services) {
+        var scope = new MigrationStreamScope(typeof(SchemaCommandScenarios).Assembly, "Contacts.Migrations");
+        services.AddElarionMigrationStream(new MigrationStream { Name = "Contacts", Schema = "contacts", Scopes = [scope] });
+        services.AddSingleton<IMigrationStepSource>(new WrittenScripts(("V1__people.sql",
+            $"CREATE TABLE {Table("contacts", "people")} (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")) { Scope = scope });
+        return services;
     }
 
     private ServiceCollection StoreServices(string connectionString, (string FileName, string Text)[] scripts) {

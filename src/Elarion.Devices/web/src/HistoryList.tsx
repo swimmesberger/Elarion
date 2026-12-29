@@ -1,11 +1,11 @@
 // What happened to a device, newest first: what Elarion saw, in the page's words, and what the device reported, in its own.
-import {QueryState} from "@swimmesberger/elarion-ui"
+import {JsonBlock, QueryState} from "@swimmesberger/elarion-ui"
 import {useLabels} from "@swimmesberger/elarion-ui-headless/react"
 import {useDevicesClient} from "./generated/module-client.js"
 import type {HistoryEntry} from "./types.js"
 import {Part} from "./Part.js"
 import {More, usePagedList} from "./pages.js"
-import {devicesErrorText, DeviceTime, has, Json} from "./parts.js"
+import {devicesErrorText, DeviceTime, has} from "./parts.js"
 
 const PAGE = 20
 
@@ -37,7 +37,7 @@ function Entry({entry}: { readonly entry: HistoryEntry }) {
         <span className="text-muted-foreground"><DeviceTime value={entry.deviceAt ?? entry.at}/></span>
       </span>
       {has(entry.message) && <span className="whitespace-pre-wrap wrap-anywhere">{entry.message}</span>}
-      {has(entry.data) && <Json value={entry.data}/>}
+      {has(entry.data) && <JsonBlock value={entry.data}/>}
     </li>
   )
 }

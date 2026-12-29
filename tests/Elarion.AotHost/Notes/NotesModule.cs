@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Settings;
 using Elarion.AspNetCore;
 
 namespace Elarion.AotHost.Notes;
@@ -19,6 +22,26 @@ public static partial class NotesModule {
         endpoints.MapGet("notes/{text}/stream", static (string text) =>
             ElarionHttpResults.ToJournalStreamResult<WatchNote.Query, NoteUpdate>(after => new WatchNote.Query(text, after)));
     }
+}
+
+/// <summary>What an operator sets while the binary runs, with limits it checks and a record it describes for a form.</summary>
+[SettingDefinitions]
+internal static partial class NoteSettings {
+    [Setting("notes:copies", Default = 2, Description = "How many copies of a note are printed.")]
+    [Range(1, 9)]
+    public static partial SettingDefinition<int> Copies { get; }
+
+    [Setting("notes:paper", Description = "The paper of the printer.")]
+    public static partial SettingDefinition<NotePaper?> Paper { get; }
+}
+
+public sealed record NotePaper {
+    [Description("As the printer names it.")]
+    [StringLength(20)]
+    public required string Tray { get; init; }
+
+    [Range(40, 300)]
+    public int GramsPerSquareMetre { get; init; } = 80;
 }
 
 /// <summary>What the consumers did, for the script to ask.</summary>

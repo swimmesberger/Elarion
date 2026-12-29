@@ -146,9 +146,8 @@ aborts it when a ping stayed unanswered. The adapters write one `long` per messa
 - **FR-035**: an authorization policy, `devices.people`, on every operation beside its permission, because a policy alone would
   take the place of the operation's own; a test walks all operations of the module, so that a new one cannot forget it. The
   client event has the same policy. A topic knew only permissions and roles, so `[RequirePolicy]` now works on it too.
-- **FR-038**: a check when the host starts (`DevicesPackageDefaults`), with a stand-in for `IDevices` until then, so that the
-  container does not complain first. Not a capability of `ElarionCapability`: those are for what an application's handlers use.
-  A host that is only built, as for the schema export, needs no store.
+- **FR-038**: the operations inject the contracts of the devices, which is a use of `ElarionCapability.Devices` (ADR-0306): the host
+  registers the store on PostgreSQL, and the composition refuses one that cannot have it before the container complains.
 - `devices.get` answers the status as a `JsonElement`: the module does not know the application's type.
 - Texts to search for go into `ILIKE` escaped, over the devices of the caller's tenant, without an index of its own.
 - `DeviceChangeNotice` already hears of each changed device at the commit; it also feeds `devices.changed`, and drops what a

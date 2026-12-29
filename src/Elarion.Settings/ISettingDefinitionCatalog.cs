@@ -15,6 +15,13 @@ public interface ISettingDefinitionCatalog {
     bool TryGet(string key, out SettingDefinition definition);
 
     /// <summary>
+    /// Whether the module that declares <paramref name="definition"/> is on; <see langword="true"/> for one of the application
+    /// itself. The host's <c>ElarionSettingDefinitions.All</c> holds the settings of a module that is switched off as well:
+    /// code may read them, and the operations on settings treat them as unknown.
+    /// </summary>
+    bool IsModuleOn(SettingDefinition definition);
+
+    /// <summary>
     /// Verifies that <paramref name="definition"/> is registered in this catalog and returns it.
     /// </summary>
     /// <exception cref="InvalidOperationException">The definition is not registered (an undeclared setting).</exception>
@@ -24,6 +31,7 @@ public interface ISettingDefinitionCatalog {
 /// <summary>Default <see cref="ISettingDefinitionCatalog"/>, built once from <see cref="SettingsOptions"/>.</summary>
 internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
     private readonly Dictionary<string, SettingDefinition> _byKey = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _modules;
 
     /// <summary>Creates the catalog and validates it.</summary>
     /// <exception cref="InvalidOperationException">Two different definitions share a key.</exception>
@@ -46,7 +54,9 @@ internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(modules);
 
-        foreach (var definition in options.Definitions.Concat(modules.SelectMany(static m => m.Definitions)))
+        var declaring = modules.ToArray();
+        _modules = declaring.Select(static module => module.Module).ToHashSet(StringComparer.Ordinal);
+        foreach (var definition in options.Definitions.Concat(declaring.SelectMany(static m => m.Definitions)))
             if (!_byKey.TryAdd(definition.Key, definition) && !ReferenceEquals(_byKey[definition.Key], definition))
                 throw new InvalidOperationException(
                     $"Setting key '{definition.Key}' is declared by more than one definition " +
@@ -69,6 +79,12 @@ internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
     public bool TryGet(string key, out SettingDefinition definition) {
         ArgumentNullException.ThrowIfNull(key);
         return _byKey.TryGetValue(key, out definition!);
+    }
+
+    /// <inheritdoc />
+    public bool IsModuleOn(SettingDefinition definition) {
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition.Module is null || _modules.Contains(definition.Module);
     }
 
     /// <inheritdoc />

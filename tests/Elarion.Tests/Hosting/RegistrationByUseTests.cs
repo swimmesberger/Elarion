@@ -19,6 +19,7 @@ using Elarion.Abstractions.Workflows;
 using Elarion.Agents;
 using Elarion.Agents.Operations;
 using Elarion.AppPasswords;
+using Elarion.Auditing.PostgreSql.Operations;
 using Elarion.Connections;
 using Elarion.Devices;
 using Elarion.Devices.Operations;
@@ -29,7 +30,9 @@ using Elarion.Jobs.Operations;
 using Elarion.Mail.Operations;
 using Elarion.Migrations;
 using Elarion.Settings;
+using Elarion.Settings.Operations;
 using Elarion.Webhooks.Operations;
+using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -136,7 +139,7 @@ public sealed class RegistrationByUseTests {
     // Public services of a battery that name no capability, because application code does not reach the battery through them.
     private static readonly Dictionary<string, string[]> WithoutACapability = new() {
         ["The application implements or registers them, and the battery reads them all."] = [
-            "IQueueHandlerSource", "QueueHandlerDescriptor", "IJobDescriptorSource", "IJournalConsumerSource", "JournalDescriptor", "IJobEndObserver",
+            "IQueueHandlerSource", "QueueHandlerDescriptor", "IJobDescriptorSource", "IJournalConsumerSource", "JournalDescriptor", "IJobParentObserver",
             "IClientConnectionObserver", "IAgentApprovalPolicy", "IVariableSource", "ElarionCapabilityUse",
             "IMailAccounts", "IWebhookSources", "WebhookReceiverDescriptor"
         ],
@@ -309,8 +312,9 @@ public sealed class RegistrationByUseTests {
     [Fact]
     public void Spec0155_FR002_AModuleOfABattery_UsesItsBattery_AndNoOther() {
         UsesOf(JobsModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Jobs, ElarionCapability.Queues]);
-        UsesOf(Elarion.Workflows.JobsModulePartElarionModuleServices.RecordUses).Should()
-            .BeEquivalentTo([ElarionCapability.Workflows, ElarionCapability.Jobs, ElarionCapability.Queues]);
+        UsesOf(WorkflowsModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Workflows, ElarionCapability.Jobs]);
+        UsesOf(SettingsModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Settings]);
+        UsesOf(AuditTrailModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Auditing]);
         UsesOf(DevicesModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Devices]);
         UsesOf(DeviceUpdatesModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.DeviceUpdates]);
         UsesOf(AgentsModuleElarionModuleServices.RecordUses).Should().BeEquivalentTo([ElarionCapability.Agents]);

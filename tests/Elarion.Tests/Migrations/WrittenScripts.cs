@@ -3,15 +3,18 @@ using Elarion.Migrations;
 namespace Elarion.Tests.Migrations;
 
 /// <summary>
-/// Scripts of the application's stream given by name and text, read as an embedded script is, so that a test can go on
-/// with a file a command wrote.
+/// Scripts given by name and text, read as an embedded script is, so that a test can go on with a file a command wrote.
+/// They are the application's, or those of the stream whose scope is <see cref="Scope"/>.
 /// </summary>
 internal sealed class WrittenScripts(params (string FileName, string Text)[] scripts) : IMigrationStepSource {
+    /// <summary>The scope of the stream the scripts belong to; <see langword="null"/> for the application's stream.</summary>
+    public MigrationStreamScope? Scope { get; init; }
+
     public MigrationStepSet Discover(IServiceProvider services) {
         return new MigrationStepSet { Steps = [.. scripts.Select(script => Step(script.FileName, script.Text))] };
     }
 
-    private static ScriptMigrationStep Step(string fileName, string text) {
+    private ScriptMigrationStep Step(string fileName, string text) {
         if (!MigrationScriptDiscovery.TryParseScriptName(fileName, out var version, out var description, out var baseline, out var error))
             throw new ArgumentException(error, nameof(fileName));
         var normalized = MigrationChecksum.Normalize(text);
@@ -19,7 +22,8 @@ internal sealed class WrittenScripts(params (string FileName, string Text)[] scr
             throw new ArgumentException(error, nameof(text));
 
         return new ScriptMigrationStep {
-            ResourceName = fileName,
+            ResourceName = Scope is null ? fileName : Scope.Namespace + "." + fileName,
+            SourceAssembly = Scope?.Assembly,
             ScriptName = fileName,
             ParsedVersion = version,
             ScriptDescription = description,

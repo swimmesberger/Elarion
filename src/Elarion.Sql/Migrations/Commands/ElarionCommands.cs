@@ -281,7 +281,7 @@ internal static partial class ElarionCommands {
         var besides = adopted ? await DescribeStreamsBesideAsync(context, cancellationToken) : null;
         List<SchemaObjectName> adoptedTables = [];
         List<SchemaColumnName> adoptedColumns = [];
-        var built = await BuildOnScratchAsync(context, database, cancellationToken, async (provider, plan, snapshot, objects) => {
+        var request = new DumpRequest(streamName, adopted, tool, async (provider, plan, snapshot, creators) => {
             var stream = plan.FirstOrDefault(s => s.Name == streamName)
                          ?? throw new CommandException(
                              streamName is null
@@ -297,30 +297,34 @@ internal static partial class ElarionCommands {
             if (!MigrationVersion.TryParse(newest, out var parsedVersion))
                 throw new CommandException($"Version '{newest}' is malformed.", UsageError);
 
-            if (stream.Name is not null && snapshot.Tables.All(t => t.Stream != stream.Name) && !objects.Values.Contains(stream))
+            if (besides is not null) (adoptedTables, adoptedColumns) = Adopted(snapshot, besides);
+            var columns = snapshot.Tables
+                .Where(t => t.Kind == SchemaTableKind.Table && creators.Tables.GetValueOrDefault(Key(t)) != stream)
+                .SelectMany(t => t.Columns
+                    .Where(c => creators.Columns.GetValueOrDefault(Key(t, c)) == stream)
+                    .Select(c => new SchemaColumnName(new SchemaObjectName(t.Schema, t.Name), c.Name)))
+                .Union(adoptedColumns)
+                .ToList();
+            // The runner makes the schemas of all streams before the first step, so they say nothing about a stream.
+            if (stream.Name is not null && columns.Count == 0 && !creators.Tables.Values.Contains(stream)
+                && !creators.Objects.Any(o => o.Value == stream && plan.All(s => s.Schema != o.Key.Name.Name)))
                 throw new CommandException($"{StreamTitle(stream.Name)} created nothing; there is nothing to dump.", Failure);
 
-            if (besides is not null) (adoptedTables, adoptedColumns) = Adopted(snapshot, besides);
-            var others = plan.Where(s => s.Name != stream.Name).ToList();
             var options = new SchemaDumpOptions {
                 Schema = stream.Schema,
-                ExcludedSchemas = stream.Schema is null
-                    ? [.. others.Select(s => s.Schema).OfType<string>().Distinct(StringComparer.Ordinal)]
-                    : [],
-                ExcludedTables = [
-                    .. snapshot.Tables
-                        .Where(t => t.Stream != stream.Name && !others.Any(o => o.Schema is not null && SchemaNames.Same(o.Schema, t.Schema)))
-                        .Select(t => new SchemaObjectName(t.Schema, t.Name))
-                        .Union(adoptedTables)
+                ExcludedSchemas = [
+                    .. plan.Where(s => s.Name != stream.Name).Select(s => s.Schema).OfType<string>().Distinct(StringComparer.Ordinal)
                 ],
-                ExcludedObjects = [.. objects.Where(o => o.Value != stream).Select(o => o.Key)],
-                AddedColumns = adoptedColumns,
+                ExcludedTables = adoptedTables,
+                AddedColumns = columns,
+                ExcludedObjects = [.. creators.Objects.Where(o => o.Value != stream).Select(o => o.Key)],
                 ExcludedHistories = [.. plan.Select(s => s.History)],
                 Tool = tool
             };
             var script = await provider.GetRequiredService<IMigrationDatabaseTools>().DumpAsync(options, cancellationToken);
             return (script, parsedVersion.Text.Replace('.', '_'));
-        }, adopted);
+        });
+        var built = await BuildOnScratchAsync(context, database, cancellationToken, request);
 
         var fileName = $"B{built.Dump!.Value.Version}__baseline.sql";
         var outputPath = outputOption is null
@@ -554,15 +558,10 @@ internal static partial class ElarionCommands {
 
     /// <summary>
     /// Migrates a throwaway database with the application's plan, recording which stream created each table, and
-    /// describes it; <paramref name="dump"/> runs on it before it is dropped, with the stream that created each object
-    /// that is no table, or null for one the database had before. With <paramref name="adopted"/> the application's own
-    /// steps run first, without the streams beside them, and own the tables they create.
+    /// describes it; <paramref name="dump"/> writes its script from it before it is dropped.
     /// </summary>
     private static async Task<ScratchResult> BuildOnScratchAsync(CommandContext context, string? database,
-        CancellationToken cancellationToken,
-        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, IReadOnlyDictionary<SchemaObject, MigrationStreamInfo?>,
-            Task<(string Script, string Version)>>? dump = null,
-        bool adopted = false) {
+        CancellationToken cancellationToken, DumpRequest? dump = null) {
         await using var configured = context.BuildProvider();
         var tools = configured.GetService<IMigrationDatabaseTools>()
                     ?? throw new CommandException(
@@ -582,30 +581,30 @@ internal static partial class ElarionCommands {
         var plan = runner.DescribePlan();
         var options = new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] };
 
-        // A table or another object belongs to the stream after which it first appears: the stream whose steps created it.
-        var owners = new Dictionary<(string?, string), string?>();
-        // Only a dump needs the other objects; the snapshot describes tables and views.
+        // A table, a column or an entry of the dump belongs to the stream after which it first appears: the one whose steps
+        // created it. What a database given with --database held before belongs to none.
+        var tables = new Dictionary<(string?, string), MigrationStreamInfo?>();
+        var columns = new Dictionary<(string?, string, string), MigrationStreamInfo?>();
         var objects = new Dictionary<SchemaObject, MigrationStreamInfo?>();
-        if (dump is not null)
-            foreach (var existing in await scratchTools.DescribeObjectsAsync(cancellationToken))
-                objects.Add(existing, null);
-        if (runner is MigrationRunner framework)
-            framework.StreamCompleted = async (stream, token) => {
-                var described = await scratchTools.DescribeAsync(options, token);
-                foreach (var table in described.Tables)
-                    owners.TryAdd(Key(table), stream);
-                if (dump is null) return;
-                var creator = plan.First(s => s.Name == stream);
-                foreach (var created in await scratchTools.DescribeObjectsAsync(token))
-                    objects.TryAdd(created, creator);
-            };
+        if (dump is not null) await RecordAsync(null, cancellationToken);
+        var framework = runner as MigrationRunner;
+        if (framework is not null)
+            framework.StreamCompleted = (stream, token) => RecordAsync(plan.First(s => s.Name == stream), token);
 
         try {
-            if (adopted) await RunWithoutStreamsBesideAsync(RequireFrameworkRunner(runner), cancellationToken);
+            if (dump is { Adopted: true }) {
+                await RunWithoutStreamsBesideAsync(RequireFrameworkRunner(runner), cancellationToken);
+            }
+            else if (dump is not null && framework is not null) {
+                // A stream that runs after the dumped one may change its tables, and those changes are not in its script.
+                var needed = plan.TakeWhile(s => s.Name != dump.Stream).Select(s => s.Name).Append(dump.Stream).ToHashSet();
+                framework.OnlyStreams = stream => needed.Contains(stream.Name);
+            }
+
             await runner.MigrateAsync(cancellationToken);
         }
         finally {
-            if (runner is MigrationRunner framework1) framework1.StreamCompleted = null;
+            if (framework is not null) (framework.StreamCompleted, framework.OnlyStreams) = (null, null);
         }
 
         var schema = await scratchTools.DescribeAsync(options, cancellationToken);
@@ -623,16 +622,55 @@ internal static partial class ElarionCommands {
                     Steps = [.. stream.Steps.Select(step => new SchemaSnapshotStep(step.Kind, step.Version, step.Name, step.Checksum))]
                 })
             ],
-            Tables = [.. schema.Tables.Select(table => table with { Stream = owners.GetValueOrDefault(Key(table)) })]
+            Tables = [.. schema.Tables.Select(table => table with { Stream = tables.GetValueOrDefault(Key(table))?.Name })]
         };
 
-        (string Script, string Version)? dumped = dump is null ? null : await dump(provider, plan, snapshot, objects);
+        (string Script, string Version)? dumped = dump is null
+            ? null
+            : await dump.WriteAsync(provider, plan, snapshot, new Creators(tables, columns, objects));
         return new ScratchResult(snapshot, scratch.Name, dumped);
 
-        static (string?, string) Key(SchemaTable table) {
-            return (table.Schema?.ToLowerInvariant(), table.Name.ToLowerInvariant());
+        async Task RecordAsync(MigrationStreamInfo? creator, CancellationToken token) {
+            foreach (var table in (await scratchTools.DescribeAsync(options, token)).Tables) {
+                tables.TryAdd(Key(table), creator);
+                foreach (var column in table.Columns) columns.TryAdd(Key(table, column), creator);
+            }
+
+            // Only a dump needs them; the snapshot describes tables and views.
+            if (dump is null) return;
+            var entries = new SchemaDumpOptions { ExcludedHistories = options.ExcludedHistories, Tool = dump.Tool };
+            foreach (var created in await scratchTools.DescribeObjectsAsync(entries, token))
+                objects.TryAdd(created, creator);
         }
     }
+
+    private static (string?, string) Key(SchemaTable table) {
+        return (table.Schema?.ToLowerInvariant(), table.Name.ToLowerInvariant());
+    }
+
+    private static (string?, string, string) Key(SchemaTable table, SchemaColumn column) {
+        return (table.Schema?.ToLowerInvariant(), table.Name.ToLowerInvariant(), column.Name.ToLowerInvariant());
+    }
+
+    /// <summary>
+    /// The baseline script <c>db dump</c> asks <see cref="BuildOnScratchAsync"/> for. With <paramref name="Adopted"/> the
+    /// application's own steps run first, without the streams beside them, and own what they create.
+    /// </summary>
+    /// <param name="Stream">The stream to dump; <see langword="null"/> for the application's.</param>
+    /// <param name="Adopted">Whether a store took tables over from the application's steps.</param>
+    /// <param name="Tool">The dump tool's command line, or <see langword="null"/>.</param>
+    /// <param name="WriteAsync">Writes the script from the migrated database.</param>
+    private sealed record DumpRequest(string? Stream, bool Adopted, IReadOnlyList<string>? Tool,
+        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, Creators,
+            Task<(string Script, string Version)>> WriteAsync);
+
+    /// <summary>
+    /// The stream that created each table, each column and each entry of the dump; <see langword="null"/> for what the
+    /// database held before the plan ran.
+    /// </summary>
+    private sealed record Creators(IReadOnlyDictionary<(string?, string), MigrationStreamInfo?> Tables,
+        IReadOnlyDictionary<(string?, string, string), MigrationStreamInfo?> Columns,
+        IReadOnlyDictionary<SchemaObject, MigrationStreamInfo?> Objects);
 
     /// <summary>
     /// The plan's steps a snapshot does not record with the same kind, name and checksum: the steps added or changed

@@ -80,6 +80,11 @@ internal static class ModuleMembership {
             .OrderBy(static n => n, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>Whether a referenced assembly declares <paramref name="module"/> as opt-in (ADR-0317).</summary>
+    public static bool IsOptIn(IAssemblySymbol assembly, string module) {
+        return Cache.GetValue(assembly, static symbol => Owners.Read(symbol)).OptInModules.Contains(module);
+    }
+
     /// <summary>
     /// Whether a type of another assembly is a published contract of its module: a type of a
     /// <c>[assembly: ModuleContracts]</c> assembly, or a type marked <c>[ModuleContract]</c>.
@@ -112,17 +117,21 @@ internal static class ModuleMembership {
     }
 
     /// <summary>What a referenced assembly says about membership: the module it names, and its manifest's modules.</summary>
-    private sealed class Owners(AssemblyModule? assemblyModule, IReadOnlyList<ModuleScanner.Module> modules) {
+    private sealed class Owners(
+        AssemblyModule? assemblyModule, IReadOnlyList<ModuleScanner.Module> modules, HashSet<string> optIn) {
         public AssemblyModule? AssemblyModule { get; } = assemblyModule;
 
         public IReadOnlyList<ModuleScanner.Module> Modules { get; } = modules;
 
+        public HashSet<string> OptInModules { get; } = optIn;
+
         public static Owners Read(IAssemblySymbol assembly) {
             var named = ReadAssemblyModule(assembly);
             if (named is not null)
-                return new Owners(named, []);
+                return new Owners(named, [], []);
 
             var modules = new List<ModuleScanner.Module>();
+            var optIn = new HashSet<string>(StringComparer.Ordinal);
             foreach (var attribute in assembly.GetAttributes()) {
                 if (attribute.AttributeClass is not { Name: "AssemblyMetadataAttribute" } ||
                     attribute.ConstructorArguments.Length != 2 ||
@@ -132,9 +141,11 @@ internal static class ModuleMembership {
                     continue;
 
                 modules.Add(new ModuleScanner.Module(module.ModuleName, module.Namespace, string.Empty, string.Empty));
+                if (module.OptIn)
+                    optIn.Add(module.ModuleName);
             }
 
-            return new Owners(null, modules);
+            return new Owners(null, modules, optIn);
         }
     }
 }

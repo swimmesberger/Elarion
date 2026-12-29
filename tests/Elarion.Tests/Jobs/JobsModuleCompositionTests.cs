@@ -13,17 +13,14 @@ namespace Elarion.Tests.Jobs;
 /// host's permission catalog.
 /// </summary>
 public sealed class JobsModuleCompositionTests {
-    // The operations on workflow runs (spec 0083, FR-042) are a part of the module that Elarion.Workflows carries; the
-    // module declares their permissions, so its sets hold them whether or not the part is composed.
     private static readonly string[] Reads = [
-        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListRuns,
-        JobsModule.GetRun, JobsModule.ListDeadMessages, JobsModule.GetDeadMessage
+        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListDeadMessages,
+        JobsModule.GetDeadMessage
     ];
 
     private static readonly string[] Changes = [
         JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany, JobsModule.CancelMany, JobsModule.PauseQueue,
         JobsModule.ResumeQueue, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
-        JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange, JobsModule.SignalRun,
         JobsModule.RetryDeadMessage, JobsModule.RemoveDeadMessage, JobsModule.RetryManyDeadMessages
     ];
 
@@ -41,16 +38,6 @@ public sealed class JobsModuleCompositionTests {
         JobsModule.RetryDeadMessage.Should().Be("jobs.deadMessages.retry");
         JobsModule.RemoveDeadMessage.Should().Be("jobs.deadMessages.remove");
         JobsModule.RetryManyDeadMessages.Should().Be("jobs.deadMessages.retryMany");
-    }
-
-    [Fact]
-    public void Spec0083_FR042_TheRunOperations_AreNamedAsTheSpecNamesThem() {
-        JobsModule.ListRuns.Should().Be("workflows.runs.list");
-        JobsModule.GetRun.Should().Be("workflows.runs.get");
-        JobsModule.CancelRun.Should().Be("workflows.runs.cancel");
-        JobsModule.RetryRunFrom.Should().Be("workflows.runs.retryFrom");
-        JobsModule.AcceptRunChange.Should().Be("workflows.runs.acceptChange");
-        JobsModule.SignalRun.Should().Be("workflows.runs.signal");
     }
 
     [Fact]

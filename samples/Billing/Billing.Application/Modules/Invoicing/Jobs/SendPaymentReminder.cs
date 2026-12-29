@@ -2,6 +2,7 @@ using Billing.Application.Domain;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Mail;
+using Elarion.Settings;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
@@ -11,7 +12,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 /// this job. The mail commits with the end of the step, and its once-key makes a second run of the same reminder send nothing.
 /// </summary>
 [Job("invoicing.sendPaymentReminder")]
-public sealed class SendPaymentReminder(ISqlSession db, IMailer mailer) : IHandler<SendPaymentReminder.Command> {
+public sealed class SendPaymentReminder(ISqlSession db, IMailer mailer, ISettingsManager settings) : IHandler<SendPaymentReminder.Command> {
     /// <param name="InvoiceId">The overdue invoice.</param>
     /// <param name="Reminder">Which reminder: 1 for the first.</param>
     public sealed record Command(Guid InvoiceId, int Reminder) : ICommand;
@@ -22,7 +23,8 @@ public sealed class SendPaymentReminder(ISqlSession db, IMailer mailer) : IHandl
 
         var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct)
                      ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
-        var mail = await mailer.EnqueueAsync(InvoiceMails.Reminder(invoice, client.Email, command.Reminder),
+        var words = await settings.GetAsync(DunningSettings.Reminder, cancellationToken: ct);
+        var mail = await mailer.EnqueueAsync(InvoiceMails.Reminder(invoice, client.Email, command.Reminder, words),
             InvoiceMails.OnceForReminder(invoice, command.Reminder), ct);
         return mail.IsSuccess ? Result.Success() : mail.Error;
     }

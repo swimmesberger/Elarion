@@ -35,6 +35,9 @@ internal static class ElarionGeneratorConventions {
     /// <summary><c>[assembly: SwitchableModules(…)]</c> — the modules the host lets configuration switch off.</summary>
     public const string SwitchableModulesAttribute = "Elarion.Abstractions.Modules.SwitchableModulesAttribute";
 
+    /// <summary><c>[assembly: OptInModules(…)]</c> — the opt-in modules the host composes (ADR-0317).</summary>
+    public const string OptInModulesAttribute = "Elarion.Abstractions.Modules.OptInModulesAttribute";
+
     /// <summary><c>[ModuleContract]</c> — a module's published contract inside one assembly.</summary>
     public const string ModuleContractAttribute = "Elarion.Abstractions.Modules.ModuleContractAttribute";
 

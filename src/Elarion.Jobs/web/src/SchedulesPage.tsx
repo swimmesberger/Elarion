@@ -2,7 +2,7 @@
 // resume and run now, each offered only to a caller who may call it (FR-031). A refusal `jobs.application_wide` is
 // said as what it is.
 import {useState} from "react"
-import {Button, DataTable, PageHeader, defineColumns} from "@swimmesberger/elarion-ui"
+import {Button, DataTable, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
 import {ShellLink, useCanCall, useCommand, useLabels, useList} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient} from "./generated/module-client.js"
@@ -11,7 +11,7 @@ import {Modules} from "./generated/vocabulary.js"
 import {JobsError} from "./JobsError.js"
 import {JobTime} from "./JobTime.js"
 import {PauseDialog} from "./PauseDialog.js"
-import {Forbidden, Refresh} from "./QueuesPage.js"
+import {Forbidden} from "./QueuesPage.js"
 import {Sections} from "./sections.js"
 
 export function SchedulesPage() {
@@ -120,7 +120,7 @@ function Schedules() {
       <PageHeader
         title={labels.t("jobs.schedules.title")}
         description={labels.t("jobs.schedules.description")}
-        actions={<Refresh fetching={list.isFetching} onClick={list.refetch}/>}
+        actions={<RefreshButton fetching={list.isFetching} onClick={list.refetch}/>}
       />
       <Sections current="schedules"/>
       <JobsError compact error={error} className="mb-3"/>

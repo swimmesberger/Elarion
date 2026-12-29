@@ -1,6 +1,7 @@
 using System.Text;
 using Elarion.Abstractions.Dispatch;
 using Elarion.AspNetCore;
+using Elarion.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -55,6 +56,7 @@ internal static class Program {
         using var loader = new ApplicationHostLoader(assemblyPath);
         var written = new List<(string Path, string Json, int Count, int EndpointCount)>(1 + uiPackages.Count);
         var documents = new List<(string Path, byte[] Content)>();
+        var notComposed = new HashSet<UiPackage>();
         await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
             var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
@@ -78,8 +80,14 @@ internal static class Program {
             // A copied UI package was built against its module's schema; the host composes the module as the package
             // carries it, so the two must agree (ADR-0215). Checked before anything is written: a failed check leaves the
             // outputs as they were, and the next build checks again.
+            // A package whose module is opt-in (ADR-0317) is copied with the reference, before the build knows what the host
+            // names: without the module there is nothing to check it against, and its pages stay hidden.
+            var available = services.GetService<ElarionCompositionDescription>()?.AvailableModules ?? [];
             foreach (var package in checkedUiPackages)
-                UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, httpEndpoints, package));
+                if (available.Any(module => module.Name == package.Module))
+                    notComposed.Add(package);
+                else
+                    UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, httpEndpoints, package));
 
             // The documents the host registers, OpenAPI's among them, come from the same inert start (ADR-0236); the
             // export knows no document format.
@@ -113,7 +121,9 @@ internal static class Program {
         foreach (var (path, _) in documents)
             Console.WriteLine($"Elarion document written to {path}");
         foreach (var package in checkedUiPackages)
-            Console.WriteLine($"Elarion UI package {package.Folder} matches module {package.Module}");
+            Console.WriteLine(notComposed.Contains(package)
+                ? $"Elarion UI package {package.Folder} is unused: the host does not name the opt-in module {package.Module}"
+                : $"Elarion UI package {package.Folder} matches module {package.Module}");
     }
 
     // A document's path is relative and stays below the documents directory, whichever package named it.

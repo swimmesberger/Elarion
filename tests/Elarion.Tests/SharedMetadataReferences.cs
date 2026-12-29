@@ -27,9 +27,8 @@ internal static class SharedMetadataReferences {
 
     /// <summary>
     /// The paths of <paramref name="trusted"/> without the framework packages that ship a module (the Agents module,
-    /// ADR-0207) or a part of one (the operations on workflow runs, a part of the Jobs module that Elarion.Workflows
-    /// carries): referencing one composes its module, so a test that asserts which modules a host composes leaves
-    /// them out.
+    /// ADR-0207; the opt-in modules of Elarion.Jobs, Elarion.Workflows and the device packages, ADR-0317): a reference
+    /// composes the module or lists it as available, so a test that asserts which modules a host composes leaves them out.
     /// </summary>
     public static IEnumerable<string> WithoutPackagedModules(IEnumerable<string> trusted) =>
         trusted.Where(static path => !PackagedModules.Value.Contains(path));

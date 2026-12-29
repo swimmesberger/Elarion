@@ -38,7 +38,8 @@ namespace Elarion.Abstractions.Modules;
 /// </para>
 /// <para>
 /// A module is always on unless the host names it in <see cref="SwitchableModulesAttribute"/>; only then does
-/// <c>Modules:{Name}:Enabled</c> switch it off.
+/// <c>Modules:{Name}:Enabled</c> switch it off. A module declared <see cref="OptIn"/> is in the application only when the host
+/// names it in <see cref="OptInModulesAttribute"/>.
 /// </para>
 /// </summary>
 /// <example>
@@ -80,4 +81,16 @@ public sealed class AppModuleAttribute(string name) : Attribute {
     /// </summary>
     /// <remarks>The generators read the property where the attribute sets it; its value is meaningless where it does not.</remarks>
     public ElarionDatabaseKind Database { get; init; }
+
+    /// <summary>
+    /// Whether a host has to name the module in <see cref="OptInModulesAttribute"/> to have it (ADR-0317). Set it on the
+    /// module of a package that does its work without the module: jobs run without the operations that show them, so a
+    /// host that references the package for them is not given operations, permissions and client events it did not ask
+    /// for. A package that exists for its module's operations leaves it out, and a reference composes the module.
+    /// </summary>
+    /// <remarks>
+    /// An opt-in module declares no <see cref="Schema"/> (<c>ELMOD037</c>): its package's tables exist whether or not a host
+    /// composes the module, and belong to the package's own migration stream.
+    /// </remarks>
+    public bool OptIn { get; init; }
 }

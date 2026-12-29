@@ -19,7 +19,7 @@ namespace Billing.Application.Modules.Invoicing.Workflows;
 /// </para>
 /// <para>
 /// <b>Why not the durable object.</b> <see cref="Objects.ClientDunning"/> holds the rule across a client's invoices at
-/// one moment (escalate once at three overdue). This is the process of one invoice through time. Neither reads the
+/// one moment (escalate once, when several are overdue). This is the process of one invoice through time. Neither reads the
 /// other's state.
 /// </para>
 /// <para>
