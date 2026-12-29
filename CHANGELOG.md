@@ -3523,6 +3523,10 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
+  `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
+  reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
+  had could read every message that ran. Each now reads that one row. Nothing to change in an application.
 - **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column

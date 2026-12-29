@@ -86,7 +86,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     /// <inheritdoc />
     public async ValueTask<LedgerCommand?> FindAsync(Guid id, CancellationToken cancellationToken) {
         return (await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
-                $"{ClientCommandRow.Select} WHERE id = {id} AND queue = {layer.Queue}", cancellationToken)
+                $"{ClientCommandRow.Select} WHERE {Is(id)}", cancellationToken)
             .ConfigureAwait(false))?.ToCommand();
     }
 
@@ -175,7 +175,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
             var sent = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                     $"""
                      UPDATE {ClientCommandRow.Table} SET state = 1, sent_at = {now}
-                     WHERE id = {message.Id} AND queue = {layer.Queue} AND state = 0 RETURNING *
+                     WHERE {Is(message.Id)} AND state = 0 RETURNING *
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -224,7 +224,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
         var row = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                 $"""
                  UPDATE {ClientCommandRow.Table} SET state = 2, expires_at = {now} + runs_for
-                 WHERE id = {id} AND queue = {layer.Queue} AND state = 1 RETURNING *
+                 WHERE {Is(id)} AND state = 1 RETURNING *
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -271,7 +271,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
                 $"""
                  UPDATE {ClientCommandRow.Table}
                  SET state = {(short)outcome.State}, result = {outcome.Result}::json, error = {outcome.Error}, ended_at = {outcome.At}
-                 WHERE id = {end.Id} AND queue = {layer.Queue} AND state < 3 RETURNING *
+                 WHERE {Is(end.Id)} AND state < 3 RETURNING *
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -303,6 +303,13 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
                     cancellationToken)
                 .ConfigureAwait(false);
         while (deleted == PurgeBatch);
+    }
+
+    // One command, if it is the layer's. The queue is compared as an expression, which no index has: a table without statistics is
+    // expected to have one row of any queue, so an index that begins with it would cost what the primary key does, and PostgreSQL
+    // could read every command of the queue to find this one.
+    private SqlStatement Is(Guid id) {
+        return new SqlStatement($"id = {id} AND queue || '' = {layer.Queue}");
     }
 
     // Never the label of the caller, for which no tenant means every one (FR-012).
