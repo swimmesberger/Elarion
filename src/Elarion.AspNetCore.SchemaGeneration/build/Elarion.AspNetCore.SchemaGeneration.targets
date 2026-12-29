@@ -9,11 +9,12 @@
   <PropertyGroup>
     <ElarionGenerateSchemaOnBuild Condition="'$(ElarionGenerateSchemaOnBuild)' == ''">$(ElarionGenerateSchema)</ElarionGenerateSchemaOnBuild>
     <ElarionSchemaOutputPath Condition="'$(ElarionSchemaOutputPath)' == ''">$(ElarionSchemaOutputDirectory)$(ElarionSchemaFileName)</ElarionSchemaOutputPath>
-    <_ElarionSchemaOutputPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaOutputPath)'))</_ElarionSchemaOutputPath>
+    <!-- Relative to the project: a plain GetFullPath takes the folder the build was started in, a solution's for example. -->
+    <_ElarionSchemaOutputPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ElarionSchemaOutputPath)'))</_ElarionSchemaOutputPath>
     <!-- Without its trailing separator: on Windows "obj\" would escape the closing quote of the argument. -->
-    <_ElarionDocumentsOutputDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(ElarionDocumentsOutputDirectory)'))))</_ElarionDocumentsOutputDirectory>
+    <_ElarionDocumentsOutputDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ElarionDocumentsOutputDirectory)'))))</_ElarionDocumentsOutputDirectory>
     <_ElarionSchemaCache>$(BaseIntermediateOutputPath)$(MSBuildProjectName).ElarionSchemaFiles.cache</_ElarionSchemaCache>
-    <_ElarionSchemaToolPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaToolPath)'))</_ElarionSchemaToolPath>
+    <_ElarionSchemaToolPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ElarionSchemaToolPath)'))</_ElarionSchemaToolPath>
     <_ElarionSchemaApplicationArguments Condition="'$(ElarionSchemaApplicationArguments)' != ''">-- $(ElarionSchemaApplicationArguments)</_ElarionSchemaApplicationArguments>
   </PropertyGroup>
 
