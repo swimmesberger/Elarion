@@ -93,8 +93,10 @@ public sealed class PostgreSqlTenantPoolerTests {
         var catalog = services.GetRequiredService<NpgsqlDataSource>();
 
         configured.Should().Equal("pgbouncer/app_acme", "db/app_acme", "db/app");
-        new[] { serving.ConnectionString, direct.ConnectionString, catalog.ConnectionString }
+        new[] { serving.ConnectionString, direct.ConnectionString }
             .Should().OnlyContain(static text => Settings(text).ApplicationName == "shop");
+        // On the catalog the nodes count each other, by a mark behind the name.
+        Settings(catalog.ConnectionString).ApplicationName.Should().StartWith("shop elarion::");
     }
 
     [Fact]
