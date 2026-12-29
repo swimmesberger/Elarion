@@ -266,9 +266,8 @@ such as the settings. It is so on today's `main`, without anything this plan rem
   one; today the command writes an empty script and exits with 0.
 - An application whose later scripts refer to a table that only a stream creates cannot use the option, because its steps do not
   run without the stream. The page keeps the way by hand, `pg_dump` with `--exclude-table`.
-- A stream that the application's own scripts call must stay in the first run. None exists today. Whoever adds one, such as the
-  stream of the planned search with a function for the application's scripts, changes `RunWithoutStreamsBesideAsync` so that it
-  keeps the stream. The script leaves out what the stream creates, its functions included.
+- A stream with `RunsFirst` stays in the first run, because the application's own scripts may call what it creates: the stream of
+  search has a function for them (ADR-0319). The script leaves out what the stream creates, its functions included.
 - Tests: a settings table with an own column, created by the application's first step. The new database has the tables and
   columns of the deployed one, `db status` finds no drift, and a second run of the plan has nothing to do. On PostgreSQL the
   same with the accounts, a foreign key to `users`, and tables that `AspNetTables = Rename` renames.

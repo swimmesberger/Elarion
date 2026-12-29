@@ -154,6 +154,48 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
     }
 
     [Fact]
+    public async Task Spec0152_FR023_DumpAdopted_KeepsAStreamThatRunsFirst_ForTheApplicationsSteps() {
+        // The steps of an application use what such a stream creates: here the function of search, in a column on a table
+        // that a store's stream took over and in one on a table of the application's own.
+        var deployed = await CreateDatabaseAsync();
+        (string, string)[] old = [
+            ("V1__first.sql", AdoptedTablesStep),
+            ("V2__search.sql",
+                """
+                ALTER TABLE elarion_settings ADD COLUMN search_text text GENERATED ALWAYS AS (elarion_search_text(key)) STORED;
+                CREATE TABLE clients (
+                    id uuid PRIMARY KEY,
+                    name text NOT NULL,
+                    search_text text NOT NULL GENERATED ALWAYS AS (elarion_search_text(name)) STORED
+                );
+                """)
+        ];
+
+        var dump = await RunAsync(WithSearch(deployed, old), DumpArguments("--adopted"));
+
+        dump.ExitCode.Should().Be(0, dump.Output);
+        dump.Output.Should().Contain("elarion_settings.search_text");
+        (await CountScratchDatabasesAsync(deployed, dump.Output)).Should().Be(0);
+        var file = Path.Combine(ContentRoot, "Migrations", "B2__baseline.sql");
+        var script = await File.ReadAllTextAsync(file, TestToken);
+        script.Should().Contain("CREATE TABLE public.clients").And.NotContain("CREATE FUNCTION public.elarion_search_text")
+            .And.NotContain("CREATE TABLE public.elarion_settings");
+
+        var created = await CreateDatabaseAsync();
+        var first = await RunAsync(WithSearch(created, [.. old, (Path.GetFileName(file), script)]), "db", "migrate");
+        first.ExitCode.Should().Be(0, first.Output);
+        first.Output.Should().Contain("baseline  B2__baseline.sql").And.NotContain("V2__search.sql");
+        (await ColumnsAsync(created)).Should().Contain(line => line.StartsWith("clients.search_text text not null"))
+            .And.Contain(line => line.StartsWith("elarion_settings.search_text text"));
+    }
+
+    private ServiceCollection WithSearch(string connectionString, (string FileName, string Text)[] scripts) {
+        var services = ApplicationServices(connectionString, stores: true, scripts);
+        services.AddElarionPostgreSqlSearch();
+        return services;
+    }
+
+    [Fact]
     public async Task Snapshot_RunsCodeAndEfCoreSteps_OnTheThrowawayDatabase() {
         var connectionString = await CreateDatabaseAsync();
         var services = new ServiceCollection();
