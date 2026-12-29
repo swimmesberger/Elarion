@@ -392,7 +392,8 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 With a [store per tenant](/docs/capabilities/tenant-stores) a record is kept where the call worked. A call in a tenant is
 recorded in that tenant's store, in the transaction of its change. A call in no tenant or in the system scope, such as an operator
 who blocks a device, is recorded in the tenant catalog, in `elarion_catalog_audit_log`. Its record is committed on its own,
-because the catalog is not part of the request's unit of work. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
+because the catalog is not part of the request's unit of work. A call in a tenant whose store is refused, since nobody provisioned the
+tenant or it is suspended, fails or is denied, and that record is in the catalog too, with the tenant's name. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
 has its unit of work on the catalog, and its records commit with it.
 
 `AddElarion` adds the catalog's tables. A host that registers the trail without it calls `AddElarionPostgreSqlAuditing()`

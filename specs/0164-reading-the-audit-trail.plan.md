@@ -78,7 +78,8 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
   names from a small `AuditTables`, as `JobTables` does.
 - `AuditStores` picks the store: the scope's session with a tenant or without a store per tenant; otherwise
   `ISqlCatalogSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
-  that of a job across tenants is, records there in its own transaction. Retention and sealing run on that store too.
+  that of a job across tenants is, records there in its own transaction. Retention and sealing run on that store too. A tenant
+  whose store is refused, an unknown or a suspended one, has the record of its refused call there, with the tenant's name.
 - The tests showed two failures and not one: every transactional command in no tenant was refused before the trail was
   reached, because its unit of work asked for a tenant's store. That is fixed on its own (spec 0033, FR-004).
 - `AuditSealContent`: `Digest(records, layout)` and `Signed(entry, layout)`; the sealer writes v2. The verifier asks

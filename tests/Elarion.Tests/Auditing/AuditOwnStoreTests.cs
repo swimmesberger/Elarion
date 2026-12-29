@@ -113,6 +113,36 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     [Theory]
+    [InlineData("ghost", true)]
+    [InlineData("ghost", false)]
+    [InlineData("north", true)]
+    [InlineData("north", false)]
+    public async Task Spec0164_FR002_ACallInATenantWhoseStoreIsRefused_IsRecordedInTheApplicationsOwnStore(string tenant, bool permitted) {
+        var (host, catalog) = await HostAsync(more: services => {
+            if (!permitted) services.AddSingleton<IPermissionGrants>(PermissionGrants.None);
+        });
+        await using var _1 = host;
+        // A tenant nobody provisioned, as a made-up name in an address, and one that is suspended.
+        await host.Stores.SuspendAsync("north", Ct);
+
+        if (permitted)
+            await FluentActions.Awaiting(CreateAsync).Should().ThrowAsync<TenantStoreUnavailableException>();
+        else
+            (await CreateAsync()).Error.Kind.Should().Be(ErrorKind.Forbidden);
+
+        (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should()
+            .Equal($"devices.create {(permitted ? "Failed" : "Denied")} op-1 {tenant}");
+        (await RecordsAsync(TenantOf(catalog), "elarion_audit_log")).Should().BeEmpty();
+
+        // The way in, which asks who may call.
+        async Task<Result<Device>> CreateAsync() {
+            await using var scope = host.Enter(tenant);
+            return await scope.ServiceProvider.GetRequiredService<IOperation<CreateDevice, Result<Device>>>()
+                .HandleAsync(new CreateDevice { Kind = "own-store", Name = "Hall 3" }, Ct);
+        }
+    }
+
+    [Theory]
     [InlineData(false, null)]
     [InlineData(true, null)]
     [InlineData(false, "north")]

@@ -53,9 +53,23 @@ internal sealed class AuditStores(
             : new AuditStore(catalogSession, tables);
     }
 
-    /// <summary>Opens a session of its own on the store of the scope's trail, beside the scope's unit of work.</summary>
+    /// <summary>
+    /// Opens a session of its own on the store of the scope's trail, beside the scope's unit of work. A tenant whose store is
+    /// refused, since nobody knows it or it is suspended, has its records in the application's own store: a call that was
+    /// refused there is one somebody has to see.
+    /// </summary>
     public async ValueTask<(ISqlOwnedSession Session, AuditTables Tables)> OpenAsync(CancellationToken cancellationToken) {
-        var opened = OnScopesDatabase(out var tables)
+        bool onScopes;
+        AuditTables tables;
+        try {
+            onScopes = OnScopesDatabase(out tables);
+        }
+        // Naming the data source reads what this node knows of its tenants, and no database.
+        catch (InvalidOperationException) when (ownTables is not null) {
+            (onScopes, tables) = (false, AuditTables.Own);
+        }
+
+        var opened = onScopes
             ? await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false)
             : await catalog.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         return (opened, tables);

@@ -3401,7 +3401,8 @@ minor releases may include breaking changes.
   where `~/` resolves to `/hours`; it is `/hours?day=1` now.
 - **Under a store per tenant, a call in no tenant is recorded in the audit trail** (`Elarion.Auditing.PostgreSql`, ADR-0318). The
   trail had no store to write to: a command without a transaction, such as `jobs.retryMany`, did its work and then answered with an
-  error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too; the
+  error. Such a call is now recorded in the tenant catalog, in `elarion_catalog_audit_log`, where retention and sealing run too, and so is
+  a call that fails or is refused in a tenant nobody provisioned or a suspended one, which left no record either; the
   migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host
   that registers the trail without `AddElarion` registers it after the tenant stores. See
   [Auditing](https://elarion.wimmesberger.dev/docs/concepts/auditing).

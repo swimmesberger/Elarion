@@ -89,6 +89,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 - **Given** a store per tenant, **when** a caller in `north` lists, **then** they see the trail of that store.
 - **Given** a store per tenant, **when** an operator in no tenant blocks a device, **then** the block succeeds and leaves
   an entry, and a caller in no tenant who lists the trail sees it.
+- **Given** a store per tenant, **when** a call is refused in a tenant nobody provisioned or in a suspended one, **then** a
+  caller in no tenant sees its entry, with the tenant's name.
 
 ### A trail without entries (P2)
 
@@ -134,7 +136,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 - **FR-001**: An entry MUST keep the tenant in force when it was made, and none in no tenant or in the system scope.
 - **FR-002**: Under a store per tenant an audited call in no tenant MUST NOT fail for lack of a tenant's trail and MUST
-  leave its entry in the application's own store, where retention and sealing MUST also run.
+  leave its entry in the application's own store, where retention and sealing MUST also run. A call that fails or is refused
+  in a tenant whose store is not served MUST leave its entry there too, with the tenant.
 - **FR-003**: A new seal MUST cover the tenant of its entries, and every seal made before this change MUST verify as
   before.
 
