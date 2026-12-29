@@ -44,7 +44,7 @@ namespace Elarion.Sql;
 /// With <see cref="SqlTenantRowsSetting"/> (a PostgreSQL host that enforces tenant rows, ADR-0190) the session sets
 /// <c>elarion.tenant</c> to the tenant of <paramref name="tenant"/> the same way: with <c>set_config</c> when it differs
 /// from the value it last set on the connection, again after a rollback took that back, and empty before the connection
-/// goes back to the pool.
+/// goes back to the pool. A connection that a pooler shares between clients is refused with the first value (ADR-0321).
 /// </para>
 /// </remarks>
 internal sealed class SqlSession(
@@ -107,7 +107,7 @@ internal sealed class SqlSession(
     /// <inheritdoc />
     public async ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        if (tenantRows is not null) await ApplyTenantAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
         return connection;
     }
 
@@ -115,7 +115,7 @@ internal sealed class SqlSession(
     public async ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) {
         if (_connection is not { State: ConnectionState.Open } connection) return;
 
-        if (tenantRows is not null) await ApplyTenantAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -125,9 +125,7 @@ internal sealed class SqlSession(
         if (tenantRows is not null) {
             var value = TenantValue();
             if (!string.Equals(value, _tenantSetting, StringComparison.Ordinal)) {
-                using var command = SqlTenantRowsSetting.CreateCommand(connection, CurrentTransaction, value);
-                SqlPositionalParameters.Apply(command);
-                command.ExecuteNonQuery();
+                tenantRows.Apply(connection, CurrentTransaction, value);
                 _tenantSetting = value;
             }
         }
@@ -138,9 +136,7 @@ internal sealed class SqlSession(
         if (CurrentTransaction is not null || _connection is not { State: ConnectionState.Open } connection) return;
 
         if (tenantRows is not null && !string.IsNullOrEmpty(_tenantSetting)) {
-            using var command = SqlTenantRowsSetting.CreateCommand(connection, null, "");
-            SqlPositionalParameters.Apply(command);
-            command.ExecuteNonQuery();
+            tenantRows.Apply(connection, null, "");
             _tenantSetting = "";
         }
     }
@@ -151,15 +147,12 @@ internal sealed class SqlSession(
     }
 
     // Sets elarion.tenant on the connection when the value differs from the one this session set last.
-    private async ValueTask ApplyTenantAsync(DbConnection connection, CancellationToken cancellationToken) {
+    private async ValueTask ApplyTenantAsync(SqlTenantRowsSetting setting, DbConnection connection,
+        CancellationToken cancellationToken) {
         var value = TenantValue();
         if (string.Equals(value, _tenantSetting, StringComparison.Ordinal)) return;
 
-        var command = SqlTenantRowsSetting.CreateCommand(connection, CurrentTransaction, value);
-        await using (command.ConfigureAwait(false)) {
-            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-
+        await setting.ApplyAsync(connection, CurrentTransaction, value, cancellationToken).ConfigureAwait(false);
         _tenantSetting = value;
     }
 
@@ -215,7 +208,7 @@ internal sealed class SqlSession(
                 await ApplyLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
             }
 
-            if (tenantRows is not null) await ApplyTenantAsync(connection, ct).ConfigureAwait(false);
+            if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
 
             return new NestedScope(this, connection, ambient, savepoint, restoreLockTimeout);
         }
@@ -239,7 +232,7 @@ internal sealed class SqlSession(
             if (options.LockTimeout is { } lockTimeout && SqlProviderDetection.IsNpgsql(connection))
                 await ApplyLockTimeoutAsync(connection, transaction, lockTimeout, ct).ConfigureAwait(false);
 
-            if (tenantRows is not null) await ApplyTenantAsync(connection, ct).ConfigureAwait(false);
+            if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
         }
         catch {
             await EndAsync(transaction, false, CancellationToken.None).ConfigureAwait(false);
@@ -307,7 +300,7 @@ internal sealed class SqlSession(
         // the pool, so the next scope on the connection starts with none. Unknown counts as set: a transaction disposed
         // above may have taken it back to a value set before it. A broken connection is discarded by the pool anyway.
         if (tenantRows is not null && _tenantSetting != "") {
-            await SqlTenantRowsSetting.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
+            await tenantRows.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
             _tenantSetting = null;
         }
 

@@ -807,7 +807,8 @@ the Vite dev server and proxy the operations to the host.
   scope). Any other hand-written statement over the table binds
   `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
   tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
-  and connect with a login that is no superuser. A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
+  and connect with a login that is no superuser, to the server itself: a connection pooler such as PgBouncer is refused.
+  A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
 - **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
   request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
   SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",

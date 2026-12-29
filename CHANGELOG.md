@@ -3482,6 +3482,16 @@ the upgrade. The second step comes before every other: put each context on the s
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **`EnforceTenantRows()` refuses a connection pooler instead of reading another tenant's rows** (`Elarion.Sql`,
+  `Elarion.Sql.PostgreSql`, ADR-0321) **[BREAKING]** for a host whose connection string leads to one. The tenant is a setting of the
+  database session. Behind a pooler in transaction mode, such as PgBouncer, and with Npgsql's `Multiplexing=true`, a hand-written
+  statement without the tenant predicate or an EF Core query could run in a session where another client had set its tenant, and read
+  that tenant's rows, or every row after the system scope. The SQL session, an EF Core context on it and `db migrate` now throw before
+  they set a tenant, the host logs `TenantRowsBehindPooler` when it starts, and a host with `Multiplexing=true` does not start. A pooler
+  in session mode and a proxy that answers the login itself are refused too. **What to do:** name the PostgreSQL server itself in the
+  connection string, or remove `EnforceTenantRows()` and keep the predicate of the generated statements as the only guard. Generated
+  statements were not affected. `SqlTenantRowsSetting.Instance` is gone; nothing replaces it. See
+  [Behind a connection pooler](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#behind-a-connection-pooler).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled
