@@ -6,7 +6,6 @@ using Elarion.Abstractions.Identity;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.Identity;
-using Elarion.EntityFrameworkCore.Identity;
 using Elarion.Identity;
 using Elarion.Tests.AppPasswords;
 using Elarion.Tests.Infrastructure;
@@ -199,9 +198,10 @@ internal sealed class IdentitySignInHost(WebApplication app, string address) : I
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
-        builder.Services.AddDbContext<SignInDbContext>(options => options.UseNpgsql(connectionString));
-        builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, SignInDbContext>(
-            static options => options.SignIn.RequireConfirmedEmail = true);
+        builder.Services.AddDbContext<AccountsDbContext>(options => options.UseNpgsql(connectionString));
+        builder.Services
+            .AddElarionIdentity<ApplicationUser, ApplicationRole>(static options => options.SignIn.RequireConfirmedEmail = true)
+            .AddEntityFrameworkStores<AccountsDbContext>();
         builder.Services.AddSingleton<IPermissionCatalog>(ApiTokenTests.Catalog());
         builder.Services.AddElarionAppPasswords().AddElarionInMemoryAppPasswordStore();
         builder.Services.AddElarionIdentityAppPasswordPrincipals<ApplicationUser>();
@@ -286,12 +286,6 @@ internal sealed class IdentitySignInHost(WebApplication app, string address) : I
     }
 }
 
-public sealed class SignInDbContext(DbContextOptions<SignInDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.ApplyElarionIdentity<ApplicationUser, ApplicationRole, Guid>();
-    }
-}
-
 /// <summary>Starts a disposable PostgreSQL container and creates Identity's tables and two roles once.</summary>
 public sealed class IdentitySignInFixture : IAsyncLifetime {
     private PostgreSqlContainer? _container;
@@ -314,7 +308,7 @@ public sealed class IdentitySignInFixture : IAsyncLifetime {
 
         _container = container;
         ConnectionString = container.GetConnectionString();
-        await using (var context = new SignInDbContext(new DbContextOptionsBuilder<SignInDbContext>().UseNpgsql(ConnectionString).Options)) {
+        await using (var context = new AccountsDbContext(new DbContextOptionsBuilder<AccountsDbContext>().UseNpgsql(ConnectionString).Options)) {
             await context.Database.EnsureCreatedAsync();
             foreach (var role in (string[])["editor", "reviewer"])
                 context.Add(new ApplicationRole { Id = Guid.CreateVersion7(), Name = role, NormalizedName = role.ToUpperInvariant() });

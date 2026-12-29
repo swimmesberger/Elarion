@@ -77,27 +77,6 @@ internal sealed class EventDispatchPump : BackgroundService {
     }
 
     /// <summary>
-    /// Enqueues an envelope from a <b>synchronous</b> commit interceptor path, where an <c>await</c> is not available.
-    /// </summary>
-    /// <remarks>
-    /// Blocking a synchronous commit thread on a full channel would stall it with no way out, so the policy here is
-    /// <b>try, then overflow or drop</b>: a non-blocking <see cref="ChannelWriter{T}.TryWrite"/>; when the channel is
-    /// full, the pump's own flow (a consumer) puts the event in the overflow the pump drains, and any other caller drops
-    /// it with an Error log naming it. The async paths (<see cref="EnqueueAsync"/>, <see cref="EnqueueCommittedAsync"/>)
-    /// wait for room instead, within the bounds <see cref="HandOverAsync"/> sets.
-    /// </remarks>
-    public void EnqueueSynchronously(EventEnvelope envelope) {
-        if (!_options.Enabled || _channel.Writer.TryWrite(envelope)) return;
-
-        if (InDeliveryFlow) {
-            _overflow.Enqueue(envelope);
-            return;
-        }
-
-        LogDropped(envelope, "from a synchronous commit", "the delivery channel was full");
-    }
-
-    /// <summary>
     /// Puts an envelope in the channel, waiting for room only where waiting can end.
     /// </summary>
     /// <remarks>

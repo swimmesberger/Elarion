@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Messaging.InMemory;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -11,10 +12,9 @@ using Xunit;
 namespace Elarion.Tests.Messaging;
 
 /// <summary>
-/// End-to-end verification that the in-memory integration-event tier is commit-gated by a transaction an EF Core
-/// context runs itself, off the SQL session (a plain <c>AddDbContext</c>): an event buffered while that transaction is
-/// open is delivered only after it commits, and discarded when it rolls back. This exercises the real
-/// <see cref="EventDispatchTransactionInterceptor"/> against PostgreSQL. Skips when Docker is unavailable.
+/// End-to-end verification on PostgreSQL that an event published beside the writes of an EF Core context on the SQL
+/// session is delivered only after the unit of work commits, and discarded with those writes when it rolls back, without a
+/// registration that names the context (spec 0152, FR-007). Skips when Docker is unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class IntegrationEventTransactionTests(IntegrationEventTransactionFixture fixture)
@@ -22,22 +22,23 @@ public sealed class IntegrationEventTransactionTests(IntegrationEventTransaction
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public async Task IntegrationEvent_DeliveredAfterCallerTransactionCommits() {
+    public async Task Spec0152_FR007_AnEventPublishedBesideAContextsWrites_IsDeliveredAfterTheUnitOfWorkCommits() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         using var cts = new CancellationTokenSource(WaitTimeout);
         var recorder = new EventRecorder();
         await using var provider = BuildProvider(recorder);
-        var pump = provider.GetServices<IHostedService>().Single();
+        var pump = provider.GetServices<IHostedService>().OfType<EventDispatchPump>().Single();
         await pump.StartAsync(cts.Token);
 
         try {
             await using (var scope = provider.CreateAsyncScope()) {
                 var db = scope.ServiceProvider.GetRequiredService<EventTestDbContext>();
                 var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-                await using var transaction = await db.Database.BeginTransactionAsync(cts.Token);
+                await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(new UnitOfWorkOptions(), cts.Token);
                 db.Markers.Add(new Marker { Id = Guid.NewGuid() });
                 await bus.PublishAsync(new SampleIntegrationEvent("committed"), cts.Token);
-                await db.SaveChangesAsync(cts.Token);
+                // The session saves the context before it commits.
                 await transaction.CommitAsync(cts.Token);
             }
 
@@ -50,19 +51,20 @@ public sealed class IntegrationEventTransactionTests(IntegrationEventTransaction
     }
 
     [Fact]
-    public async Task IntegrationEvent_DiscardedWhenCallerTransactionRollsBack() {
+    public async Task Spec0152_FR007_AnEventPublishedBesideAContextsWrites_IsDroppedWhenTheUnitOfWorkRollsBack() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         using var cts = new CancellationTokenSource(WaitTimeout);
         var recorder = new EventRecorder();
         await using var provider = BuildProvider(recorder);
-        var pump = provider.GetServices<IHostedService>().Single();
+        var pump = provider.GetServices<IHostedService>().OfType<EventDispatchPump>().Single();
         await pump.StartAsync(cts.Token);
 
         try {
             await using (var scope = provider.CreateAsyncScope()) {
                 var db = scope.ServiceProvider.GetRequiredService<EventTestDbContext>();
                 var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-                await using var transaction = await db.Database.BeginTransactionAsync(cts.Token);
+                await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(new UnitOfWorkOptions(), cts.Token);
                 db.Markers.Add(new Marker { Id = Guid.NewGuid() });
                 await bus.PublishAsync(new SampleIntegrationEvent("rolledback"), cts.Token);
                 await db.SaveChangesAsync(cts.Token);
@@ -84,19 +86,21 @@ public sealed class IntegrationEventTransactionTests(IntegrationEventTransaction
         using var cts = new CancellationTokenSource(WaitTimeout);
         var recorder = new EventRecorder();
         await using var provider = BuildProvider(recorder);
-        var pump = provider.GetServices<IHostedService>().Single();
+        var pump = provider.GetServices<IHostedService>().OfType<EventDispatchPump>().Single();
         await pump.StartAsync(cts.Token);
 
         try {
             await using (var scope = provider.CreateAsyncScope()) {
                 var db = scope.ServiceProvider.GetRequiredService<EventTestDbContext>();
                 var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-                await using var transaction = await db.Database.BeginTransactionAsync(cts.Token);
+                await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(new UnitOfWorkOptions(), cts.Token);
 
                 // Publish before the savepoint: this event must survive the partial rollback.
+                db.Markers.Add(new Marker { Id = Guid.NewGuid() });
+                await db.SaveChangesAsync(cts.Token);
                 await bus.PublishAsync(new SampleIntegrationEvent("before-savepoint"), cts.Token);
 
-                // A real EF Core savepoint must fire CreatedSavepoint on the dispatch interceptor.
                 await transaction.CreateSavepointAsync("sp1", cts.Token);
 
                 // Publish after the savepoint: this event is undone by the rollback-to-savepoint and must not
@@ -121,10 +125,9 @@ public sealed class IntegrationEventTransactionTests(IntegrationEventTransaction
         services.AddLogging();
         services.AddSingleton(recorder);
         services.AddSingleton(RecordingSubscriber());
-        // The generic overload auto-attaches the commit-gating interceptor to EventTestDbContext via
-        // IDbContextOptionsConfiguration, so a plain AddDbContext is all the host needs.
-        services.AddElarionInMemoryEventBus<EventTestDbContext>();
-        services.AddDbContext<EventTestDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
+        services.AddElarionInMemoryEventBus();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        services.AddElarionDbContext<EventTestDbContext>((options, connection) => options.UseNpgsql(connection));
         return services.BuildServiceProvider();
     }
 
@@ -176,7 +179,7 @@ public sealed class Marker {
     public Guid Id { get; set; }
 }
 
-/// <summary>Integration context with a trivial table; the in-memory event interceptors attach via DI.</summary>
+/// <summary>Integration context with a trivial table, on the SQL session.</summary>
 public sealed class EventTestDbContext(DbContextOptions<EventTestDbContext> options) : DbContext(options) {
     public DbSet<Marker> Markers => Set<Marker>();
 

@@ -8,7 +8,7 @@ using Xunit;
 namespace Elarion.Tests.EntityFrameworkCore;
 
 /// <summary>
-/// Model-level cover for the opt-in value-shape conventions: what the built model actually claims, against a
+/// Model-level cover for the opt-in enum convention: what the built model actually claims, against a
 /// real provider's model services (SQLite — no connection is opened, but the conventions and type-mapping
 /// source are the real ones, unlike the banned InMemory provider).
 /// <para>
@@ -67,36 +67,6 @@ public sealed class ElarionValueConventionsModelTests {
         Property(context, nameof(ConventionWidget.Count)).GetTypeMapping().Converter.Should().BeNull();
     }
 
-    [Fact]
-    public void JsonStringArray_AttachesConverterAndSequenceComparer() {
-        using var context = CreateContext();
-        var property = Property(context, nameof(ConventionWidget.Tags));
-
-        var converter = property.GetTypeMapping().Converter;
-        converter.Should().NotBeNull();
-        converter!.ConvertToProvider(new[] { "a", "b" }).Should().Be("[\"a\",\"b\"]");
-        converter.ConvertFromProvider("[\"a\",\"b\"]").Should().BeEquivalentTo(new[] { "a", "b" });
-
-        // The comparer is the other half of the pair — without it a converted collection is compared by
-        // reference and every in-place edit is invisible to change detection.
-        var comparer = property.GetValueComparer();
-        comparer.Should().NotBeNull();
-        comparer.Equals(new[] { "a", "b" }, new[] { "a", "b" }).Should().BeTrue();
-        comparer.Equals(new[] { "a", "b" }, new[] { "b", "a" }).Should().BeFalse();
-    }
-
-    [Fact]
-    public void JsonStringArray_ReadsAnEmptyStringColumnAsEmpty() {
-        using var context = CreateContext();
-        var converter = Property(context, nameof(ConventionWidget.Tags)).GetTypeMapping().Converter!;
-
-        // The value an AddColumn migration with a "" default leaves behind is not valid JSON; it must read
-        // rather than throw. Null never reaches the converter at all (convertsNulls: false) — see the SQLite
-        // suite for what a NULL column actually does.
-        converter.ConvertFromProvider("").Should().BeEquivalentTo(Array.Empty<string>());
-        converter.ConvertToProvider(Array.Empty<string>()).Should().Be("[]");
-    }
-
     private static Type? ProviderClrType(DbContext context, string propertyName) {
         return Property(context, propertyName).GetTypeMapping().Converter?.ProviderClrType;
     }
@@ -137,8 +107,6 @@ internal sealed class ConventionWidget {
     public ConventionStatus? OptionalStatus { get; set; }
     public ConventionStatus OrdinalStatus { get; set; }
     public ConventionStatus CodedStatus { get; set; }
-    public string[] Tags { get; set; } = [];
-    public string[]? OptionalTags { get; set; }
 }
 
 /// <summary>Shared mapping for both convention contexts, so only the scoping call differs between them.</summary>
@@ -151,10 +119,6 @@ internal static class ConventionModel {
                 status => status.ToString().Substring(0, 1),
                 code => code == "R" ? ConventionStatus.Retired :
                     code == "A" ? ConventionStatus.Active : ConventionStatus.Draft);
-            builder.Property(widget => widget.Tags).HasElarionJsonStringArray();
-            // A nullable string[]? property: PropertyBuilder<T> is invariant, so the null-forgiving operator
-            // is what selects the PropertyBuilder<string[]> the extension is declared on.
-            builder.Property(widget => widget.OptionalTags!).HasElarionJsonStringArray();
         });
 
         // An entity owned by another Elarion package, mapped into the same context the way a consumer would.

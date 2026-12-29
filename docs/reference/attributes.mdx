@@ -1028,20 +1028,6 @@ See [Audit trail](/docs/concepts/auditing).
 
 See [Audit trail](/docs/concepts/auditing).
 
-### `[Audited]`
-
-- **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** entity class (single, not inherited)
-- **Triggers:** opts an entity into automatic change capture: while an audited handler runs, the EF change-capture interceptor records field-level `{property, oldValue, newValue}` diffs for this entity on every flush, attached to the invocation's record. Opt-in on purpose (fail-closed PII stance; keeps framework tables out of capture). `ExecuteUpdate`/raw-SQL writes bypass the change tracker — the handler records those via `IAuditScope.AddChange`.
-
-See [Audit trail](/docs/concepts/auditing).
-
-### `[AuditIgnore]`
-
-- **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** property (single, not inherited)
-- **Triggers:** excludes a property of an `[Audited]` entity from automatic change capture — its values never appear in a record. For sensitive columns (password hashes, tokens, personal data) and noisy technical columns.
-
-See [Audit trail](/docs/concepts/auditing).
-
 ## Validation
 
 Request validation is declared with the standard
@@ -1266,7 +1252,7 @@ Operation requirements are class attributes the handler-registration generator r
 | `Register` | `bool` (init) | `true` | Whether the module registers the filter: as the record's point check, or as `IQueryAuthorizer<TEntity>`. Set `false` on a **building block** of another rule; two registered filters for one type are `ELMOD007`. |
 
 <Callout type="info">
-  On EF Core, consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
+  On EF Core ([Row rules on EF Core](/docs/capabilities/row-rules-on-ef-core)), consume the filter by injecting `IQueryAuthorizer<TEntity>` (the form that works for `Shared`). A field-only
   filter (no `Shared`) is stateless, so the generator *also* exposes a static
   `Specification` singleton. Both are auto-registered as `IQueryAuthorizer<TEntity>`, module-feature-gated — with
   `TryAdd`, so an `IQueryAuthorizer<TEntity>` the application registers itself (a composed rule) is the one that
@@ -1309,17 +1295,6 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 | --- | --- | --- | --- |
 | `scopes` | `params string[]` (ctor) → `Scopes` (`IReadOnlyList<string>`) | empty | Optional context scopes generated for this class. Omit scopes to include every `[EntityConfiguration]`; a scoped class includes only configurations whose scopes intersect. |
 
-### `[GenerateElarionIdentity<TUser, TRole, TKey>]`
-
-- **Package:** `Elarion.EntityFrameworkCore.Identity` · **Applies to:** class (generic attribute; `TUser : IdentityUser<TKey>`, `TRole : IdentityRole<TKey>`, `TKey : IEquatable<TKey>`)
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the seven Identity `DbSet`s and applies the self-contained snake_case Identity model (keys, composite keys, indexes, table/column names) through the EF generator's per-feature model-config seam — **no** `IdentityDbContext` inheritance and **no** `EFCore.NamingConventions` dependency. The web-free Identity *model*; the host wiring is `AddElarionIdentity` in `Elarion.AspNetCore.Identity`. Requires `[GenerateDbSets]` (else `ELIDN001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `Schema` | `string?` (init) | `null` | The schema for all seven Identity tables, or `null` for the provider's default schema. |
-| `TablePrefix` | `string?` (init) | `null` | Optional prefix prepended verbatim to every Identity table name (e.g. `"auth_"` → `auth_users`). Because Identity spans seven tables, the prefix is the table-name override — there is no per-table name parameter. |
-
 ### `[GenerateElarionTenantScoping]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
@@ -1329,7 +1304,7 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
 ### `[Keyset<TEntity>]`
 
-- **Package:** `Elarion.Paging` · **Applies to:** class (generic attribute, `where TEntity : class`)
+- **Package:** `Elarion.EntityFrameworkCore` (namespace `Elarion.Paging`) · **Applies to:** class (generic attribute, `where TEntity : class`)
 - **Triggers:** declares an ordered keyset (seek) definition for `TEntity` on the annotated partial class. The EF Core generator fills the class with a reflection-free `IKeysetDefinition<TEntity>` implementation (ordering, seek predicate, opaque cursor codec) plus a static `Definition` singleton, so handlers page via `source.ToKeysetPageAsync(request, MyKeyset.Definition, selector)`. Declared on a dedicated partial class (not the entity), so an entity may have any number of orderings. Non-partial or nested keyset classes are reported (`ELKEY005`).
 
 | Parameter | Type | Default | Meaning |
@@ -1337,9 +1312,9 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 | `TEntity` | type parameter (`where TEntity : class`) | required | The entity type being paginated. |
 | `columns` | `params string[]` (ctor) → `Columns` (`IReadOnlyList<string>`) | empty | Ordered keyset column names in precedence order; each names a property on `TEntity`. Ascending by default; a leading `-` marks the column descending (e.g. `"-CreatedAt"`). The final column should be unique (typically the primary key) for determinism. |
 
-See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/docs/capabilities/pagination).
+See [Pages of a query](/docs/capabilities/entity-framework#pages-of-a-query).
 
-## SQL row mapping (EF-free tier)
+## SQL row mapping
 
 ### `[SqlRecord]`
 

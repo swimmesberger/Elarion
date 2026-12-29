@@ -292,7 +292,7 @@ Each row has its own transaction, its own retries and its own error.
 a crash, and one bad row that fails the whole night's run.
 
 Where one job must keep the loop, because the rows are many, small and need no retry of their own, make it
-`[NoTransaction]` and call `RunEachInTransactionAsync` on the injected `IUnitOfWork` (or on the `DbContext`). It gives each
+`[NoTransaction]` and call `RunEachInTransactionAsync` on the injected `IUnitOfWork`. It gives each
 row its own transaction, logs and counts the ones that fail, and goes on; it refuses to run inside a transaction, so a job
 without `[NoTransaction]` cannot use it:
 

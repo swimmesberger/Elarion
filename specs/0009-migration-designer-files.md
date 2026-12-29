@@ -3,9 +3,12 @@ type: Specification
 title: "Spec 0009: old migration Designer files carry no entities"
 description: "What an EF Core application gets from Elarion.EntityFrameworkCore.Design: the newest Designer file takes its model from the snapshot and the older ones lose their copy of the model's entities when a migration is added, only where the generated SQL is proven unchanged; a project can keep the newest ones whole instead."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-05T13:30:00Z }
-status: draft
+status: deprecated
 ---
 # Spec 0009: old migration Designer files carry no entities
+
+> **Removed.** `Elarion.EntityFrameworkCore.Design` and its analyzers are gone
+> ([ADR-0303](../docs/decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md), [spec 0152](0152-ef-core-is-an-adapter.md)).
 
 This spec adds a design-time package to the EF Core tier described on the published
 [Entity Framework Core](../docs/capabilities/entity-framework.mdx) page. Why it is shaped this way, and what was

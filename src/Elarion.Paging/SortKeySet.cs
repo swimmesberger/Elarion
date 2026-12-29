@@ -6,9 +6,8 @@ namespace Elarion.Paging;
 /// <summary>
 /// The allowed keys of a list's sort, how many of them one sort may combine, and the grammar every requested sort is
 /// read by: one key or a comma-separated list of keys, each <c>key</c>, <c>+key</c> (ascending) or <c>-key</c>
-/// (descending), matched case-insensitively. The base of the sort maps of both persistence tiers —
-/// <see cref="SortMap{T}"/> over an <see cref="IQueryable{T}"/> and the SQL tier's <c>SqlSortMap&lt;T&gt;</c> — so a
-/// sort reads, refuses and exports the same on either.
+/// (descending), matched case-insensitively. The base of the SQL session's <c>SqlSortMap&lt;T&gt;</c> and of the EF
+/// Core adapter's <c>SortMap&lt;T&gt;</c>, so a sort reads, refuses and exports the same on either.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -137,6 +137,12 @@ public sealed record SchemaTable {
     /// </summary>
     public IReadOnlyList<SchemaUniqueConstraint> UniqueConstraints { get; init; } = [];
 
+    /// <summary>
+    /// In a model an <see cref="IModelSchemaDescriber"/> describes: somebody else keeps the table, and the model maps the
+    /// columns it uses. A column it leaves out is then no difference. A snapshot of a database neither has nor writes it.
+    /// </summary>
+    public bool MappedInPart { get; init; }
+
     /// <summary>The name as a statement writes it: <c>schema.name</c>, or the name alone.</summary>
     public string QualifiedName => Schema is null ? Name : Schema + "." + Name;
 

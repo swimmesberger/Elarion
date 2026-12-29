@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Paging;
+using Elarion.EntityFrameworkCore.Authorization;
 using Elarion.Paging;
 using Elarion.Tests.Paging;
 using Xunit;

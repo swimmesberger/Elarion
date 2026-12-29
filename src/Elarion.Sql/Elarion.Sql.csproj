@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>AOT-native SQL row mapping for EF-free Elarion hosts (ADR-0058): [SqlRecord] generates an explicit ISqlRowMapper contract per row type (ordinal-cached typed reads, typed parameter binding, table/column constants) plus injection-safe SQL interpolation. No reflection, no call-site interception, no silent fallback — if it builds, it maps.</Description>
+    <Description>AOT-native SQL row mapping and the SQL session, the way to data in Elarion (ADR-0058, ADR-0303): [SqlRecord] generates an explicit ISqlRowMapper contract per row type (ordinal-cached typed reads, typed parameter binding, table/column constants) plus injection-safe SQL interpolation. No reflection, no call-site interception, no silent fallback — if it builds, it maps.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -17,8 +17,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Paging on the session (spec 0031, ADR-0158) shares the sort grammar, the cursor codec and the page size rule
-         with the EF Core tier; Elarion.Paging is provider-neutral and depends on Abstractions only. -->
+    <!-- Paging on the session (spec 0031, ADR-0158) has its sort grammar, cursor codec and page size rule from
+         Elarion.Paging, which is provider-neutral and depends on Abstractions only. -->
     <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>
   </ItemGroup>
 
@@ -54,8 +54,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The loop with one transaction per item, which the method on a context shares with the one on the unit of work. -->
-    <InternalsVisibleTo Include="Elarion.EntityFrameworkCore.UnitOfWork"/>
     <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->
