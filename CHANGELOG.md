@@ -2189,6 +2189,12 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An advance of a workflow run commits once less** (`Elarion.Workflows`, `Elarion.Queues`, ADR-0325). It no longer starts with a
+  transaction of its own, and each step's transaction checks that the message is still this worker's. Another worker cannot take a run
+  over while one of its steps is committing. `Advances` of a run counts an advance from its first write, so one whose node died before
+  it wrote anything is not in it. A cancel of a job that saved its state in the command transaction no longer waits for that transaction,
+  and asks the job to stop at once. For a layer of your own on the queue, `IQueueStore.LockAsync` finds the messages of a key and keeps them as they are until
+  your transaction ends; an `IQueueStore` of your own needs the method. Nothing else changes for an application.
 - **A sealed audit trail with nothing to seal costs one query a cycle** (`Elarion.Auditing`), and no transaction, lock or read of the last
   seal. Nothing changes for an application.
 - **A command with an idempotency key sends one round trip less** (`Elarion.Sql.PostgreSql`). The claim of the key and the end of the

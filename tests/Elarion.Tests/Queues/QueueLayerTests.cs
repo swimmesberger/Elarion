@@ -288,6 +288,85 @@ public sealed class QueueLayerTests(QueueFixture fixture) : IClassFixture<QueueF
         Assert.Equal(0, await test.Host.CountBusinessRowsAsync("removed"));
     }
 
+    [Fact]
+    public async Task Spec0126_FR037_ALayerThatLocksTheMessagesOfAKey_KeepsThemAsTheyAre_UntilItsTransactionEnds() {
+        await using var test = await StartAsync(new Layer(static _ => null), start: false);
+        var id = await SendAsync(test, "kept");
+        await SendAsync(test, "other");
+        await using var scope = test.Host.CreateScope();
+        var store = scope.Get<IQueueStore>();
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.LockAsync(Name, "kept", Ct));
+
+        await using (var unit = await scope.UnitOfWork.BeginAsync(default, Ct)) {
+            // By a former name too, as FindAsync finds it.
+            var kept = Assert.Single(await store.LockAsync("layer.former", "kept", Ct));
+            Assert.Equal((id, MessageState.Waiting), (kept.Id, kept.State));
+            Assert.Equal(1, await FreeAsync());
+            await unit.CommitAsync(Ct);
+        }
+
+        Assert.Equal(2, await FreeAsync());
+
+        // As a claim, and a worker that takes over the messages of a lost one, look for them.
+        Task<long> FreeAsync() => test.Host.ScalarAsync<long>(
+            "SELECT count(*) FROM (SELECT 1 FROM elarion_queue_messages FOR UPDATE SKIP LOCKED) m");
+    }
+
+    [Fact]
+    public async Task Spec0126_FR037_ALayerAndACancel_DoNotWaitForTheTransactionThatHoldsTheMessage() {
+        var held = new TaskCompletionSource();
+        var goOn = new TaskCompletionSource();
+        var layer = new Layer(async (services, ct) => {
+            await using var unit = await services.GetRequiredService<IUnitOfWork>().BeginAsync(default, CancellationToken.None);
+            await services.GetRequiredService<IMessageContext>().EnsureHeldAsync(CancellationToken.None);
+            held.TrySetResult();
+            await goOn.Task;
+            await unit.CommitAsync(CancellationToken.None);
+            return null;
+        });
+        await using var test = await StartAsync(layer);
+        var id = await SendAsync(test, "held");
+        await held.Task.WaitAsync(Ct);
+        try {
+            await using var scope = test.Host.CreateScope();
+            await using (var unit = await scope.UnitOfWork.BeginAsync(default, Ct)) {
+                var locked = scope.Get<IQueueStore>().LockAsync(Name, "held", Ct).AsTask();
+                Assert.Equal(MessageState.Running, Assert.Single(await locked.WaitAsync(TimeSpan.FromSeconds(30), Ct)).State);
+                await unit.CommitAsync(Ct);
+            }
+
+            var cancelled = scope.Get<IQueueStore>().CancelAsync(id, Ct).AsTask();
+            Assert.Equal(MessageChange.Requested, await cancelled.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+            Assert.False(goOn.Task.IsCompleted);
+        }
+        finally {
+            goOn.TrySetResult();
+        }
+
+        await test.EmptyAsync();
+        Assert.Equal(MessageOutcome.Done, Assert.Single(layer.Ends).Outcome);
+    }
+
+    // A sender that changed those of other keys too would wait for whoever has locked them, who may wait for the sender.
+    [Fact]
+    public async Task Spec0126_FR037_ASend_RenamesTheWaitingMessageOfItsOwnKeyOnly() {
+        await using var test = await StartAsync(new Layer(static _ => null), start: false);
+        await using var scope = test.Host.CreateScope();
+        var store = scope.Get<IQueueStore>();
+        foreach (var key in new[] { "sent", "merged", "other" })
+            await store.EnqueueAsync(Message("old") with { Key = key, OneWaiting = OneWaiting.Keep }, Ct);
+        await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET name = {"layer.former"}", Ct);
+
+        var sent = await store.EnqueueAsync(Message("new") with { Key = "sent", OneWaiting = OneWaiting.Replace }, Ct);
+        var merged = await store.MergeAsync(Message("new") with { Key = "merged", OneWaiting = OneWaiting.Replace }, static waiting => waiting + "er", Ct);
+
+        Assert.Equal((EnqueueOutcome.Replaced, EnqueueOutcome.Merged), (sent.Outcome, merged.Outcome));
+        Assert.Equal("merged:older other:old sent:new", await test.Host.ScalarAsync<string>(
+            "SELECT string_agg(key || ':' || body, ' ' ORDER BY key) FROM elarion_queue_messages"));
+        Assert.Equal("other", await test.Host.ScalarAsync<string>(
+            "SELECT string_agg(key, ' ') FROM elarion_queue_messages WHERE name = 'layer.former'"));
+    }
+
     private static StoredMessage InOrder(string key) => Message("x") with { Key = key, InOrder = true };
 
     private static async Task SendAllAsync(QueueTestHost test, IReadOnlyList<StoredMessage> messages) {

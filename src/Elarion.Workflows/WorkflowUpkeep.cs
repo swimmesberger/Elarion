@@ -89,8 +89,14 @@ internal sealed class WorkflowUpkeep(
             var runs = scope.ServiceProvider.GetRequiredService<WorkflowRunStore>();
             await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                 .BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
-            if (await runs.LockAsync(id, ct).ConfigureAwait(false) is { IsOpen: true } run)
+            if (await runs.LockAsync(id, ct).ConfigureAwait(false) is { IsOpen: true } run) {
                 await runs.WakeAsync(run, ct).ConfigureAwait(false);
+                // The message is a new row, which a cancel in a REPEATABLE READ transaction that began before does not see: it would
+                // end the run while an advance goes on. A new version of the run's row makes PostgreSQL refuse that cancel.
+                await scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync(
+                    $"UPDATE elarion_workflow_runs SET stalled_on_utc = stalled_on_utc WHERE id = {id}", ct).ConfigureAwait(false);
+            }
+
             await unit.CommitAsync(ct).ConfigureAwait(false);
         }
 

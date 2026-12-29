@@ -13,7 +13,8 @@ status: stable
   (the job row as the one durable wake-up), [spec 0083](../../specs/0083-workflows.md) (what it must do),
   [Durable work](../durable-work.md), section 5 (the design, and why replay)
 - Amended by: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md) (point 2: a run is
-  a row of its own that goes on by a message of a queue, and no job; replay, the records and the derived step ids stay)
+  a row of its own that goes on by a message of a queue, and no job; replay, the records and the derived step ids stay) and
+  [ADR-0325](0325-a-workflow-advance-is-fenced-by-its-message.md) (decision 4: the message fences a step)
 
 ## Context
 

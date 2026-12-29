@@ -35,8 +35,8 @@ internal sealed partial record WorkflowRunRow {
     public required string State { get; init; }
 
     /// <summary>
-    /// The advances that started. An advance writes only while the number is its own (<see cref="WorkflowRunStore"/>), so
-    /// one that lost its run to another node changes nothing.
+    /// The advances, for whoever looks at the run: each is counted by the first transaction it writes in, so one that wrote
+    /// nothing before its node died is not.
     /// </summary>
     public int Advances { get; init; }
 

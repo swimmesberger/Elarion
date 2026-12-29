@@ -260,8 +260,9 @@ internal sealed class SqlWorkflows(
         return outcome;
     }
 
-    // FR-028: written in the caller's transaction when there is one, under the lock of the run's row. An advance reads the
-    // choice when it starts and whenever it locks the row, so a cancel that races one is seen by it or by the next.
+    // FR-028: written in the caller's transaction when there is one, under the lock of the run's row and of its messages. An advance
+    // that runs reads the choice whenever it locks the row, so a cancel that races one is seen by it or by the next; none begins
+    // before the cancel commits.
     private async ValueTask<WorkflowCancelOutcome> CancelInAsync(bool undo,
         Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
         if (await find(ct).ConfigureAwait(false) is not { } found) return WorkflowCancelOutcome.NotFound;
@@ -276,7 +277,7 @@ internal sealed class SqlWorkflows(
         // two still wait for each other, the database ends one of them.
         await CancelStepJobAsync(run.Id, cancelledJob, ct).ConfigureAwait(false);
 
-        var messages = await runs.FindMessagesAsync(run.Workflow, run.Id, ct).ConfigureAwait(false);
+        var messages = await runs.LockMessagesAsync(run, ct).ConfigureAwait(false);
         var advancing = messages.Where(static message => message.State == MessageState.Running).ToList();
         var mode = undo ? WorkflowCancelModes.Undo : WorkflowCancelModes.End;
         await session.ExecuteAsync($"UPDATE elarion_workflow_runs SET cancel_mode = {mode} WHERE id = {run.Id}", ct)
