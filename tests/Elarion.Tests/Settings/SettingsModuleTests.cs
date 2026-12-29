@@ -494,7 +494,7 @@ public sealed class SettingsModuleFixture : PostgreSqlStoreFixture {
             [ModuleSettings.Retries, ModuleSettings.Footer, ModuleSettings.Sender, ModuleSettings.ApiKey, ModuleSettings.Smtp]));
         // The host's catalog holds the settings of a module that is switched off as well.
         services.AddElarionSettings(static options => options.AddDefinitions(
-            [ModuleSettings.Title, ModuleSettings.Theme, ModuleSettings.Ghost, ModuleSettings.Retries]));
+            [ModuleSettings.Title, ModuleSettings.Theme, ModuleSettings.Ghost, ModuleSettings.GhostSmtp, ModuleSettings.Retries]));
     }
 
     /// <summary>A caller's call through the generated pipeline; the tenant <c>*</c> is the system scope.</summary>
@@ -542,4 +542,9 @@ internal static class ModuleSettings {
     public static readonly SettingDefinition<string> Theme = new("user:theme", new SettingDefinitionOptions { Scopes = ["user"] }, "light");
 
     public static readonly SettingDefinition<int> Ghost = new("ghost:mode", new SettingDefinitionOptions { Module = "Ghost" }, 3);
+
+    // The registration of the module brings what checks a record's members, and the module is off.
+    public static readonly SettingDefinition<LimitedSmtp> GhostSmtp = new("ghost:smtp", new SettingDefinitionOptions {
+        Module = "Ghost", LimitedRecord = typeof(LimitedSmtp)
+    }, new LimitedSmtp { Host = "mail", Port = 25 });
 }

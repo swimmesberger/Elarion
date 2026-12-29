@@ -175,7 +175,8 @@ elarion.UseAuthorization(grants => grants
 - **FR-019**: A value in force MUST NOT be refused on reading because it breaks a limit; the list MUST mark it.
 - **FR-020**: `settings.set` MUST refuse an unknown key with `settings.not_found`, a pinned setting with
   `settings.pinned`, and one declared `OperatorEditable = false` with `settings.not_editable`.
-- **FR-021**: A setting whose module is switched off MUST be treated as unknown.
+- **FR-021**: A setting whose module is switched off MUST be treated as unknown, and MUST NOT keep the others from being
+  listed.
 - **FR-022**: Each operation MUST change one setting. Settings that are only valid together are changed by an operation of
   their module.
 - **FR-023**: A change MUST be in force on every node of a host on PostgreSQL without a restart, once it is committed.

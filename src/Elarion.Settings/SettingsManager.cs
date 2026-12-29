@@ -182,7 +182,8 @@ internal sealed class SettingsManager(
                     SettingSource.ConfigurationFallback => definition.FallbackConfigurationKey,
                     _ => null
                 },
-                IsOutOfLimits = !isUnreadable && inForce is not null && SettingLimits.HasLimits(definition)
+                // Nothing checks the limits of a module that is off (SettingsStartupValidator), and nobody reads its settings.
+                IsOutOfLimits = !isUnreadable && inForce is not null && SettingLimits.HasLimits(definition) && catalog.IsModuleOn(definition)
                                 && await limits.FindBrokenAsync(definition, value, cancellationToken).ConfigureAwait(false) is not null,
                 IsUnreadable = isUnreadable,
                 UnreadableReason = setting.UnreadableReason ?? reason,
