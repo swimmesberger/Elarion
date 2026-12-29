@@ -3606,6 +3606,9 @@ the upgrade. The second step comes before every other: put each context on the s
   begin their `ShutdownGrace` at once. PostgreSQL is as before.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **A webhook receiver with a former name answers `503` after five seconds again** (`Elarion.WebhookReceivers.AspNetCore`, spec 0160).
+  While another call with the same id was not done, a receiver with `Aliases` waited for it without a limit of its own, and the driver
+  ended the wait after 30 seconds. Senders give up before that.
 - **`db dump` leaves out the functions, sequences and types that another stream created, not only its tables** (`Elarion.Migrations`,
   `Elarion.Sql.PostgreSql`). On PostgreSQL, the baseline script of an application with `Elarion.Queues` or
   `Elarion.Blobs.PostgreSql` also created the functions and the sequence of the queue and the sequence of the blob contents. A new
