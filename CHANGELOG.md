@@ -3652,6 +3652,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
+- **A host that stops while its database is away ends quietly** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Connections`). When a
+  connection failed just after the stop began, the worker of the queues or journals, or the clean-up of client calls, reported it as its
+  own failure, and `Host.StopAsync` threw it. It is logged at debug level now.
 - **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
   `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
   reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
@@ -3724,6 +3727,10 @@ the upgrade. The second step comes before every other: put each context on the s
   `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
   back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
   tenant entered before.
+- **`ElarionTestFixture.ResetAsync` no longer fails with `40P01: deadlock detected`** (`Elarion.Sql.PostgreSql`). The reset locks the tables by
+  name, and the host under test may write the same ones in another order at that moment: at its start it stores the consumers of its
+  journals in the background, also with its worker off. When the database ended the reset to resolve that, the test failed in its first
+  line. The reset begins again now, up to five times. The same holds for `TenantStoreTestFixture`.
 - **An event is delivered at once after `ElarionTestFixture.ResetAsync` under a running journal worker** (`Elarion.Journals`). When
   the reset met the renewal of the worker's lease, the node registered itself twice and gave half of its slices to the
   registration it did not use, so entries of those waited until that lease ended, 30 seconds by default. Only tests that reset

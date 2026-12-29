@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
 using Elarion.Jobs;
@@ -222,6 +223,8 @@ public abstract class UnreadableMessageScenarios(bool postgreSql) {
 
     private Task<TwoBuilds> StartAsync() {
         return new TwoBuilds(postgreSql, elarion => {
+            elarion.DeclareUse(ElarionCapability.Queues);
+            elarion.DeclareUse(ElarionCapability.Jobs);
             QueuesPackageDefaults.Register(elarion);
             JobsPackageDefaults.Register(elarion);
             elarion.Services.AddSingleton(_script);
