@@ -88,7 +88,8 @@ once; other nodes learn of it within the interval.
 scope that needs it and disposes it once no scope used it for `PoolIdleTimeout` (five minutes). On PostgreSQL the pool
 holds at most four connections (`PostgreSqlTenantStoreOptions.MaxPoolSize`) and closes idle ones after a minute. A
 suspension and an erasure close the tenant's pool on their node. Once a node serves hundreds of tenants at once, the
-documentation puts a pooler (PgBouncer in transaction mode) in front of the server.
+documentation puts a pooler (PgBouncer in transaction mode) in front of the server; only the connections that serve a
+tenant go through it ([ADR-0320](0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md)).
 
 **The loop across tenants** is `ITenantLoop.ForEachTenantAsync(work, options)`: the active tenants as the catalog lists
 them now, a scope inside each, `MaxConcurrency` at a time (four), one `TenantRunResult` per tenant with the exception of

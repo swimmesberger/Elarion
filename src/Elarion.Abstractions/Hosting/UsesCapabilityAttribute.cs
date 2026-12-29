@@ -1,19 +1,18 @@
 namespace Elarion.Abstractions.Hosting;
 
 /// <summary>
-/// Says of an interface that a host needs a capability for it (ADR-0152): each type of a module that injects it through a
-/// constructor is an <see cref="ElarionCapabilityUse"/>. The package that provides the capability is then registered, and a host
-/// without one does not start and names the type.
+/// Names the capability a contract belongs to (ADR-0306): a type of a composed module, a kernel service or a class of the
+/// host that takes the marked type in a constructor uses the capability, so the composition entry registers the
+/// default of the package that provides it. A parameter of type <c>IEnumerable&lt;T&gt;</c> counts as one of <c>T</c>; a
+/// parameter that may be missing (nullable, or with a default value) is an optional use, which refuses no host.
 /// </summary>
-/// <example>
-/// <code>
-/// [UsesCapability(ElarionCapability.ProtectedColumns)]
-/// public interface IColumnProtector { … }
-/// </code>
-/// </example>
-/// <param name="capability">The capability whose provider registers the interface.</param>
-[AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+/// <remarks>
+/// It goes on every interface or class of a battery that application code can inject. The generator reads it from the
+/// parameter's type when the application is built; nothing reads it at run time.
+/// </remarks>
+/// <param name="capability">The capability whose provider registers the marked type.</param>
+[AttributeUsage(AttributeTargets.Interface | AttributeTargets.Class, Inherited = false)]
 public sealed class UsesCapabilityAttribute(ElarionCapability capability) : Attribute {
-    /// <summary>The capability whose provider registers the interface.</summary>
+    /// <summary>The capability whose provider registers the marked type.</summary>
     public ElarionCapability Capability { get; } = capability;
 }

@@ -314,7 +314,7 @@ there (it still reloads only on the next safe page change):
 
 ```ts
 const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: (error) => error instanceof ZodError && void updates.check({ force: true }) }),
+  queryCache: new QueryCache({ onError: (error) => error instanceof RpcResultValidationError && void updates.check({ force: true }) }),
 })
 ```
 

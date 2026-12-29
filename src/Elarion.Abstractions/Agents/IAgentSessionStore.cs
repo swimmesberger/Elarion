@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Agents;
 
 /// <summary>
@@ -16,6 +18,7 @@ namespace Elarion.Abstractions.Agents;
 /// An implementation keeps the content as text; the runtime writes nothing else.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Agents)]
 public interface IAgentSessionStore {
     /// <summary>Adds a new session.</summary>
     /// <param name="session">The session; its <see cref="AgentSession.Id"/> is new.</param>

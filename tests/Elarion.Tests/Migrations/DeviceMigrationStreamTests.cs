@@ -68,6 +68,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
                 ("Elarion.Devices.Work", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "2", MigrationOutcome.Applied),
+                ("Elarion.Queues", "3", MigrationOutcome.Applied),
                 ("Elarion.Queues", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
@@ -124,7 +125,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(11);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(12);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,
@@ -273,6 +274,12 @@ public sealed class SqliteDeviceMigrationStreamTests(SqliteMigrationsFixture fix
         services.AddElarionSqlite(fixture.CreateConnectionString());
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(build.PublicKey));
+        // The updates bring the devices, whose streams come first and refuse too.
+        foreach (var other in services.Where(static service =>
+                     service.ImplementationInstance is MigrationStream { Name: not "Elarion.Devices.Updates" }
+                     || (service.ServiceType == typeof(ICodeMigration)
+                         && service.ImplementationType?.Assembly != typeof(DeviceUpdateOptions).Assembly)).ToList())
+            services.Remove(other);
         await using var host = services.BuildServiceProvider();
 
         var migrate = () => host.GetRequiredService<IMigrationRunner>().MigrateAsync(TestContext.Current.CancellationToken);

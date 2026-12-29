@@ -12,7 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Acme.TimeTracking\Acme.TimeTracking.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
     <!-- What an application brings: the job store, and the event bus that delivers the module's TimeBooked. -->
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>

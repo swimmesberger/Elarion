@@ -48,6 +48,8 @@ public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), I
         Action<IServiceCollection>? configureServices, IReadOnlyDictionary<string, string>? settings = null) {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.UseSetting("ConnectionStrings:billing", connectionString);
+            // A test may start a second host on the database, as a deployment of two nodes does, and each of them has to say so.
+            builder.UseSetting("Elarion:SeveralNodes", "true");
             builder.UseSetting("Elarion:Queues:RunWorker", runWorker ? "true" : "false");
             builder.UseSetting("Elarion:Journals:RunWorker", runWorker ? "true" : "false");
             foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Data.Common;
 using System.Globalization;
 using Elarion.Abstractions.Hosting;
@@ -78,7 +79,9 @@ internal sealed class SqlDatabaseProbe(IServiceScopeFactory scopes) : IDatabaseP
 /// What a provider registers when the application's own connections may need something the migrations create: a data source
 /// for the question before they ran, disposed after it, or <see langword="null"/> where the application's serves.
 /// </summary>
-internal sealed class SqlPreMigrationDatabase(Func<IServiceProvider, DbDataSource?> build) {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class SqlPreMigrationDatabase(Func<IServiceProvider, DbDataSource?> build) {
+    /// <summary>The data source of the question, or <see langword="null"/>.</summary>
     public DbDataSource? Build(IServiceProvider services) {
         return build(services);
     }

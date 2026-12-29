@@ -3,7 +3,7 @@ namespace Elarion.Abstractions.Auditing;
 /// <summary>
 /// Signs the seals of a sealed audit trail and verifies them (ADR-0229). The key it signs with never rests in the
 /// database the audit trail is in: whoever can write that database must not be able to sign a seal. The default in
-/// <c>Elarion.Auditing.PostgreSql</c> is an HMAC over keys the host configures; register an implementation of your
+/// <c>Elarion.Auditing</c> is an HMAC over keys the host configures; register an implementation of your
 /// own, before the sealing, to sign in a key management service or a hardware module.
 /// </summary>
 /// <remarks>

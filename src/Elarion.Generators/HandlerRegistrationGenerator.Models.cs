@@ -214,8 +214,8 @@ public sealed partial class HandlerRegistrationGenerator {
     internal sealed record CacheInvalidationInfo(
         EquatableArray<string> Tags,
         int ScopeValue,
-        // The command's default invalidation of its resources (ADR-0141), attached only when a handler cache is
-        // registered; false for a declared [CacheInvalidate], which requires one.
+        // The command's default invalidation of its resources (ADR-0141), attached only when the host has a handler cache;
+        // false for a declared [CacheInvalidate], which requires one.
         bool Implicit = false
     );
 

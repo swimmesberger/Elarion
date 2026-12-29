@@ -84,10 +84,41 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         await DueNowAsync(v1, start.RunId);
         var run = await WaitForRunAsync(v1, start.RunId, static r => r.State == WorkflowRunState.Stalled);
 
-        run.StallReason.Should().Contain("'backup'").And.Contain("cannot be read");
+        run.StallReason.Should().Contain("'backup'").And.Contain($"Cannot be read as '{typeof(StepValue).FullName}'");
         run.Error.Should().BeNull();
         (await v1.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");
         Steps.CallsOf(tag + "-undo").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0161_FR032_ARunWhoseInputABuildCannotRead_Stalls_AndGoesOnOnANodeOfABuildThatCan() {
+        var tag = Tag();
+        WorkflowScripts.On(tag + "@v1", Deploy(tag, "backup", "deploy"));
+        WorkflowScripts.On(tag + "@v2", Deploy(tag, "backup", "deploy"));
+        var v1 = await NodeAsync("v1", configure: static services => {
+            var known = services.Single(static service => service.ImplementationInstance is WorkflowDescriptor { Name: WorkflowTestRegistration.Scripted });
+            services.Remove(known);
+            services.AddSingleton((WorkflowDescriptor)known.ImplementationInstance! with {
+                DeserializeInput = static (_, _) => throw new JsonException("The value 'archive' is not one of its values.")
+            });
+        });
+        var start = await StartAsync(v1, tag, "stack:7");
+
+        var run = await WaitForRunAsync(v1, start.RunId, static r => r.State != WorkflowRunState.Running);
+
+        run.State.Should().Be(WorkflowRunState.Stalled, "a node of another build may read it");
+        run.StallReason.Should().Contain($"cannot read the stored input of the run {run.Id}: Cannot be read as '{typeof(ScriptInput).FullName}'.")
+            .And.NotContain("archive", "the reason is logged, and has nothing of the input");
+        run.Error.Should().BeNull();
+        run.Steps.Should().BeEmpty();
+        (await v1.DueAtAsync(start.RunId)).Should().BeNull("a stalled run has no message");
+        await v1.StopWorkerAsync();
+
+        var v2 = await NodeAsync("v2", v1);
+        // The steps are written as the method runs, and the stall is cleared when the advance ends.
+        var goneOn = await WaitForRunAsync(v2, start.RunId, static r => r.State == WorkflowRunState.Running && r.Steps.Count == 3);
+        goneOn.StallReason.Should().BeNull();
+        Steps.CallsOf(tag).Select(static c => c.Number).Should().Equal([1, 2]);
     }
 
     [Fact]
@@ -353,9 +384,11 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     // A node of one build, its worker started; on its own database, or on another node's.
-    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null) {
-        void Configure(IServiceCollection services) =>
+    private async Task<JobTestHost> NodeAsync(string version, JobTestHost? peerOf = null, Action<IServiceCollection>? configure = null) {
+        void Configure(IServiceCollection services) {
             WorkflowTestRegistration.Add(services, Steps, drain: false, version: version);
+            configure?.Invoke(services);
+        }
 
         var node = peerOf is null ? await HostAsync(configure: Configure) : Peer(peerOf, Configure);
         await node.StartWorkerAsync();

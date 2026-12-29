@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Queues;
 using Elarion.Devices;
 using Elarion.Queues;
 using Elarion.Sql;
@@ -56,6 +57,34 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
             (await caller.Commands.FindAsync(command, Ct)).Should().BeNull();
             (await caller.Configurations.FindAsync(device.Id, Ct))!.Wanted.Should().Be(1);
         }
+    }
+
+    // ADR-0322: the round of the only node is long, so a link looks by itself for what waits behind a paused queue.
+    [Fact]
+    public async Task OnTheOnlyNode_ACommandBehindAPausedQueue_ReachesTheLinkSoonAfterThatGoesOn() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql,
+            static services => services.AddElarionNodeHints(static options => options.SeveralNodes = false));
+        await using var node = await LinkNode.StartAsync(host.Services);
+        await using var caller = new DeviceCaller(host.Services);
+        var control = caller.Services.GetRequiredService<IQueueControl>();
+        var device = await caller.ConfiguredAsync();
+        var target = new RecordingTarget();
+        await using var link = await node.Links.OpenAsync(IdentityOf(device), target, Ct);
+        link.Start(1);
+        await control.PauseAsync(DeviceCommandLayer.QueueName, "maintenance", Ct);
+        var command = await caller.SendAsync(device.Id, new Blink());
+        await Task.Delay(300, Ct);
+        target.Commands.Should().BeEmpty();
+        await control.ResumeAsync(DeviceCommandLayer.QueueName, Ct);
+        var resumedAt = caller.Now;
+
+        await Eventually(() => {
+            caller.Time.Advance(TimeSpan.FromSeconds(1));
+            return target.Commands.Count > 0;
+        });
+
+        target.Commands.Should().Equal(command);
+        (caller.Now - resumedAt).Should().BeLessThan(DeviceLinks.OnlyNodeInterval / 2);
     }
 
     [Fact]
@@ -170,7 +199,7 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
     [InlineData(false)]
     public async Task ALinkOnAnotherNode_IsReplaced_AndWoken(bool hints) {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
-        Action<IServiceCollection> configure = hints ? static _ => { } : static services => services.AddSingleton<ISqlHints, LostHints>();
+        Action<IServiceCollection> configure = hints ? static _ => { } : static services => services.ReplaceNodeHints(new LostHints());
         await using var first = fixture.CreatePeer(host, configure);
         await using var second = fixture.CreatePeer(host, configure);
         await using var here = await LinkNode.StartAsync(first.Services);
@@ -221,23 +250,6 @@ public sealed class PostgreSqlDeviceOpenWorkStoreTests(PostgreSqlDevicesFixture 
     }
 }
 
-/// <summary>Hints that never arrive.</summary>
-internal sealed class LostHints : ISqlHints {
-    public void Send(string channel, string name) {
-    }
-
-    public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-        listener.Listening();
-        return new Nothing();
-    }
-
-    private sealed class Nothing : IAsyncDisposable {
-        public ValueTask DisposeAsync() {
-            return ValueTask.CompletedTask;
-        }
-    }
-}
-
 /// <summary>FR-048: versions and commands are in the tenant's store and commit with its data.</summary>
 [Trait("Category", "Integration")]
 public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture fixture)
@@ -251,6 +263,7 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
             DeviceKindsUnderTest.Add(services);

@@ -248,12 +248,16 @@ public sealed class WebhookReceiverGenerator : IIncrementalGenerator {
             var module = pair.Key;
             var className = $"{module.Name}WebhookReceiverExtensions";
             var methodName = $"Add{module.Name}WebhookReceivers";
-            spc.AddSource($"{className}.g.cs", SourceText.From(
-                Registration(module, className, methodName, [.. pair.Value.OrderBy(static info => info.Name, StringComparer.Ordinal)]), Encoding.UTF8));
+            var ordered = pair.Value.OrderBy(static info => info.Name, StringComparer.Ordinal).ToList();
+            spc.AddSource($"{className}.g.cs", SourceText.From(Registration(module, className, methodName, ordered), Encoding.UTF8));
 
             var prefix = module.Namespace.Length > 0 ? $"global::{module.Namespace}." : "global::";
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName, ModuleDefaultsEmitter.AddWebhookReceiversMethod, "WebhookReceivers",
                 $"{prefix}{className}.{methodName}(services);");
+            ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                ModuleDefaultsEmitter.RecordWebhookReceiverUsesMethod, "WebhookReceiverUses",
+                ordered.Select(receiver => CapabilityUseEmission.OfModule(
+                    "WebhookReceivers", module.Name, CapabilityUseEmission.ClassNameOf(receiver.TypeName))));
         }
     }
 
@@ -291,10 +295,6 @@ public sealed class WebhookReceiverGenerator : IIncrementalGenerator {
                 sb.AppendLine($"                    {member} = received.{member},");
             sb.AppendLine("                }, ct).ConfigureAwait(false),");
             sb.AppendLine("        });");
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.WebhookReceivers, "
-                + $"Module = {SourceLiterals.String(module.Name)}, Handler = {SourceLiterals.String(receiver.TypeName)} }});");
         }
 
         sb.AppendLine("        return services;");

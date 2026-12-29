@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
@@ -22,6 +24,7 @@ namespace Elarion.Abstractions.Jobs;
 /// await schedules.ResumeAsync("invoices.flagOverdue", ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Jobs)]
 public interface ISchedules {
     /// <summary>Every schedule of the composed modules, by name.</summary>
     /// <param name="ct">Cancels the read.</param>

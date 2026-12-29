@@ -3,6 +3,7 @@ using Elarion;
 using Elarion.AotHost;
 using Elarion.AotHost.Members;
 using Elarion.AotHost.Notes;
+using Elarion.AotHost.Prices;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
@@ -30,9 +31,8 @@ builder.AddElarion(elarion => elarion
     .UseAuthorization(grants => grants.GrantAll("member").GrantAll("robot")
         .Grant("device:greenhouse.valve", ElarionPermissions.Accounts.WhoAmI, ElarionPermissions.Accounts.ReportDevice, ElarionPermissions.Accounts.AskDevice)));
 
-builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 MembersModule.AddMembers(builder.Services);
-builder.Services.AddElarionPostgreSqlDevices();
+PricesModule.AddPrices(builder.Services);
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));
 // The default scheme is the devices'; another bearer token is an API token, and a request without one is the proxy's.

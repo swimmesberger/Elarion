@@ -347,7 +347,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
                 ["Elarion:Queues:MaxConcurrency"] = "1", ["Elarion:Queues:ByName:ocr:Priority"] = "10"
             })
             .Build();
-        var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
+        var host = await TierHostAsync(configure: services => services.AddSingleton<IConfiguration>(configuration));
         var free = await GatedAsync(host, Free, 2);
         var premium = await GatedAsync(host, Premium, 2);
 
@@ -511,7 +511,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
                 ["Elarion:Queues:MaxConcurrency"] = "12", ["Elarion:Queues:ByName:ocr:Weight"] = "11"
             })
             .Build();
-        var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
+        var host = await TierHostAsync(configure: services => services.AddSingleton<IConfiguration>(configuration));
         var free = await GatedAsync(host, Free, 30);
         var premium = await GatedAsync(host, Premium, 30);
         await host.Worker.PollOnceAsync(Ct);
@@ -651,7 +651,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
             .Build();
 
         var start = async () => {
-            var host = await TierHostAsync(configure: services => services.AddElarionQueues(configuration));
+            var host = await TierHostAsync(configure: services => services.AddSingleton<IConfiguration>(configuration));
             await host.StartWorkerAsync();
         };
 

@@ -146,9 +146,9 @@ public sealed class DurableObjectGeneratorTests {
         File(result, "DevicesDurableObjectExtensions.g.cs").Should()
             .Contain("public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection AddDevicesDurableObjects(")
             .And.Contain(
-                "services.AddSingleton<global::Elarion.Abstractions.DurableObjects.DurableObjectDescriptor>(global::Sample.Devices.PairingDurableObjectHandle.Descriptor);")
-            .And.Contain(
-                "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.DurableObjects, Module = \"Devices\", Handler = \"Pairing\"");
+                "services.AddSingleton<global::Elarion.Abstractions.DurableObjects.DurableObjectDescriptor>(global::Sample.Devices.PairingDurableObjectHandle.Descriptor);");
+        File(result, "Sample_Devices_DevicesModuleElarionModuleServices.DurableObjectUses.g.cs").Should().Contain(
+            "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.DurableObjects, Module = \"Devices\", Handler = \"Pairing\"");
         Generated(result).Should()
             .Contain("static partial void AddDurableObjects(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)")
             .And.Contain("global::Sample.Devices.DevicesDurableObjectExtensions.AddDevicesDurableObjects(services);")

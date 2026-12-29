@@ -75,6 +75,11 @@ public sealed record JournalConsumerDescriptor {
     /// Makes the request the handler gets from the stored entries, in the run's scope. The journal moves the position in the
     /// transaction of the handler that receives this very instance.
     /// </summary>
+    /// <remarks>
+    /// It only reads. When it throws, this build cannot read an entry: it is called again for each entry alone, and those it
+    /// throws for go with the later ones of their keys to the consumer's private queue, where they wait for a node that can read
+    /// them (<see cref="Queues.QueueErrors.Unreadable"/>).
+    /// </remarks>
     public required Func<IServiceProvider, IReadOnlyList<StoredEntry>, CancellationToken, ValueTask<object>> OpenAsync { get; init; }
 
     /// <summary>Sends the request to its handler and answers the handler's error, or <see langword="null"/>.</summary>

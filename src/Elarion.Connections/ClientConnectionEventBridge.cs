@@ -14,7 +14,7 @@ namespace Elarion.Connections;
 /// A subscribe call runs the same transport-neutral pipeline (<see cref="ClientEventSubscriptionResolver"/> —
 /// same topic catalog, same fail-closed authorization) inside a dispatch scope seeded with the connection's
 /// principal, registers with the same in-process subscriber registry (so the greeting/interest lifecycle and
-/// any cross-node broadcaster reach these subscribers unchanged), and pumps matched envelopes into the
+/// the other nodes reach these subscribers unchanged), and pumps matched envelopes into the
 /// adapter's <see cref="ClientEventDelivery"/>. Registered as an <see cref="IClientConnectionObserver"/>,
 /// it disposes a connection's subscriptions when the connection unregisters.
 /// </summary>

@@ -4,6 +4,7 @@
   "pages": [
     "index",
     "why-elarion",
+    "one-postgresql",
     "getting-started",
     "tutorial",
     "concepts",

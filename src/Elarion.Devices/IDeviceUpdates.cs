@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Devices;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Elarion.Devices;
 /// <c>MapElarionDeviceProtocol</c> asks it after each hello and report. An application with a protocol of its own asks it
 /// itself, after <see cref="IDevices.ReportAsync"/>.
 /// </summary>
+[UsesCapability(ElarionCapability.DeviceUpdates)]
 public interface IDeviceUpdates {
     /// <summary>
     /// Notes what became of the device's last update, by the version it reported, and answers the release it is offered now. The

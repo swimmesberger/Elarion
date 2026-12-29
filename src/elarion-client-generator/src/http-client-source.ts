@@ -1,6 +1,6 @@
 import {collectLimits, literal, type LimitsNode} from './client-exports-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
-import {jsonSchemaToZod} from './json-schema-to-zod.js'
+import {jsonSchemaToZod, answerHelperLines} from './json-schema-to-zod.js'
 import {collectFilePaths, stripNullable, type SchemaContext} from './json-schema.js'
 import {
   buildMethodTree,
@@ -58,7 +58,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
       ...errorTypeLines(name, endpoint),
       '  }',
     )
-    paramsSchemaLines.push(`  ${JSON.stringify(name)}: ${jsonSchemaToZod(params, paramsContext, 1, false, 'reference')},`)
+    paramsSchemaLines.push(`  ${JSON.stringify(name)}: ${jsonSchemaToZod(params, paramsContext, 'params-reference', 1)},`)
 
     const entry: HttpWireLiteral = {
       ...(endpoint.bindings !== undefined ? {bindings: sortKeys(endpoint.bindings)} : {}),
@@ -71,7 +71,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
     if (endpoint.result !== undefined) {
       const resultContext = createContext(endpoint.result, `endpoints.${name}.result`)
       const result = stripNullable(endpoint.result)
-      resultSchemaLines.push(`  ${JSON.stringify(name)}: ${jsonSchemaToZod(result, resultContext, 1)},`)
+      resultSchemaLines.push(`  ${JSON.stringify(name)}: ${jsonSchemaToZod(result, resultContext, 'answer', 1)},`)
       const resultFiles = collectFilePaths(result, resultContext)
       if (resultFiles.length > 0) entry.resultFiles = resultFiles
     }
@@ -87,7 +87,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
       const dataSchemas = codes.filter((code) => errors[code].data !== undefined).map((code) => {
         const data = errors[code].data as JsonSchema
         const context = createContext(data, `endpoints.${name}.errors.${code}.data`)
-        return `    ${JSON.stringify(code)}: ${jsonSchemaToZod(stripNullable(data), context, 2)},`
+        return `    ${JSON.stringify(code)}: ${jsonSchemaToZod(stripNullable(data), context, 'answer', 2)},`
       })
       if (dataSchemas.length > 0) errorSchemaLines.push(`  ${JSON.stringify(name)}: {`, ...dataSchemas, '  },')
     }
@@ -111,6 +111,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
     '  rpcInternals,',
     '  RpcParamsValidationError,',
     '  RpcProtocolError,',
+    '  RpcResultValidationError,',
     '  RpcTimeoutError,',
     '  RpcTransportError,',
     '  type RpcErrorKind,',
@@ -143,6 +144,7 @@ export function generateHttpClientSource(options: GenerateHttpClientSourceOption
     '  }',
     '}[HttpErrorCode<E>]',
     '',
+    ...answerHelperLines([...resultSchemaLines, ...errorSchemaLines]),
     'export const httpParamsSchemas = {',
     ...paramsSchemaLines,
     '} as const',
@@ -430,6 +432,7 @@ function clientLines(convertsFiles: boolean): string[] {
     '        headers,',
     '        body: body ?? null,',
     '        signal: rpcInternals.anySignal(requestOptions?.signal, timer?.signal) ?? null,',
+    '        ...rpcInternals.currentAnswerInit(info.readOnly),',
     '      })',
     '      if (!response.ok) throw await toError(endpoint, response, validateResults)',
     '      return await read(response)',
@@ -439,6 +442,7 @@ function clientLines(convertsFiles: boolean): string[] {
     '      span?.setError(failure)',
     '      throw options.mapError?.(failure, context) ?? failure',
     '    } finally {',
+    '      if (!info.readOnly) rpcInternals.askForCurrentAnswers()',
     '      if (handle !== undefined) clearTimeout(handle)',
     '      span?.end()',
     '    }',
@@ -525,8 +529,13 @@ function clientLines(convertsFiles: boolean): string[] {
     '    throw new RpcProtocolError(`The answer of ${JSON.stringify(endpoint)} is not JSON.`)',
     '  }',
     ...(convertsFiles ? ['  for (const path of wire.resultFiles ?? []) value = decodeEnvelopesAtPath(value, path, 0)'] : []),
+    '  if (!validate) return value as HttpResult<E>',
     '  const schemas = httpResultSchemas as Readonly<Partial<Record<string, z.ZodType>>>',
-    '  return (validate ? schemas[endpoint]?.parse(value) : value) as HttpResult<E>',
+    '  try {',
+    '    return schemas[endpoint]?.parse(value) as HttpResult<E>',
+    '  } catch (error) {',
+    '    throw new RpcResultValidationError(endpoint as never, httpEndpointInfo[endpoint].readOnly, error)',
+    '  }',
     '}',
     '',
   ]

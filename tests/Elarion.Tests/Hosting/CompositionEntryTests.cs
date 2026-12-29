@@ -43,10 +43,9 @@ public sealed class CompositionEntryTests {
     // A capability without its provider refuses to build the provider, naming the handler, its module and the remedy.
     [Theory]
     [InlineData(ElarionCapability.Validation, "validates its request", "IRequestValidator", "reference Elarion.Validation")]
-    [InlineData(ElarionCapability.Caching, "caches its results", "IHandlerCache", "reference Elarion.Caching")]
     [InlineData(ElarionCapability.Resilience, "is [Resilient]", "IResiliencePipelineRunner", "reference Elarion.Resilience")]
-    [InlineData(ElarionCapability.Idempotency, "is idempotent", "IIdempotencyStore", "reference Elarion.Idempotency.PostgreSql")]
-    [InlineData(ElarionCapability.Auditing, "is [Auditable]", "IAuditTrail", "reference Elarion.Auditing.PostgreSql")]
+    [InlineData(ElarionCapability.Idempotency, "is idempotent", "IIdempotencyStore", "run the host on PostgreSQL (UsePostgreSql)")]
+    [InlineData(ElarionCapability.Auditing, "is [Auditable]", "IAuditTrail", "reference Elarion.Auditing,")]
     [InlineData(ElarionCapability.RateLimiting, "names a rate limit policy ([RateLimit])", "IOperationRateLimiter", "reference Elarion.RateLimiting")]
     [InlineData(ElarionCapability.ClientCommands, "is a client command", "IClientCommands", "reference Elarion.ClientCommands")]
     [InlineData(ElarionCapability.Mail, "sends mails", "IMailer", "reference Elarion.Mail")]
@@ -62,21 +61,21 @@ public sealed class CompositionEntryTests {
         var act = () => builder.Build();
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage($"The host cannot start:*Handler PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
+            .WithMessage($"The host cannot start:*PlaceOrder of module Orders {description}, and no {service} is registered: {remedy}*");
     }
 
     [Fact]
     public void ACapabilityUsedByTwoHandlers_IsSaidOnce_NamingTheFirst() {
         var builder = Builder();
         Compose(builder, elarion => elarion.UseInMemory(), elarion => {
-            Use(elarion, ElarionCapability.Caching);
-            Use(elarion, ElarionCapability.Caching, "ListOrders");
+            Use(elarion, ElarionCapability.Resilience);
+            Use(elarion, ElarionCapability.Resilience, "ListOrders");
         });
 
         var act = () => builder.Build();
 
         act.Should().Throw<InvalidOperationException>()
-            .Which.Message.Should().Contain("Handler PlaceOrder of module Orders (and 1 more) caches its results");
+            .Which.Message.Should().Contain("Handler PlaceOrder of module Orders (and 1 more) is [Resilient]");
     }
 
     // The package defaults register what the composed modules use, without a call of their own.
@@ -85,19 +84,16 @@ public sealed class CompositionEntryTests {
         var builder = Builder();
         Compose(builder, elarion => elarion.UseInMemory(), elarion => {
             Use(elarion, ElarionCapability.Validation);
-            Use(elarion, ElarionCapability.Caching);
             Use(elarion, ElarionCapability.Resilience);
             Use(elarion, ElarionCapability.Idempotency);
             Use(elarion, ElarionCapability.Transactions);
             ValidationPackageDefaults.Register(elarion);
-            CachingPackageDefaults.Register(elarion);
             ResiliencePackageDefaults.Register(elarion);
         });
 
         using var host = builder.Build();
 
         host.Services.GetService<IRequestValidator>().Should().NotBeNull();
-        host.Services.GetService<IHandlerCache>().Should().NotBeNull();
         host.Services.GetService<IResiliencePipelineRunner>().Should().NotBeNull();
         using var scope = host.Services.CreateScope();
         scope.ServiceProvider.GetService<IIdempotencyStore>().Should().NotBeNull();
@@ -107,16 +103,45 @@ public sealed class CompositionEntryTests {
     [Fact]
     public void APackageDefault_ReadsWhichCapabilitiesTheModulesUse() {
         var unused = Builder();
-        Compose(unused, elarion => elarion.UseInMemory(), CachingPackageDefaults.Register);
+        Compose(unused, elarion => elarion.UseInMemory(), ResiliencePackageDefaults.Register);
         var used = Builder();
         Compose(used, elarion => elarion.UseInMemory(), elarion => {
-            Use(elarion, ElarionCapability.Caching);
-            CachingPackageDefaults.Register(elarion);
+            Use(elarion, ElarionCapability.Resilience);
+            ResiliencePackageDefaults.Register(elarion);
         });
 
-        unused.Services.Should().NotContain(descriptor => descriptor.ServiceType == typeof(IHandlerCache),
-            "no composed module caches a result, so the package registers nothing");
-        used.Services.Should().Contain(descriptor => descriptor.ServiceType == typeof(IHandlerCache));
+        unused.Services.Should().NotContain(descriptor => descriptor.ServiceType == typeof(IResiliencePipelineRunner),
+            "no composed module is resilient, so the package registers nothing");
+        used.Services.Should().Contain(descriptor => descriptor.ServiceType == typeof(IResiliencePipelineRunner));
+    }
+
+    // Spec 0150, FR-028 and FR-029.
+    [Fact]
+    public void EveryHost_HasTheHandlerCache_WithoutAPackage_AndOneOfTheApplicationReplacesIt() {
+        var plain = Builder();
+        Compose(plain, elarion => elarion.UseInMemory(), static _ => { });
+        var own = Builder();
+        own.Services.AddScoped<IHandlerCache, ApplicationsCache>();
+        Compose(own, elarion => elarion.UseInMemory(), static _ => { });
+
+        using var host = plain.Build();
+        using var other = own.Build();
+        using var scope = host.Services.CreateScope();
+        using var otherScope = other.Services.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<IHandlerCache>().Should().BeOfType<HandlerCache>();
+        otherScope.ServiceProvider.GetServices<IHandlerCache>().Should().ContainSingle().Which.Should().BeOfType<ApplicationsCache>();
+    }
+
+    private sealed class ApplicationsCache : IHandlerCache {
+        public ValueTask<TResponse> GetOrCreateAsync<TRequest, TResponse>(IHandlerCachePolicy<TRequest, TResponse> policy, TRequest request,
+            Func<CancellationToken, ValueTask<TResponse>> factory, CancellationToken ct) {
+            return factory(ct);
+        }
+
+        public ValueTask InvalidateWithCommitAsync(IHandlerCacheInvalidationPolicy policy, CancellationToken ct) {
+            return ValueTask.CompletedTask;
+        }
     }
 
     // A command in a host that names no database: no unit of work that commits nothing stands in.

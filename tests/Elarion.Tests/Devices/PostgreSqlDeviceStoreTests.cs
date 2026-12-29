@@ -475,6 +475,7 @@ public sealed class TenantStoreDeviceTests(PostgreSqlMigrationsFixture fixture)
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
         });

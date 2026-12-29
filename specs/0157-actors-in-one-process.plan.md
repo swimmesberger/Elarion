@@ -194,7 +194,7 @@ Also `GLOSSARY.md` ("Actor" says one process; "Placement" goes; "Ordered stream"
 | From | What | Until then |
 |---|---|---|
 | durable objects | The compiler checks the key's type, as `Get<TFacade>(Guid key) where TFacade : IActorFacade<Guid>` does for actors: the generated interface names its key, and `IDurableObjects.Get` asks for it | A wrong key throws at run time. Slice 4 can ship, but this is what coordinators move to, so it should come first |
-| hints between nodes (spec 0150, whose plan has it now, because this one was built first) | A client-event topic can say that its publisher is on every node, so it stays in the node also with `Elarion.ClientEvents.PostgreSql` | Such an application gives the values out as a `StreamHub` behind `MapElarionStream`, which does not travel |
+| hints between nodes (spec 0150) | A client-event topic can say that its publisher is on every node, so it stays in the node also with `Elarion:SeveralNodes` | Built there: `[PublishedOnEveryNode]` |
 | map of the packages | `Elarion.Actors.PostgreSql` is gone. `Elarion.Coordination.PostgreSql` is one registration, one options class and a table: a package of its own or part of another | It keeps its name |
 
 ## Not verified

@@ -7,7 +7,7 @@ namespace Elarion.Abstractions.Connections;
 public static class ClientCallErrorCodes {
     /// <summary>
     /// No node has such a connection that is ready for calls. On a host with several nodes that lacks the package
-    /// <c>Elarion.Connections.PostgreSql</c> it is also the answer for a client on another node.
+    /// <c>Elarion.Connections</c> it is also the answer for a client on another node.
     /// </summary>
     public const string NotConnected = "client.not_connected";
 

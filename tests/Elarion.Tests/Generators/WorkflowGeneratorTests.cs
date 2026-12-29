@@ -46,8 +46,9 @@ public sealed class WorkflowGeneratorTests {
             .And.Contain("InputType = typeof(global::Sample.Deploys.DeployInput),")
             .And.Contain("(global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Sample.Deploys.DeployInput>)options.GetTypeInfo(typeof(global::Sample.Deploys.DeployInput))")
             .And.Contain("RunAsync = static (input, run) => new global::Sample.Deploys.SafeDeploy().RunAsync((global::Sample.Deploys.DeployInput)input, run),")
-            .And.Contain("Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Workflows, Module = \"Deploys\", Handler = \"SafeDeploy\"")
             .And.NotContain("System.Reflection");
+        File(result, "Sample_Deploys_DeploysModuleElarionModuleServices.WorkflowUses.g.cs").Should()
+            .Contain("Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Workflows, Module = \"Deploys\", Handler = \"SafeDeploy\"");
 
         Generated(result).Should().Contain(
                 "static partial void AddWorkflows(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)")

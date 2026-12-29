@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
@@ -241,10 +242,10 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     }
 
     [Fact]
-    public async Task Spec0073_FR012_AHostOnPostgreSql_HasTheHintsWithoutRegisteringThem() {
+    public async Task Spec0150_FR034_AHostOnPostgreSqlWithSeveralNodes_HasTheHintsWithoutRegisteringThem() {
         var host = await HostAsync();
 
-        host.Services.GetService<ISqlHints>().Should().BeOfType<PostgreSqlHints>();
+        host.Services.GetRequiredService<INodeHints>().Should().BeOfType<PostgreSqlHints>();
         host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<QueuesOptions>>().Value.WakeOtherNodes
             .Should().BeTrue();
     }
@@ -261,7 +262,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
         await worker.StartAsync(Ct);
         try {
             // The application's own store and the two tenants'.
-            await Wait.UntilAsync(() => ((PostgreSqlHints)node.Services.GetRequiredService<ISqlHints>()).Establishments >= 1 && worker.PollsByStore.Count == 3);
+            await Wait.UntilAsync(() => ((PostgreSqlHints)node.Services.GetRequiredService<INodeHints>()).Establishments >= 1 && worker.PollsByStore.Count == 3);
             await SettleAsync();
             var before = worker.PollsByStore;
             var tag = Tag();
@@ -277,7 +278,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
 
             await Wait.UntilAsync(() => atStart is not null, Soon);
 
-            ((PostgreSqlHints)web.Services.GetRequiredService<ISqlHints>()).Sent.Should().Be(1);
+            ((PostgreSqlHints)web.Services.GetRequiredService<INodeHints>()).Sent.Should().Be(1);
             // The look counts once it has started what it found, so the handler may run before that.
             await Wait.UntilAsync(() => worker.PollsByStore["acme"] > before["acme"], Soon);
             atStart!["globex"].Should().Be(before["globex"]);
@@ -294,6 +295,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     private TenantHost TenantNode(string catalog, Action<IServiceCollection> configure) {
         return TenantHost.Create(services => {
             services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddSeveralNodes();
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, Script);
             configure(services);
@@ -309,7 +311,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     }
 
     private static PostgreSqlHints Hints(JobTestHost host) {
-        return (PostgreSqlHints)host.Services.GetRequiredService<ISqlHints>();
+        return (PostgreSqlHints)host.Services.GetRequiredService<INodeHints>();
     }
 
     // The worker listens, and the poll its listening made has passed, so what wakes it next is a hint.
@@ -393,7 +395,7 @@ public sealed class SqliteJobWakeUpTests(SqliteJobStoreFixture fixture)
         var job = await web.EnqueueAsync(new PlainJob(Tag()));
         await worker.WaitForStateAsync(job.Id, JobState.Succeeded);
 
-        web.Services.GetService<ISqlHints>().Should().BeNull();
+        web.Services.GetRequiredService<INodeHints>().ReachesOtherNodes.Should().BeFalse();
         web.Services.GetRequiredService<QueueHints>().ReachesOthers.Should().BeFalse();
     }
 }

@@ -9,7 +9,7 @@ namespace Elarion.Tests.Settings;
 
 /// <summary>
 /// The settings store in the unit of work (ADR-0145): its write commits and rolls back with the business write of the
-/// same SQL session, and the in-process change notification is gated by that session's transaction — announced only
+/// same SQL session, and the watches hear of it with that session's transaction — announced only
 /// after commit, dropped on rollback, and, across a savepoint, announced only for the changes that survived the
 /// partial rollback. Each scenario runs in an EF Core host and an EF-free host.
 /// </summary>

@@ -1541,7 +1541,7 @@ reads `20`, as on EF Core. With the default maximum the token can follow the sor
 `QueryOffsetPageAsync(sql, query, Sort, ct)`, `QueryKeysetPageAsync(sql, query, Sort, query.Sort, ct)`.
 
 A statement that orders or limits its own rows is still read as a derived table; its order is not the page's. The
-paging calls are extension methods of `Elarion.Sql`, which references the provider-neutral `Elarion.Paging`.
+paging calls are extension methods of `Elarion.Sql`.
 
 `Order.SortBy` and the [column tokens](#sorting-by-a-column-a-request-names) `Order.SqlColumns` name the same columns
 for two uses: a column token splices a column into a statement you write (`SqlOrderBy`, any mapped column), a sortable
@@ -2037,8 +2037,9 @@ The tier runs each statement the way its provider runs it fastest
   `Max Auto Prepare=64` unless the connection string sets `Max Auto Prepare` itself. Npgsql prepares a statement once a
   connection ran it five times (`Auto Prepare Min Usages`); the server then skips parsing and planning it, which saved
   30 to 70 µs per execution of a read by key in a local measurement. A pooler in transaction mode must keep prepared
-  statements for this (PgBouncer 1.21 or later with `max_prepared_statements` above 0); behind one that cannot, set
-  `Max Auto Prepare=0`. A data source the host builds itself and passes to `AddElarionPostgreSql` keeps its own setting.
+  statements for this (PgBouncer 1.21 or later with `max_prepared_statements` above 0); behind one that does not, set
+  `Max Auto Prepare=0`, or a connection can run the statement another one prepared and return its rows without an error. A
+  data source the host builds itself and passes to `AddElarionPostgreSql` keeps its own setting.
   And every command the tier executes goes to Npgsql with positional parameters (`$1`, `$2`), which it sends without
   parsing the text. An interpolated statement numbers its own values; any other command is rewritten from `@name` once
   per text and the result kept. A statement still reads named wherever you see it (the generated constants,

@@ -11,7 +11,6 @@ using Elarion.Tests.Jobs;
 using Elarion.Tests.Services;
 using Elarion.Workflows;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -241,7 +240,7 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
             services.AddSingleton(PlainJobNamed(_name));
         });
         var plain = await HostAsync(configure: services => {
-            services.RemoveAll<QueueWorker>();
+            services.AddElarionQueues(static options => options.RunWorker = false);
             services.AddSingleton(PlainJobNamed(_name));
         });
 

@@ -273,11 +273,24 @@ _Avoid_: driver, backend (except in "feature-flag backend"), adapter (which name
 A package next to core that an application adds only when it uses it; core never depends on it.
 _Avoid_: plugin, extension package, add-on
 
+**Battery**:
+A capability an application picks by name and can do without: jobs, web push, agents. It is the unit of a package: one battery
+is one package, split only for a dependency its other users should not get or for a referencer that must not get the rest. What every
+application is built from (modules, handlers and their pipeline, events, the SQL session, role leases) is core and no battery
+(ADR-0305).
+_Avoid_: feature package, plugin, integration
+
 **Package default**:
 The registration a package publishes for the composition entry to call (`IElarionPackageDefaults`): what a host
-gets because it references the package, where it matters only when a composed module uses the capability or the host
-names a database (ADR-0152).
+gets without a call of its own (ADR-0152). The reference makes it available, and a **capability use** registers it
+(ADR-0306).
 _Avoid_: auto-registration, convention (which names a generator convention), package module
+
+**Capability use**:
+The recorded fact that something needs a capability (`ElarionCapabilityUse`): a composed module, a kernel service or a class of the host,
+by a declaration such as `[Auditable]` or by a constructor that takes the capability's contract, or the host itself, by saying so.
+The package defaults read it, and so does the refusal of a host with a gap.
+_Avoid_: capability requirement, dependency (which is a package or module reference)
 
 **Protocol package**:
 A package that defines a wire format and its dispatcher without binding a wire (`Elarion.JsonRpc`,
@@ -344,8 +357,8 @@ session; an extension of the list needs a decision record.
 _Avoid_: EF tier, host tier, EF Core support, EF integration
 
 **Scale tier**:
-The size Elarion's shipped defaults are built for: one to ten nodes, vertical first, on the one PostgreSQL the
-application already runs. Beyond it a seam is replaced; a default does not grow.
+The size Elarion is built for: one to ten nodes, vertical first, on the one PostgreSQL the application already runs. One
+node is the default, and what only several need is opt-in. Beyond it a seam is replaced; a default does not grow.
 _Avoid_: small scale, enterprise scale, supported scale
 
 ### Source generation
@@ -729,6 +742,11 @@ The row one running process renews to show that it lives; its messages go to oth
 no lease of its own: the worker and the attempt it was claimed with keep a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
+**Resting worker**:
+A worker of queues or journals that is alone on a host of one node. It asks the database when something is due, when a commit of its process tells it to,
+and twice a minute in any case, and leaves out what only finds other workers (ADR-0322). Its lease goes on.
+_Avoid_: idle worker (which has nothing to do, on any host), sleeping worker, single-node mode
+
 **Job across tenants**:
 A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
 belongs to the tenant it was enqueued in (ADR-0224).
@@ -803,10 +821,20 @@ certainly did not arrive (ADR-0311).
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
 **Hint**:
-A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
-so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
-interval and nothing else (ADR-0225).
+A short text without a guarantee by which a node tells every node of the host, itself included, that something changed (`INodeHints`, ADR-0300).
+It is sent after the commit when a poll would find the change anyway, and with the commit when nothing else would (`ICommitHints`). It says where to
+look and not what is there (only a client event travels whole), and a node knows when it may have missed one. It leaves the process only on a host with several nodes, there as a `NOTIFY` of PostgreSQL.
 _Avoid_: signal (a workflow's), notification, event, message
+
+**Eviction**:
+Taking the cached results of a tag out of the memory of every node, by a hint that goes with the commit of the command that made them old. A
+rollback evicts nothing (`[CacheInvalidate]`, ADR-0301).
+_Avoid_: purge, flush, cache clear
+
+**Current answer**:
+An answer that contains every change committed before the question, on whatever node. A request asks for it with `Cache-Control: no-cache`; work that
+is no request always gets it. It still comes from the cache when nothing changed (`ICacheFreshness`, ADR-0301).
+_Avoid_: fresh read, cache bypass, strong consistency
 
 **Durable object**:
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
@@ -949,7 +977,7 @@ _Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 **Key ring**:
 The keys ASP.NET Core Data Protection encrypts with, and their revocations. It protects secret settings, protected
 columns, device keys, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
-`Elarion.DataProtection.PostgreSql` keeps it in the application's database, under the master key (ADR-0261).
+`Elarion.DataProtection` keeps it in the application's database, under the master key (ADR-0261).
 _Avoid_: key store, keychain, DataProtection keys
 
 **Master key**:
@@ -989,7 +1017,8 @@ _Avoid_: device key (which signs a challenge), API token (an app password's), ac
 
 **Contact**:
 Any sign that a device is there: a request it signed in for, a message on its connection, a report, or an open connection
-whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270).
+whose endpoint demands an answer to its pings. The time of the last one is kept in its row (ADR-0270), on a host of one node
+minutes late, because the node answers it from memory (ADR-0322).
 _Avoid_: heartbeat (one way a device makes contact), ping
 
 **Presence**:
@@ -1045,6 +1074,22 @@ A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier'
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).
 The SQL tier's counterpart of an EF Core entity.
 _Avoid_: row record, entity (EF Core's term), row DTO, model
+
+**Search column**:
+A stored generated column that holds what people may look for in a record, folded by `elarion_search_text`: lower case, without
+accents, with one space for whatever is no letter or digit. `SearchPageAsync` compares it with what a person typed (ADR-0319,
+spec 0166).
+_Avoid_: search index (an index over it is optional), full-text column (that is a `tsvector`)
+
+**Similar hit**:
+A record that a search answers because its words resemble the typed ones, after no record contained them. The whole page is
+marked (`SearchPage<T>.Similar`); it needs `pg_trgm` (ADR-0319, spec 0166).
+_Avoid_: fuzzy match, suggestion (which offers other words)
+
+**Vector column**:
+A column of pgvector's type `vector` or `halfvec` that holds an embedding: the numbers a model computes from a text so that texts
+of similar meaning are near each other. A SQL record maps it as `float[]` (ADR-0319, spec 0166).
+_Avoid_: embedding field, vector store (a separate database)
 
 **Instance per tenant**:
 The usual model of tenancy: every tenant has a deployment of its own, with its process, configuration and database, and the
@@ -1383,7 +1428,7 @@ one assertion (ADR-0151).
 _Avoid_: load test, stress test, parallel test helper
 
 **Test fixture**:
-`ElarionTestFixture` in `Elarion.Testing.Sql`: an application's host started against a test database it leased and
+`ElarionTestFixture` in `Elarion.Testing`: an application's host started against a test database it leased and
 migrated, shared by the tests of a class, with a clean state per test — a test scope, or a reset for a test whose
 code commits (ADR-0154).
 _Avoid_: test host (the application's host inside it), test harness, database fixture, test server (which supplies
@@ -1754,7 +1799,7 @@ it splices into a statement as the column's name, never as a parameter, and is t
 _Avoid_: column constant (that is the mapper's `const string`), column name string, column reference, field
 
 **Database commands**:
-The commands `Elarion.Migrations` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
+The commands `Elarion.Sql` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
 `db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not in a tool outside it
 (ADR-0150).
 _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
@@ -1762,7 +1807,7 @@ _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
 **Application command line**:
 The commands an application answers with `dotnet run --` (or its published executable) once its host calls
 `builder.RunElarionCommandAsync(args)` before it builds: `composition` from Elarion core, the database commands from
-`Elarion.Migrations`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
+`Elarion.Sql`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
 _Avoid_: CLI, dotnet tool, command-line tool, console commands
 
 **Required data**:

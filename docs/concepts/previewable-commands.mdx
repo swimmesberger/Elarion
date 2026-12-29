@@ -121,11 +121,9 @@ The preview rolls back the **database transaction**. Everything enlisted in it g
 jobs, messages and integration events (in the journal, or buffered by the in-memory tier), PostgreSQL blob commits, settings
 writes and the [audit](/docs/concepts/auditing) success record. Anything outside it stays done:
 
-- **Client events** are broadcast when they are published. They are re-query hints, so a preview's event only makes
+- **Client events** are sent when they are published. They are re-query hints, so a preview's event only makes
   clients re-read unchanged data; harmless, but publish them as integration events or skip them when `Preview` is set
   if the noise matters.
-- **Cache invalidation** (`[CacheInvalidate]`) runs after a successful result, preview or not. It only costs a
-  re-computation.
 - **External calls** — a payment provider, an e-mail, an Azure blob commit, an HTTP request — happen for real. Check
   `command.Preview` and skip them, or better, move them into a job or behind an integration event, which rolls back with
   the preview.

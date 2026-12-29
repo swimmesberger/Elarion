@@ -51,13 +51,12 @@ That is the format of [Standard Webhooks](https://www.standardwebhooks.com), for
 ```bash
 dotnet add package Elarion.Webhooks
 dotnet add package Elarion.DataProtection
-dotnet add package Elarion.DataProtection.PostgreSql
 ```
 
 A host composed with `builder.AddElarion(…)` that names PostgreSQL needs no line of code. The
-[migration plan](/docs/capabilities/migrations) creates the tables. The two other packages encrypt the secrets of the endpoints and keep
-the [key ring](/docs/capabilities/key-ring) they are encrypted with in the database; outside Development the key ring needs its master
-key. Any other host calls `services.AddElarionWebhooks(configuration)` and registers an `IColumnProtector`.
+[migration plan](/docs/capabilities/migrations) creates the tables. `Elarion.DataProtection` encrypts the secrets of the endpoints
+and keeps the [key ring](/docs/capabilities/key-ring) they are encrypted with in the database, once it has its master key; outside
+Development the host does not start without one or a place of your own for the key ring. Any other host calls `services.AddElarionWebhooks(configuration)` and registers an `IColumnProtector`.
 
 Then say who may enter an endpoint. Nobody may until you do:
 

@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>Appends the entries of one journal (ADR-0275).</summary>
@@ -6,6 +8,7 @@ namespace Elarion.Abstractions.Journals;
 /// number after the commit.
 /// </remarks>
 /// <typeparam name="T">The journal's type, a class with <see cref="JournalAttribute"/>.</typeparam>
+[UsesCapability(ElarionCapability.Journals)]
 public interface IJournal<in T> where T : class {
     /// <summary>Appends <paramref name="entry"/>.</summary>
     /// <remarks>

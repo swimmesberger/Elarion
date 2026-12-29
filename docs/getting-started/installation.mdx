@@ -27,16 +27,14 @@ client generation and frontend contributions. You only install the pieces you us
 | --- | --- | --- |
 | `Elarion.Abstractions` | Contract-only assemblies (comes transitively with `Elarion`) | Attributes and contracts: `[AppModule]`, `[Operation]`, `[Service]`, `[Job]`, `IHandler<,>`, `Result<T>`, `AppError`. |
 | `Elarion` | Application / host | Runtime primitives: decorators, node timers, current-user abstraction, and the default authorizer. Depends only on `Microsoft.Extensions.*` abstractions (ADR-0017). **Bundles the Elarion source generator** (handlers, services, modules, RPC/HTTP/MCP maps, validation resolvers, resilience policies, jobs and schedules, node timers, event consumers). |
-| `Elarion.Caching` | Application / host | `HybridCache`-backed default `IHandlerCache` for handler result caching, registered by the host's `builder.AddElarion(…)` when a handler caches. **Required by `[Cacheable]`/`[CacheInvalidate]`** (kept out of core, ADR-0017). |
 | `Elarion.Resilience` | Application / host | Microsoft/Polly-backed default `IResiliencePipelineRunner`, registered by `builder.AddElarion(…)` with the generated policies when a handler is `[Resilient]`. **Required by `[Resilient]` on a handler** (kept out of core, ADR-0017). |
 | `Elarion.RateLimiting` | Application / host | Counts the calls of operations with `[RateLimit]`: `builder.Services.AddElarionRateLimit(…)` registers each policy. **Required by those operations**: the host does not start without it. |
 | `Elarion.Validation` | Application | `Microsoft.Extensions.Validation`-backed default `IRequestValidator`, registered by `builder.AddElarion(…)` — **required to enforce the DataAnnotations validation attributes on request DTOs** (without it an annotated request is the build error `ELVAL002`). See [Validation](/docs/concepts/validation). |
 | `Elarion.FeatureFlags.OpenFeature` | Application / host | The `IBackendFeatureFlagEvaluator` over OpenFeature for `[BackendFeatureFlag]`s — `services.AddElarionOpenFeature()`. Bring your own OpenFeature provider. |
 | `Elarion.FeatureFlags.FeatureManagement` | Application / host | Batteries-included config-driven flags via the Microsoft.FeatureManagement OpenFeature provider — `services.AddElarionFeatureManagement(configuration)`. |
-| `Elarion.Sql` | Application | The SQL tier: `[SqlRecord]` SQL records, the scoped `ISqlSession` handlers inject, and injection-safe SQL interpolation. **Bundles the SQL source generator** (row mappers, key statements, the checks against the schema snapshot). See [SQL mapping](/docs/capabilities/sql-mapping). |
+| `Elarion.Sql` | Application | The SQL tier: `[SqlRecord]` SQL records, the scoped `ISqlSession` handlers inject, and injection-safe SQL interpolation. **Bundles the SQL source generator** (row mappers, key statements, the checks against the schema snapshot). It also holds the migration plan: embedded `V{version}__{description}.sql` scripts and C# code steps, applied before the host reports ready (`AddElarionMigrations`), and the database commands (`db status`, `db snapshot`, `migration add`). See [SQL mapping](/docs/capabilities/sql-mapping) and [Migrations](/docs/capabilities/migrations). |
 | `Elarion.Sql.PostgreSql` | Host | Names the database: `UsePostgreSql(connectionString)` in `builder.AddElarion(…)` registers one `NpgsqlDataSource` for every subsystem, the SQL session that is the unit of work, and the PostgreSQL engine of the migration plan. |
 | `Elarion.Sql.Sqlite` | Host | The same for a single-node or edge host on a local file: `UseSqlite(connectionString)`. |
-| `Elarion.Migrations` | Host (comes with either provider) | The migration plan: embedded `V{version}__{description}.sql` scripts and C# code steps, applied before the host reports ready (`AddElarionMigrations`), and the database commands (`db status`, `db snapshot`, `migration add`). See [Migrations](/docs/capabilities/migrations). |
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage and upload staging on the SQL session, with Npgsql content I/O and migration streams of their own. |
 | `Elarion.Typst` | Infrastructure / host | PDF rendering with Typst — `services.AddElarionTypst()`. Its build targets bundle the pinned, checksum-verified Typst binary into every executable that references it. See [PDF documents](/docs/capabilities/pdf-documents). |
@@ -61,11 +59,9 @@ client generation and frontend contributions. You only install the pieces you us
 </Callout>
 
 <Callout type="warn">
-  **Caching and resilience are opt-in packages (ADR-0017).** The `HybridCache`-backed handler cache lives in
-  `Elarion.Caching` and the Polly-backed resilience runner in `Elarion.Resilience` — neither ships in `Elarion`
-  core. If you use `[Cacheable]`/`[CacheInvalidate]`, reference `Elarion.Caching`; if you use `[Resilient]`
-  handlers, reference `Elarion.Resilience`. The host registers each one because a
-  module uses it, and refuses to start, naming the handler, when a module uses one whose package is missing.
+  **Resilience is an opt-in package (ADR-0017).** The Polly-backed runner lives in `Elarion.Resilience` and does not
+  ship in `Elarion` core. If you use `[Resilient]` handlers, reference it. The host registers it because a
+  module uses it, and refuses to start, naming the handler, when a module uses it and the package is missing.
 </Callout>
 
 ## Application project

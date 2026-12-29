@@ -81,6 +81,7 @@ public static class ClientCommandsServiceCollectionExtensions {
         services.RemoveAll<IClientCommandInbox>();
         services.AddScoped<IClientCommandInbox, ClientCommandInbox>();
         services.TryAddSingleton<ClientCommandLayer>();
+        services.AddElarionNodeHints();
         services.TryAddSingleton<ClientCommandWakes>();
         services.TryAddSingleton<ClientCommandCatalog>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ClientCommandCatalog>(

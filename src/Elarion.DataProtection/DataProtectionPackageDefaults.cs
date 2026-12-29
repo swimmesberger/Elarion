@@ -1,5 +1,6 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Protection;
 using Elarion.DataProtection.KeyRing;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,8 +11,8 @@ namespace Elarion.DataProtection;
 
 /// <summary>
 /// The default registration of <c>Elarion.DataProtection</c> (ADR-0152, spec 0056): the Data Protection column protector,
-/// registered when a composed module uses protected columns or sends mails, whose confidential ones are such columns
-/// (spec 0158), and the start check that refuses a host outside
+/// registered when something uses protected columns, sends mails, whose confidential ones are such columns (spec 0158), or
+/// sends webhooks, whose secrets are (spec 0159), and the start check that refuses a host outside
 /// Development whose key ring is not persisted, or is persisted off the file system without being encrypted at rest
 /// (ADR-0227).
 /// </summary>
@@ -21,7 +22,7 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <summary>The sentence the host refuses to start with when the key ring is not persisted.</summary>
     internal const string UnpersistedKeyRing =
         "Protected columns need a persisted Data Protection key ring outside Development: "
-        + "reference Elarion.DataProtection.PostgreSql, or call PersistKeysToDbContext, "
+        + "run the host on PostgreSQL (UsePostgreSql), where Elarion.DataProtection keeps the key ring in the database, or call "
         + "PersistKeysToFileSystem or another PersistKeysTo… on AddDataProtection(); Data Protection's fallback keeps the "
         + "keys on this machine, or in memory in a container, and every protected column is lost with them.";
 
@@ -35,12 +36,24 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Uses(ElarionCapability.ProtectedColumns) || elarion.Uses(ElarionCapability.Mail)
-            || elarion.Uses(ElarionCapability.Webhooks))
-            elarion.Services.AddElarionColumnProtection();
+        // A protector the host registers itself with AddElarionColumnProtection, before or after, is checked whoever uses it.
+        var isDefault = (elarion.Uses(ElarionCapability.ProtectedColumns) || elarion.Uses(ElarionCapability.Mail)
+                                                                          || elarion.Uses(ElarionCapability.Webhooks))
+                        && elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IColumnProtector));
+        if (isDefault) elarion.Services.AddElarionColumnProtection();
 
-        // Also for a protector the host registered itself with AddElarionColumnProtection: the check reads what was built.
-        elarion.CheckAtStart(static provider => KeyRingGap(provider));
+        elarion.CheckAtStart(provider => !isDefault || Protects(provider) ? KeyRingGap(provider) : null);
+    }
+
+    // A module that is switched off here protects nothing on this node. A use that may go without a protector counts: there is one
+    // now, and what it encrypts is lost with the keys.
+    private static bool Protects(IServiceProvider provider) {
+        return provider.GetServices<ElarionCapabilityUse>().Any(use => !use.IsModuleSwitchedOff && use.Capability switch {
+            ElarionCapability.ProtectedColumns or ElarionCapability.Webhooks => true,
+            // ASP.NET Core Identity would send its mails in every host that has it, also in one without a mailer.
+            ElarionCapability.Mail => provider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IMailer)),
+            _ => false
+        });
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text;
+using Elarion.Abstractions.Hosting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Data.Sqlite;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -111,6 +112,12 @@ public sealed record BenchmarkHostOptions {
 
     /// <summary>Whether OpenTelemetry records traces and metrics (default: yes, as in a deployed application).</summary>
     public bool Telemetry { get; init; } = true;
+
+    /// <summary>
+    /// Names the PostgreSQL database of the Elarion host instead of SQLite in memory, for what only several nodes have. The
+    /// benchmark gives it, so that this application, and the code generated for it, is the same on both.
+    /// </summary>
+    public Action<IElarionBuilder>? PostgreSql { get; init; }
 
     /// <summary>The command-line arguments handed to the host builder.</summary>
     public string[] Args { get; init; } = [];

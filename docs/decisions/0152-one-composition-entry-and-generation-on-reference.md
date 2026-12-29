@@ -10,6 +10,8 @@ status: stable
 - Date: 2026-12-07
 - Supersedes: [ADR-0135](0135-the-host-registers-the-kernel-services-with-one-generated-method.md) (the kernel
   services are registered by the composition entry, not by a method the host declares)
+- Amended by: [ADR-0306](0306-a-reference-makes-a-default-available-and-a-use-registers-it.md) (a package default registers a store
+  when it is used, not when its package is referenced)
 - Related: [ADR-0140](0140-the-module-model.md) (the module model, its switches and its manifest),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (the SQL session the database option registers),
   [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the stores the database option

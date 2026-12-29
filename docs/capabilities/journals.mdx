@@ -135,6 +135,10 @@ A failing entry holds up its key and nothing else:
 
 `batch.Fail(index, error)` does the same for one entry of a batch without failing the others.
 
+An entry this build cannot read, because a newer one wrote it with a type or a value this one does not know, goes the same way
+without an attempt. It waits in the private queue for a node that can read it, with the later entries of its key behind it, and is
+dead [after an hour](/docs/capabilities/queues#a-message-this-build-cannot-read).
+
 When entry after entry fails, the cause is usually not in the entries but in what they all need, a service that is down
 for example. The consumer then waits longer and longer before each next entry, up to ten minutes, until one succeeds, so it
 does not turn a whole journal into dead entries. A handler that knows how long to wait answers
@@ -193,8 +197,8 @@ function follow(id) {
   whose order is quiet does not get there while it is connected: the stream sends it the journal's position about once a
   minute when other entries pass.
 - **Tenants.** The stream has the entries of the caller's tenant, in no tenant those of none.
-- **What it costs.** The streams of one journal on one node share one look for new entries, once a second and after each
-  append, and hold no database connection while they wait. A browser far behind reads its own pages. A node without
+- **What it costs.** The streams of one journal on one node share one look for new entries, after each append and once a second, or every 30 seconds on
+  the [only node](/docs/capabilities/node-hints#what-one-node-leaves-out), and hold no database connection while they wait. A browser far behind reads its own pages. A node without
   consumers serves streams too.
 
 Use it for facts a person follows: the course of an order, a log, a feed. Prices and progress that change many times a second
@@ -242,8 +246,8 @@ the consumer's private queue.
   node that cannot renew its lease cancels the tokens of its running calls when nine tenths of it are over, before another
   node may take them over. On SQLite the other processes start no call while one misses its renewals, until it renewed or
   had the file to itself for a second: one of them alone could keep the file for longer than a lease.
-- **Polling:** an append wakes the consumers of every node. Besides, each node looks once a second with one statement for
-  all consumers, however many there are.
+- **Polling:** an append wakes the consumers of every node of a host with [`Elarion:SeveralNodes`](/docs/capabilities/node-hints). Besides, each node looks once a second with one statement for
+  all consumers, however many there are. The [only node](/docs/capabilities/node-hints#what-one-node-leaves-out) on PostgreSQL looks every 30 seconds.
 - **Scale:** a journal is for one to ten nodes on one PostgreSQL. Beyond that tier use a log such as Kafka beside Elarion.
 
 ## Building a layer on the journal

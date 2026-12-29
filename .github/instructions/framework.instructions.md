@@ -17,8 +17,16 @@ reference. Start an application/module assembly with `Elarion`, then add only th
 it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot take runtime behavior.
 
 - Core packages stay independent of ASP.NET Core, EF Core, and concrete providers. Provider/host packages
-  are opt-in siblings, not dependencies pulled into `Elarion` or `Elarion.Abstractions`.
-- The SQL session is the way to data: a host pairs `Elarion.Sql` with `Elarion.Migrations` and exactly one provider. EF
+  are opt-in siblings, not dependencies pulled into `Elarion` or `Elarion.Abstractions`. `Elarion` references
+  `Elarion.Abstractions` alone, and `Elarion.Sql` does not reference `Elarion`; `PackageGraphTests` holds both.
+- A package is a battery with everything it needs, a store included, or one of core. It is split only for a third-party
+  dependency or an ASP.NET Core half that others should not get, or for somebody who references a part alone (ADR-0305). "It is
+  a store" is no reason. A namespace may be older than its package: a move keeps namespaces, migration streams, table names and
+  stored values.
+- No package opens its internals to another one; `tools/check_repo.py` refuses it. What another package needs is public (with
+  `[EditorBrowsable(EditorBrowsableState.Never)]` and a sentence when only framework packages and generated code call it), or
+  shared source under `src/Shared/` when it is mechanics without shared state.
+- The SQL session is the way to data: a host pairs `Elarion.Sql` with exactly one provider. EF
   Core is an adapter with a closed list of features (ADR-0303), for an application that has a `DbContext`. Do not add a
   feature, member, option, attribute or diagnostic to it, nor a reference to EF Core, `IQueryable` or an expression tree
   anywhere else, without a decision record that changes the list; `tools/check_repo.py` and `AdapterSurfaceTests` hold
@@ -57,7 +65,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - The composition entry (`builder.AddElarion(…)`, `app.UseElarion()`, `app.MapElarion()`, ADR-0152) and the generated
   bootstrapper underneath it are the canonical registration/mapping path; a package that registers something
   publishes an `IElarionPackageDefaults` rather than asking the host for a call, and a capability a composed module
-  uses without a provider refuses the host, never falls back silently. Modules
+  uses without a provider refuses the host, never falls back silently. A default registers a store, a table, a worker or a
+  connection only for a use (`IElarionBuilder.Uses`, ADR-0306), leaves a store and every single service the host registered
+  before alone (`src/Shared/HostRegistrations`), and reads its section of the configuration itself; every contract an application injects names its capability with `[UsesCapability]`.
+  The key ring is the one exception. `RegistrationByUseTests` holds the rule. Modules
   own handlers, services, validators, jobs, consumers, actors, and client-event topics by namespace. Do not
   add flat, ungated handler maps or manually duplicate generated default registrations.
 - Core modules map unconditionally; feature modules are enabled through configuration and must disappear

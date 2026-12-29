@@ -72,6 +72,10 @@ under, exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that
 - A command is sent with `POST`. A query (an operation the schema marks `readOnly`) is sent with `QUERY` (RFC 10008),
   at the same URL with the same body; `queryMethod: 'POST'` sends queries with `POST` instead, for a deployment where
   something between browser and host refuses the method.
+- For five seconds after a command, a client event or a (re)connect of the events client, a query asks for a
+  [current answer](https://elarion.wimmesberger.dev/docs/capabilities/caching#ask-for-a-current-answer): it is sent with `fetch`'s cache mode `no-cache`,
+  and the browser adds `Cache-Control: max-age=0` without a preflight. All generated clients of a page share the
+  moment. A `fetch` of your own passes the whole `init` on.
 - The body is the params DTO as JSON (`{}` when there are none), with `Content-Type: application/json` and
   `Accept: application/json, application/problem+json`. An idempotent operation's key travels in the
   `Idempotency-Key` header.
@@ -105,7 +109,10 @@ The `headers` function sees what a request is for: `methods` holds the one opera
 upload to the blob endpoint.
 
 Result validation is enabled by default through `rpcResultSchemas`. Use `transformResult` for app-specific normalization
-before validation, or set `validateResults: false` when another layer validates responses.
+before validation, or set `validateResults: false` when another layer validates responses. An answer of a server that is
+newer than the client passes with what the client does not know: an enum value, a kind of a union with a discriminator, a
+member, and a value outside a declared limit. An answer with a known member missing or of another type throws
+`RpcResultValidationError`, with the method, the field errors and the Zod error as `cause`.
 
 Params validation is also enabled by default through `rpcParamsSchemas`: every call is checked against the exported schema's constraints (lengths, ranges, patterns, formats) before the request is sent, and a failure
 throws `RpcParamsValidationError` locally — naming the method, with the underlying Zod error as `cause` — so tier-1

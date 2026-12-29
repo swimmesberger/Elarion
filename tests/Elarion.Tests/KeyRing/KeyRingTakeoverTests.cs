@@ -53,6 +53,16 @@ public sealed class KeyRingTakeoverTests(KeyRingFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task AHostThatMovedItsKeyRing_AndLosesTheMasterKey_IsRefused_AndDoesNotGoBackToTheOldPlace() {
+        var settings = await SettingsAsync(OldDirectory);
+        await using (await KeyRingNode.StartAsync(settings, Ct)) { }
+
+        var refusal = await KeyRingNode.RefusalAsync(settings with { MasterKey = null }, Ct);
+
+        refusal.Should().Contain("This database holds the application's key ring").And.Contain("Elarion:KeyRing:MasterKey is not set");
+    }
+
+    [Fact]
     public async Task Spec0100_FR026_AKeyRingKeptThroughEfCore_EncryptedWithACertificate_IsTakenOver() {
         using var certificate = Certificate();
         var database = await fixture.CreateDatabaseAsync(Ct);

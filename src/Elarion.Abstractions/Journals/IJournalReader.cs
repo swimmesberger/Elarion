@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
@@ -21,6 +23,7 @@ namespace Elarion.Abstractions.Journals;
 /// </code>
 /// </example>
 /// <typeparam name="T">The journal's type, a class with <see cref="JournalAttribute"/>.</typeparam>
+[UsesCapability(ElarionCapability.Journals)]
 public interface IJournalReader<T> where T : class {
     /// <summary>
     /// Fixes where the stream starts and answers it. What is appended after the call returns is in it, so a caller that then

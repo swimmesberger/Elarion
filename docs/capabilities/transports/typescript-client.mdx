@@ -62,12 +62,13 @@ The generated files type-check under `strict`, and also with `exactOptionalPrope
   Move both sides together: bump the backend packages and the generator in the same change.
 </Callout>
 
-The emitted Zod schemas are **constraint-aware**: the DataAnnotations attributes on the server's
+The Zod schemas of **params** are constraint-aware: the DataAnnotations attributes on the server's
 request DTOs flow through the exported schema into the client (see
 [Validation](/docs/concepts/validation)) — `minLength`/`maxLength` become `.min()`/`.max()`,
 `pattern` becomes `.regex(new RegExp(...))`, `minimum`/`maximum` become `.gte()`/`.lte()` (exclusive
 bounds `.gt()`/`.lt()`), `minItems`/`maxItems` become array `.min()`/`.max()`, integers get `.int()`,
-and the `uuid`/`email`/`uri` formats become `.uuid()`/`.email()`/`.url()`.
+and the `uuid`/`email`/`uri` formats become `.uuid()`/`.email()`/`.url()`. The schemas of answers check no limit, see
+[Result validation](#result-validation).
 
 An attribute's explicit message (`x-elarion-error-messages`, see
 [Error messages](/docs/concepts/validation#error-messages)) becomes the check's message argument, so the
@@ -137,6 +138,10 @@ exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that adds a
   at the same URL with the same body; `queryMethod: 'POST'` sends queries with `POST` instead, for a deployment where
   something between browser and host refuses the method. A cross-origin `QUERY` is preflighted, so the host's CORS
   policy must allow the method.
+- For five seconds after a command, a client event or a (re)connect of the events client, a query asks for a
+  [current answer](/docs/capabilities/caching#ask-for-a-current-answer): it is sent with `fetch`'s cache mode `no-cache`,
+  and the browser adds `Cache-Control: max-age=0` without a preflight. All generated clients of a page share the
+  moment. A `fetch` of your own passes the whole `init` on.
 - The body is the params DTO as JSON (`{}` when there are none), with `Content-Type: application/json` and
   `Accept: application/json, application/problem+json`. An idempotent operation's key travels in the
   `Idempotency-Key` header.
@@ -304,15 +309,18 @@ public sealed record Response(ProductLookup Result);
 ```ts
 // rpc-types.ts
 result: { name: string; stock: number } | { reason: number }
-// rpc-schemas.ts
-result: z.union([z.strictObject({ ... }), z.strictObject({ ... })])
+// rpc-schemas.ts: the exact cases first, then the same ones with members this client does not know
+result: z.union([z.strictObject({ ... }), z.strictObject({ ... }), z.object({ ... }).passthrough(), z.object({ ... }).passthrough()])
 ```
 
 - **Object cases need a classifier on the server.** Out of the box System.Text.Json picks a case by JSON token kind
   only, so a union of two object cases cannot be deserialized. `JsonUnionTypeStructuralClassifier` picks the case by
   its property names; give each case a property the others lack (or mark distinguishing properties `required`).
-- **Object cases are strict on the client.** They are emitted as `z.strictObject`, so like the server's classifier a
-  payload carrying another case's property matches no case instead of being stripped into the first one.
+- **Object cases are strict in params.** They are emitted as `z.strictObject`, so like the server's classifier a
+  payload carrying another case's property matches no case instead of being stripped into the first one. In an
+  [answer](#result-validation) the exact cases are tried first and then the same ones open, so a property a newer server
+  added passes and is kept. A case the client does not know fails there, because nothing in the payload names it. When cases
+  may be added later, use a [record with a discriminator](#a-polymorphic-record-maps-to-a-discriminated-union).
 - **Nullability follows the declaration**, like any other property: a `ProductLookup` property is required, a
   `ProductLookup?` one optional and nullable. A `default` union holds no case and serializes as `null`, so give a
   non-nullable union property a value.
@@ -328,7 +336,7 @@ Validation attributes on the case types are enforced on the active case, at the 
 An abstract record with `[JsonPolymorphic]` and one `[JsonDerivedType]` per case is written with a type discriminator,
 a property whose value names the case. The schema exports it as `anyOf`, one object schema per case, each with the
 discriminator as a `const` and required; the generator turns that into a TypeScript union the discriminator narrows and
-a Zod `z.union` of strict objects:
+a Zod `z.union`, of strict objects in params:
 
 ```csharp
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
@@ -366,6 +374,7 @@ function display(field: RpcParams<'fields.save'>['value']): string {
 
 - **Params validation refuses a value of no case**: a `kind` no case declares, a case without its `kind`, and a case
   whose value has another JSON type (`{ kind: "number", value: "12" }`) fail before the request is sent.
+- **An answer lets a kind the client does not know pass** unchanged, see [Result validation](#result-validation).
 - **The discriminator's name is the record's** (`TypeDiscriminatorPropertyName`, `$type` when the attribute sets none),
   and so are the case names.
 - **A `decimal` is a JS `number`** here like anywhere else, so it keeps 15 to 17 significant digits on the client. For
@@ -626,7 +635,8 @@ the wire refuses before a handler (`operation.not_found`, `request.method_not_al
 `request.unsupported_media_type`, see
 [Answers and error codes](/docs/capabilities/transports/operations#answers-and-error-codes)) is an `RpcError` with
 that code. A network failure, or an error answer without a problem details body, throws `RpcTransportError`; a success
-body that is not JSON throws `RpcProtocolError`.
+body that is not JSON throws `RpcProtocolError`, and one that does not have the shape the client expects throws
+[`RpcResultValidationError`](#result-validation).
 
 ### Timeouts, error mapping and retries
 
@@ -654,7 +664,7 @@ const queryClient = new QueryClient({
   2147483647 ms; the build refuses any other value with `ELRPC013`, so a typo cannot silently fall back to the
   client's default. The caller's own `AbortSignal` still cancels, and its abort is never reported as a timeout.
 - **Error mapping.** `mapError(error, context)` receives every error a call throws — `RpcError`,
-  `RpcTransportError`, `RpcTimeoutError`, a params or protocol error, a network failure — and what it returns is
+  `RpcTransportError`, `RpcTimeoutError`, a params, result or protocol error, a network failure — and what it returns is
   thrown instead (`undefined` keeps the original). Keep the original as `cause`: `isRetryable`,
   `isServiceUnavailable` and the decision helpers look through it.
 - **Retries.** `isRetryable(error)` is true for a network failure, a timeout, a `408`, `429` or `5xx` transport
@@ -662,7 +672,7 @@ const queryClient = new QueryClient({
   concurrent one (`concurrency.contended`, `concurrency.locked`, see
   [concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)), and false for every
   answer the server decided (validation, not found, conflict — `concurrency.conflict` among them, which asks the user
-  to reload first — forbidden, unauthorized, business rule, a decision), a params or protocol error and a call the
+  to reload first — forbidden, unauthorized, business rule, a decision), a params, result or protocol error and a call the
   caller aborted.
 
 An unexpected server error (an exception, `code: "internal"`) carries a support reference in `error.reference` —
@@ -973,6 +983,49 @@ function fieldErrorsOf(error: unknown): Record<string, string[]> | undefined {
 Result validation runs by default through `rpcResultSchemas`. Use `transformResult` for app-specific
 normalization before validation, or set `validateResults: false` when another layer validates
 responses.
+
+A page stays open while the server is deployed, so an answer may come from a server that is newer than the client. What only
+a newer server sends therefore passes, in a result, an event and the data of a declared error:
+
+| The answer has | Result |
+| --- | --- |
+| An enum value the client does not know | Passes, if it has the JSON type of the known ones |
+| An object of a kind the client does not know, where a [discriminator](#a-polymorphic-record-maps-to-a-discriminated-union) names the kind | Passes unchanged |
+| A member the client does not know | Passes and is left out of the result; a union without a discriminator keeps it |
+| A text, number or list outside its declared limits: length, range, decimals, pattern, format | Passes |
+| A known member that is missing or has another JSON type | Fails |
+| An object that fits no case of a union without a discriminator | Fails |
+
+An answer that fails throws `RpcResultValidationError` with the `method`, `readOnly` (whether it is a query), `fieldErrors` by
+the path in the answer, and the Zod error as `cause`. The call succeeded on the server: a command was carried out.
+
+### A value the types do not name
+
+The TypeScript types name the values the client was generated with, so a complete `switch` and a complete table compile
+without a branch for others, and a value added to the enum is a compile error in both after the next generation. At run time a
+value that is not in the type can arrive, so give a label and a `switch` something to show for it:
+
+```ts
+type Status = RpcMethods['invoices.get']['result']['status']
+
+const labels: Record<Status, string> = { Draft: 'Draft', Paid: 'Paid' }
+
+// The value itself until the page is updated, instead of an empty cell.
+export const statusLabel = (status: Status): string => labels[status] ?? status
+
+export function describe(payment: Payment): string {
+  switch (payment.kind) {
+    case 'paid': return `Paid on ${payment.at}`
+    case 'sent': return 'Sent'
+    // Not reachable for the compiler, which goes on checking that every known kind has a case.
+    default: return otherKind(payment)
+  }
+}
+
+const otherKind = (payment: never): string => String((payment as { kind: unknown }).kind)
+```
+
+A lint rule that calls `?? status` unnecessary reads the type alone; turn it off for that line.
 
 ## Tracing with OpenTelemetry
 

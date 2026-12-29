@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Messaging.Journals;
 
@@ -104,6 +105,17 @@ internal sealed record StoredEvent {
 
     public required Func<object, JsonSerializerOptions, string> Serialize { get; init; }
     public required Func<string, JsonSerializerOptions, object> Deserialize { get; init; }
+
+    /// <summary>Reads a stored event.</summary>
+    /// <exception cref="UnreadablePayloadException">This build cannot read it.</exception>
+    public object Read(string body, JsonSerializerOptions options) {
+        try {
+            return Deserialize(body, options);
+        }
+        catch (Exception ex) {
+            throw UnreadablePayloadException.Of(ex, Type, options);
+        }
+    }
 }
 
 /// <summary>A consumer of an integration event.</summary>

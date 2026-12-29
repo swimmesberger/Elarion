@@ -105,7 +105,7 @@ entities on an EF Core context scopes them [there](/docs/capabilities/entity-fra
 ### Cached reads — keyed by tenant
 
 A [`[Cacheable]`](/docs/capabilities/caching) hit returns a stored result without running the handler,
-so the read filter never sees it. `Elarion.Caching` closes that gap itself: when `ITenantContext` is
+so the read filter never sees it. The cache closes that gap itself: when `ITenantContext` is
 registered, the tenant in scope is part of every cache key and tag, for `Global` and `CurrentUser`
 scope alike.
 
@@ -209,6 +209,10 @@ Row-level security does not apply to a superuser or a login with `BYPASSRLS`: th
 (`TenantRowsLoginSkipsPolicies`) when its login is one. SQLite has no row-level security; `EnforceTenantRows()` throws
 there, and the predicate and `ELSQL068` are the guard.
 
+**Connect to the server itself, not to a pooler in transaction mode** such as PgBouncer. `elarion.tenant` belongs to the
+connection, and the pooler hands connections from one client to the next, so a statement can run in the tenant another
+client set. The host cannot tell a pooler from the server and does not warn.
+
 **What the policy guards against.** It catches a statement that forgot the tenant: a hand-written query without the
 predicate, a connection opened past the session, an EF Core query. It does not stop SQL that the application's own
 login runs on purpose. `elarion.tenant` is a setting any login sets for itself, so a connection that runs
@@ -219,6 +223,29 @@ can switch as well. Against injection, the defense is parameterised SQL: the ses
 a parameter, has no statement built from a string, and warns with `ELSQL042` on text spliced with `Verbatim`. Tenants
 that must stay apart even from the application's own login need a [store per tenant](/docs/capabilities/tenant-stores)
 or a login per tenant.
+
+#### Behind a connection pooler
+
+`EnforceTenantRows()` needs a connection string that names the PostgreSQL server itself. `elarion.tenant` belongs to the
+database session, and a pooler in transaction mode, such as PgBouncer, gives each transaction another session. The policy
+would read the tenant that another client set there, or every row if that client was in the system scope.
+
+So the framework refuses such a connection instead of running on it:
+
+- **The SQL session and an EF Core context on it** throw an `InvalidOperationException` that names `EnforceTenantRows()`,
+  before the first statement of a scope runs. No tenant is set, so none is left behind for another client.
+- **`db migrate`** throws the same before it takes its lock or changes anything.
+- **The host** logs the error `TenantRowsBehindPooler` when it starts. With `Multiplexing=true` in the connection string,
+  where Npgsql itself runs each statement in any session, it does not start.
+
+The check is part of the statement that sets the tenant, so it costs no round trip, and a host without
+`EnforceTenantRows()` does not run it. It compares the process id that PostgreSQL gave the connection at its login with
+the one that runs the statement. It therefore refuses everything that answers the login in the server's place: a pooler in
+session mode as well, and a hosting provider's proxy that makes up its own id, although a session would stay with its
+client there. A proxy that only passes the bytes on, such as a TCP load balancer, is not affected.
+
+Without `EnforceTenantRows()` a pooler does not weaken rows per tenant: the predicate is part of each generated statement
+and needs no setting. A hand-written statement then has no second guard but the build's warning.
 
 ## Work that spans every tenant
 

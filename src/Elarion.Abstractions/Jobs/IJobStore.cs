@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Elarion.Abstractions.Jobs;
 /// Scoped, as <see cref="IJobs"/> is: every call runs on the scope's SQL session, in its transaction when one is open, and
 /// in the scope's tenant.
 /// </remarks>
+[UsesCapability(ElarionCapability.Jobs)]
 public interface IJobStore {
     /// <summary>The composed job whose handler takes <paramref name="commandType"/>, or <see langword="null"/>.</summary>
     JobDescriptor? Find(Type commandType);

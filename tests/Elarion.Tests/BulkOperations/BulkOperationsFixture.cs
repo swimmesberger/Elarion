@@ -2,7 +2,6 @@ using Elarion.EntityFrameworkCore.BulkOperations;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.BulkOperations;
@@ -12,7 +11,7 @@ namespace Elarion.Tests.BulkOperations;
 /// PostgreSQL container when Docker is available and skips (never fails) when not.
 /// </summary>
 public sealed class BulkOperationsFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -21,18 +20,15 @@ public sealed class BulkOperationsFixture : IAsyncLifetime {
     public string ConnectionString { get; private set; } = "";
 
     public async ValueTask InitializeAsync() {
-        PostgreSqlContainer container;
         try {
-            container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
             return;
         }
 
-        _container = container;
-        ConnectionString = container.GetConnectionString();
+        ConnectionString = await _databases.CreateAsync();
 
         await using var context = CreateContext();
         await context.Database.EnsureCreatedAsync();
@@ -51,7 +47,7 @@ public sealed class BulkOperationsFixture : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>A context with <c>UseNpgsql</c> alone: the bulk verbs need no registration (spec 0090, FR-001).</summary>

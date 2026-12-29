@@ -78,6 +78,24 @@ internal sealed class TenantContext {
     private readonly string _name = "AsyncLocal<";
 }
 """
+GRANT = """<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- <InternalsVisibleTo Include="Elarion.Old"/> -->
+    <InternalsVisibleTo Include="{friends}"/>
+  </ItemGroup>
+</Project>
+"""
+PACKAGES = """---
+title: Packages
+description: Every package.
+---
+
+| Package | Add it when |
+| --- | --- |
+| `Elarion` | Always. |
+| `Elarion.Connections` | A client stays connected. |
+| `lib` | A frontend needs it. |
+""" + "".join(f"| `{name}` | An application has a DbContext. |\n" for name in EF_CORE)
 PROJECT = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    {reference}\n  </ItemGroup>\n</Project>\n"
 FIXTURE = {
     "AGENTS.md": "# Example\n",
@@ -92,11 +110,13 @@ FIXTURE = {
     "docs/log.md": "# Log\n\n## 2026-02-01\n\n* **Update**: [guide](guide.md)\n\n## 2026-01-01\n\n* **Creation**: [index](index.md)\n",
     "docs/decisions/index.md": "# Decisions\n\n* [ADR-0001](0001-one.md) - One\n",
     "docs/decisions/0001-one.md": ADR.format(number="0001", status="stable", word="Accepted"),
-    "docs/meta.json": '{"title": "Docs", "root": true, "pages": ["index", "concepts"]}\n',
+    "docs/meta.json": '{"title": "Docs", "root": true, "pages": ["index", "concepts", "reference"]}\n',
     "docs/index.mdx": MDX.format(title="Introduction"),
     "docs/concepts/meta.json": '{"title": "Concepts", "pages": ["handlers"]}\n',
     "docs/concepts/index.mdx": MDX.format(title="Concepts"),
     "docs/concepts/handlers.mdx": MDX.format(title="Handlers"),
+    "docs/reference/meta.json": '{"title": "Reference", "pages": ["packages"]}\n',
+    "docs/reference/packages.mdx": PACKAGES,
     "specs/0001-example.md": SPEC.format(status="stable"),
     "package.json": '{"private": true, "workspaces": ["src/lib", "samples/app"]}\n',
     "package-lock.json": '{"packages": {"": {}, "node_modules/lib": {"link": true}, "node_modules/react": {"version": "19.3.1"}, '
@@ -107,6 +127,8 @@ FIXTURE = {
     "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": PUMP,
     "src/Elarion.Connections/ClientConnectionRegistry.cs": REGISTRY,
     "src/Elarion/MultiTenancy/TenantContext.cs": PROSE,
+    "src/Elarion/Elarion.csproj": GRANT.format(friends="Elarion.Tests;Elarion.Benchmarks"),
+    "src/Elarion.Connections/Elarion.Connections.csproj": GRANT.format(friends="Elarion.Tests"),
     # The projects that may reference EF Core: the list has to match what is there.
     **{f"src/{name}/{name}.csproj": PROJECT.format(reference='<PackageReference Include="Microsoft.EntityFrameworkCore"/>') for name in EF_CORE},
 }
@@ -190,9 +212,9 @@ class RepositoryCheck(unittest.TestCase):
         self.assertEqual(check(self.root), [])
 
     def test_a_folder_of_published_pages_missing_from_the_navigation_is_reported(self):
-        self.write("docs/reference/meta.json", '{"title": "Reference", "pages": ["attributes"]}\n')
-        self.write("docs/reference/attributes.mdx", MDX.format(title="Attributes"))
-        self.assertFinding("docs/reference", "folder not listed in docs/meta.json")
+        self.write("docs/capabilities/meta.json", '{"title": "Reference", "pages": ["attributes"]}\n')
+        self.write("docs/capabilities/attributes.mdx", MDX.format(title="Attributes"))
+        self.assertFinding("docs/capabilities", "folder not listed in docs/meta.json")
 
     def test_a_navigation_entry_without_a_page_is_reported(self):
         self.edit("docs/concepts/meta.json", '"handlers"', '"handlers", "modules"')
@@ -347,6 +369,31 @@ class RepositoryCheck(unittest.TestCase):
         self.write("src/Elarion/obj/Release/Generated.cs", "class G {\n    static AsyncLocal<int> Value = new();\n}\n")
         self.assertEqual(check(self.root), [])
 
+    def test_a_project_that_opens_its_internals_to_another_package_is_reported(self):
+        self.write("src/Elarion/Elarion.csproj", GRANT.format(friends="Elarion.Tests;Elarion.Jobs"))
+        self.assertFinding("src/Elarion/Elarion.csproj", "Elarion to Elarion.Jobs", "ADR-0305")
+
+    def test_a_source_file_that_opens_internals_to_another_package_is_reported(self):
+        self.write("src/Elarion/Friends.cs", '[assembly: InternalsVisibleTo("Elarion.Jobs, PublicKey=0024")]\n')
+        self.assertFinding("src/Elarion/Friends.cs", "Elarion to Elarion.Jobs", "ADR-0305")
+        self.write("src/Elarion/Friends.cs", "[assembly: InternalsVisibleToAttribute(Friends.Jobs)]\n")
+        self.assertFinding("src/Elarion/Friends.cs", "not written out")
+
+    def test_generated_text_that_opens_internals_passes(self):
+        self.write("src/Elarion/Emitter.cs", 'class E {\n    const string Text = "[assembly: InternalsVisibleTo(\\"Elarion.Jobs\\")]";\n}\n')
+        self.assertEqual(check(self.root), [])
+
+    def test_a_package_without_a_row_on_the_package_page_is_reported(self):
+        self.write("src/Elarion.Jobs/Elarion.Jobs.csproj", GRANT.format(friends="Elarion.Tests"))
+        self.assertFinding("src/Elarion.Jobs/Elarion.Jobs.csproj", "Elarion.Jobs has no row")
+        self.write("src/pwa/package.json", '{"name": "@example/pwa"}\n')
+        self.assertFinding("src/pwa/package.json", "@example/pwa has no row")
+
+    def test_a_project_or_a_member_that_is_no_package_needs_no_row(self):
+        self.write("src/Elarion.Generators/Elarion.Generators.csproj", "<Project><PropertyGroup><IsPackable>false</IsPackable></PropertyGroup></Project>\n")
+        self.write("src/tool/package.json", '{"name": "tool", "private": true}\n')
+        self.assertEqual(check(self.root), [])
+
     def test_spec_0152_fr_014_a_project_that_is_not_listed_and_references_ef_core_is_reported(self):
         for reference in ('<PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>',
                           '<PackageReference PrivateAssets="all" Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>',
@@ -367,10 +414,9 @@ class RepositoryCheck(unittest.TestCase):
         (self.root / f"src/{name}/{name}.csproj").unlink()
         self.assertFinding("tools/check_repo.py", name, "delete the entry", "ADR-0303")
 
-    def test_spec_0152_fr_014_a_comment_a_grant_of_internals_and_the_tests_pass(self):
-        self.write("src/Elarion.Sql/Elarion.Sql.csproj",
-                   PROJECT.format(reference='<!-- <PackageReference Include="Microsoft.EntityFrameworkCore"/> -->\n'
-                                            '    <InternalsVisibleTo Include="Elarion.EntityFrameworkCore.UnitOfWork"/>'))
+    def test_spec_0152_fr_014_a_comment_and_the_tests_pass(self):
+        self.write("src/Elarion/Elarion.csproj",
+                   PROJECT.format(reference='<!-- <PackageReference Include="Microsoft.EntityFrameworkCore"/> -->'))
         self.write("tests/Elarion.Tests/Elarion.Tests.csproj",
                    PROJECT.format(reference='<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>'))
         self.assertEqual(check(self.root), [])
@@ -404,7 +450,7 @@ class RepositoryCheck(unittest.TestCase):
         self.write("docs/concepts/handlers.mdx", MDX.format(title="Handlers")
                    + "\nAn `AppDbContext` joins the session.\n\n```bash\ndb status AppDbContext\n```\n\n```csharp\nGet(ISqlSession db);\n```\n")
         names = sorted(Path(page).stem for page in EF_PAGES if page.startswith("capabilities/"))
-        self.write("docs/meta.json", '{"title": "Docs", "root": true, "pages": ["index", "concepts", "capabilities"]}\n')
+        self.write("docs/meta.json", '{"title": "Docs", "root": true, "pages": ["index", "concepts", "capabilities", "reference"]}\n')
         self.write("docs/capabilities/meta.json", json.dumps({"title": "Capabilities", "pages": names}) + "\n")
         for page, (blocks, _) in EF_PAGES.items():
             if page.startswith("capabilities/"):

@@ -1,6 +1,7 @@
 using System.Globalization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Substitution;
 using Elarion.Jobs;
@@ -79,7 +80,27 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
         await Wait.UntilAsync(async () => await host.CountBusinessRowsAsync(ScheduledJob.Scheduled) == 1);
         polls = host.Worker.Polls;
         await Wait.UntilAsync(() => host.Worker.Polls > polls + 20);
-        host.Upkeep.ScheduleReads.Should().Be(2, "the time that came due was read once, and handled in the claim");
+        host.Upkeep.ScheduleReads.Should().Be(host.Services.GetRequiredService<INodeHints>().ReachesOtherNodes ? 2 : 1,
+            "one of several nodes reads the time that came due once, and it is handled in the claim");
+    }
+
+    // ADR-0322: the step reads the row it locks, and nobody else is there to have handled the time.
+    [Fact]
+    public async Task OnTheOnlyNode_ATimeThatIsDue_IsHandledOnce_WithoutReadingTheRowsFirst() {
+        var host = await RunningHostAsync(configure: AddClockAnd(services => {
+            services.AddElarionNodeHints(static options => options.SeveralNodes = false);
+            AddScheduled<ScheduledJob>(services, Name, Cron("30 10 * * *"));
+        }));
+        await Wait.UntilAsync(async () => await RowCountAsync(host) == 1);
+
+        for (var day = 1; day <= 3; day++) {
+            _clock.SetUtcNow(new DateTimeOffset(2026, 6, day, 10, 30, 0, TimeSpan.Zero));
+            var expected = day;
+            await Wait.UntilAsync(async () => await host.CountBusinessRowsAsync(ScheduledJob.Scheduled) == expected);
+        }
+
+        (await JobsAsync(host)).Should().HaveCount(3);
+        host.Upkeep.ScheduleReads.Should().Be(1);
     }
 
     [Fact]

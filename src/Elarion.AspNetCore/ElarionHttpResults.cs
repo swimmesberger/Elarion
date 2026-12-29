@@ -360,6 +360,7 @@ public static class ElarionHttpResults {
         var dispatch = new DispatchScopeContext();
         dispatch.Set<ClaimsPrincipal>(context.User);
         dispatch.Set(new CallerAddress(context.Connection.RemoteIpAddress));
+        dispatch.SetCacheFreshness(context.Request);
         var started = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
             context.RequestServices, request, dispatch, context.RequestAborted).ConfigureAwait(false);
         if (!started.IsSuccess) {

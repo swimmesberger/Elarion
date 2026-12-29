@@ -39,6 +39,7 @@ The rules for every `.cs` file in this repository. This file is their source; `A
   and its name does not repeat a Microsoft class in that namespace (prefix it with `Elarion`). Types stay in their
   feature namespace, and so does an extension class that also extends a type that is not host-facing.
   `RegistrationNamespaceTests` holds the rule.
+- A type keeps its namespace when it moves to another package (ADR-0305), so a file's namespace may name a package that is gone.
 
 ## Formatting
 

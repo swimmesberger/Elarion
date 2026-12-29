@@ -7,7 +7,7 @@ namespace Elarion.Hosting;
 
 /// <summary>
 /// The application's command line (ADR-0150, ADR-0163): runs the registered <see cref="IElarionCommand"/> whose groups
-/// hold the first argument. The composition registers <c>composition</c>; <c>Elarion.Migrations</c> registers
+/// hold the first argument. The composition registers <c>composition</c>; <c>Elarion.Sql</c> registers
 /// <c>db</c> and <c>migration</c>.
 /// </summary>
 internal static class ElarionCommandLine {
