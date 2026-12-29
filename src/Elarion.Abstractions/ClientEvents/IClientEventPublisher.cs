@@ -35,7 +35,7 @@ public interface IClientEventPublisher {
     /// <typeparam name="TEvent">The client-event contract type; must be registered as a topic.</typeparam>
     /// <param name="event">The event instance (kept light: ids and refs, not state).</param>
     /// <param name="scope">The audience of this publish.</param>
-    /// <param name="ct">A cancellation token observed while handing the event to the broadcaster.</param>
+    /// <param name="ct">A cancellation token observed while handing the event over.</param>
     /// <exception cref="InvalidOperationException"><typeparamref name="TEvent"/> is not registered as a topic;
     /// or <paramref name="scope"/> is <see cref="ClientEventScope.Global"/> and the topic is
     /// <see cref="PerTenantAttribute">per tenant</see> (publish for <see cref="ClientEventScope.Tenant"/> or

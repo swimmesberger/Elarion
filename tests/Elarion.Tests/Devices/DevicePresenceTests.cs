@@ -38,7 +38,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         var store = host.Services.GetRequiredService<IDevicePresenceStore>();
 
         await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
-            store.MarkSilentAsync([limit], caller.Now, Ct).AsTask()));
+            store.MarkSilentAsync([limit], caller.Now, null, Ct).AsTask()));
         var offlineSince = caller.Now;
         caller.Time.Advance(TimeSpan.FromMinutes(5));
         DeviceContact[] contact = [new(pairing.Device.Id, caller.Now)];
@@ -151,7 +151,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         await using (var scope = host.CreateScope()) {
             await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.Get<IDevices>().RenameAsync(held, "other", Ct);
-            await store.MarkSilentAsync(limits, caller.Now, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+            await store.MarkSilentAsync(limits, caller.Now, null, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
             (await PresenceAsync(free)).Should().Be(DevicePresence.Offline);
             // The one who holds it goes on to the row the check looked at.
             await scope.Get<IDevices>().BlockAsync(held, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
@@ -159,7 +159,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         }
 
         (await PresenceAsync(held)).Should().Be(DevicePresence.Online);
-        await store.MarkSilentAsync(limits, caller.Now, Ct);
+        await store.MarkSilentAsync(limits, caller.Now, null, Ct);
         (await PresenceAsync(held)).Should().Be(DevicePresence.Offline);
 
         caller.Time.Advance(TimeSpan.FromMinutes(1));
@@ -346,11 +346,145 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
             .Should().Be(1000);
     }
 
+    // ---- The only node (ADR-0322) -----------------------------------------------------------------
+
+    [Fact]
+    public async Task TheOnlyNode_WritesTheContactsSeldom_AndAnswersThemFromItsMemory() {
+        await using var host = await CreateOnlyNodeAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = await PairAsync(caller);
+        var store = new UnreachableStore(host.Services.GetRequiredService<IDevicePresenceStore>());
+        await using var peer = fixture.CreatePeer(host, services => {
+            OneNode(services);
+            services.AddSingleton<IDevicePresenceStore>(store);
+            services.AddSingleton(host.Services.GetRequiredService<DeviceContacts>());
+            services.AddSingleton<TimeProvider>(caller.Time);
+        });
+        var service = peer.Services.GetServices<IHostedService>().OfType<DevicePresenceService>().Single();
+
+        for (var contact = 0; contact < 60; contact++) {
+            await service.RunOnceAsync(Ct);
+            caller.Time.Advance(TimeSpan.FromSeconds(10));
+            (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+            (await caller.Devices.FindAsync(device.Device.Id, Ct))!.LastSeenAt.Should().Be(caller.Now);
+            (await caller.Devices.ListAsync(cancellationToken: Ct)).Items.Should().ContainSingle().Which.LastSeenAt.Should().Be(caller.Now);
+        }
+
+        store.Writes.Should().BeInRange(2, 3, "ten minutes are the first contact and one write every five");
+        await service.StopAsync(Ct);
+        (await host.ScalarAsync<DateTime>("SELECT last_seen_at FROM elarion_device_status")).Should().Be(caller.Now.UtcDateTime);
+    }
+
+    // FR-011: what is written is minutes old, and does not count for a device this node hears.
+    [Fact]
+    public async Task TheOnlyNode_MarksADevice_ByWhatItHeard_AndTellsTheLastContact() {
+        await using var host = await CreateOnlyNodeAsync();
+        await using var caller = new DeviceCaller(host.Services, "acme");
+        var device = await PairAsync(caller);
+        var node = PresenceNode.Of(host.Services, caller.Time);
+        for (var minute = 0; minute < 14; minute++) {
+            await node.RunAsync(TimeSpan.FromMinutes(1));
+            (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+        }
+
+        var last = caller.Now;
+        await node.RunAsync(Limit);
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Online);
+        await node.RunAsync(Silent - Limit);
+
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Offline);
+        host.Services.GetRequiredService<PublishedEvents>().All.Should().ContainSingle()
+            .Which.Event.Should().BeOfType<DeviceWentOffline>().Which.LastSeenAt.Should().Be(last);
+        (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+        await node.RunAsync(DevicePresenceService.Tick);
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Online);
+    }
+
+    [Fact]
+    public async Task AProcessBesideTheOnlyNode_DoesNotMarkWhatThatOneHears() {
+        await using var host = await CreateOnlyNodeAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = await PairAsync(caller);
+        await using var peer = fixture.CreatePeer(host, services => {
+            OneNode(services);
+            services.AddSingleton<TimeProvider>(caller.Time);
+        });
+        var (old, next) = (PresenceNode.Of(host.Services, caller.Time), PresenceNode.Of(peer.Services, caller.Time));
+
+        for (var contact = 0; contact < 20; contact++) {
+            (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+            await old.RunAsync(TimeSpan.FromSeconds(30));
+            await next.RunAsync(TimeSpan.FromSeconds(30));
+        }
+
+        (await KindsAsync(caller, device.Device.Id)).Should().NotContain(DeviceHistoryKinds.WentOffline);
+
+        // The first one is gone, without a word of what it heard last, and so is the device.
+        await next.RunAsync(TimeSpan.FromMinutes(7));
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Offline);
+    }
+
+    // What the first one hears is written minutes later, so the second one must not go by its own memory alone.
+    [Fact]
+    public async Task ADeviceThatGoesBackToTheOtherProcess_IsNotMarkedByTheOneItLeft() {
+        await using var host = await CreateOnlyNodeAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = await PairAsync(caller);
+        await using var peer = fixture.CreatePeer(host, services => {
+            OneNode(services);
+            services.AddSingleton<TimeProvider>(caller.Time);
+        });
+        await using var atPeer = new DeviceCaller(peer.Services);
+        var (old, next) = (PresenceNode.Of(host.Services, caller.Time), PresenceNode.Of(peer.Services, caller.Time));
+        // Just after the first one wrote what it heard, which it does every five minutes.
+        await RunBothAsync(10);
+        (await atPeer.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+        await RunBothAsync(16);
+
+        (await KindsAsync(caller, device.Device.Id)).Should().NotContain(DeviceHistoryKinds.WentOffline);
+
+        async Task RunBothAsync(int contacts) {
+            for (var contact = 0; contact < contacts; contact++) {
+                (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+                await old.RunAsync(TimeSpan.FromSeconds(16));
+                await next.RunAsync(TimeSpan.FromSeconds(16));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ADeviceThatIsUnblocked_IsOnlineWithItsNextContact() {
+        await using var host = await CreateOnlyNodeAsync();
+        await using var caller = new DeviceCaller(host.Services);
+        var device = await PairAsync(caller);
+        var node = PresenceNode.Of(host.Services, caller.Time);
+        await node.RunAsync(TimeSpan.FromSeconds(20));
+        await caller.Devices.BlockAsync(device.Device.Id, Ct);
+        caller.Time.Advance(TimeSpan.FromSeconds(2));
+        await caller.Devices.UnblockAsync(device.Device.Id, Ct);
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Unknown);
+
+        (await caller.SignsInAsync(device.Device.Id, device.Token!)).Should().BeTrue();
+        await node.RunAsync(DevicePresenceService.Tick);
+        (await caller.Devices.FindAsync(device.Device.Id, Ct))!.Presence.Should().Be(DevicePresence.Online);
+    }
+
+    private Task<StoreTestHost> CreateOnlyNodeAsync() {
+        return fixture.CreateHostAsync(StoreHost.Sql, static services => {
+            OneNode(services);
+            PublishedEvents.Add(services);
+        });
+    }
+
+    private static void OneNode(IServiceCollection services) {
+        services.AddElarionNodeHints(static options => options.SeveralNodes = false);
+    }
+
     // Many threads note contacts while the entries of devices that are gone are removed.
     [Fact]
     public async Task AContact_IsNotLostWhenItsEntryIsForgotten() {
         var time = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddYears(50));
-        var contacts = new DeviceContacts(time);
+        var contacts = new DeviceContacts(time, new LostHints());
         for (var round = 0; round < 2000; round++) {
             contacts.Heard("a");
             foreach (var due in contacts.Due(all: true)) contacts.Written(due);
@@ -424,8 +558,8 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
         }
 
         public ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
-            CancellationToken cancellationToken) {
-            return Reachable ? inner.MarkSilentAsync(limits, now, cancellationToken) : throw new TimeoutException();
+            Func<IReadOnlyList<SilentDevice>, CancellationToken, ValueTask<IReadOnlySet<string>>>? confirm, CancellationToken cancellationToken) {
+            return Reachable ? inner.MarkSilentAsync(limits, now, confirm, cancellationToken) : throw new TimeoutException();
         }
 
         public ValueTask DeleteHistoryAsync(DateTimeOffset before, CancellationToken cancellationToken) {
@@ -447,6 +581,7 @@ public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture f
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
             DeviceKindsUnderTest.Add(services);

@@ -1,15 +1,19 @@
 using AwesomeAssertions;
+using Elarion.Coordination;
 using Elarion.Settings;
 using Elarion.Settings.InProcess;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Settings;
 
 public sealed class InProcessSettingsStoreTests {
-    private static InProcessSettingsStore CreateStore(out RecordingChangePublisher publisher) {
-        publisher = new RecordingChangePublisher();
-        return new InProcessSettingsStore(publisher,
+    private static InProcessSettingsStore CreateStore(out SettingsChangeLog log) {
+        log = new SettingsChangeLog();
+        var hints = new InProcessNodeHints(NullLogger<InProcessNodeHints>.Instance);
+        hints.Listen(SettingsChangeHint.Channel, log);
+        return new InProcessSettingsStore(hints,
             new FakeTimeProvider(DateTimeOffset.Parse("2026-01-02T03:04:05Z")));
     }
 
@@ -129,39 +133,31 @@ public sealed class InProcessSettingsStoreTests {
 
     [Fact]
     public async Task Set_PublishesChange() {
-        var store = CreateStore(out var publisher);
+        var store = CreateStore(out var log);
 
         await store.SetAsync(SettingsScope.Global, "app:title", "Elarion", null, cancellationToken: Ct);
 
-        publisher.Published.Should().ContainSingle()
+        log.Changed.Should().ContainSingle()
             .Which.Should().Be((SettingsScope.Global, "app:title"));
     }
 
     [Fact]
     public async Task Remove_PublishesChange() {
-        var store = CreateStore(out var publisher);
+        var store = CreateStore(out var log);
         await store.SetAsync(SettingsScope.Global, "k", "v", null, cancellationToken: Ct);
-        publisher.Published.Clear();
+        log.Clear();
 
         await store.RemoveAsync(SettingsScope.Global, "k", cancellationToken: Ct);
 
-        publisher.Published.Should().ContainSingle().Which.Key.Should().Be("k");
+        log.Changed.Should().ContainSingle().Which.Key.Should().Be("k");
     }
 
     [Fact]
     public async Task Set_Conflict_DoesNotPublish() {
-        var store = CreateStore(out var publisher);
+        var store = CreateStore(out var log);
 
         await store.SetAsync(SettingsScope.Global, "k", "1", null, 9, Ct);
 
-        publisher.Published.Should().BeEmpty();
-    }
-
-    private sealed class RecordingChangePublisher : ISettingsChangePublisher {
-        public List<(SettingsScope Scope, string Key)> Published { get; } = [];
-
-        public void Publish(SettingsScope scope, string key) {
-            Published.Add((scope, key));
-        }
+        log.Changed.Should().BeEmpty();
     }
 }

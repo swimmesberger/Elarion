@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Identity;
+using Elarion.ClientCommands;
 using Elarion.Sql;
 
 namespace Elarion.Devices.PostgreSql;
@@ -10,7 +11,8 @@ namespace Elarion.Devices.PostgreSql;
 /// </summary>
 /// <remarks>
 /// The notice names the device and says nothing else: what became of it is read from its row, so a notice too many costs one
-/// read, and a rollback to a savepoint drops none. The event says what became of the device, so such a rollback drops it.
+/// read, a rollback to a savepoint drops none, and a commit that failed sends it as well: it may have reached the database. The
+/// event says what became of the device, so it needs the commit, and such a rollback drops it.
 /// </remarks>
 internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns = null) : ISqlSessionParticipant {
     private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
@@ -19,6 +21,7 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
     // How many changes were announced when each savepoint was created, the oldest first.
     private readonly List<(string Name, int Mark)> _savepoints = [];
     private bool _enlisted;
+    private bool _isCommitting;
 
     /// <summary>Sends the notice when the transaction of <paramref name="session"/> commits.</summary>
     public void SendAfterCommit(ISqlSessionEnlistment session, string deviceId) {
@@ -55,15 +58,14 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 
     /// <inheritdoc />
     public ValueTask FlushAsync(CancellationToken cancellationToken) {
+        _isCommitting = true;
         return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
-        if (committed) {
-            Send(_changed);
-            Announce(_announced);
-        }
+        if (committed || _isCommitting) Send(_changed);
+        if (committed) Announce(_announced);
 
         Clear();
         return ValueTask.CompletedTask;
@@ -101,6 +103,7 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
         _changed.Clear();
         _announced.Clear();
         _savepoints.Clear();
+        _isCommitting = false;
     }
 }
 
@@ -108,11 +111,11 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 /// The same for the configuration and the commands of a device, on the session of the store they are in: it wakes the link of
 /// the device, on whichever node it is.
 /// </summary>
-internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, ISqlHints? hints = null)
+internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes)
     : DeviceChangeNotice(feed) {
     /// <summary>Wakes the link of the device once the transaction of the session commits, or now without one.</summary>
     public void Wake(ISqlSession session, string deviceId) {
-        if (session.CurrentTransaction is null) Send(deviceId);
+        if (session.CurrentTransaction is null) ClientCommandNotice.WakeNow((wakes, deviceId), static who => who.wakes.Wake(who.deviceId));
         else SendAfterCommit((ISqlSessionEnlistment)session, deviceId);
     }
 
@@ -124,8 +127,6 @@ internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWake
 
     /// <inheritdoc />
     protected override void Send(string deviceId) {
-        // A hint reaches this node as well.
-        if (hints is null) wakes.Wake(deviceId);
-        else hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
+        wakes.Wake(deviceId);
     }
 }

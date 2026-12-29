@@ -43,6 +43,14 @@ public class WebEndToEndBenchmarks {
     [Benchmark]
     public async Task List() => await _harness.ListAsync();
 
+    /// <summary>A get whose answer is kept in memory.</summary>
+    [Benchmark]
+    public async Task GetCached() => await _harness.GetCachedAsync(_caller);
+
+    /// <summary>What <see cref="Update"/> does, on a table whose get is cached, so that the commit evicts.</summary>
+    [Benchmark]
+    public async Task UpdateCached() => await _harness.UpdateCachedAsync(_caller);
+
     /// <summary>Two requests: a create, then the delete of the created row.</summary>
     [Benchmark]
     public async Task CreateDelete() => await _harness.CreateDeleteAsync();

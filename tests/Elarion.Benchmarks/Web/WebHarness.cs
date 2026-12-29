@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Benchmarks.WebApp;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Hosting;
 
 namespace Elarion.Benchmarks.Web;
 
@@ -16,6 +17,12 @@ public sealed class WebCaller {
     public required byte[] IdBody { get; init; }
 
     public int Updates { get; set; }
+
+    public required long OfferId { get; init; }
+
+    public required int OfferVersion { get; set; }
+
+    public required byte[] OfferIdBody { get; init; }
 }
 
 /// <summary>
@@ -39,9 +46,18 @@ public sealed class WebHarness : IAsyncDisposable {
 
     public WebArm Arm { get; private init; }
 
-    /// <summary>Starts <paramref name="arm"/>'s host, seeds <paramref name="seedRows"/> products and checks every operation.</summary>
-    public static async Task<WebHarness> StartAsync(WebArm arm, bool telemetry, int connections = 64, int seedRows = 1000) {
-        var app = BaselineHosts.Build(arm, new BenchmarkHostOptions { Telemetry = telemetry });
+    /// <summary>
+    /// Starts <paramref name="arm"/>'s host, seeds <paramref name="seedRows"/> products and checks every operation. The
+    /// <see cref="WebArm.Elarion"/> arm runs on SQLite in memory unless <paramref name="postgres"/> names an empty database, and there
+    /// as one node or, with <paramref name="severalNodes"/>, as one of several.
+    /// </summary>
+    public static async Task<WebHarness> StartAsync(WebArm arm, bool telemetry, int connections = 64, int seedRows = 1000,
+        string? postgres = null, bool severalNodes = false) {
+        var app = BaselineHosts.Build(arm, new BenchmarkHostOptions {
+            Telemetry = telemetry,
+            PostgreSql = postgres is null ? null : elarion => elarion.UsePostgreSql(postgres),
+            Args = severalNodes ? ["--Elarion:SeveralNodes=true"] : [],
+        });
         await app.StartAsync();
         var http = new HttpClient(new SocketsHttpHandler {
             UseProxy = false,
@@ -64,10 +80,14 @@ public sealed class WebHarness : IAsyncDisposable {
 
     public async Task<WebCaller> NewCallerAsync() {
         var product = await CreateAndReadAsync();
+        var offer = await CreateAndReadAsync("offers.create");
         return new WebCaller {
             ProductId = product.Id,
             Version = product.Version,
             IdBody = Serialize(new IdRequest(product.Id), WebBenchJsonContext.Default.IdRequest),
+            OfferId = offer.Id,
+            OfferVersion = offer.Version,
+            OfferIdBody = Serialize(new IdRequest(offer.Id), WebBenchJsonContext.Default.IdRequest),
         };
     }
 
@@ -77,6 +97,8 @@ public sealed class WebHarness : IAsyncDisposable {
         WebOperation.Update => UpdateAsync(caller),
         WebOperation.List => ListAsync(),
         WebOperation.CreateDelete => CreateDeleteAsync(),
+        WebOperation.GetCached => GetCachedAsync(caller),
+        WebOperation.UpdateCached => UpdateCachedAsync(caller),
         _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, null),
     };
 
@@ -91,13 +113,16 @@ public sealed class WebHarness : IAsyncDisposable {
     }
 
     public async Task UpdateAsync(WebCaller caller) {
-        var body = Serialize(
-            new UpdateRequest(caller.ProductId, caller.Version, (caller.Updates++ & 1) == 0 ? "Desk lamp" : "Floor lamp",
-                24.50m, 7),
-            WebBenchJsonContext.Default.UpdateRequest);
-        using var response = await PostAsync("products.update", body);
-        var saved = await ReadAsync(response, WebBenchJsonContext.Default.ProductDto);
-        caller.Version = saved.Version;
+        caller.Version = await UpdateAsync("products.update", caller, caller.ProductId, caller.Version);
+    }
+
+    public async Task GetCachedAsync(WebCaller caller) {
+        using var response = await PostAsync("offers.get", caller.OfferIdBody);
+        await DrainAsync(response);
+    }
+
+    public async Task UpdateCachedAsync(WebCaller caller) {
+        caller.OfferVersion = await UpdateAsync("offers.update", caller, caller.OfferId, caller.OfferVersion);
     }
 
     public async Task ListAsync() {
@@ -118,8 +143,21 @@ public sealed class WebHarness : IAsyncDisposable {
         await _app.DisposeAsync();
     }
 
-    private async Task<ProductDto> CreateAndReadAsync() {
-        using var response = await PostAsync("products.create", CreateBody);
+    private async Task<ProductDto> CreateAndReadAsync(string operation = "products.create") {
+        using var response = await PostAsync(operation, CreateBody);
+        return await ReadAsync(response, WebBenchJsonContext.Default.ProductDto);
+    }
+
+    private async Task<int> UpdateAsync(string operation, WebCaller caller, long id, int version) {
+        var body = Serialize(
+            new UpdateRequest(id, version, (caller.Updates++ & 1) == 0 ? "Desk lamp" : "Floor lamp", 24.50m, 7),
+            WebBenchJsonContext.Default.UpdateRequest);
+        using var response = await PostAsync(operation, body);
+        return (await ReadAsync(response, WebBenchJsonContext.Default.ProductDto)).Version;
+    }
+
+    private async Task<ProductDto> ReadOfferAsync(WebCaller caller) {
+        using var response = await PostAsync("offers.get", caller.OfferIdBody);
         return await ReadAsync(response, WebBenchJsonContext.Default.ProductDto);
     }
 
@@ -131,6 +169,12 @@ public sealed class WebHarness : IAsyncDisposable {
         await UpdateAsync(caller);
         if (caller.Version != before + 1)
             throw new InvalidOperationException($"{Arm}: the update answered version {caller.Version}, expected {before + 1}.");
+
+        // The answer kept for a get is gone when the update that changes it has answered; the AspNetCore arm stores nothing.
+        await GetCachedAsync(caller);
+        await UpdateCachedAsync(caller);
+        if (Arm != WebArm.AspNetCore && await ReadOfferAsync(caller) is var offer && offer.Version != caller.OfferVersion)
+            throw new InvalidOperationException($"{Arm}: the cached get answered version {offer.Version}, expected {caller.OfferVersion}.");
 
         using (var response = await PostAsync("products.list", ListBody)) {
             var page = await ReadAsync(response, WebBenchJsonContext.Default.ProductPageDto);

@@ -6,19 +6,20 @@ namespace Elarion.Abstractions.Caching;
 /// <remarks>
 /// <para>
 /// Every command invalidates the cache of its resources without this attribute (ADR-0141): the prefix of its operation
-/// name up to the last dot plus what <c>[Writes]</c> declares, with the <see cref="HandlerCacheScope.Global"/> scope,
-/// whenever the host registers a handler cache. The attribute replaces that default: its tags, or the resources again
+/// name up to the last dot plus what <c>[Writes]</c> declares, with the <see cref="HandlerCacheScope.Global"/> scope.
+/// The attribute replaces that default: its tags, or the resources again
 /// when it names none (to change <see cref="Scope"/> only).
 /// </para>
 /// <para>
-/// Invalidation runs only after the inner handler returns a successful <c>Result&lt;T&gt;</c>.
-/// Failed validation or business results do not evict cached reads.
+/// The eviction belongs to the transaction the command runs in (ADR-0301): it takes effect on every node when the outermost one
+/// commits, and a rollback, such as that of a failed result or a preview, evicts nothing. A command without a transaction evicts
+/// with each one it commits itself and when it ends.
 /// </para>
 /// </remarks>
-/// <param name="tags">Logical cache tags to invalidate after a successful handler result; empty for the resources.</param>
+/// <param name="tags">Logical cache tags to evict when the command commits; empty for the resources.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class CacheInvalidateAttribute(params string[] tags) : Attribute {
-    /// <summary>Logical cache tags to invalidate after a successful handler result; empty for the resources.</summary>
+    /// <summary>Logical cache tags to evict when the command commits; empty for the resources.</summary>
     public string[] Tags { get; } = tags;
 
     /// <summary>

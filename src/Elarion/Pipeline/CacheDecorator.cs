@@ -9,7 +9,7 @@ namespace Elarion.Pipeline;
 public sealed class CacheDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     IHandlerCache cache,
-    IHandlerCachePolicy<TRequest> policy
+    IHandlerCachePolicy<TRequest, TResponse> policy
 ) : IHandler<TRequest, TResponse> {
     /// <inheritdoc />
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {

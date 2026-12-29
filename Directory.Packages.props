@@ -51,7 +51,6 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16"/>
-    <PackageVersion Include="Microsoft.Extensions.Caching.Postgres" Version="1.2.2"/>
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>
     <!-- Elarion.Spreadsheets reads .xlsx, .xlsb and .xls through it, behind an internal interface (ADR-0108). -->
     <PackageVersion Include="Sylvan.Data.Excel" Version="0.5.8"/>
@@ -94,7 +93,6 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.OpenApi" Version="3.11.0"/>
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1"/>

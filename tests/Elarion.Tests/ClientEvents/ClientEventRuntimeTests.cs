@@ -39,20 +39,14 @@ public sealed partial class ClientEventRuntimeTests {
     }
 
     [Fact]
-    public async Task DeliverToAll_ReachesEverySubscriberRegardlessOfSubscriptions() {
+    public async Task ANodeThatHearsAgain_TellsEverySubscriber_WhateverItSubscribedTo() {
         var ct = TestContext.Current.CancellationToken;
         await using var provider = BuildProvider();
         var source = provider.GetRequiredService<IClientEventSubscriptionSource>();
-        var delivery = provider.GetRequiredService<IClientEventLocalDelivery>();
         using var userScoped = source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.User("user-1"))]);
         using var global = source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
 
-        delivery.DeliverToAll(new ClientEventEnvelope {
-            Id = Guid.CreateVersion7(),
-            Topic = ClientEventControlEvents.Connected,
-            Scope = ClientEventScope.Global,
-            Payload = "{}"
-        });
+        provider.GetRequiredService<ClientEventSubscriberRegistry>().Listening();
 
         (await userScoped.Events.ReadAsync(ct)).Topic.Should().Be(ClientEventControlEvents.Connected);
         (await global.Events.ReadAsync(ct)).Topic.Should().Be(ClientEventControlEvents.Connected);

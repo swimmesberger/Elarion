@@ -28,7 +28,7 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IMigrationRunner>().Should().BeOfType<MigrationRunner>();
-        provider.GetServices<IHostedService>().Should().ContainSingle();
+        provider.GetServices<IHostedService>().OfType<MigrationHostedService>().Should().ContainSingle();
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IMigrationRunner>().Should().NotBeNull();
-        provider.GetServices<IHostedService>().Should().BeEmpty();
+        provider.GetServices<IHostedService>().OfType<MigrationHostedService>().Should().BeEmpty();
     }
 
     [Fact]

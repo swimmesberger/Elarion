@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Connections\Elarion.Connections.csproj"/>
     <!-- The calls are rows, written against the SQL session (ADR-0145), and the nodes wake each other with its hints. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>

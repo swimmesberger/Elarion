@@ -88,18 +88,36 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
     }
 
     public async ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
-        CancellationToken cancellationToken) {
+        Func<IReadOnlyList<SilentDevice>, CancellationToken, ValueTask<IReadOnlySet<string>>>? confirm, CancellationToken cancellationToken) {
+        IReadOnlySet<string>? confirmed = null;
+        if (confirm is not null) {
+            IReadOnlyList<SilentDevice> silent;
+            await using (await BeginAsync(cancellationToken).ConfigureAwait(false)) silent = Silent();
+            if (silent.Count == 0) return;
+
+            confirmed = await confirm(silent, cancellationToken).ConfigureAwait(false);
+        }
+
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var limit in limits)
-            foreach (var device in _devices.Values)
-                if (device.Kind == limit.Kind && device.State == DeviceState.Active
-                                              && StatusOf(device.Id) is { OfflineSince: null, LastSeenAt: { } seen } status
-                                              && now - (status.WatchedFrom > seen ? status.WatchedFrom.Value : seen)
-                                              > limit.OfflineAfter) {
-                    _statuses[device.Id] = status with { OfflineSince = now };
-                    Note(new DeviceHistoryDraft { DeviceId = device.Id, Kind = DeviceHistoryKinds.WentOffline, At = now });
-                    _feed.Changed(DeviceChange.Of(Find(device.Id)!, kinds));
-                }
+        foreach (var device in Silent()) {
+            if (confirmed?.Contains(device.DeviceId) == false) continue;
+
+            _statuses[device.DeviceId] = StatusOf(device.DeviceId) with { OfflineSince = now };
+            Note(new DeviceHistoryDraft { DeviceId = device.DeviceId, Kind = DeviceHistoryKinds.WentOffline, At = now });
+            _feed.Changed(DeviceChange.Of(Find(device.DeviceId)!, kinds));
+        }
+
+        List<SilentDevice> Silent() {
+            var silent = new List<SilentDevice>();
+            foreach (var limit in limits)
+                foreach (var device in _devices.Values)
+                    if (device.Kind == limit.Kind && device.State == DeviceState.Active
+                                                  && StatusOf(device.Id) is { OfflineSince: null, LastSeenAt: { } seen } status
+                                                  && new SilentDevice(device.Id, device.Kind, seen, status.WatchedFrom) is var found
+                                                  && now - found.Since > limit.OfflineAfter)
+                        silent.Add(found);
+            return silent;
+        }
     }
 
     public async ValueTask DeleteHistoryAsync(DateTimeOffset before, CancellationToken cancellationToken) {

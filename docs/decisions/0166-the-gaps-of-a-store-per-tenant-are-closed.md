@@ -16,6 +16,7 @@ status: stable
 - Related: [ADR-0047](0047-actor-state-snapshotting.md) (actor snapshots), [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)
   (the database commands), [ADR-0154](0154-test-support-and-required-data.md) (the test fixture),
   [ADR-0025](0025-distributed-scheduler-coordination.md) (the scale tier), [spec 0037](../../specs/0037-tenant-store-gaps.md)
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (a settings change in a tenant store is a hint sent after the commit)
 
 ## Context
 
