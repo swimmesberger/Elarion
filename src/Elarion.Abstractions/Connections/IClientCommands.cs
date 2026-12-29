@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Abstractions.Connections;
 
@@ -22,6 +23,7 @@ namespace Elarion.Abstractions.Connections;
 /// if (!sent.IsSuccess) return sent.Error;
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.ClientCommands)]
 public interface IClientCommands {
     /// <summary>
     /// Sends a command. The client gets it at once when it watches, else when it next asks, and never after it expired. Its end

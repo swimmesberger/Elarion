@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.MultiTenancy;
 using Microsoft.AspNetCore.Builder;
@@ -76,6 +77,17 @@ public sealed class IdentityMailTests {
             app.Services.GetRequiredService<IEmailSender>().SendEmailAsync("ada@example.com", "Hello", "<p>Hello</p>"));
 
         Assert.Contains(MailErrorCodes.NoProtection, refused.Message);
+    }
+
+    // A package of its own sends them, so the host's modules need not (ADR-0306).
+    [Fact]
+    public void Spec0155_FR002_TheMailsOfIdentity_AreAUseOfTheMailer_ThatRefusesNoHost() {
+        var services = new ServiceCollection();
+        services.AddElarionIdentityMails();
+        services.AddElarionIdentityMails();
+
+        var use = Assert.Single(services, static service => service.ServiceType == typeof(ElarionCapabilityUse)).ImplementationInstance as ElarionCapabilityUse;
+        Assert.Equal((ElarionCapability.Mail, false), (use!.Capability, use.IsRequired));
     }
 
     [Fact]

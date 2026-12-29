@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Abstractions.Workflows;
 
@@ -39,6 +40,7 @@ namespace Elarion.Abstractions.Workflows;
 /// }
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Workflows)]
 public interface IWorkflows {
     /// <summary>Starts a run of <typeparamref name="TWorkflow"/> with <paramref name="input"/>, unless a run of the key is open.</summary>
     /// <param name="input">The run's input, stored as JSON with the run.</param>

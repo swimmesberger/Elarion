@@ -20,13 +20,11 @@
          the client-event package, which depends on Abstractions alone. -->
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
     <!-- A device is asked over its connection, on whichever node it is (spec 0133, FR-015). -->
-    <ProjectReference Include="..\Elarion.Connections.PostgreSql\Elarion.Connections.PostgreSql.csproj"/>
+    <ProjectReference Include="..\Elarion.Connections\Elarion.Connections.csproj"/>
     <!-- A command to a device is a record and a message of the queue, by the rules of every client command (ADR-0293). -->
     <ProjectReference Include="..\Elarion.ClientCommands\Elarion.ClientCommands.csproj"/>
     <!-- The store is written against the SQL session (ADR-0145); its rows are generated [SqlRecord] mappers. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Its tables are a step of the host's migration plan, in a stream of their own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
@@ -49,7 +47,11 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
-    <!-- SqlStores, AmbientTenant and StoreLoop are those of Elarion.ClientCommands, whose internals this package sees. -->
+    <Compile Include="..\Shared\HostRegistrations\**\*.cs" LinkBase="HostRegistrations"/>
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>
 
   <!-- The operator's page (spec 0130): the module's UI package, built (web/dist), travels in this NuGet package (ADR-0215).
@@ -60,10 +62,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
-    <!-- The form of a device's bearer credential. -->
-    <InternalsVisibleTo Include="Elarion.Devices.AspNetCore"/>
-    <!-- The devices and their history, in the transaction that decides about an update. -->
-    <InternalsVisibleTo Include="Elarion.Devices.Updates"/>
   </ItemGroup>
 
 </Project>

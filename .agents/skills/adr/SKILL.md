@@ -17,7 +17,8 @@ ADRs live in `docs/decisions/`, never in `docs/adr/`.
    the `- Status:` and `- Date:` bullets, then Context, Decision, Consequences, and the rejected alternatives.
    `- Status: Proposed` with `status: draft` until the user accepts it, then `Accepted` with `stable`.
    An ADR that adds a building block names the closest existing ones among the rejected alternatives and says what
-   each cannot do (`AGENTS.md`, "One building block per behavior").
+   each cannot do (`AGENTS.md`, "One building block per behavior"). An ADR that adds a battery also describes the two
+   applications' needs without naming them, or says why one is enough, and names its package (ADR-0305, ADR-0307).
 4. Add one entry to `docs/decisions/index.md` (`make check` fails without it) and one to `docs/log.md` with
    `tools/log_add.py`.
 5. Never rewrite an accepted ADR. To change a decision, write a new one and mark the old one as the README's

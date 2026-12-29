@@ -483,21 +483,18 @@ workflows and the application's own messages.
 
 ### Limits in code
 
-The same options can be set in code. Call `AddElarionQueues` before `AddElarion`, which registers the queues with the
-configuration alone when nothing registered them:
+The same options can be set in code, before `AddElarion` or after it:
 
 ```csharp
-builder.Services.AddElarionQueues(builder.Configuration, options => {
+builder.Services.AddElarionQueues(options => {
     options.MaxConcurrency = 4;
     options.ByName["deploy"] = new QueueOptions { PerNode = 1, AcrossNodes = 2 };
 });
-
-builder.AddElarion(/* … */);
 ```
 
 The configuration is read on top, value by value: with `Elarion:Queues:ByName:deploy:PerNode` set to `0` on one node,
 that node runs no deployments, and `AcrossNodes` stays `2`. So the code holds the application's defaults, and a node
-overrides what it needs without a release. Pass the configuration: without it, the section is not read.
+overrides what it needs without a release.
 
 ### Choosing the queue at enqueue
 
@@ -939,7 +936,7 @@ The tags are the job's name (`elarion.job.name`), its queue (`elarion.job.queue`
 
 ## Testing
 
-`Elarion.Testing.Sql` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
+`Elarion.Testing` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
 worker nor waits for one. Turn the host's own worker off (`Elarion:Queues:RunWorker` set to `false`), or it would race
 the test for the jobs.
 

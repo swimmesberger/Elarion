@@ -3,7 +3,7 @@ namespace Elarion.Abstractions.Auditing;
 /// <summary>
 /// Verifies a sealed audit trail (ADR-0229): that no sealed record was changed, removed or added, and that no seal
 /// was changed, removed or forged. Registered by the sealing of the durable trail
-/// (<c>AddElarionAuditSealing</c> in <c>Elarion.Auditing.PostgreSql</c>); scoped, so under a store per tenant it
+/// (<c>AddElarionAuditSealing</c> in <c>Elarion.Auditing</c>); scoped, so under a store per tenant it
 /// verifies the trail of the tenant in scope.
 /// </summary>
 /// <example>

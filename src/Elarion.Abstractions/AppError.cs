@@ -312,7 +312,7 @@ public sealed record ValidationErrorData {
     public IReadOnlyDictionary<string, string[]>? FieldErrors { get; init; }
 
     /// <summary>Flattens field-keyed messages into one list, in deterministic (ordinal key) order.</summary>
-    internal static string[] Flatten(IReadOnlyDictionary<string, string[]> fieldErrors) {
+    public static string[] Flatten(IReadOnlyDictionary<string, string[]> fieldErrors) {
         return [
             .. fieldErrors.OrderBy(static pair => pair.Key, StringComparer.Ordinal)
                 .SelectMany(static pair => pair.Value)

@@ -14,9 +14,8 @@ to the model endpoint, receives tool calls, and calls back into Elarion for each
 
 | Package | Role |
 | --- | --- |
-| `Elarion.Agents` | `UseAgents`, the agent catalogue, approvals, the **Agents module** (sessions, models and the AG-UI run endpoint), the `IAgentRuntime` seam and the file-system session store. |
+| `Elarion.Agents` | `UseAgents`, the agent catalogue, approvals, the **Agents module** (sessions, models and the AG-UI run endpoint), the `IAgentRuntime` seam and the session stores: files, or the application's PostgreSQL database, so that a session resumes on any node. |
 | `Elarion.Agents.Copilot` | The agent runtime over `Microsoft.Copilot.SDK`: a child process per host that Elarion supervises, with its session state in the application's session store. |
-| `Elarion.Agents.PostgreSql` | The durable session store: sessions and their state in the application's PostgreSQL database, so a session resumes on any node. |
 
 The agent packages are AOT-compatible: an agent's tools are described from the requests' generated JSON metadata, as
 MCP tools are.
@@ -199,11 +198,11 @@ runtime repeats does not run twice.
 
 Sessions, their owners and the runtime's session state go through `IAgentSessionStore`.
 
-- The default keeps them in files under `SessionDirectory` (`agent-sessions`, under the content root), on one node.
-- `Elarion.Agents.PostgreSql` keeps them in `elarion_agent_sessions` and `elarion_agent_session_files` of the
-  application's PostgreSQL database, from the migration stream `Elarion.Agents`. A host that references it and names
-  a PostgreSQL database gets it instead of the files; `AddElarionPostgreSqlAgentSessions()` registers it by hand. On a
-  store per tenant the sessions live in the catalog, with the tenant in their ownership record.
+- On a host that names a PostgreSQL database they are in its tables `elarion_agent_sessions` and
+  `elarion_agent_session_files`, from the migration stream `Elarion.Agents`. A host without the composition entry calls
+  `AddElarionPostgreSqlAgentSessions()`. On a store per tenant the sessions live in the catalog, with the tenant in
+  their ownership record.
+- On any other host they are files under `SessionDirectory` (`agent-sessions`, under the content root), on one node.
 
 The runtime's state is written to the store as the turn streams, so a new runtime, on this node or another, resumes
 the session from the store alone.

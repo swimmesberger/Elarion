@@ -48,6 +48,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         this IServiceCollection services, Action<DeviceOptions>? configure = null) {
         DeviceRegistration.AddCore(services, configure);
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
+        services.AddScoped<IDeviceNotes, PostgreSqlDeviceNotes>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
         services.AddSingleton<IDevicePresenceStore, PostgreSqlDevicePresenceStore>();
         services.TryAddScoped<PostgreSqlDeviceOpenWorkStore>();

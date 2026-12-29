@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
+using Elarion.ClientCommands;
 using Elarion.DeviceProtocol;
 using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,7 +105,7 @@ internal sealed class DeviceProtocolDispatcher {
             ? null
             : new DeviceCommandMessage {
                 Id = command.Id.ToString(), Name = command.Name, Arguments = command.Arguments,
-                ExpiresInSeconds = Math.Max(0, (int)Math.Floor((command.ExpiresAt - DeviceTimes.Now(time)).TotalSeconds)),
+                ExpiresInSeconds = Math.Max(0, (int)Math.Floor((command.ExpiresAt - CommandTimes.Now(time)).TotalSeconds)),
                 RunsForSeconds = (int)Math.Ceiling(command.RunsFor.TotalSeconds)
             };
     }
@@ -179,11 +180,12 @@ internal sealed class DeviceProtocolDispatcher {
     private async ValueTask<Result<Received>> ReceiveAsync(DeviceReportMessage message,
         DeviceProtocolCall call, bool started, IServiceProvider services, CancellationToken cancellationToken) {
         if (ToReport(message, call.Link?.Number) is not { } report)
-            return DeviceErrors.ReportInvalid("A command's id is one the server sent, and its state running, succeeded or failed.");
+            return AppError.Validation("A command's id is one the server sent, and its state running, succeeded or failed.",
+                DeviceErrorCodes.ReportInvalid);
         DeviceUpdateFailure? failure = null;
         if (message.Update is { } failed) {
             if (!Guid.TryParse(failed.Id, out var releaseId))
-                return DeviceErrors.ReportInvalid("An update's id is one the server sent.");
+                return AppError.Validation("An update's id is one the server sent.", DeviceErrorCodes.ReportInvalid);
             failure = new DeviceUpdateFailure { Id = releaseId, Error = failed.Error };
         }
 

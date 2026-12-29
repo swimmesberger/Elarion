@@ -1097,6 +1097,9 @@ internal sealed class QueueStoreWorker(
         _ended.Cancel();
     }
 
+    /// <summary>Whether one writer keeps every other out of the store, as on SQLite.</summary>
+    public bool HasOneWriter => !sql.IsPostgreSql;
+
     /// <summary>Ends the lease once no message runs any more.</summary>
     public async Task UnregisterAsync() {
         await _ended.CancelAsync().ConfigureAwait(false);

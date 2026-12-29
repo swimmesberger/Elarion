@@ -17,6 +17,9 @@ public sealed class CopilotAgentsPackageDefaults : IElarionPackageDefaults {
     /// not call it.</remarks>
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
+        if (!elarion.Uses(ElarionCapability.Agents))
+            return;
+
         elarion.Services.AddElarionCopilotAgentRuntime(elarion.Options<CopilotAgentOptions>(),
             elarion.Environment.ContentRootPath);
     }

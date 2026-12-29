@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.DurableObjects;
 
 /// <summary>
@@ -13,6 +15,7 @@ namespace Elarion.Abstractions.DurableObjects;
 ///         static (instance, code, ct) => ((Pairing)instance).RedeemAsync(code, ct), ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.DurableObjects)]
 public interface IDurableObjectCalls {
     /// <summary>
     /// Calls <paramref name="method"/> of the object of <paramref name="descriptor"/> with <paramref name="key"/>:

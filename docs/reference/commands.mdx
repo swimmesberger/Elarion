@@ -7,7 +7,7 @@ The commands run inside the application
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
 [ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
 Elarion core provides the entry and the `composition` command, `Elarion.AspNetCore` the command `health`, and
-`Elarion.Migrations` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
+`Elarion.Sql` adds the database commands (`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
 registrations and before it builds:
 
 ```csharp
@@ -257,8 +257,9 @@ and `ELSQL030` for that build ([SQL mapping](/docs/capabilities/sql-mapping#read
 
 Migrates a throwaway database like `db snapshot` and writes a
 [baseline script](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script) of one stream: its
-schema, or its tables when it shares the application's schema, without the history tables and the tables of other
-streams. Embed the file unchanged.
+schema, or everything it created when it shares the application's schema, without the history tables and without what
+other streams created: tables and views, and on PostgreSQL also functions, sequences, types and schemas. Embed the file
+unchanged. A stream that created nothing has no script, and the command fails with exit code 1.
 
 - **PostgreSQL**: runs `pg_dump --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`,
   `PGUSER`, `PGPASSWORD` and `PGDATABASE`, never on the command line. The `pg_dump` must be able to dump the server's
@@ -287,7 +288,8 @@ runs those streams alone; the tables it finds there are theirs. The script leave
 the first database has with `ALTER TABLE … ADD COLUMN`.
 
 It fails with exit code 1 when a step of the application needs a table that only a stream creates, because that step does
-not run without the stream. Write the script by hand then, with `pg_dump` and an `--exclude-table` for each of the tables.
+not run without the stream. Write the script by hand then, with `pg_dump` and an `--exclude-table` for each of the tables,
+and delete the functions, sequences and types of the streams from it.
 
 ## db reset
 
@@ -453,7 +455,7 @@ shows the text output and how a pipeline uses it.
 
 ## key-ring
 
-`Elarion.DataProtection.PostgreSql` adds these for a host that keeps its [key ring](/docs/capabilities/key-ring) in the
+`Elarion.DataProtection` adds these for a host that keeps its [key ring](/docs/capabilities/key-ring) in the
 database. They start no hosted service. No output but that of `new-master-key` contains a master key; the others name ids.
 
 ```bash

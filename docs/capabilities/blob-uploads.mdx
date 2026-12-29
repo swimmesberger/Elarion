@@ -29,14 +29,13 @@ protocol lives only at the HTTP layer.
 | `Elarion.Blobs` | Application | `BlobLifecycleState`, `IBlobLifecycle` (`CommitAsync`/`DeleteExpiredPendingAsync`), the additive `BlobUploadRequest.InitialState`/`ExpiresAt`, the protocol-neutral **staged-upload seam** (`IStagedUploadStore`) with its in-memory default and the garbage collectors, and the owner-checked reader behind the [`UploadedFile`](#passing-an-upload-to-a-handler) handler parameter (`AddElarionUploadedFiles`). |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | The lifecycle on the PostgreSQL store (`state`/`expires_at` columns with a partial index, `AddElarionPostgreSqlBlobLifecycle`) and durable staged-upload staging (`AddElarionPostgreSqlStagedUploads`) so in-progress uploads survive restarts, both on the SQL session with tables from migration streams of their own. |
 | `Elarion.Blobs.Azure` | Infrastructure / host | The same two roles on Azure Blob Storage: blob store + lifecycle over blob metadata, and native staging over append blobs (`AddElarionAzureBlobLifecycle`, `AddElarionAzureStagedUploads`). |
-| `Elarion.Blobs.Tus` | Host | The tus 1.0 resumable transport (`MapElarionResumableBlobUploads`, `AddElarionResumableBlobUploads`) — a pure protocol adapter over the staging seam. |
-| `Elarion.Blobs.AspNetCore` | Host | The minimal direct-upload endpoint (`MapElarionBlobUploads`, `AddElarionBlobUploads`) and the owner-scoped streaming download endpoint (`MapElarionBlobDownloads`). |
+| `Elarion.Blobs.AspNetCore` | Host | The tus 1.0 resumable transport (`MapElarionResumableBlobUploads`, `AddElarionResumableBlobUploads`), a pure protocol adapter over the staging seam; the minimal direct-upload endpoint (`MapElarionBlobUploads`, `AddElarionBlobUploads`); and the owner-scoped streaming download endpoint (`MapElarionBlobDownloads`). |
 
 ```xml
 <ItemGroup>
   <PackageReference Include="Elarion.Blobs" Version="0.5.2" />
   <PackageReference Include="Elarion.Blobs.PostgreSql" Version="0.5.2" />
-  <PackageReference Include="Elarion.Blobs.Tus" Version="0.5.2" />
+  <PackageReference Include="Elarion.Blobs.AspNetCore" Version="0.5.2" />
 </ItemGroup>
 ```
 

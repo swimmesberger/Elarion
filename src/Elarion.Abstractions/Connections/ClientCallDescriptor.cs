@@ -25,7 +25,7 @@ public abstract class ClientCallDescriptor {
     /// <summary>
     /// Invokes the call on a connection in its declared types, so that a codec may write any encoding and not only JSON.
     /// </summary>
-    internal abstract ValueTask<object?> InvokeAsync(
+    public abstract ValueTask<object?> InvokeAsync(
         IClientConnectionSink connection, object call, ClientInvokeOptions options, CancellationToken cancellationToken);
 }
 
@@ -40,7 +40,8 @@ public sealed class ClientCallDescriptor<TCall, TResult> : ClientCallDescriptor 
     /// <inheritdoc />
     public override Type ResultType => typeof(TResult);
 
-    internal override async ValueTask<object?> InvokeAsync(
+    /// <inheritdoc />
+    public override async ValueTask<object?> InvokeAsync(
         IClientConnectionSink connection, object call, ClientInvokeOptions options, CancellationToken cancellationToken) {
         return await connection.InvokeAsync<TCall, TResult>(Name, (TCall)call, options, cancellationToken)
             .ConfigureAwait(false);

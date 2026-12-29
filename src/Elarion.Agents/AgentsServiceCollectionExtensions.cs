@@ -48,7 +48,7 @@ public static class AgentsServiceCollectionExtensions {
         services.TryAddScoped<AgentSessions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, AgentCallScopeInitializer>());
         var directory = Path.GetFullPath(options.SessionDirectory, contentRoot);
-        services.TryAddSingleton<IAgentSessionStore>(_ => new FileSystemAgentSessionStore(directory));
+        services.TryAddSingleton<IAgentSessionStore>(new SessionDirectory(directory).CreateStore);
         return services;
     }
 }

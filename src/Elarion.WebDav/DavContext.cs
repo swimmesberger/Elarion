@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Identity;
+using Elarion.WebDav.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.WebDav;
@@ -44,9 +45,7 @@ public sealed class DavContext {
     public IDictionary<string, object?> Items { get; } = new Dictionary<string, object?>(StringComparer.Ordinal);
 
     /// <summary>The store, resolved on first use.</summary>
-    public IDavCollectionStore Store => _store ??= Services.GetService<IDavCollectionStore>() ?? throw new InvalidOperationException(
-        "No IDavCollectionStore is registered. Call AddElarionPostgreSqlWebDav() "
-        + "(Elarion.WebDav.PostgreSql), AddElarionInMemoryDavStore() for tests, or register a store of your own.");
+    public IDavCollectionStore Store => _store ??= PublishedCollections.StoreOf(Services);
 
     /// <summary>The prefix path every <c>href</c> starts with, without a trailing slash, such as <c>/dav</c>.</summary>
     public string HrefBase { get; }

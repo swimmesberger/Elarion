@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-09)
 - Date: 2026-12-09
+- Amended by: [ADR-0321](0321-tenant-rows-need-a-session-of-their-own.md) (the setting needs a connection to
+  the server itself, and a pooler is refused)
 - Related: [ADR-0075](0075-ambient-tenant-scoping.md) (the EF tier's rows per tenant),
   [ADR-0137](0137-the-sql-tier-generates-the-statements-by-key.md) (key statements),
   [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (store per tenant),

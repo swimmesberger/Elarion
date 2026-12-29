@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Messaging;
 
 namespace Elarion.Devices;
@@ -42,6 +43,7 @@ public interface IDeviceCommand<TKind, TResult> : IDeviceCommand<TKind> where TK
 /// if (!sent.IsSuccess) return sent.Error;
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceCommands {
     /// <summary>
     /// Sends a command: at once to a connected device, at its next contact to any other, and never after it expired. Its end is

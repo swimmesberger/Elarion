@@ -1541,7 +1541,7 @@ reads `20`, as on EF Core. With the default maximum the token can follow the sor
 `QueryOffsetPageAsync(sql, query, Sort, ct)`, `QueryKeysetPageAsync(sql, query, Sort, query.Sort, ct)`.
 
 A statement that orders or limits its own rows is still read as a derived table; its order is not the page's. The
-paging calls are extension methods of `Elarion.Sql`, which references the provider-neutral `Elarion.Paging`.
+paging calls are extension methods of `Elarion.Sql`.
 
 `Order.SortBy` and the [column tokens](#sorting-by-a-column-a-request-names) `Order.SqlColumns` name the same columns
 for two uses: a column token splices a column into a statement you write (`SqlOrderBy`, any mapped column), a sortable

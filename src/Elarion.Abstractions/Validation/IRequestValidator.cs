@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Validation;
 
 /// <summary>
@@ -11,6 +13,7 @@ namespace Elarion.Abstractions.Validation;
 /// default implementation over <c>Microsoft.Extensions.Validation</c> lives in the opt-in
 /// <c>Elarion.Validation</c> package, and a host can replace it wholesale without touching any handler.
 /// </remarks>
+[UsesCapability(ElarionCapability.Validation)]
 public interface IRequestValidator {
     /// <summary>
     /// Validates <paramref name="request"/> against the validation metadata registered for

@@ -109,7 +109,7 @@ internal sealed class InMemoryIdempotencyStore(
         logger.LogWarning(
             "The in-memory IIdempotencyStore is in use: it is single-process and non-durable, so on a multi-node " +
             "deployment two nodes can both claim the same key and both execute. It is for single-process dev/test " +
-            "only. Call AddElarionPostgreSqlIdempotency() from Elarion.Idempotency.PostgreSql for the durable, " +
+            "only. Call AddElarionPostgreSqlIdempotency() for the durable, " +
             "cross-node guarantee in production.");
     }
 
