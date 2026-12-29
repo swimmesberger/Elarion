@@ -515,6 +515,9 @@ public sealed record AcrossKeyedJob(string Tag, string Key) : ITestJob;
 /// <summary>A job of the whole application under <c>Keep</c>, with a key.</summary>
 public sealed record AcrossKeepJob(string Tag, string Key) : ITestJob;
 
+/// <summary>A job of the whole application under <c>Merge</c>, with a key.</summary>
+public sealed record AcrossMergeJob(string Tag, string Key) : ITestJob;
+
 /// <summary>A job of the whole application that retries quickly.</summary>
 public sealed record AcrossRetryJob(string Tag) : ITestJob;
 
@@ -561,6 +564,7 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(AcrossJob))]
 [JsonSerializable(typeof(AcrossKeyedJob))]
 [JsonSerializable(typeof(AcrossKeepJob))]
+[JsonSerializable(typeof(AcrossMergeJob))]
 [JsonSerializable(typeof(AcrossRetryJob))]
 [JsonSerializable(typeof(AcrossScheduledJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
@@ -698,6 +702,10 @@ internal static class TestJobs {
         Add<AcrossKeepJob>(services, "test.across-keep", static d => d with {
             OwnStore = true, WhenWaiting = WhenWaiting.Keep, Key = static c => "keep:" + ((AcrossKeepJob)c).Key,
             KeyScope = "keep", KeyValueType = typeof(string)
+        }, transactional: false);
+        Add<AcrossMergeJob>(services, "test.across-merge", static d => d with {
+            OwnStore = true, WhenWaiting = WhenWaiting.Merge, Key = static c => "merge:" + ((AcrossMergeJob)c).Key,
+            KeyScope = "merge", KeyValueType = typeof(string), Merge = static (_, next) => next
         }, transactional: false);
         Add<AcrossRetryJob>(services, "test.across-retry",
             static d => d with { OwnStore = true, RetryPolicy = JobStoreRegistration.QuickRetry }, transactional: false);
