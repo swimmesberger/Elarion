@@ -90,6 +90,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Jobs.ISchedules",
         "global::Elarion.Abstractions.Jobs.IJobContext",
         "global::Elarion.Abstractions.Jobs.IJobStore",
+        "global::Elarion.Jobs.JobRun",
         "global::Elarion.Abstractions.DurableObjects.IDurableObjects",
         "global::Elarion.Abstractions.DurableObjects.IDurableObjectCalls",
         "global::Elarion.Abstractions.Workflows.IWorkflows",
@@ -100,6 +101,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Webhooks.IWebhookPublisher",
         "global::Elarion.Abstractions.Webhooks.IWebhookSources",
         "global::Elarion.Queues.MessageRun",
+        "global::Elarion.Abstractions.Coordination.ICommitHints",
         // The packages. A store that one provider registers per scope counts as scoped, so changing the provider changes no code.
         // ISqlDatabase and ISqlCatalogDatabase are not here: they hold no connection, and an application has them as singletons
         // unless each tenant has a database of its own.
@@ -125,6 +127,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Devices.IDeviceCalls",
         "global::Elarion.Devices.IDeviceCommands",
         "global::Elarion.Devices.IDeviceConfigurations",
+        "global::Elarion.Devices.IDeviceNotes",
         "global::Elarion.Devices.IDeviceUpdates",
         "global::Elarion.Devices.Updates.IDeviceReleases",
         "global::Elarion.AppPasswords.IAppPasswords",
