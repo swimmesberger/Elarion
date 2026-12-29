@@ -45,9 +45,10 @@ public sealed class OneNodeStatementTests(JournalFixture fixture) : IClassFixtur
         var worker = node.Host.Services.GetRequiredService<QueueWorker>();
         var script = node.Host.Services.GetRequiredService<QueueScript>();
         // No turn from here on, only what they are told.
+        // The count is read before the interval changes: a worker that takes a turn in between already rests that long.
+        var (ofQueue, ofJournal) = (worker.Turns, node.Worker.Turns);
         node.Host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue.PollingInterval = TimeSpan.FromMinutes(10);
         node.Options.PollingInterval = TimeSpan.FromMinutes(10);
-        var (ofQueue, ofJournal) = (worker.Turns, node.Worker.Turns);
         await node.WaitAsync(() => Task.FromResult(worker.Turns > ofQueue && node.Worker.Turns > ofJournal));
 
         Assert.InRange(await CountAsync(async _ => {

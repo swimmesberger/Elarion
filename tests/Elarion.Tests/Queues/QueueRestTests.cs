@@ -101,10 +101,12 @@ public sealed class QueueRestTests(QueueFixture fixture) : IClassFixture<QueueFi
 
     [Fact]
     public async Task AMessageOfTheSameProcess_StartsWithoutWaitingForATurn() {
-        // Its next turn would be in ten minutes, so only the signal of the commit can start it.
         await using var test = await RestingAsync();
+        // Its next turn would be in ten minutes, so only the signal of the commit can start it.
+        // The count is read before the interval changes: a worker that takes a turn in between already rests that long.
+        var turns = WorkerOf(test.Host).Turns;
         OptionsOf(test.Host).PollingInterval = TimeSpan.FromMinutes(10);
-        await TurnsAsync(test, 1);
+        await test.WaitAsync(() => Task.FromResult(WorkerOf(test.Host).Turns > turns));
 
         for (var number = 1; number <= 3; number++) {
             await test.SendAsync(new SingleMessage("now", number));

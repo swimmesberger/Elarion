@@ -86,8 +86,10 @@ public sealed class JournalRestTests(JournalFixture fixture) : IClassFixture<Jou
     public async Task AnEntryOfTheSameProcess_ArrivesWithoutWaitingForATurn() {
         await using var node = await RestingAsync();
         // Its next turn would be in ten minutes, so only the signal of the commit can start it.
+        // The count is read before the interval changes: a worker that takes a turn in between already rests that long.
+        var turns = node.Worker.Turns;
         node.Options.PollingInterval = TimeSpan.FromMinutes(10);
-        await TurnsAsync(node, 1);
+        await node.WaitAsync(() => Task.FromResult(node.Worker.Turns > turns));
 
         for (var number = 1; number <= 3; number++) {
             await node.AppendAsync(new OrderPaid("now", number));
