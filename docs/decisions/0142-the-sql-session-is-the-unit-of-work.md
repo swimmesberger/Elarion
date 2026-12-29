@@ -8,6 +8,7 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-06)
 - Date: 2026-12-06
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (a context on the session begins no transaction of its own)
 - Amends: [ADR-0015](0015-ef-core-transaction-participation.md) (the transaction a store rides is the session's,
   which the context joined, and no longer one the context began)
 - Related: [Next generation](../next-gen.md) (decision 12, slice E),

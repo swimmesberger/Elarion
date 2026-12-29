@@ -35,10 +35,11 @@ gets fixed.
 - **Host packages** (`Elarion.AspNetCore` and its siblings, `Elarion.Connections.Tcp`): bind a protocol or a
   subsystem to ASP.NET Core, sockets or another hosting environment. A host package may depend on a protocol
   package, never the reverse.
-- **Persistence, two host tiers**: the EF tier (`Elarion.EntityFrameworkCore` and the `*.EntityFrameworkCore`
-  stores) and the EF-free NativeAOT SQL tier (`Elarion.Sql` with one provider). `Elarion.Migrations` is a
-  database-neutral core with one provider per database; SQL scripts, C# steps and EF migrations run as one
-  plan.
+- **Persistence**: the SQL session (`Elarion.Sql` with one provider), without reflection and ready for Native AOT. Every
+  framework store is written on it. `Elarion.Migrations` is a database-neutral core with one provider per database; SQL
+  scripts, C# steps and the EF migrations an application still has run as one plan. EF Core is an adapter with a closed
+  list of features (the packages with `EntityFrameworkCore` in their name): it puts a `DbContext` on the session
+  ([ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)).
 - **Provider-neutral subsystem cores** (`Elarion.Blobs`, `Elarion.Connections`, `Elarion.ClientEvents`,
   `Elarion.Settings`, `Elarion.Actors`): each owns its contracts and has PostgreSQL, ASP.NET Core
   or other adapters as separate packages.

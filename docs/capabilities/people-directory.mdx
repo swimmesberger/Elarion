@@ -28,9 +28,6 @@ public interface IPeopleDirectory {
 
 - **Many ids in one call.** A page asks once, however many rows it shows. Collect the ids first:
 
-  <DataAccessTabs>
-  <Tab value="Elarion.Sql">
-
   ```csharp
   internal sealed class ListBudgets(ISqlSession db, IPeopleDirectory people) {
       public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
@@ -41,23 +38,6 @@ public interface IPeopleDirectory {
       }
   }
   ```
-
-  </Tab>
-  <Tab value="EF Core">
-
-  ```csharp
-  internal sealed class ListBudgets(BudgetsDbContext db, IPeopleDirectory people) {
-      public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
-          var budgets = await db.Budgets.AsNoTracking().ToListAsync(ct);
-          var groups = await people.FindGroupsAsync([.. budgets.Select(b => b.GroupId).Distinct()], ct);
-          return [.. budgets.Select(b => new BudgetRow(
-              b.Id, groups.TryGetValue(b.GroupId, out var group) ? group.Name : b.GroupId, b.MonthlyLimit))];
-      }
-  }
-  ```
-
-  </Tab>
-  </DataAccessTabs>
 
   `FindPersonAsync(id)`, `FindGroupAsync(id)` and `GroupsOfAsync(personId)` are extension methods for a page that
   shows one; inside a loop, ask the batch member once instead.
@@ -90,11 +70,8 @@ A host whose modules do not inject it needs none, and Elarion registers none by 
 
 ### Over ASP.NET Core Identity
 
-A host on [ASP.NET Core Identity](/docs/capabilities/identity) registers the directory over its Identity tables. On
-Elarion.Sql, register it after the [stores](/docs/capabilities/identity#on-the-sql-session):
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+A host on [ASP.NET Core Identity](/docs/capabilities/identity) registers the directory over its Identity tables, after the
+[stores](/docs/capabilities/identity#on-the-sql-session):
 
 ```csharp
 services.AddElarionPostgreSqlIdentityPeopleDirectory();
@@ -103,24 +80,9 @@ services.AddElarionPostgreSqlIdentityPeopleDirectory();
 services.AddElarionPostgreSqlIdentityPeopleDirectory(new SqlStatement($"coalesce(display_name, user_name)"));
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>();
-
-// Or name people by another column than the user name:
-services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>(
-    user => user.DisplayName ?? user.UserName);
-```
-
-</Tab>
-</DataAccessTabs>
-
 A person is a user, named by its user name or by what you pass; a group is a role, identified by the role's id and
-named by its name; a person's groups are its roles. It reads through the scope's session or context, so it sees the
-tenant's store under a [store per tenant](/docs/capabilities/tenant-stores), and on EF Core also the host's query
-filters on users and roles under [rows per tenant](/docs/capabilities/multi-tenancy). Each member runs one statement,
+named by its name; a person's groups are its roles. It reads through the scope's session, so it sees the
+tenant's store under a [store per tenant](/docs/capabilities/tenant-stores). Each member runs one statement,
 two for `GroupsOfAsync`, however many ids it is given. A directory the host registered first is kept.
 
 Accounts in the [catalog](/docs/capabilities/tenant-stores) belong to no tenant, and a directory over them would name the people
@@ -130,9 +92,6 @@ of all: the registration refuses them. Such a host implements the directory over
 
 A host whose groups are not its roles, or whose people come from another store, implements the interface
 over its own tables, once for every module:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 ```csharp
 [Service]
@@ -147,24 +106,6 @@ internal sealed partial class StaffDirectory(ISqlSession db) : IPeopleDirectory 
     // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Service]
-internal sealed class StaffDirectory(AppDbContext db) : IPeopleDirectory {
-    public async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>> FindPeopleAsync(
-        IReadOnlyCollection<string> ids, CancellationToken ct) =>
-        await db.Staff.Where(s => ids.Contains(s.AccountId))
-            .ToDictionaryAsync(s => s.AccountId, s => new DirectoryPerson { Id = s.AccountId, Name = s.FullName }, ct);
-
-    // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## In a module's tests
 

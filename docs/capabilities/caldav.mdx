@@ -111,7 +111,7 @@ services.AddElarionCalDavSource<MyShiftCalendars>();
 ```
 
 Every DAV request invokes every registered source's handler through the handler pipeline as the authenticated user, so
-`[RequirePermission]`, resource rules with `WhereAuthorized` and `[FeatureGate]` decide what a calendar app shows
+`[RequirePermission]`, a `[ResourceFilter]` in the statement and `[FeatureGate]` decide what a calendar app shows
 exactly as they decide what the application shows. A source that answers not-found (a closed feature gate), forbidden or
 unauthorized shows no calendars; any other failure answers `500`. A calendar no source returns, and a principal or home
 of another user, answer `404`, never `403`. A calendar app is a caller, so a source's handler is an operation: give it

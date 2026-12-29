@@ -158,11 +158,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   leak OpenAPI into the base HTTP transport or the build-time export, and do not introduce an OpenAPI-specific
   MSBuild package or an OpenAPI client generator. The build-time export writes the OpenAPI documents through
   `IBuildTimeDocument`, which the OpenAPI package fills (ADR-0236).
-  Identity's web-free model stays in `Elarion.EntityFrameworkCore.Identity`; the ASP.NET package owns only
-  host wiring.
-- EF packages own EF mapping, EF generation, and EF-specific runtime behavior. Provider-neutral contracts
-  such as results, pagination requests, and unit-of-work seams stay outside the EF layer. NativeAOT SQL stays
-  EF-free; do not blur the two host tiers.
+- The SQL session (`Elarion.Sql`) is the way to data. EF Core is an adapter with a closed list of features (ADR-0303): it
+  puts a context on the session and gives a table that has not moved the guarantees of a moved one. Build new features on
+  the session only. A new member, option, attribute or diagnostic of the adapter, and a reference to EF Core or to LINQ's
+  expression trees in any other package, is an extension, and an extension needs a decision record that changes the list.
 - Design every seam for its strongest intended implementation, never for pre-1.0 compatibility or a weak
   test/single-node implementation. A weaker implementation provides the closest semantics and documents the
   difference. Prefer an optional options bag to repeatedly widening signatures.

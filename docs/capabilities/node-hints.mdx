@@ -65,9 +65,6 @@ Two interfaces send, and which one to take depends on **what finds the change wh
 | Lifetime | singleton | scoped |
 | Costs | one statement, shared by all hints that wait | on PostgreSQL the commits that carry a hint wait for each other, about one per flush of the disk |
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp title="RenameRateCard.cs"
 [Handler]
 public sealed class RenameRateCard(ISqlSession db, ICommitHints hints) : IHandler<RenameRateCard.Command, Result<Unit>> {
@@ -80,26 +77,6 @@ public sealed class RenameRateCard(ISqlSession db, ICommitHints hints) : IHandle
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp title="RenameRateCard.cs"
-[Handler]
-public sealed class RenameRateCard(AppDbContext db, ICommitHints hints) : IHandler<RenameRateCard.Command, Result<Unit>> {
-    public sealed record Command(Guid Id, string Name) : ICommand;
-
-    public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
-        await db.RateCards.Where(card => card.Id == command.Id)
-            .ExecuteUpdateAsync(set => set.SetProperty(card => card.Name, command.Name), ct);
-        await hints.SendAsync("app_rate_cards", command.Id.ToString("N"), ct);
-        return Unit.Value;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 When this command has answered, its own node has heard the hint. The other nodes have within milliseconds.
 

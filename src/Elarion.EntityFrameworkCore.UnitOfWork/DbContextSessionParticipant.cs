@@ -1,11 +1,8 @@
 using System.Data.Common;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.EntityFrameworkCore.UnitOfWork;
 
@@ -65,11 +62,21 @@ internal sealed class DbContextSessionParticipant(DbContext context, SessionTran
 }
 
 /// <summary>
-/// Suppresses the physical transaction operations EF Core would run while an enlisted context replays what the SQL
-/// session already did. Scoped, attached to every context the scope creates on the session; outside a replay it
-/// changes nothing, so a transaction EF Core runs itself (the savepoint around <c>SaveChanges</c>) is untouched.
+/// Keeps the transaction of a context on the SQL session in the session's hands (ADR-0303). It suppresses the physical
+/// transaction operations EF Core would run while an enlisted context replays what the session already did, and it
+/// refuses a transaction that anything but a save begins through EF Core (<c>EnsureCreated</c> does): the session, the
+/// framework's stores and the other contexts of the scope would not be in it. What code begins on <c>context.Database</c>,
+/// <see cref="SessionTransactionManager"/> refuses first, and <see cref="SessionMigrator"/> a migration. Scoped, attached to
+/// every context the scope creates on the session.
 /// </summary>
-internal sealed class SessionTransactionReplay : DbTransactionInterceptor {
+/// <remarks>
+/// The transaction <c>SaveChanges</c> opens for its own statements outside a unit of work is not refused, and neither is
+/// one that is handed to the context (<c>UseTransaction</c>), which is how the session joins it. When another
+/// interceptor throws before a save begins, EF Core reports no end of the save, so the context counts as saving for the
+/// rest of the scope: the guard then refuses too little, never too much.
+/// </remarks>
+internal sealed class SessionTransactionReplay : DbTransactionInterceptor, ISaveChangesInterceptor {
+    private readonly Dictionary<DbContext, int> _saving = new(ReferenceEqualityComparer.Instance);
     private int _depth;
 
     public ReplayScope Suppress() {
@@ -79,6 +86,76 @@ internal sealed class SessionTransactionReplay : DbTransactionInterceptor {
 
     private InterceptionResult Apply(InterceptionResult result) {
         return _depth > 0 ? InterceptionResult.Suppress() : result;
+    }
+
+    private void RefuseOutsideASave(TransactionStartingEventData eventData) {
+        if (eventData.Context is not { } context || _saving.ContainsKey(context)) return;
+
+        throw SessionTransactionManager.Refusal(context);
+    }
+
+    private void Saving(DbContext? context) {
+        if (context is not null) _saving[context] = _saving.GetValueOrDefault(context) + 1;
+    }
+
+    private void Saved(DbContext? context) {
+        if (context is null || !_saving.TryGetValue(context, out var saves)) return;
+
+        if (saves > 1) _saving[context] = saves - 1;
+        else _saving.Remove(context);
+    }
+
+    public override InterceptionResult<DbTransaction> TransactionStarting(
+        DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result) {
+        RefuseOutsideASave(eventData);
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+        DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
+        CancellationToken cancellationToken = default) {
+        RefuseOutsideASave(eventData);
+        return ValueTask.FromResult(result);
+    }
+
+    public InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
+        Saving(eventData.Context);
+        return result;
+    }
+
+    public ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) {
+        Saving(eventData.Context);
+        return ValueTask.FromResult(result);
+    }
+
+    public int SavedChanges(SaveChangesCompletedEventData eventData, int result) {
+        Saved(eventData.Context);
+        return result;
+    }
+
+    public ValueTask<int> SavedChangesAsync(
+        SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default) {
+        Saved(eventData.Context);
+        return ValueTask.FromResult(result);
+    }
+
+    public void SaveChangesFailed(DbContextErrorEventData eventData) {
+        Saved(eventData.Context);
+    }
+
+    public Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default) {
+        Saved(eventData.Context);
+        return Task.CompletedTask;
+    }
+
+    public void SaveChangesCanceled(DbContextEventData eventData) {
+        Saved(eventData.Context);
+    }
+
+    public Task SaveChangesCanceledAsync(DbContextEventData eventData, CancellationToken cancellationToken = default) {
+        Saved(eventData.Context);
+        return Task.CompletedTask;
     }
 
     public override InterceptionResult TransactionCommitting(
@@ -139,48 +216,6 @@ internal sealed class SessionTransactionReplay : DbTransactionInterceptor {
     internal readonly struct ReplayScope(SessionTransactionReplay owner) : IDisposable {
         public void Dispose() {
             owner._depth--;
-        }
-    }
-}
-
-/// <summary>
-/// Carries the scope's unit of work in the options of a context created on the SQL session, so code that holds only
-/// the context (<see cref="DbContextEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/>) begins its
-/// transactions on the session. It changes no mapping and no provider service, so it contributes nothing to the
-/// service-provider or model cache keys.
-/// </summary>
-internal sealed class SqlSessionOptionsExtension(IUnitOfWork unitOfWork) : IDbContextOptionsExtension {
-    private DbContextOptionsExtensionInfo? _info;
-
-    public IUnitOfWork UnitOfWork => unitOfWork;
-
-    public DbContextOptionsExtensionInfo Info => _info ??= new ExtensionInfo(this);
-
-    public void ApplyServices(IServiceCollection services) {
-    }
-
-    public void Validate(IDbContextOptions options) {
-    }
-
-    internal static IUnitOfWork? Find(DbContext db) {
-        return db.GetService<IDbContextOptions>().FindExtension<SqlSessionOptionsExtension>()?.UnitOfWork;
-    }
-
-    private sealed class ExtensionInfo(SqlSessionOptionsExtension extension) : DbContextOptionsExtensionInfo(extension) {
-        public override bool IsDatabaseProvider => false;
-
-        public override string LogFragment => "on the Elarion SQL session ";
-
-        public override int GetServiceProviderHashCode() {
-            return 0;
-        }
-
-        public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other) {
-            return other is ExtensionInfo;
-        }
-
-        public override void PopulateDebugInfo(IDictionary<string, string> debugInfo) {
-            debugInfo["Elarion:SqlSession"] = "1";
         }
     }
 }

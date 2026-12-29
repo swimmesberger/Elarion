@@ -51,26 +51,10 @@ registers the bus with the journals and queues it stands on, and their workers. 
 [migration streams](/docs/capabilities/migrations#module-migration-streams) `Elarion.Journals` and `Elarion.Queues`. Register
 the plan before `AddElarion`, so the tables exist before the workers start:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp title="Program.cs"
 builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp title="Program.cs"
-builder.Services.AddElarionMigrations();
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
-```
-
-</Tab>
-</DataAccessTabs>
 
 An EF Core context maps nothing of it. The consumers need no inbox here, so a host needs `Elarion.Idempotency.PostgreSql`
 only for its `[Idempotent]` commands. A host without `builder.AddElarion(…)` calls `AddElarionDurableEvents(configuration)`.
@@ -97,27 +81,11 @@ The **consumers** are registered by `builder.AddElarion(…)`, per module and fe
   **Publishing writes the entry.** `PublishAsync` inserts it on the scope's session at once, inside the unit of work's
   transaction when one is open — there is no `SaveChanges` to remember:
 
-  <DataAccessTabs>
-  <Tab value="Elarion.Sql">
-
   ```csharp
   await db.InsertAsync(invoice, ct);
   await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
   // the transaction stage commits the invoice and the event together
   ```
-
-  </Tab>
-  <Tab value="EF Core">
-
-  ```csharp
-  db.Invoices.Add(invoice);
-  await db.SaveChangesAsync(ct);
-  await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
-  // the transaction stage commits the invoice and the event together
-  ```
-
-  </Tab>
-  </DataAccessTabs>
 
   If the transaction rolls back, the invoice and the event vanish together. Published outside a transaction, the entry is
   written immediately.
@@ -277,18 +245,11 @@ builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
 | inside a unit of work on the [SQL session](/docs/concepts/persistence-and-transactions), with or without an EF Core context on the session | after the session commits; never on rollback |
 | after a savepoint, or in a nested unit of work, that is rolled back | never; events published before the savepoint still go when the transaction commits |
 | outside any transaction | **at once**: the writes before it have committed. The journal does the same, since it writes its entry at once |
-| inside a transaction an EF Core context runs itself, off the session (`AddDbContext`, or `Database.BeginTransaction`) | after that transaction commits, when the context has the package's interceptor (below); never on rollback |
+| inside a transaction that is not the session's, for example of a context registered with `AddDbContext` | **at once**: the bus does not see that transaction, and its rollback does not take the event back |
 | on a host without a database (`UseInMemory()`) | at once: that unit of work commits and rolls back nothing |
 
 The buffer takes part in the session's transaction itself, like the settings change notification. A context enlisted
 in the session (`UseDbContext`, `AddElarionDbContext`) needs nothing more, and its events are delivered once.
-
-A context that runs transactions of its own, off the session, needs the package's EF Core transaction interceptor.
-`AddElarionInMemoryEventBus<TContext>()` attaches it to `TContext` for you:
-
-```csharp title="Program.cs"
-builder.Services.AddElarionInMemoryEventBus<ReportingDbContext>();   // plus the interceptor on ReportingDbContext
-```
 
 A publish followed by a `SaveChanges` with no transaction around them does not wait for the save: the event is
 outside a transaction, so it is delivered at once. Publish inside a unit of work (a command, by default) to deliver the
@@ -315,8 +276,8 @@ builder.Services.AddElarionInMemoryEventBus(builder.Configuration);
 ```
 
 If you only need the integration tier (the domain plane is already wired elsewhere), call
-`AddElarionInMemoryIntegrationEventBus()` directly. It registers `IIntegrationEventBus`, the scope buffer, the pump and
-the interceptor, sharing the same `EventSubscriptionRegistry`. Its `<TContext>` overload also attaches the interceptor.
+`AddElarionInMemoryIntegrationEventBus()` directly. It registers `IIntegrationEventBus`, the scope buffer and the pump,
+sharing the same `EventSubscriptionRegistry`.
 
 <Callout type="warn">
   Events handed to the pump but not yet delivered when the process exits are **lost**. Events still held by a

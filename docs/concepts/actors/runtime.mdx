@@ -74,9 +74,6 @@ drop every field.
 An actor whose values take a while to come back can begin with the last ones it wrote. The row is an ordinary one of the
 application, loaded in `OnActivateAsync` and written as often as the application can afford to lose:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Actor]
 public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScopeFactory scopes, TimeProvider time)
@@ -105,41 +102,6 @@ public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScope
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Actor]
-public sealed class MachineGaugeActor(IActorContext<Guid> context, IServiceScopeFactory scopes, TimeProvider time)
-    : IActorLifecycle
-{
-    private MachineReading? _last;
-    private DateTimeOffset _saved;
-
-    public async ValueTask OnActivateAsync(CancellationToken ct)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        _last = await db.MachineReadings.AsNoTracking().SingleOrDefaultAsync(r => r.MachineId == context.Key, ct);
-    }
-
-    public ValueTask OnDeactivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
-
-    public async Task Report(MachineReading reading, CancellationToken ct)
-    {
-        _last = reading;
-        if (time.GetUtcNow() - _saved < TimeSpan.FromSeconds(10)) return;
-
-        await using var scope = scopes.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<AppDbContext>().MachineReadings.ExecuteUpsertAsync([reading], ct);
-        _saved = time.GetUtcNow();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 Load and save use a scope of their own, because the actor's scope lives as long as the actor and a connection should not. Many
 actors that write often share one [`WriteBehindBuffer`](/docs/capabilities/data-rate-shaping), which writes their rows in one

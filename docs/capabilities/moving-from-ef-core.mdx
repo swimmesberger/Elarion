@@ -1,0 +1,196 @@
+---
+title: Moving from EF Core
+description: How an application on EF Core moves to the SQL session. One change upgrades from 0.5.2, puts the contexts on the session, ends EF Core's migrations and moves the accounts; after that, tables move one at a time.
+---
+
+An application that keeps its data in a `DbContext` moves to the [SQL session](/docs/capabilities/sql-mapping) in two parts.
+
+- **Part one is the upgrade**: one change and one deployment. Version 0.5.2 has none of the replacements, and later versions
+  have none of what they replace, so its steps cannot be deployed one by one.
+- **Part two goes table by table**, at your own pace. Every step can be deployed on its own, and you can stop after any of them.
+
+After part one, and after every step of part two, a deployed database and a new one have the same schema. Within part one a new
+database works once step 4 is done.
+
+You do not have to move. [EF Core](/docs/capabilities/entity-framework) stays supported as an adapter with a fixed list of
+features. An application that stays on it still needs part one, but keeps its accounts and its migrations in EF Core if it wants
+to: step 4 says what that takes.
+
+## While both sides exist
+
+A context on the session shares its connection and its transaction. They commit together and roll back together. Five rules hold
+until the last context is gone:
+
+- **A statement of the session does not see unsaved changes.** What a handler changed on an entity is in the context's memory
+  until it is saved. Call `SaveChangesAsync` before the statement.
+- **A tracked entity does not see what the session wrote.** Read the row again (`AsNoTracking()`, or `ReloadAsync` on its entry).
+- **One side writes a table at a time.** The other may read it.
+- **A context begins no transaction.** `Database.BeginTransactionAsync()` throws. A command has its transaction already; anything
+  else begins one with `IUnitOfWork.BeginAsync`.
+- **A context registered with `AddDbContext` is not on the session.** It has its own connection, and its rows are not in the
+  transaction of the unit of work. No error tells you.
+
+## Part one: the upgrade
+
+### 1. Before the upgrade, on the old version
+
+**Run the EF Core migrations through the [migration plan](/docs/capabilities/migrations#ef-core-migrations-as-steps)**, if the
+application still calls `Database.MigrateAsync()`, and deploy that everywhere. The plan then has a history in every database, and
+step 4 depends on it: the baseline script written there runs on every database that has none.
+
+```csharp
+builder.Services.AddElarionPostgreSql(connectionString);     // or AddElarionSqlite
+builder.Services.AddElarionMigrations(options => options.AddEntityFrameworkMigrations<AppDbContext>());
+```
+
+A deployed database that missed this step fails with "already exists" at the first start of the new version. The script runs in
+one transaction, so nothing of it stays. Record the version of your last EF Core migration once,
+`dotnet run -- db baseline 20260901000300`, and start again.
+
+**Check that every database has run every EF Core migration.** Step 4 deletes them.
+
+**An application with `Elarion.EntityFrameworkCore.Design` that will still add EF Core migrations** restores the newest Designer
+file now: set `<ElarionNewestMigrationDesignerFromSnapshot>false</ElarionNewestMigrationDesignerFromSnapshot>` and add one more
+migration. The new version no longer has the package, and without it nothing stops a second `dotnet ef migrations remove` in a
+row, which empties the model snapshot.
+
+### 2. Put every context on the session
+
+Do this first. A context left on `AddDbContext` compiles with everything in step 3, and then loses rows and events without an
+error.
+
+```csharp title="Program.cs"
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));   // was AddDbContext
+```
+
+On SQLite it is `UseSqlite` with `options.UseSqlite(connection)`.
+[Registering the context](/docs/capabilities/entity-framework#registering-the-context) has the details.
+
+### 3. Replace what is gone
+
+| Before | Now |
+| --- | --- |
+| `db.Database.BeginTransactionAsync(ct)` | `unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct)` on the injected `IUnitOfWork`, or nothing in a command, which has its transaction |
+| `db.Database.MigrateAsync()` | [the migration plan](/docs/capabilities/migrations) |
+| `db.RunEachInTransactionAsync(ids, work, logger, ct)` | [the same method on `IUnitOfWork`](/docs/concepts/persistence-and-transactions#one-transaction-per-item) |
+| `db.AdvisoryLockAsync(…)`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync` | [the same methods on `ISqlSession`](/docs/capabilities/coordination#row-and-advisory-locks), with the same keys |
+| `UseUnenforcedElarionLocks()` in a test | nothing: test a handler that locks on a real database |
+| `AddElarionInMemoryEventBus<AppDbContext>()`, `AddElarionInMemoryIntegrationEventBus<AppDbContext>()` | the same calls without the type argument |
+| `[Audited]`, `[AuditIgnore]`, `AddElarionAuditChangeCapture<AppDbContext>()` | [`audit.AddChange(…)`](/docs/concepts/auditing#usage) in each handler whose record needs the changed fields. If you only delete the attributes, nothing fails and the records lose those fields |
+| `HasElarionJsonStringArray()` on SQLite | nothing: EF Core maps `string[]` to the same column. Run `UPDATE posts SET tags = '[]' WHERE tags = ''` once, because EF Core refuses an empty string |
+| `HasElarionJsonStringArray()` on PostgreSQL | a value converter and comparer of your own; EF Core's own mapping is `text[]`, another column type |
+| `IQueryAuthorizer<T>`, `Rule`, `ITenantScoped<T>`, `SortMap<T>` and what belongs to them | the same types in the package `Elarion.EntityFrameworkCore`; the [changelog](https://github.com/swimmesberger/Elarion/blob/main/CHANGELOG.md) lists the namespaces |
+
+### 4. End EF Core's migrations and move the accounts
+
+These two belong together. The stores of the framework create their tables themselves, in
+[streams of their own](/docs/capabilities/migrations#module-migration-streams), and the accounts are one of them. On a new
+database the stream runs first, and the EF Core migration that created the same table then fails with "already exists".
+
+1. **Turn the two account types into records** and register the stores of the session, as
+   [ASP.NET Core Identity](/docs/capabilities/identity#moving-from-ef-core) shows. The tables are taken over in place, and no row
+   is copied. For tables named `AspNet*`, or in a schema or with a prefix, that page says what to set. `Rename` is no rolling
+   change: stop the old version first.
+2. **Remove the accounts from the context's model.** An entity that refers to a user keeps its key column. If a query needs the
+   user as well, map the columns it reads:
+
+   ```csharp
+   public sealed class Author {
+       public Guid Id { get; init; }
+       public string? DisplayName { get; init; }
+   }
+
+   modelBuilder.Entity<Author>(author => {
+       author.ToTable("users", table => table.ExcludeFromMigrations());
+       author.Property(row => row.Id).HasColumnName("id");
+       author.Property(row => row.DisplayName).HasColumnName("display_name");
+   });
+   ```
+
+3. **Write the baseline script** while the EF Core migrations are still in the plan and the new stores are registered:
+
+   ```bash
+   dotnet run -- db dump --adopted
+   ```
+
+   It holds the schema your migrations made, without the tables a stream creates.
+   [The command](/docs/reference/commands#tables-a-store-took-over) prints what it left out.
+4. **Remove EF Core's migrations**: `AddEntityFrameworkMigrations`, the migration classes and the model snapshot. Later changes of
+   the schema are [SQL scripts](/docs/capabilities/migrations#sql-script-conventions).
+5. **Write the schema snapshot and commit it:** `dotnet run -- db snapshot`. From now on `dotnet run -- db status` fails when the
+   context's model and the schema differ ([how it compares them](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)).
+6. **Run `dotnet run -- db status` on a copy of a deployed database.** It shows what the baseline script lacks, such as an index
+   somebody added by hand.
+
+A test that called `Database.EnsureCreated()` now runs the plan, as the application does.
+
+**On SQLite** the accounts stay in the context, because their stores on the session need PostgreSQL. Map the tables yourself, as
+[the adapter's page](/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity) shows. Leave out `--adopted` when the
+command says that there is nothing to leave out.
+
+**An application that keeps its EF Core migrations** leaves `AddEntityFrameworkMigrations` in the plan, and its accounts in the
+context, mapped as on SQLite. If one of its migrations created a table that a store creates today, such as the settings, it needs
+the baseline script too, or a new database fails. Its later migrations run after the script.
+
+Deploy part one now.
+
+## Part two: table by table
+
+### 5. Move a table
+
+1. **Check the two tables below** for what the table needs first. Deploy such a script with the old code still in place.
+2. **Declare the record.** `[SqlRecord]` on a new type, with the names the database has. Where EF Core gave a table or column
+   capital letters, write them: `[SqlRecord("Orders")]`, `[SqlColumn("UserId")]`. An entity without a `[ResourceFilter]` can carry the attribute itself. One that
+   has a filter needs a new type with a filter class of its own and the same `ResourceTypeName`: on the entity itself,
+   `[SqlRecord]` ends the entity's rule while its readers still use it.
+3. **Move the writers**, then the readers.
+4. **Delete the entity** and its configuration.
+
+What a feature is called on each side:
+
+| On the context | On the session |
+| --- | --- |
+| `SaveChangesAsync` on tracked entities | [`InsertAsync`, `UpdateAsync`, `DeleteAsync`](/docs/capabilities/sql-mapping#rows-by-key), each at once |
+| a concurrency token, `xmin` | [`[SqlVersion]`](/docs/capabilities/sql-mapping#rows-by-key) |
+| `ITenantScoped<T>` | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session) |
+| [`[ResourceFilter]` with `WhereAuthorized`](/docs/capabilities/row-rules-on-ef-core) | [`[ResourceFilter]` with `Allows` in the statement](/docs/concepts/resource-authorization#on-elarionsql) |
+| `UseElarionEnumStringConversions()` | nothing: [an enum is text](/docs/capabilities/sql-mapping#enums), except a `[Flags]` enum |
+| an enum without a conversion, which EF Core stores as a number | `[SqlEnum(SqlEnumStorage.Number)]` on the property |
+| a `ProtectedValue` property | [the same property](/docs/capabilities/protected-columns) |
+| `ToKeysetPageAsync`, `ToOffsetPageAsync`, `SortMap<T>` | [`QueryKeysetPageAsync`, `QueryOffsetPageAsync`, `SqlSortMap<T>`](/docs/capabilities/pagination) |
+| `ExecuteInsertAsync`, `ExecuteUpsertAsync` | [`InsertManyAsync`](/docs/capabilities/sql-mapping#insert-many-rows), [`UpsertManyAsync`](/docs/capabilities/sql-mapping#upsert-many-rows) |
+| `db.LockRowAsync<T>(id, mode, ct)` | [a find by key with a `RowLockMode`](/docs/capabilities/coordination#row-and-advisory-locks) |
+| a `Rule` in a query | [a fragment or a view](/docs/concepts/rules#a-rule-on-elarionsql) |
+
+**What needs a script before the table moves:**
+
+| In the old table | Before it moves |
+| --- | --- |
+| A `[Flags]` enum stored as text | Rewrite the column to numbers, and map it as a number on EF Core too (`HasConversion<int>()`). On SQLite the session would read the text as no flag at all, without an error |
+| A version of your own that is a `Guid` or a `byte[]` | Add an `int` or `long` column for `[SqlVersion]` (`ELSQL015`). `xmin` and numbers move as they are |
+| `DateTimeOffset` on SQLite with other offsets than UTC | Rewrite the column to UTC. The two sides compare its text |
+
+**What EF Core did for you and the session does not.** Look for these before the first read or write moves:
+
+| On the context | On the session |
+| --- | --- |
+| A query filter of yours (`HasQueryFilter`) hides archived rows from every query | A statement says what it returns. A moved read without the condition returns the archived rows |
+| A `SaveChanges` interceptor stamps a row, or turns a deletion into an update | It does not run. A moved delete deletes |
+| Tenant scoping holds for every query | It holds for the generated statements. The build warns about a fixed-text statement that names no tenant (`ELSQL068`). On PostgreSQL, turn on [row-level security](/docs/capabilities/multi-tenancy#row-level-security) with `EnforceTenantRows()` before the first read of a scoped table moves. On SQLite there is nothing behind the warning |
+| A `Shared` rule names its `ResourceTypeName` | Give the new filter the same name. Without one it is the type's full name, and the shares recorded under the old name are not found |
+
+### 6. Remove the last context
+
+Remove `UseDbContext` and the EF Core packages, and drop EF Core's own history in a script:
+
+```sql title="Migrations/V20260301000100__without_ef_core.sql"
+DROP TABLE IF EXISTS "__EFMigrationsHistory";
+```
+
+## Related
+
+- [Entity Framework Core](/docs/capabilities/entity-framework): what the adapter does, and what it does not do.
+- [Elarion.Sql](/docs/capabilities/sql-mapping): records, statements and rows by key.
+- [Migrations](/docs/capabilities/migrations): scripts, baseline scripts and the schema snapshot.

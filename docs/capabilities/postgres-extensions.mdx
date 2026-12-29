@@ -48,22 +48,9 @@ var container = new PostgreSqlBuilder()
 
 Activation is schema, so it belongs in the same migration history as everything else:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```sql title="Migrations/V20260713090000__timescaledb.sql"
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## Combining extensions
 

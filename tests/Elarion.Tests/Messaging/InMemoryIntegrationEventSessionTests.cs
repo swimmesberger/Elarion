@@ -124,13 +124,10 @@ public sealed class InMemoryIntegrationEventSessionTests {
     }
 
     [Fact]
-    public async Task WithAContextOnTheSession_ACommittedUnitOfWork_DeliversItsEventOnce() {
+    public async Task Spec0152_FR007_WithAContextOnTheSession_ACommittedUnitOfWork_DeliversItsEventOnce() {
         await using var host = await Host.StartAsync(static services => {
             services.AddElarionSqlite("Data Source=:memory:");
             services.AddElarionDbContext<MarkerContext>((options, connection) => options.UseSqlite(connection));
-            // The interceptor attached as well: the context replays the session's commit through it, which must not
-            // deliver a second time.
-            services.AddElarionInMemoryIntegrationEventBus<MarkerContext>();
         });
 
         await using (var scope = host.Provider.CreateAsyncScope()) {
@@ -156,44 +153,16 @@ public sealed class InMemoryIntegrationEventSessionTests {
         await using var host = await Host.StartAsync(static services => {
             services.AddElarionSqlite("Data Source=:memory:");
             services.AddElarionDbContext<MarkerContext>((options, connection) => options.UseSqlite(connection));
-            services.AddElarionInMemoryIntegrationEventBus<MarkerContext>();
         });
 
         await using (var scope = host.Provider.CreateAsyncScope()) {
-            // Resolving the context enlists it, so it replays every savepoint through the interceptor.
+            // Resolving the context enlists it, so it follows the session's savepoints beside the buffer.
             scope.ServiceProvider.GetRequiredService<MarkerContext>();
             await PublishNestedAsync(scope.ServiceProvider, host.Ct);
         }
 
         await host.Recorder.WaitForSentinelAsync(host.Provider, host.Ct);
         host.Recorder.Items.Should().Equal("outer", "inner committed");
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task WithAContextOffTheSession_ItsOwnTransactionHoldsTheEvent(bool commit) {
-        await using var host = await Host.StartAsync(static services => {
-            services.AddElarionSqlite("Data Source=:memory:");
-            services.AddDbContext<MarkerContext>(options => options.UseSqlite("Data Source=:memory:"));
-            services.AddElarionInMemoryIntegrationEventBus<MarkerContext>();
-        });
-
-        await using (var scope = host.Provider.CreateAsyncScope()) {
-            var context = scope.ServiceProvider.GetRequiredService<MarkerContext>();
-            var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-            await using var tx = await context.Database.BeginTransactionAsync(host.Ct);
-            await bus.PublishAsync(new SampleEvent("held"), host.Ct);
-
-            await host.Recorder.WaitForSentinelAsync(host.Provider, host.Ct);
-            host.Recorder.Items.Should().BeEmpty();
-
-            if (commit) await tx.CommitAsync(host.Ct);
-            else await tx.RollbackAsync(host.Ct);
-        }
-
-        await host.Recorder.WaitForSentinelAsync(host.Provider, host.Ct);
-        host.Recorder.Items.Should().Equal(commit ? ["held"] : []);
     }
 
     [Fact]

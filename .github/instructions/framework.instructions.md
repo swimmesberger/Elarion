@@ -18,10 +18,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 
 - Core packages stay independent of ASP.NET Core, EF Core, and concrete providers. Provider/host packages
   are opt-in siblings, not dependencies pulled into `Elarion` or `Elarion.Abstractions`.
-- Choose a host tier deliberately: EF applications author EF migrations and run them as steps of the one
-  migration plan (`Elarion.Migrations.EntityFrameworkCore`); EF-free NativeAOT hosts pair `Elarion.Sql` with
-  `Elarion.Migrations` and exactly one migration provider. SQL scripts, C# code steps, and EF migrations share
-  one version sequence, history, and lock (ADR-0081).
+- The SQL session is the way to data: a host pairs `Elarion.Sql` with `Elarion.Migrations` and exactly one provider. EF
+  Core is an adapter with a closed list of features (ADR-0303), for an application that has a `DbContext`. Do not add a
+  feature, member, option, attribute or diagnostic to it, nor a reference to EF Core, `IQueryable` or an expression tree
+  anywhere else, without a decision record that changes the list; `tools/check_repo.py` and `AdapterSurfaceTests` hold
+  it. An attribute both read (`[ResourceFilter]`) that gains a setting is implemented by the adapter or refused at build
+  time, never ignored.
+- SQL scripts, C# code steps, and EF migrations share one version sequence, history, and lock (ADR-0081). EF migrations
+  are the steps an application on EF Core still has (`Elarion.Migrations.EntityFrameworkCore`).
 - `Elarion` bundles `Elarion.Generators`, `Elarion.Abstractions` the generator of declared errors, and
   `Elarion.EntityFrameworkCore` its EF generator. A bundled generator runs in every assembly that has its package in
   the restore graph: NuGet hands the compiler the analyzers and the `buildTransitive` files of the whole graph,
@@ -177,12 +181,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 
 ### Persistence, blobs, and SQL
 
-- Application handlers inject the concrete `DbContext`; do not introduce repositories or an `IAppDbContext`
-  abstraction. The generator owns discovered `DbSet`s and entity configuration application.
-- `Guid` entity keys are client-assigned and use the repository's v7 GUID convention. Preserve the model's
+- Application handlers inject `ISqlSession`; an application on EF Core injects its `DbContext`. Do not introduce
+  repositories or an `IAppDbContext` abstraction on either. In the adapter, the generator owns discovered `DbSet`s and
+  entity configuration application.
+- `Guid` keys are client-assigned and use the repository's v7 GUID convention. In the adapter, preserve the model's
   `ValueGeneratedNever` behavior; explicit configuration or a store-generated default wins where designed.
 - SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
-  provider seams. The EF Core bulk verbs (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249) have no provider
+  provider seams. The bulk verbs of the adapter (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249; on the session
+  it is the copy-in and `UpsertManyAsync`) are no longer extended, have no provider
   seam and reference no other Elarion package: they run on the context's connection and transaction, on PostgreSQL
   only, and their API names no database. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.

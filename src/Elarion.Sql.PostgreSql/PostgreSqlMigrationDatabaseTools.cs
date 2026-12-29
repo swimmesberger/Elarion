@@ -230,7 +230,8 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
             if (process.ExitCode != 0)
                 throw new InvalidOperationException($"{tool[0]} failed with exit code {process.ExitCode}: {(await error).Trim()}");
 
-            return (await output).Replace("\r\n", "\n", StringComparison.Ordinal);
+            return await WithAddedColumnsAsync((await output).Replace("\r\n", "\n", StringComparison.Ordinal),
+                options.AddedColumns, cancellationToken);
         }
     }
 

@@ -31,24 +31,17 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
     /// <summary>Registers the database for the session (the provider's <c>AddElarion…</c>).</summary>
     protected abstract void AddDatabase(IServiceCollection services);
 
-    /// <summary>
-    /// Chooses the EF Core provider over the session's connection. The execution strategy goes through the provider's
-    /// option: replacing the service instead makes EF Core cache one more internal service provider for the process,
-    /// and it refuses more than twenty.
-    /// </summary>
-    protected abstract void UseProvider(
-        DbContextOptionsBuilder options, DbConnection connection,
-        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null);
+    /// <summary>Chooses the EF Core provider over the session's connection.</summary>
+    protected abstract void UseProvider(DbContextOptionsBuilder options, DbConnection connection);
 
     protected abstract void SkipIfUnavailable();
 
-    private ServiceProvider BuildHost(TransactionEventCounter? counter = null, bool retrying = false) {
+    private ServiceProvider BuildHost(TransactionEventCounter? counter = null) {
         var services = new ServiceCollection();
         services.AddLogging();
         AddDatabase(services);
         services.AddElarionDbContext<OracleContext>((options, connection) => {
-            UseProvider(options, connection,
-                retrying ? dependencies => new RetryingStrategy(dependencies) : null);
+            UseProvider(options, connection);
             if (counter is not null) options.AddInterceptors(counter);
         });
         services.AddElarionDbContext<OtherOracleContext>((options, connection) => UseProvider(options, connection));
@@ -246,7 +239,7 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
     }
 
     [Fact]
-    public async Task TheContextsTransactionInterceptors_ObserveWhatTheSessionDid() {
+    public async Task Spec0152_FR003_TheContextsTransactionInterceptors_ObserveWhatTheSessionDid() {
         SkipIfUnavailable();
         var counter = new TransactionEventCounter();
         await using var host = BuildHost(counter);
@@ -280,33 +273,6 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
     }
 
     [Fact]
-    public async Task RunEachInTransaction_OnAnEnlistedContext_CommitsEachItemWithTheSessionsWrites() {
-        SkipIfUnavailable();
-        await using var host = BuildHost();
-        string[] ids = [NewId(), NewId(), NewId()];
-
-        await using (var scope = host.CreateAsyncScope()) {
-            var services = scope.ServiceProvider;
-            var context = services.GetRequiredService<OracleContext>();
-            var result = await context.RunEachInTransactionAsync(ids, async (id, ct) => {
-                context.Rows.Add(new OracleRow { Id = id, Source = "context" });
-                await services.GetRequiredService<ISqlSession>()
-                    .ExecuteAsync($"INSERT INTO oracle_other_rows (id) VALUES ({id})", ct);
-                if (id == ids[1]) throw new InvalidOperationException("boom");
-                return true;
-            }, NullLogger.Instance, Ct);
-
-            result.Should().Be(new EachInTransactionResult { Committed = 2, Skipped = 0, Failed = 1 });
-            context.Database.CurrentTransaction.Should().BeNull();
-        }
-
-        (await CountAsync(host, "oracle_rows", ids[0], ids[2])).Should().Be(2);
-        (await CountAsync(host, "oracle_other_rows", ids[0], ids[2])).Should().Be(2);
-        (await CountAsync(host, "oracle_rows", ids[1])).Should().Be(0);
-        (await CountAsync(host, "oracle_other_rows", ids[1])).Should().Be(0);
-    }
-
-    [Fact]
     public async Task RunEachInTransaction_AFailedItem_LeavesNothingInAnotherContextForTheNextItemToSave() {
         SkipIfUnavailable();
         await using var host = BuildHost();
@@ -314,9 +280,10 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
 
         await using (var scope = host.CreateAsyncScope()) {
             var services = scope.ServiceProvider;
-            var context = services.GetRequiredService<OracleContext>();
+            services.GetRequiredService<OracleContext>();
             var other = services.GetRequiredService<OtherOracleContext>();
-            var result = await context.RunEachInTransactionAsync([failing, next], (id, _) => {
+            var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+            var result = await unitOfWork.RunEachInTransactionAsync([failing, next], (id, _) => {
                 // Added to the second context and never saved: the next item's commit saves every context.
                 other.Rows.Add(new OtherOracleRow { Id = id });
                 return id == failing ? throw new InvalidOperationException("boom") : ValueTask.FromResult(true);
@@ -341,44 +308,13 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
         var tracked = -1;
 
         // A deferred query: reading the items tracks them, and the work must still read the row afresh.
-        await context.RunEachInTransactionAsync(context.Rows.Where(row => row.Id == id), (_, _) => {
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.RunEachInTransactionAsync(context.Rows.Where(row => row.Id == id), (_, _) => {
             tracked = context.ChangeTracker.Entries().Count();
             return ValueTask.FromResult(true);
         }, NullLogger.Instance, Ct);
 
         tracked.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task RunEachInTransaction_ARetriedItem_StartsFromWhatIsCommitted() {
-        SkipIfUnavailable();
-        await using var host = BuildHost(retrying: true);
-        string id = NewId(), abandoned = NewId(), abandonedOther = NewId();
-
-        await using (var scope = host.CreateAsyncScope()) {
-            var services = scope.ServiceProvider;
-            var context = services.GetRequiredService<OracleContext>();
-            var other = services.GetRequiredService<OtherOracleContext>();
-            var attempts = 0;
-            var result = await context.RunEachInTransactionAsync([id], async (item, ct) => {
-                if (++attempts == 1) {
-                    await InsertOnSessionAsync(services, item, ct);
-                    context.Rows.Add(new OracleRow { Id = abandoned, Source = "context" });
-                    other.Rows.Add(new OtherOracleRow { Id = abandonedOther });
-                    throw new TransientTestException();
-                }
-
-                await InsertOnSessionAsync(services, item, ct);
-                return true;
-            }, NullLogger.Instance, Ct);
-
-            attempts.Should().Be(2);
-            result.Should().Be(new EachInTransactionResult { Committed = 1, Skipped = 0, Failed = 0 });
-        }
-
-        (await CountAsync(host, "oracle_rows", id)).Should().Be(1);
-        (await CountAsync(host, "oracle_rows", abandoned)).Should().Be(0);
-        (await CountAsync(host, "oracle_other_rows", abandonedOther)).Should().Be(0);
     }
 
     [Fact]
@@ -407,16 +343,6 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
         (await CountAsync(host, "oracle_other_rows", ids[0], ids[2])).Should().Be(2);
         (await CountAsync(host, "oracle_rows", ids[1])).Should().Be(0);
         (await CountAsync(host, "oracle_other_rows", ids[1])).Should().Be(0);
-    }
-
-    private sealed class TransientTestException : Exception;
-
-    /// <summary>Retries a <see cref="TransientTestException"/> at once, as a provider retries a lost connection.</summary>
-    private sealed class RetryingStrategy(ExecutionStrategyDependencies dependencies)
-        : ExecutionStrategy(dependencies, 2, TimeSpan.Zero) {
-        protected override bool ShouldRetryOn(Exception exception) {
-            return exception is TransientTestException;
-        }
     }
 
     private sealed record Command : ICommand;
@@ -471,12 +397,8 @@ public sealed class PostgreSqlSessionUnitOfWorkOracleTests(PostgreSqlSessionOrac
         services.AddElarionPostgreSql(fixture.ConnectionString);
     }
 
-    protected override void UseProvider(
-        DbContextOptionsBuilder options, DbConnection connection,
-        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null) {
-        options.UseNpgsql(connection, provider => {
-            if (executionStrategy is not null) provider.ExecutionStrategy(executionStrategy);
-        });
+    protected override void UseProvider(DbContextOptionsBuilder options, DbConnection connection) {
+        options.UseNpgsql(connection);
     }
 
     protected override void SkipIfUnavailable() {
@@ -535,12 +457,8 @@ public sealed class SqliteSessionUnitOfWorkOracleTests : SqlSessionUnitOfWorkOra
         services.AddElarionSqlite(ConnectionString);
     }
 
-    protected override void UseProvider(
-        DbContextOptionsBuilder options, DbConnection connection,
-        Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategy = null) {
-        options.UseSqlite(connection, provider => {
-            if (executionStrategy is not null) provider.ExecutionStrategy(executionStrategy);
-        });
+    protected override void UseProvider(DbContextOptionsBuilder options, DbConnection connection) {
+        options.UseSqlite(connection);
     }
 
     protected override void SkipIfUnavailable() {

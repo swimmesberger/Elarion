@@ -95,9 +95,6 @@ second type; a host that has roles does not start then.
 An application whose people sign in at a [proxy](/docs/capabilities/proxy-identity) or an identity provider, and that closes
 accounts in a table of its own, says so in one class:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 using Elarion.Abstractions.Identity;
 
@@ -112,28 +109,6 @@ public sealed class AccountCheck(ISqlSession db) : ISignInCheck {
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions.Identity;
-
-public sealed class AccountCheck(AppDbContext db) : ISignInCheck {
-    // Gets the principals of what is open, and returns those whose sign-in no longer holds.
-    public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(
-        IReadOnlyList<ClaimsPrincipal> principals, CancellationToken ct) {
-        var ids = principals.Select(p => p.FindFirstValue("sub")).OfType<string>().Distinct().ToArray();
-        var closed = await db.Accounts
-            .Where(account => account.ClosedAt != null && ids.Contains(account.UserId))
-            .Select(account => account.UserId).ToListAsync(ct);
-        return principals.Where(p => closed.Contains(p.FindFirstValue("sub"))).ToArray();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ```csharp
 builder.Services.AddElarionSignInCheck<AccountCheck>();
@@ -153,9 +128,6 @@ builder.Services.AddElarionSignInCheck<AccountCheck>();
 
 Without a word the check notices within a minute. The command that closes an account makes it a second:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation, RequirePermission("accounts", "close")]
 public sealed class CloseAccount(ISqlSession db, ISignIns signIns, TimeProvider time)
@@ -169,27 +141,6 @@ public sealed class CloseAccount(ISqlSession db, ISignIns signIns, TimeProvider 
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation, RequirePermission("accounts", "close")]
-public sealed class CloseAccount(AppDbContext db, ISignIns signIns, TimeProvider time)
-    : IHandler<CloseAccount.Command, Result> {
-    public sealed record Command(string UserId);
-
-    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        var account = await db.Accounts.SingleAsync(account => account.UserId == command.UserId, ct);
-        account.ClosedAt = time.GetUtcNow();
-        await signIns.ChangedAsync(command.UserId, ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 `ChangedAsync` makes every node ask all checks again about what that user id has open. It takes effect once the handler has
 committed, and not at all when the handler fails. It ends nothing by itself, so a call too many costs a read. In a unit of
