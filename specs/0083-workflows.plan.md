@@ -283,6 +283,14 @@ a layer uses only the public API of the layer below. Where the sections above sp
   `EndedAsync`, with `workflow.exception` or `workflow.worker_lost`. The queue keeps no dead message; the run's row says it.
 - **Upkeep is the package's own:** once an hour each node wakes the stalled runs of other builds and deletes the ended runs
   past their retention (FR-050), with the jobs of their steps through `IJobStore.DeleteEndedAsync`.
+- **A request to stop reaches a step in two ways** (FR-028). On the node that runs the advance it cancels the advance's token
+  as soon as the cancel commits, on another node with a hint or the next renewal of the lease; and the next lock of the run's row
+  reads it. Only a step outside the advance's transaction can be told: a step inside it holds the row, so the cancel waits for it.
+  The record of a handler that answered is therefore written without the token, and ends the advance there when the lock
+  shows the request. *Rejected:* writing it with the token, which lost the record, and with it the undo, of a step that had
+  changed another system; and letting the method go on after the record, which ended a run as succeeded although the
+  cancel came during its last step. A failure answered under a cancelled token is recorded only when somebody asked the run
+  to stop: a shutdown is no failure of the step, which runs again.
 - **An advance's span** is the child of the start's span and links the queue's span, since the message that wakes a run may
   come from another trace.
 - **The stream starts anew.** The package was not released, so its migrations are one version.

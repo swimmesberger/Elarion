@@ -138,9 +138,14 @@ growing delays, and no undo runs. After the last one the run is failed, and an o
 await workflows.CancelAsync(runId, undo: true, ct);   // Cancelled, Undoing, StopRequested, AlreadyEnded or NotFound
 ```
 
-A cancel ends a waiting run at once, also the job of a step it waits for. A running advance is asked to stop at its
-next step. With `undo: true`, the undos of the recorded steps run in an advance of their own and the run ends
-cancelled. An advance that reaches its own end before it sees the cancel keeps that end.
+A cancel ends a waiting run at once, also the job of a step it waits for. A running advance is asked to stop: the
+`CancellationToken` of a `[NoTransaction]` step that runs is cancelled, and no further step is sent. With `undo: true`,
+the undos of the recorded steps run in an advance of their own and the run ends cancelled. An advance that reaches its
+own end before it sees the cancel keeps that end.
+
+A step whose handler answers after the request is recorded, so its undo runs too. A handler that stops with the token,
+by an `OperationCanceledException`, leaves no record and no undo runs for it. So a handler that has already changed another
+system finishes and answers instead of stopping.
 
 ## Deploying while runs are in flight
 

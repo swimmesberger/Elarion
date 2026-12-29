@@ -3796,6 +3796,12 @@ the upgrade. The second step comes before every other: put each context on the s
   database's types again after the migrations, also on a host that waited for another one, and so does the data source of a tenant's store. An
   own `IMigrationDatabase` can do the same in the new `RefreshAsync`, which does nothing by default. See
   [Types a migration creates](https://elarion.wimmesberger.dev/docs/capabilities/migrations#types-a-migration-creates).
+- **Cancelling a workflow run with undo takes back the step that ran meanwhile** (`Elarion.Workflows`, spec 0083, FR-028). A cancel stops
+  the `CancellationToken` of a `[NoTransaction]` step that runs. When its handler answered all the same, the answer was not recorded, so
+  the undo of a step that had already changed another system never ran. The answer is recorded now and its undo runs. The run also ends
+  `Cancelled` when the cancel came during its last step; it could end `Succeeded` or `Failed` when the step was not told in time. A
+  handler that stops with the token, by an `OperationCanceledException`, still leaves no record and is not taken back. See
+  [Taking steps back and cancelling](https://elarion.wimmesberger.dev/docs/capabilities/workflows#taking-steps-back-and-cancelling).
 - **The browser's own parts follow the dark theme** (`@swimmesberger/elarion-ui`). `theme.css` sets `color-scheme`, light by default and dark
   under `.dark`. The icon of a date field was black on a dark page, and scroll bars and the lists of native selects stayed light. An
   application that wants another scheme sets `color-scheme` in its own stylesheet, which wins.

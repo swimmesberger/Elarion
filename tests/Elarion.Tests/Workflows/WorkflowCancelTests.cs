@@ -5,6 +5,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -133,51 +134,108 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Spec0083_FR028_ARunThatAdvances_IsAskedToStop_SendsNoFurtherStep_AndEndsCancelled(bool undo) {
-        var host = await WorkflowHostAsync();
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Spec0083_FR028_ARunThatAdvances_IsAskedToStop_SendsNoFurtherStep_AndEndsCancelled(bool undo, bool told) {
         var tag = Tag();
         var undoTag = tag + "-undo";
         var gated = tag + "-gated";
-        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Steps.On(gated, async call => {
-            reached.TrySetResult();
-            await release.Task;
-            return new StepValue(call.Tag, call.Number);
-        });
         WorkflowScripts.On(tag, async (input, run) => {
             await run.StepAsync("before", new WriteStep(input.Tag, 1), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
             await run.StepAsync("notify", new OnceStep(gated, 2), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
             var after = await run.StepAsync("after", new WriteStep(input.Tag, 3));
             return after.IsSuccess ? Result.Success() : after.Error;
         });
-        var start = await StartAsync(host, tag, "stop:1");
 
-        var drain = Task.Run(() => DrainAsync(host), Ct);
-        await reached.Task.WaitAsync(Wait.Default, Ct);
-        var outcome = await CancelAsync(host, start.RunId, undo);
-        release.TrySetResult();
-        var reports = await drain;
+        var (host, run) = await CancelDuringAsync(tag, gated, undo, told, static call => new StepValue(call.Tag, call.Number));
 
-        outcome.Should().Be(WorkflowCancelOutcome.StopRequested);
-        var run = await GetAsync(host, start.RunId);
-        run!.State.Should().Be(WorkflowRunState.Cancelled);
+        run.State.Should().Be(WorkflowRunState.Cancelled);
         run.Error!.Code.Should().Be(WorkflowErrors.Cancelled);
         Steps.CallsOf(tag).Select(static c => c.Number).Should().Equal([1], "the step after the request was never sent");
         (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
+        Steps.CallsOf(gated).Should().ContainSingle();
         if (!undo) {
             run.Advances.Should().Be(1, "the advance that saw the request ended the run");
-            Steps.CallsOf(gated).Should().ContainSingle();
             run.Steps.Select(static s => s.Name).Should().Equal("before", "notify");
             Steps.CallsOf(undoTag).Should().BeEmpty();
         } else {
-            reports.Should().HaveCount(2, "the advance that saw the request left the run due, and the next ran the undos");
+            run.Advances.Should().Be(2, "the advance that saw the request left the run due, and the next ran the undos");
             run.Steps.Select(static s => s.Name).Should().Equal("before", "notify", "@undo:notify", "@undo:before");
             Steps.CallsOf(undoTag).Select(static c => c.Number).Should().Equal([2, 1],
                 "the step that ran while the request came has a record, and is taken back too");
         }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Spec0083_FR028_ARunAskedToStopDuringItsLastStep_EndsCancelled_AndTakesThatStepBack(bool undo, bool told) {
+        var tag = Tag();
+        var undoTag = tag + "-undo";
+        var gated = tag + "-gated";
+        WorkflowScripts.On(tag, async (_, run) => {
+            var charged = await run.StepAsync("charge", new OnceStep(gated, 2), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
+            return charged.IsSuccess ? Result.Success() : charged.Error;
+        });
+
+        var (_, run) = await CancelDuringAsync(tag, gated, undo, told, static call => new StepValue(call.Tag, call.Number));
+
+        run.State.Should().Be(WorkflowRunState.Cancelled, "the advance saw the request before the method returned");
+        run.UndoIncomplete.Should().BeFalse();
+        run.Steps.Select(static s => s.Name).Should().Equal(undo ? ["charge", "@undo:charge"] : ["charge"]);
+        Steps.CallsOf(gated).Should().ContainSingle();
+        Steps.CallsOf(undoTag).Select(static c => c.Number).Should().Equal(undo ? [2] : []);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0083_FR026_FR028_AStepThatFailsForGoodWhileTheRunIsAskedToStop_IsTakenBackWithoutAnAnswer(bool told) {
+        var tag = Tag();
+        var undoTag = tag + "-undo";
+        var gated = tag + "-gated";
+        WorkflowScripts.On(tag, async (_, run) => {
+            var charged = await run.StepAsync("charge", new OnceStep(gated, 2), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
+            return charged.IsSuccess ? Result.Success() : charged.Error;
+        });
+
+        var (_, run) = await CancelDuringAsync(tag, gated, undo: true, told,
+            static _ => AppError.BusinessRule("Only half of it was charged."));
+
+        run.State.Should().Be(WorkflowRunState.Cancelled);
+        run.Steps.Select(static s => s.Name).Should().Equal("charge", "@undo:charge");
+        run.Steps[0].State.Should().Be(WorkflowStepState.Failed);
+        Steps.CallsOf(gated).Should().ContainSingle();
+        Steps.CallsOf(undoTag).Select(static c => c.Number).Should().Equal([-1], "the undo of a failed step gets no answer");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0083_FR028_AStepThatStopsWhenItIsAskedTo_HasNoRecord_AndIsNotTakenBack(bool undo) {
+        var tag = Tag();
+        var undoTag = tag + "-undo";
+        var gated = tag + "-gated";
+        WorkflowScripts.On(tag, async (input, run) => {
+            await run.StepAsync("before", new WriteStep(input.Tag, 1), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
+            await run.StepAsync("notify", new OnceStep(gated, 2), undo: r => new ReadStep(undoTag, r?.Number ?? -1));
+            return Result.Success();
+        });
+
+        var (_, run) = await CancelDuringAsync(tag, gated, undo, told: true, static call => {
+            call.Token.ThrowIfCancellationRequested();
+            return new StepValue(call.Tag, call.Number);
+        });
+
+        run.State.Should().Be(WorkflowRunState.Cancelled);
+        run.Error!.Code.Should().Be(WorkflowErrors.Cancelled);
+        run.Steps.Select(static s => s.Name).Should().Equal(undo ? ["before", "@undo:before"] : ["before"]);
+        Steps.CallsOf(gated).Should().ContainSingle("a cancelled run does not try the step again");
+        Steps.CallsOf(undoTag).Select(static c => c.Number).Should().Equal(undo ? [1] : []);
     }
 
     [Theory]
@@ -293,6 +351,39 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
             configure?.Invoke(services);
             WorkflowTestRegistration.Add(services, Steps);
         });
+    }
+
+    // Cancels the run while its step of the tag runs, which then answers. A step that is told gets its token cancelled first, as
+    // on the node whose worker runs it. One that is not told ends before the node learns of the request: a drain would learn it
+    // from the renewal of its lease, and that is too far away to come.
+    private async Task<(JobTestHost Host, WorkflowRunInfo Run)> CancelDuringAsync(string tag, string gated, bool undo, bool told,
+        Func<StepCall, Result<StepValue>> answer) {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Steps.On(gated, async call => {
+            reached.TrySetResult();
+            await release.Task;
+            if (told) await call.StopRequestedAsync();
+            return answer(call);
+        });
+        var host = await HostAsync(configure: services => {
+            WorkflowTestRegistration.Add(services, Steps, drain: !told);
+            services.Configure<QueuesOptions>(static options => options.LeaseDuration = TimeSpan.FromHours(1));
+        });
+        if (told) await host.StartWorkerAsync();
+        var start = await StartAsync(host, tag, "stop:1");
+        var drain = told ? Task.CompletedTask : Task.Run(() => DrainAsync(host), Ct);
+        await reached.Task.WaitAsync(Wait.Default, Ct);
+
+        var outcome = await CancelAsync(host, start.RunId, undo);
+        release.TrySetResult();
+        await drain;
+
+        outcome.Should().Be(WorkflowCancelOutcome.StopRequested);
+        WorkflowRunInfo? run = null;
+        await Wait.UntilAsync(async () => (run = await GetAsync(host, start.RunId))!.State != WorkflowRunState.Running, null,
+            () => $"the run is {run?.State} after {run?.Advances} advance(s), error {run?.Error?.Message}");
+        return (host, run!);
     }
 
     private static Guid StepIdOf(Guid runId, string name) {

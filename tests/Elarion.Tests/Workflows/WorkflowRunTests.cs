@@ -6,6 +6,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
+using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Workflows;
@@ -107,6 +108,51 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         (await host.CountBusinessRowsAsync(tag)).Should().Be(2, "a command step's writes commit once, with its record");
         await Task.Delay(200, Ct);
         (await GetAsync(host, start.RunId))!.Steps.Should().HaveCount(3);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0083_FR009_FR011_AStepThatEndsWhileItsNodeShutsDown_IsRecordedWhenItSucceeded_AndRunsAgainWhenItFailed(
+        bool succeeds) {
+        void Node(IServiceCollection services) {
+            WorkflowTestRegistration.Add(services, Steps, drain: false);
+            // The handler goes on until the shutdown cancels its token.
+            services.Configure<QueuesOptions>(static options => options.ShutdownGrace = TimeSpan.Zero);
+        }
+
+        var host = await HostAsync(configure: Node);
+        var tag = Tag();
+        var gated = tag + "-gated";
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Steps.On(gated, async call => {
+            if (Interlocked.Increment(ref calls) > 1) return new StepValue(call.Tag, 2);
+
+            reached.TrySetResult();
+            await call.StopRequestedAsync();
+            return succeeds ? new StepValue(call.Tag, 1) : AppError.BusinessRule("The call was broken off.");
+        });
+        WorkflowScripts.On(tag, async (input, run) => {
+            var notified = await run.StepAsync("notify", new OnceStep(gated));
+            if (!notified.IsSuccess) return notified.Error;
+
+            await run.StepAsync("deploy", new WriteStep(input.Tag, notified.Value.Number));
+            return Result.Success();
+        });
+        await host.StartWorkerAsync();
+
+        var start = await StartAsync<ScriptedWorkflow>(host, tag, "stack:9");
+        await reached.Task.WaitAsync(Wait.Default, Ct);
+        await host.StopWorkerAsync();
+        (await GetAsync(host, start.RunId))!.Steps.Select(static s => s.Name).Should().Equal(succeeds ? ["notify"] : [],
+            "a failure under a shutdown may come from the shutdown, and is no answer of the step");
+        await RunningPeerAsync(host, Node);
+        var run = await WaitForRunAsync(host, start.RunId, static r => r.State != WorkflowRunState.Running);
+
+        run.State.Should().Be(WorkflowRunState.Succeeded);
+        Steps.CallsOf(gated).Should().HaveCount(succeeds ? 1 : 2);
+        Steps.CallsOf(tag).Should().ContainSingle().Which.Number.Should().Be(succeeds ? 1 : 2);
     }
 
     [Fact]

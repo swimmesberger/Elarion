@@ -155,9 +155,11 @@ public interface IWorkflows {
     /// asked to stop when it runs; with undo, the run waits for that job's end before it takes the step back.
     /// </para>
     /// <para>
-    /// Only steps that have a record are taken back: a step that was cut off before its record was written has none. An
-    /// advance that answered the method's own end before it saw the request ends as that end, as a job that finishes
-    /// despite a request to stop does.
+    /// Only steps that have a record are taken back. A step whose handler answers after the request has one, and the run goes
+    /// no further than that step. A step whose handler stops when its token is cancelled, by an
+    /// <see cref="OperationCanceledException"/>, has none: a handler that has already changed another system finishes and
+    /// answers instead. An advance that answered the method's own end before it saw the request ends as that end, as a job
+    /// that finishes despite a request to stop does.
     /// </para>
     /// <para>
     /// Inside a unit of work the cancel is written in its transaction, and changes nothing when the caller rolls back. It
