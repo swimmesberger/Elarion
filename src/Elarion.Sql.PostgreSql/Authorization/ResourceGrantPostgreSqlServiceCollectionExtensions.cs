@@ -23,7 +23,7 @@ public static class ResourceGrantPostgreSqlServiceCollectionExtensions {
     /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>). Both services are scoped and work
     /// on the scope's session: a grant joins the unit of work's transaction. The <c>[ResourceFilter] Shared</c> list
     /// rule of an EF Core entity reads the same table through <c>AddElarionResourceGrantFilters&lt;TDbContext&gt;()</c>
-    /// in <c>Elarion.Authorization.EntityFrameworkCore</c>.
+    /// in <c>Elarion.EntityFrameworkCore</c>.
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <returns>The same service collection for chaining.</returns>

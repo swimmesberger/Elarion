@@ -64,7 +64,7 @@ ADR_STATUS = {"proposed": "draft", "accepted": "stable", "superseded": "deprecat
 # The ambient state ADR-0247 keeps: file under the repository root -> the field that holds it. A third needs a decision
 # record that shows the three conditions of ADR-0247 and what was tried instead.
 AMBIENT = {
-    "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": "DeliveryFlow",
+    "src/Elarion/Messaging/InMemory/EventDispatchPump.cs": "DeliveryFlow",
     "src/Elarion.Connections/ClientConnectionRegistry.cs": "CurrentNotification",
 }
 AMBIENT_MARK = "// Ambient state (ADR-0247):"
@@ -72,10 +72,8 @@ AMBIENT_STATE = re.compile(r"\b(?:AsyncLocal|ThreadLocal)\s*<|\[\s*(?:(?:global:
 # The projects ADR-0303 lets reference EF Core or a package of its adapter: name -> why. An entry goes when its project no
 # longer has such a reference; a new one is an extension of the adapter and needs a decision record.
 EF_CORE = {
-    "Elarion.EntityFrameworkCore": "the adapter: model conventions, tenant scoping, protected columns, pages, rules",
-    "Elarion.EntityFrameworkCore.UnitOfWork": "the adapter: a context on the SQL session, row locks on an entity",
-    "Elarion.Authorization.EntityFrameworkCore": "the adapter: row rules over entities",
-    "Elarion.Migrations.EntityFrameworkCore": "the adapter: EF Core migrations as steps of the plan, the way off them",
+    "Elarion.EntityFrameworkCore": "the adapter: a context on the SQL session, EF Core migrations as steps of the plan, "
+                                   "model conventions, tenant scoping, protected columns, pages, rules, row locks",
     "Elarion.EntityFrameworkCore.BulkOperations": "the bulk verbs, which need nothing of Elarion",
 }
 EF_REFERENCE = re.compile(r"<(?:Package|Project)Reference\b[^>]*?\bInclude\s*=\s*\"([^\"]*EntityFrameworkCore[^\"]*)\"", re.I)

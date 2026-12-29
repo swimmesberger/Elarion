@@ -17,7 +17,7 @@ is where you pick a backend. Two ship: the durable one, which keeps events in a
   a database.
 </Callout>
 
-| | Journal (`Elarion.Messaging.Journals`) | In-memory (`Elarion.Messaging.InMemory`) |
+| | Journal (`Elarion.Messaging.Journals`) | In-memory (`Elarion`) |
 | --- | --- | --- |
 | Durability | survives a crash and a restart | best-effort; events handed over but not delivered are **lost on crash** |
 | How it captures | one entry per event, written in the **same transaction** as your data | a per-scope buffer flushed after the unit of work commits (at once outside one) |
@@ -223,7 +223,8 @@ they are.
 
 ## In-memory integration bus
 
-Register the in-memory tier with `AddElarionInMemoryEventBus()` from `Elarion.Messaging.InMemory`. It wires the
+Register the in-memory tier with `AddElarionInMemoryEventBus()`. It is in `Elarion` itself, and the host has to name it, because
+it loses events when the process ends: no host gets it by default. The call wires the
 domain plane (`AddElarionDomainEventBus`) **and** the in-memory integration plane. You write no decorator: the integration
 plane follows the unit of work it is published in.
 

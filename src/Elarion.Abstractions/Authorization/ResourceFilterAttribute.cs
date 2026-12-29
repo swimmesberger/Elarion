@@ -72,7 +72,7 @@ public sealed class ResourceFilterAttribute<TEntity> : Attribute {
     /// Whether a share is a <b>grant</b>: a row is also allowed when the resource-grants table records a share with the
     /// caller — the user, or any of their roles — for the operation asked. It is an indexed correlated <c>EXISTS</c>, so
     /// role sharing is filtered in the database. The project references <c>Elarion.Sql.PostgreSql</c> for a SQL
-    /// record and <c>Elarion.Authorization.EntityFrameworkCore</c> for an EF Core entity.
+    /// record and <c>Elarion.EntityFrameworkCore</c> for an EF Core entity.
     /// </summary>
     /// <remarks>
     /// The operation narrows only the shares; the scope and owner rules hold for every operation. On Elarion.Sql it is

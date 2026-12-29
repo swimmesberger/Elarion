@@ -6,7 +6,7 @@ using Elarion.Abstractions.Hosting;
 
 namespace Elarion.EntityFrameworkCore.UnitOfWork;
 
-/// <summary>The default of <c>Elarion.EntityFrameworkCore.UnitOfWork</c> (ADR-0152).</summary>
+/// <summary>The default of a context on the SQL session (ADR-0152).</summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
 /// call it.</remarks>
 public sealed class EntityFrameworkUnitOfWorkPackageDefaults : IElarionPackageDefaults {

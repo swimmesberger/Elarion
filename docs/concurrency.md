@@ -393,4 +393,4 @@ Each step changes a framework invariant or the public surface and gets its ADR a
 - `docs/concepts/persistence-and-transactions.mdx`, `docs/capabilities/coordination.mdx`,
   `docs/capabilities/resilience.mdx`, `docs/concepts/idempotency.mdx`
 - `src/Elarion/Pipeline/TransactionDecorator.cs`, `src/Elarion.Sql/SqlSession.cs`,
-  `src/Elarion.EntityFrameworkCore.UnitOfWork/DbContextLockExtensions.cs`
+  `src/Elarion.EntityFrameworkCore/UnitOfWork/DbContextLockExtensions.cs`

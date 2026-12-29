@@ -246,8 +246,8 @@ public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
 ## Registering the context
 
 A context is registered on the scope's SQL session, which owns the connection and the transaction and is the unit of
-work ([Persistence and transactions](/docs/concepts/persistence-and-transactions#registering-the-session)). Reference
-`Elarion.EntityFrameworkCore.UnitOfWork` and the provider's SQL package, name the database, then each context:
+work ([Persistence and transactions](/docs/concepts/persistence-and-transactions#registering-the-session)). The host references
+`Elarion.EntityFrameworkCore` and the provider's SQL package, and names the database, then each context:
 
 ```csharp
 builder.AddElarion(elarion => elarion
@@ -265,7 +265,7 @@ contexts, scoped as above or not, share the connection and the transaction. On S
 
 A host can name the EF Core provider once, beside its database, and register its contexts without choosing one. This
 is how a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template) registers its context: the module calls
-`services.AddElarionDbContext<TimeTrackingDbContext>(…)`, references `Elarion.EntityFrameworkCore.UnitOfWork` and no EF Core
+`services.AddElarionDbContext<TimeTrackingDbContext>(…)`, references `Elarion.EntityFrameworkCore` and no EF Core
 provider, and composes on whichever database the host names
 ([ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
 
@@ -382,7 +382,7 @@ the ones you use (`public DbSet<ApplicationUser> Users => Set<ApplicationUser>()
 ## Row locks
 
 Before a handler changes an entity by a rule that no constraint can express, it locks the entity's row. `LockRowAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) does that on a context, for the current transaction:
+does that on a context, for the current transaction:
 
 ```csharp
 using Elarion.Abstractions.Coordination;

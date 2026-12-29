@@ -33,7 +33,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   it. An attribute both read (`[ResourceFilter]`) that gains a setting is implemented by the adapter or refused at build
   time, never ignored.
 - SQL scripts, C# code steps, and EF migrations share one version sequence, history, and lock (ADR-0081). EF migrations
-  are the steps an application on EF Core still has (`Elarion.Migrations.EntityFrameworkCore`).
+  are the steps an application on EF Core still has (`Elarion.EntityFrameworkCore`).
 - `Elarion` bundles `Elarion.Generators`, `Elarion.Abstractions` the generator of declared errors, and
   `Elarion.EntityFrameworkCore` its EF generator. A bundled generator runs in every assembly that has its package in
   the restore graph: NuGet hands the compiler the analyzers and the `buildTransitive` files of the whole graph,

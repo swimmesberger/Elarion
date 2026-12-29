@@ -4,7 +4,7 @@ namespace Elarion.Migrations;
 /// Writes the script that creates the schema of a model the application registers, for
 /// <c>migration add &lt;name&gt; --from-dbcontext &lt;context&gt;</c> (ADR-0188): how an application whose schema an
 /// EF Core <c>DbContext</c> created with <c>EnsureCreated</c> starts a migration stream. The migration plan knows no
-/// model; <c>Elarion.Migrations.EntityFrameworkCore</c> registers the generator for EF Core's <c>DbContext</c>.
+/// model; <c>Elarion.EntityFrameworkCore</c> registers the generator for EF Core's <c>DbContext</c>.
 /// </summary>
 /// <remarks>
 /// The command looks for the model among the service types of the application's registrations, resolves it from a scope
