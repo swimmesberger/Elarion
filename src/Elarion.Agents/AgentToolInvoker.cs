@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
 using Elarion.Auditing;
@@ -102,6 +103,8 @@ public sealed class AgentToolInvoker(
         var context = new DispatchScopeContext();
         context.Set(user);
         context.Set(call);
+        // The model asks once and builds on the answer; nobody reloads for it.
+        context.Set(CacheFreshness.Current);
         var result = await RpcToolInvoker.InvokeAsync(dispatcher, OperationTransports.Agent, tool.Operation, arguments,
             services, json.Options,
             new RpcToolCallOptions { Context = context, IdempotencyKey = call.Key, TelemetrySystem = "agent" },

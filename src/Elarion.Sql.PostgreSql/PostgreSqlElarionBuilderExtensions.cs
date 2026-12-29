@@ -44,7 +44,7 @@ public static class PostgreSqlElarionBuilderExtensions {
             // Built, never connected: the start check names the missing connection string before anything resolves this.
             elarion.Services.TryAddSingleton<NpgsqlDataSource>(static _ => throw new InvalidOperationException(
                 "The host names a PostgreSQL database without a connection string."));
-            elarion.Services.AddProviderOverDataSource(advisoryLockKey);
+            elarion.Services.AddProviderOverDataSource(advisoryLockKey, false);
             return elarion;
         }
 

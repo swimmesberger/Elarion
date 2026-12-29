@@ -1,3 +1,5 @@
+import {currentAnswersLines} from './current-answers-source.js'
+
 /** The normalized client-visible facts of one method, emitted verbatim into `rpcMethodInfo`. */
 export interface RpcMethodInfoLiteral {
   readOnly: boolean
@@ -640,6 +642,7 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     '    requestOptions?: RpcRequestOptions,',
     '    span?: RpcClientSpan',
     '  ): Promise<unknown> {',
+    `    const readOnly = ${methodInfo}?.readOnly === true`,
     '    const timeout = resolveTimeout(method, requestOptions)',
     '    const timer = timeout === undefined ? undefined : new AbortController()',
     '    const handle = timer === undefined',
@@ -649,11 +652,12 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     '      const headers = await buildHeaders(options.headers, context, requestOptions?.headers, span?.headers)',
     '      if (idempotencyKey !== undefined) headers.set(\'Idempotency-Key\', idempotencyKey)',
     '      const response = await fetchImpl(operationUrl(baseUrl, method), {',
-    `        method: ${methodInfo}?.readOnly ? queryMethod : 'POST',`,
+    "        method: readOnly ? queryMethod : 'POST',",
     '        headers,',
     '        body: JSON.stringify(params ?? {}),',
     // RequestInit.signal is `AbortSignal | null`: null, not undefined, keeps exactOptionalPropertyTypes satisfied.
     '        signal: anySignal(requestOptions?.signal, timer?.signal) ?? null,',
+    '        ...currentAnswerInit(readOnly),',
     '      })',
     '      const body = await response.text()',
     '',
@@ -678,6 +682,8 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     '      if (timer?.signal.aborted && !requestOptions?.signal?.aborted) throw timer.signal.reason',
     '      throw error',
     '    } finally {',
+    '      // Also when it failed: a command that timed out may have changed something.',
+    '      if (!readOnly) askForCurrentAnswers()',
     '      if (handle !== undefined) clearTimeout(handle)',
     '    }',
     '  }',
@@ -753,6 +759,7 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     '  }',
     '}',
     '',
+    ...currentAnswersLines('both'),
     '// A [ClientTag("timeout", ...)] value in milliseconds: "1500ms", "30s", "3m", or a bare number of seconds, above',
     '// zero and at most 2147483647 ms (a longer timer fires at once). The build reports any other value (ELRPC013).',
     'function parseTimeoutTag(value: string | undefined): number | undefined {',
@@ -975,6 +982,8 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
         '/** @internal What the client of the HTTP endpoints (http-client.ts) shares with this one; not for applications. */',
         'export const rpcInternals = {',
         '  anySignal,',
+        '  askForCurrentAnswers,',
+        '  currentAnswerInit,',
         '  defaultErrorCode,',
         '  defaultIdempotencyKey,',
         '  mergeHeaders,',

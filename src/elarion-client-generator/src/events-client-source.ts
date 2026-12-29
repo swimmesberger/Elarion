@@ -1,3 +1,4 @@
+import {currentAnswersLines} from './current-answers-source.js'
 import {moduleSpecifier} from './rpc-client-source.js'
 
 interface GenerateEventsClientSourceOptions {
@@ -225,10 +226,13 @@ export function generateEventsClientSource(options: GenerateEventsClientSourceOp
     '    if (event.id !== undefined) lastEventId = event.id',
     '    if (event.type === CONNECTED_EVENT_TYPE) {',
     '      failedAttempts = 0',
+    '      askForCurrentAnswers()',
     '      for (const handler of [...connectedHandlers]) callSafely(handler)',
     '      return',
     '    }',
-    '    if (topics.has(event.type)) dispatch(event.type as RpcEventTopic, event.data)',
+    '    if (!topics.has(event.type)) return',
+    '    askForCurrentAnswers()',
+    '    dispatch(event.type as RpcEventTopic, event.data)',
     '  }',
     '',
     '  function dispatch(topic: RpcEventTopic, data: string): void {',
@@ -315,6 +319,7 @@ export function generateEventsClientSource(options: GenerateEventsClientSourceOp
     '  }',
     '}',
     '',
+    ...currentAnswersLines('ask'),
     'function defaultReconnectDelay(attempt: number): number {',
     '  return Math.min(30_000, 1_000 * 2 ** attempt)',
     '}',

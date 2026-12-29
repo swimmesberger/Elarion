@@ -7,6 +7,7 @@ using Elarion.Caching;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Elarion.Pipeline;
+using Elarion.Tests.Caching;
 
 namespace Elarion.Tests.Services;
 
@@ -18,7 +19,21 @@ public sealed class HandlerCacheDecoratorTests {
         var decorator = new CacheInvalidationDecorator<Request, Result<Response>>(
             inner,
             cache,
-            new InvalidationPolicy());
+            new TestEviction(HandlerCacheScope.Global, "items"));
+
+        await decorator.HandleAsync(new Request(), CancellationToken.None);
+
+        cache.InvalidatedTags.Should().Equal("items");
+    }
+
+    // Spec 0150, FR-002: the failed command hands its eviction over as well, and the rollback of its transaction takes it back.
+    [Fact]
+    public async Task CacheInvalidationDecorator_WhenResultFails_LeavesItToTheRollback() {
+        var cache = new RecordingHandlerCache();
+        var decorator = new CacheInvalidationDecorator<Request, Result<Response>>(
+            new StaticHandler<Request, Result<Response>>(AppError.Validation("invalid")),
+            cache,
+            new TestEviction(HandlerCacheScope.Global, "items"));
 
         await decorator.HandleAsync(new Request(), CancellationToken.None);
 
@@ -26,17 +41,19 @@ public sealed class HandlerCacheDecoratorTests {
     }
 
     [Fact]
-    public async Task CacheInvalidationDecorator_WhenResultFails_DoesNotInvalidateTags() {
-        var cache = new RecordingHandlerCache();
-        var inner = new StaticHandler<Request, Result<Response>>(AppError.Validation("invalid"));
-        var decorator = new CacheInvalidationDecorator<Request, Result<Response>>(
-            inner,
-            cache,
-            new InvalidationPolicy());
+    public async Task CacheInvalidationDecorator_WhenTheEvictionFailsToo_AnswersTheCommandsOwnFailure() {
+        var refused = new CacheInvalidationDecorator<Request, Result<Response>>(
+            new StaticHandler<Request, Result<Response>>(AppError.Validation("invalid")),
+            new RecordingHandlerCache { Failure = new InvalidOperationException("no user") },
+            new TestEviction(HandlerCacheScope.CurrentUser, "items"));
+        var thrown = new CacheInvalidationDecorator<Request, Result<Response>>(
+            new ThrowingHandler(),
+            new RecordingHandlerCache { Failure = new InvalidOperationException("no user") },
+            new TestEviction(HandlerCacheScope.CurrentUser, "items"));
 
-        await decorator.HandleAsync(new Request(), CancellationToken.None);
-
-        cache.InvalidatedTags.Should().BeEmpty();
+        (await refused.HandleAsync(new Request(), CancellationToken.None)).Error.Message.Should().Be("invalid");
+        await FluentActions.Awaiting(() => thrown.HandleAsync(new Request(), CancellationToken.None).AsTask())
+            .Should().ThrowAsync<NotSupportedException>();
     }
 
     [Fact]
@@ -46,26 +63,26 @@ public sealed class HandlerCacheDecoratorTests {
         var decorator = new CacheDecorator<Request, Result<Response>>(
             inner,
             cache,
-            new CachePolicy());
+            new TestResultCachePolicy<Request, Response>("test", HandlerCacheScope.Global, "items"));
 
         var result = await decorator.HandleAsync(new Request { Id = 42 }, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Value.Should().Be("ok");
-        cache.CreatedKeys.Should().Equal("42");
+        cache.CreatedKeys.Should().Equal(new Request { Id = 42 }.ToString());
     }
 
     [Fact]
-    public async Task HybridHandlerCache_GetOrCreate_EmitsHitAndMissTraceSpans() {
+    public async Task HandlerCache_GetOrCreate_EmitsHitAndMissTraceSpans() {
         using var activities = new ActivityCollector(HandlerCacheTelemetry.ActivitySourceName);
         using var meters = new MeterCollector(HandlerCacheTelemetry.MeterName);
-        await using var provider = CreateHybridCacheProvider();
+        await using var provider = CreateCacheProvider();
         await using var scope = provider.CreateAsyncScope();
         var cache = scope.ServiceProvider.GetRequiredService<IHandlerCache>();
         var factoryCalls = 0;
 
         var first = await cache.GetOrCreateAsync(
-            new CachePolicy(),
+            new TestCachePolicy<Request, string>("test", HandlerCacheScope.Global, "items"),
             new Request { Id = 7 },
             _ => {
                 factoryCalls++;
@@ -73,7 +90,7 @@ public sealed class HandlerCacheDecoratorTests {
             },
             TestContext.Current.CancellationToken);
         var second = await cache.GetOrCreateAsync(
-            new CachePolicy(),
+            new TestCachePolicy<Request, string>("test", HandlerCacheScope.Global, "items"),
             new Request { Id = 7 },
             _ => {
                 factoryCalls++;
@@ -99,13 +116,13 @@ public sealed class HandlerCacheDecoratorTests {
     }
 
     [Fact]
-    public async Task HybridHandlerCache_Invalidate_EmitsTraceSpan() {
+    public async Task HandlerCache_Invalidate_EmitsTraceSpan() {
         using var activities = new ActivityCollector(HandlerCacheTelemetry.ActivitySourceName);
-        await using var provider = CreateHybridCacheProvider();
+        await using var provider = CreateCacheProvider();
         await using var scope = provider.CreateAsyncScope();
         var cache = scope.ServiceProvider.GetRequiredService<IHandlerCache>();
 
-        await cache.InvalidateAsync(new InvalidationPolicy(), TestContext.Current.CancellationToken);
+        await cache.InvalidateWithCommitAsync(new TestEviction(HandlerCacheScope.Global, "items"), TestContext.Current.CancellationToken);
 
         activities.Activities.Should().Contain(activity =>
             activity.DisplayName == "handler cache invalidate" &&
@@ -127,28 +144,19 @@ public sealed class HandlerCacheDecoratorTests {
         }
     }
 
-    private sealed class CachePolicy : IHandlerCachePolicy<Request> {
-        public string KeyPrefix => "test";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => HandlerCacheScope.Global;
-        public IReadOnlyList<string> Tags { get; } = ["items"];
-
-        public string CreateKey(Request request) {
-            return request.Id.ToString();
+    private sealed class ThrowingHandler : IHandler<Request, Result<Response>> {
+        public ValueTask<Result<Response>> HandleAsync(Request request, CancellationToken ct) {
+            throw new NotSupportedException();
         }
-    }
-
-    private sealed class InvalidationPolicy : IHandlerCacheInvalidationPolicy {
-        public HandlerCacheScope Scope => HandlerCacheScope.Global;
-        public IReadOnlyList<string> Tags { get; } = ["items"];
     }
 
     private sealed class RecordingHandlerCache : IHandlerCache {
         public List<string> CreatedKeys { get; } = [];
         public List<string> InvalidatedTags { get; } = [];
+        public Exception? Failure { get; init; }
 
         public async ValueTask<TResponse> GetOrCreateAsync<TRequest, TResponse>(
-            IHandlerCachePolicy<TRequest> policy,
+            IHandlerCachePolicy<TRequest, TResponse> policy,
             TRequest request,
             Func<CancellationToken, ValueTask<TResponse>> factory,
             CancellationToken ct) {
@@ -157,14 +165,14 @@ public sealed class HandlerCacheDecoratorTests {
             return await factory(ct);
         }
 
-        public ValueTask InvalidateAsync(IHandlerCacheInvalidationPolicy policy, CancellationToken ct) {
+        public ValueTask InvalidateWithCommitAsync(IHandlerCacheInvalidationPolicy policy, CancellationToken ct) {
             InvalidatedTags.AddRange(policy.Tags);
 
-            return ValueTask.CompletedTask;
+            return Failure is null ? ValueTask.CompletedTask : ValueTask.FromException(Failure);
         }
     }
 
-    private static ServiceProvider CreateHybridCacheProvider() {
+    private static ServiceProvider CreateCacheProvider() {
         var services = new ServiceCollection();
         services.AddSingleton(new JsonSerializerOptions {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver()

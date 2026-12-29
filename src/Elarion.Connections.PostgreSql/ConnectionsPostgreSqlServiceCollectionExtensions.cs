@@ -27,6 +27,7 @@ public static class ConnectionsPostgreSqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddElarionConnections();
+        services.AddElarionNodeHints();
         services.TryAddSingleton<PostgreSqlClientCallRelay>();
         services.TryAddSingleton<IClientCallRelay>(static provider => provider.GetRequiredService<PostgreSqlClientCallRelay>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, PostgreSqlClientCallRelay>(

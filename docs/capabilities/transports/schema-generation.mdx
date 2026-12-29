@@ -390,7 +390,7 @@ The `elarion-module` template's schema test does this and writes the result to `
 | --- | --- | --- |
 | `ElarionGenerateSchema` | `false` | Enables the package targets. |
 | `ElarionGenerateSchemaOnBuild` | same as `ElarionGenerateSchema` | Controls automatic generation during `dotnet build`. |
-| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
+| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. A relative path, here and below, is relative to the project. |
 | `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionSchemaFileName` when no explicit path is set. |
 | `ElarionSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
 | `ElarionDocumentsOutputDirectory` | `$(BaseIntermediateOutputPath)` | The folder the host's other documents are written below, each at its own path: an OpenAPI document at `openapi/{name}.json`. |

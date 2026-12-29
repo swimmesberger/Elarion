@@ -385,7 +385,6 @@ public static class ElarionHostRequirements {
     private static string HandlersThat(ElarionCapability capability) {
         return capability switch {
             ElarionCapability.Validation => "handlers that validate their request",
-            ElarionCapability.Caching => "handlers that cache their results",
             ElarionCapability.Resilience => "[Resilient] handlers",
             ElarionCapability.Idempotency => "idempotent handlers",
             ElarionCapability.EventConsumers => "handlers that consume an integration event",

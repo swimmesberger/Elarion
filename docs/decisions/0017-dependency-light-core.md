@@ -11,6 +11,7 @@ status: stable
 - Related: [ADR-0004](0004-handler-result-caching.md) (caching seam/decorator in Abstractions),
   [ADR-0016](0016-feature-flag-gating.md) (the feature-flag seam that established the pattern cleanly),
   [the solution-structure concept doc](../concepts/solution-structure.mdx).
+- Amended by: [ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md) (the cache has no foreign dependency any more, so its default is in the core)
 
 ## Context
 

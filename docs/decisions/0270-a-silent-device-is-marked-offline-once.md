@@ -12,6 +12,7 @@ status: stable
 - Related: [spec 0120](../../specs/0120-device-registry.md), [Devices](../devices.md),
   [ADR-0269](0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md),
   [ADR-0053](0053-bidirectional-client-connections.md)
+- Amended by: [ADR-0322](0322-what-only-several-nodes-need-rests-on-one.md) (how often the only node of a host writes the contacts, and that it answers them from memory)
 
 ## Context
 

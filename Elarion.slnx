@@ -35,11 +35,8 @@
     <Project Path="src/Elarion.Blobs.Azure/Elarion.Blobs.Azure.csproj"/>
     <Project Path="src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Blobs.Tus/Elarion.Blobs.Tus.csproj"/>
-    <Project Path="src/Elarion.Caching/Elarion.Caching.csproj"/>
-    <Project Path="src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <Project Path="src/Elarion.ClientEvents/Elarion.ClientEvents.csproj"/>
     <Project Path="src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
-    <Project Path="src/Elarion.ClientEvents.PostgreSql/Elarion.ClientEvents.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Connections/Elarion.Connections.csproj"/>
     <Project Path="src/Elarion.Connections.AspNetCore/Elarion.Connections.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Connections.AspNetCore.Simulation/Elarion.Connections.AspNetCore.Simulation.csproj"/>
@@ -68,7 +65,6 @@
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
     <Project Path="src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <Project Path="src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
-    <Project Path="src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
     <Project Path="src/Elarion.Sql/Elarion.Sql.csproj"/>
     <Project Path="src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"/>
