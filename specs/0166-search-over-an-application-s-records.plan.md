@@ -8,8 +8,8 @@ status: stable
 # Plan 0166: Search over an application's records
 
 Creates [ADR-0319](../docs/decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md). Relies on ADR-0056, ADR-0143,
-ADR-0144, ADR-0145, ADR-0158, ADR-0190, ADR-0226 and ADR-0287. Slices 1 to 5 are built; slice 6 waits for other designs
-(see [Slices](#slices)). The measurements and the checks below come from a prototype outside `src/`; what holds now is in the tests.
+ADR-0144, ADR-0145, ADR-0158, ADR-0190, ADR-0226 and ADR-0287. The six [slices](#slices) are built. The
+measurements and the checks below come from a prototype outside `src/`; what holds now is in the tests.
 
 ## What a developer writes
 
@@ -315,6 +315,11 @@ prototype split it into its words and marked more than was found.
 - `ClientBookingTargets.SearchAsync` uses the same statement with the limit it is given.
 - `ClientField` searches `clients.search`; `ClientsTable` lists it with a search field over `useListSearch`, an `Input` and the marks. Both say
   "Nothing found for …, similar:" when `similar` is set. The delay and the late answer are what `useListSearch` does today.
+- `Modules/Invoicing/Handlers/SearchInvoices.cs`: `invoices.search` over the number, with a column of its own migration, without an index and
+  without similar words, because a number that resembles another is another invoice.
+- `web/src/search.ts` of both modules is their provider for the shell's field. A client's hit opens the client's page; an invoice has none, so
+  its hit opens the list with that invoice only (`/invoices?number=…`). The shell's field cannot say "similar", so the provider of the
+  clients leaves such hits out.
 - Regenerated: `rpc-schema.json`, the clients, `elarion-sql-schema.json`.
 
 ## Where it is tested
@@ -338,7 +343,7 @@ which contains pgvector.
 | FR-024 | A host that connected before the extension existed migrates and writes; the host that waited; `citext` and an enum type |
 | FR-025 | `Elarion.AotHost`, one search and one vector row |
 | FR-030 to FR-032, FR-035 | The statements of the page, with an embedding generator that answers fixed vectors, one that is down and one that is slow; a text that changes between two jobs |
-| FR-034 | Slice 6: the providers against a fake transport; a caller without the permission; one that fails |
+| FR-034 | `samples/Billing/Billing.Web/tests/shell-search.test.tsx`: both providers in the shell's field over a server the test plays, a caller without the permission, one that fails; `SearchInvoicesTests` on `BillingHost` |
 | FR-036 | `SearchClientsTests` on `BillingHost`; it replaces the search tests of `ListClientsTests` |
 | SC-001, SC-005 | Measured with the benchmarks, not repeated in CI |
 | FR-026 to FR-029, FR-033, FR-037 | Review, and the website's link check |
@@ -351,17 +356,15 @@ which contains pgvector.
 3. **The interface** (FR-018, FR-019, FR-036): `matchedParts`, `similar`, the picker and the clients page. Now `clients.list` loses its `search`.
 4. **Vector columns** (FR-020 to FR-025): the resolver, the reload of types, the diagnostic. It needs none of the others.
 5. **Texts and meaning** (FR-030 to FR-033, FR-035): that part of the page and its tests. It needs slice 4.
-6. **Several kinds** (FR-034): `invoices.search`, one provider each from Clients and Invoicing, a field in Billing's shell. It needs the payload
-   of ADR-0317, point 10, and FR-028 of spec 0164 (`search(text, context)`), and neither is built. Until then the page says how several
-   kinds are searched and shows no provider.
+6. **Several kinds** (FR-034): `invoices.search`, one provider each from Clients and Invoicing in the field of Billing's shell, and that part
+   of the page. It needs the payload of ADR-0317, point 10, and FR-028 of spec 0164 (`search(text, context)`).
 
 Slices 1 to 5 waited for no other design.
 
 ## What it shares with other designs
 
-- **Operator pages** (ADR-0317): the payload of a search provider is theirs. Today a provider gets a text and a signal and has no way to
-  its module's client, which exists as a hook only. The generated `module-client.ts` should also export the function its hook calls,
-  `clientsClient(transport)`.
+- **Operator pages** (ADR-0317): the payload of a search provider is theirs, and so are `useShellSearch`, the field in Billing's shell and
+  the function `createClientsClient(transport)` of the generated client, which a provider calls outside a component.
 - **The package map** (ADR-0305 to 0307): search is part of the SQL packages, with one more stream in `Elarion.Sql.PostgreSql`, registered by
   the host. The prototype used public API only.
 - **The adapter of EF Core** (spec 0152, approved): the page shows the SQL session only.

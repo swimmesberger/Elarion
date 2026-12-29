@@ -241,6 +241,12 @@
           "version": "20261229090100",
           "name": "V20261229090100__similar_clients.sql",
           "checksum": "886a9d4e6c515d69036298f750e99f6701b1dd4ab1d7c499e324cce38555b6c6"
+        },
+        {
+          "kind": "sql",
+          "version": "20261229090200",
+          "name": "V20261229090200__invoice_search.sql",
+          "checksum": "2fe78becbd1ee9c1a6aeca65f382bfb30d8c48c7434c284b9a3e7004b5a03d29"
         }
       ]
     }
@@ -2591,6 +2597,12 @@
           "name": "mail_id",
           "type": "uuid",
           "nullable": true
+        },
+        {
+          "name": "search",
+          "type": "text",
+          "nullable": false,
+          "generated": true
         }
       ],
       "primaryKey": [

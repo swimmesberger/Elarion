@@ -2,11 +2,12 @@
 // vocabulary and UI entries (the client field, the client link). Never its client, a data hook, or a path of its pages.
 import {Clock, Users} from "lucide-react"
 import {lazy} from "react"
-import {shellNavigation, shellRecordPages} from "@swimmesberger/elarion-ui-headless/react"
+import {shellNavigation, shellRecordPages, shellSearchProviders} from "@swimmesberger/elarion-ui-headless/react"
 import {Modules as TimeTrackingModules, Permissions as TimeTrackingPermissions} from "@acme/time-tracking"
 import {Modules, Permissions} from "./generated/vocabulary.js"
 import {contribute, defineModule} from "./kit.js"
 import {clientRowActions} from "./points.js"
+import {searchClients} from "./search.js"
 
 export {routes} from "./routes.js"
 export {labels, type ClientsLabel} from "./labels.js"
@@ -32,6 +33,9 @@ export const manifest = defineModule({
     ]),
     // Where a page of another module, such as the audit trail's, names a client by id, this makes it a link.
     contribute(shellRecordPages, [{id: "clients.client", resource: "clients", to: "~/$id", when: {permission: Permissions.clients.list}}]),
+    contribute(shellSearchProviders, [
+      {id: "clients.search", label: "clients.nav.clients", search: searchClients, order: 10, when: {permission: Permissions.clients.list}},
+    ]),
     contribute(clientRowActions, [
       {
         id: "clients.book-time",
