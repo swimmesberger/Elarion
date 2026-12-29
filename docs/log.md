@@ -1,7 +1,12 @@
 # Update log
 
+## 2026-12-29
+
+* **Update**: approved [spec 0166](../specs/0166-search-over-an-application-s-records.md) and accepted [ADR-0319](decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)
+
 ## 2026-12-28
 
+* **Creation**: the draft [spec 0166](../specs/0166-search-over-an-application-s-records.md) with its [plan](../specs/0166-search-over-an-application-s-records.plan.md) and the proposed [ADR-0319](decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md): search over an application's own records as a call of the SQL session, because no published page says how; measured on 100,000 rows, a folded text column finds what people type and full-text search does not. The ADR compares `pg_trgm` with `pg_search`, PGroonga and `pg_textsearch`, and takes vector columns over from an earlier draft that was never merged. The [glossary](../GLOSSARY.md) gains *search column*, *similar hit* and *vector column*
 * **Update**: device commands are kept by the block of client commands, the second step of [spec 0144](../specs/0144-client-commands.md): [devices](capabilities/devices.mdx) declare them with `[ClientCommand]`, and the glossary, [spec 0121](../specs/0121-device-protocol.md) and [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) have the names of today
 * **Creation**: the published page [Client commands](capabilities/connections/client-commands.mdx), with links from connections and queues, for what [spec 0144](../specs/0144-client-commands.md) added first; device commands follow in a second step
 * **Creation**: [spec 0144](../specs/0144-client-commands.md) with its plan and [ADR-0293](decisions/0293-client-commands-are-a-block-and-devices-keep-what-speaks-of-a-device.md): commands for any principal, because ADR-0291 made only the queue half of a device command general; two independent reviews of a first draft are why devices keep their checks, event, queue and page; the glossary has the client command
