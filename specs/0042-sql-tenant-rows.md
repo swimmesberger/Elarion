@@ -106,6 +106,9 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 - Given the system scope, then hand-written SQL on the session sees every tenant's rows.
 - Given an EF Core context on the session in the same unit of work, then its statements run in the same tenant.
 - Given a superuser or `BYPASSRLS` login, then the host logs a warning at startup.
+- Given a connection string that leads to a pooler in transaction mode, when a statement on the session or on an EF Core
+  context runs in a tenant or in the system scope, in a transaction or outside one, then it is refused, and the next client
+  of the pooler finds no tenant set.
 - Given SQLite, then `EnforceTenantRows` throws at composition.
 
 ### Work after the request keeps the tenant (P2)
@@ -164,6 +167,10 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
   predicate, and whose `Select(session)` MUST be that read as a `SqlStatement` with the session's tenant bound.
 - **FR-019**: The statements of FR-018 MUST throw `TenantScopeViolationException` before a statement is sent in the
   system scope and without a tenant; they MUST NOT read or delete another tenant's rows.
+- **FR-020**: Under `EnforceTenantRows()` the session, an EF Core context on it and the migration MUST refuse a connection
+  whose statements the server does not run in the process that answered its login, before they set a tenant and with a
+  message that names `EnforceTenantRows()`; the host MUST log an error at startup for such a connection, and MUST NOT start
+  with `Multiplexing` on. Without `EnforceTenantRows()` nothing MUST be checked.
 
 ## Success criteria
 
@@ -191,5 +198,6 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 - [ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md): the SQL tier scopes rows per tenant.
 - [ADR-0191](../docs/decisions/0191-the-current-tenants-rows-are-generated-statements.md): the current tenant's rows
   are generated statements.
+- [ADR-0321](../docs/decisions/0321-tenant-rows-need-a-session-of-their-own.md): a connection that a pooler shares is refused.
 - [ADR-0075](../docs/decisions/0075-ambient-tenant-scoping.md): the EF tier's rows per tenant, whose context and system
   scope this reuses.

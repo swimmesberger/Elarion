@@ -188,8 +188,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     }
 
     internal static IServiceCollection AddPostgreSqlTenantRows(this IServiceCollection services) {
-        services.TryAddSingleton(SqlTenantRowsSetting.Instance);
-        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190).
+        services.TryAddSingleton(new SqlTenantRowsSetting(static connection => ((NpgsqlConnection)connection).ProcessID));
+        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190), and so is a
+        // connection that does not lead to a session of its own (ADR-0321).
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantRowsLoginCheck>(sp =>
             new TenantRowsLoginCheck(
                 sp.GetRequiredService<NpgsqlDataSource>(),
