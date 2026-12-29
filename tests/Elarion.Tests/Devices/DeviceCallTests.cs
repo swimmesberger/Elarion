@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
@@ -7,6 +8,10 @@ using Elarion.Connections.Simulation;
 using Elarion.Devices;
 using Elarion.Tests.Connections.Calls;
 using Elarion.Tests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Elarion.Tests.Devices.DeviceOpenWorkContractTests;
@@ -49,6 +54,32 @@ public sealed class DeviceCallTests {
             .Be("""{"jsonrpc":"2.0","id":1,"method":"valve.read","params":{"samples":1}}""");
         await AnswerAsync(socket, 1, 40);
         (await call).Should().Be("40 %");
+    }
+
+    // FR-022: a device has its answer before the server knows that it was sent, and whoever hears of it may ask at once.
+    [Fact]
+    public async Task ACall_ThatComesWhileTheHelloIsBeingAnswered_WaitsForTheAnswer() {
+        var sent = new TaskCompletionSource();
+        await using var host = await DeviceProtocolHost.StartAsync(services =>
+            services.AddSingleton<IStartupFilter>(new HeldSockets(sent.Task)));
+        var (device, bearer) = await host.PairAsync();
+        using var socket = await host.ConnectAsync(bearer);
+        (await socket.CallAsync(Hello))["result"].Should().NotBeNull();
+
+        var call = ReadAsync(host, device.Id);
+        await Task.WhenAny(call, Task.Delay(TimeSpan.FromMilliseconds(200), Ct));
+        call.IsCompleted.Should().BeFalse("the device is connected and said hello");
+        sent.SetResult();
+
+        (await socket.ReceiveAsync())!["method"]!.GetValue<string>().Should().Be("valve.read");
+        await AnswerAsync(socket, 1, 40);
+        (await call).Should().Be("40 %");
+        // A device may say hello again on the same link, and its calls go on one after the other.
+        (await socket.CallAsync(Hello))["result"].Should().NotBeNull();
+        call = ReadAsync(host, device.Id);
+        await socket.ReceiveAsync();
+        await AnswerAsync(socket, 2, 50);
+        (await call).Should().Be("50 %");
     }
 
     // FR-024.
@@ -216,6 +247,62 @@ public sealed class DeviceCallTests {
         var result = await caller.Services.GetRequiredService<IDeviceCalls>().CallAsync(deviceId, new ReadValve(1),
             new ClientCallOptions { Timeout = timeout is { } seconds ? TimeSpan.FromSeconds(seconds) : null }, cancellationToken ?? Ct);
         return result.IsSuccess ? $"{result.Value.Percent} %" : result.Error.Code;
+    }
+
+    /// <summary>Lets the server's sends reach the device at once and end only with <paramref name="end"/>.</summary>
+    private sealed class HeldSockets(Task end) : IStartupFilter {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) {
+            return app => {
+                app.Use((HttpContext context, RequestDelegate inner) => {
+                    if (context.Features.Get<IHttpWebSocketFeature>() is { } sockets)
+                        context.Features.Set<IHttpWebSocketFeature>(new Feature(sockets, end));
+                    return inner(context);
+                });
+                next(app);
+            };
+        }
+
+        private sealed class Feature(IHttpWebSocketFeature inner, Task end) : IHttpWebSocketFeature {
+            public bool IsWebSocketRequest => inner.IsWebSocketRequest;
+
+            public async Task<WebSocket> AcceptAsync(WebSocketAcceptContext context) {
+                return new Socket(await inner.AcceptAsync(context), end);
+            }
+        }
+
+        private sealed class Socket(WebSocket inner, Task end) : WebSocket {
+            public override WebSocketCloseStatus? CloseStatus => inner.CloseStatus;
+            public override string? CloseStatusDescription => inner.CloseStatusDescription;
+            public override WebSocketState State => inner.State;
+            public override string? SubProtocol => inner.SubProtocol;
+
+            public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage,
+                CancellationToken cancellationToken) {
+                await inner.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
+                await end.WaitAsync(cancellationToken);
+            }
+
+            public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
+                return inner.ReceiveAsync(buffer, cancellationToken);
+            }
+
+            public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) {
+                return inner.CloseAsync(closeStatus, statusDescription, cancellationToken);
+            }
+
+            public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription,
+                CancellationToken cancellationToken) {
+                return inner.CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
+            }
+
+            public override void Abort() {
+                inner.Abort();
+            }
+
+            public override void Dispose() {
+                inner.Dispose();
+            }
+        }
     }
 }
 
