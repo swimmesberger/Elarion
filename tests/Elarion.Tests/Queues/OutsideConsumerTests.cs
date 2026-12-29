@@ -397,6 +397,22 @@ public abstract class OutsideConsumerScenarios {
     }
 
     [Fact]
+    public async Task Adr0314_AHeldKey_GivesNothingOut_AndTheOthersDo() {
+        await using var host = await StartAsync();
+        await SendAsync(host, new LabelMessage(A, 1));
+        await SendAsync(host, new LabelMessage(B, 2));
+        await InAsync(host, static async (services, until) => {
+            await services.GetRequiredService<IQueueControl>().HoldKeyAsync("tests.labels", A, until, ct: Ct);
+            return 0;
+        }, _clock.GetUtcNow() + Minute);
+
+        Assert.Empty(await TakeAsync(host, A));
+        Assert.Single(await TakeAsync(host, B));
+        _clock.Advance(Minute);
+        Assert.Single(await TakeAsync(host, A));
+    }
+
+    [Fact]
     public async Task Spec0142_FR002_AMessageExpires_WhileItsQueueIsPaused() {
         await using var host = await StartAsync();
         await SendAsync(host, new ExpiringMessage("a", 1));

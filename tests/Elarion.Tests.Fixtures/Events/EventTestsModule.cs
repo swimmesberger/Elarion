@@ -35,6 +35,9 @@ public interface ITaggedEvent : IIntegrationEvent {
 public sealed class EventScript {
     private readonly ConcurrentQueue<EventCall> _calls = new();
 
+    /// <summary>The gates that were opened, by the tag of the event.</summary>
+    public ConcurrentQueue<string> OpenedGates { get; } = new();
+
     /// <summary>What a consumer does; by default it succeeds.</summary>
     public Func<EventCall, Task<Result>> Behavior { get; set; } = static _ => Task.FromResult(Result.Success());
 
@@ -75,6 +78,19 @@ public sealed record OrderIgnored(string Tag) : ITaggedEvent;
 public sealed class ProjectOrder(EventScript script, IServiceProvider services) : IHandler<OrderPlaced> {
     public ValueTask<Result> HandleAsync(OrderPlaced request, CancellationToken ct) {
         return script.RunAsync(new EventCall(nameof(ProjectOrder), request, services, null, ct));
+    }
+}
+
+/// <summary>Work for the node that holds a role, which a consumer of an event sends.</summary>
+[Queue("tests.gates")]
+public sealed record OpenGate(string Tag);
+
+/// <summary>Does it.</summary>
+[ConsumeQueue]
+public sealed class GateKeeper(EventScript script) : IHandler<OpenGate> {
+    public ValueTask<Result> HandleAsync(OpenGate request, CancellationToken ct) {
+        script.OpenedGates.Enqueue(request.Tag);
+        return new ValueTask<Result>(Result.Success());
     }
 }
 

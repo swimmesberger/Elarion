@@ -9,12 +9,12 @@ namespace Elarion.Abstractions.Coordination;
 /// <remarks>
 /// Implementations are registered <b>keyed by role name</b>
 /// (<c>GetRequiredKeyedService&lt;IRoleLease&gt;("maintenance")</c>) and answer
-/// <see cref="IsHeld"/> from local state (no I/O — it is consulted on hot paths such as the actor
-/// call gate and the job worker's claims). <see cref="IsHeld"/> must turn <see langword="false"/>
+/// <see cref="IsHeld"/> from local state (no I/O — it is consulted on hot paths such as the job
+/// worker's claims). <see cref="IsHeld"/> must turn <see langword="false"/>
 /// before the underlying lease can have expired for another instance (a safety margin inside the
 /// lease duration), so a losing holder stops acting before its successor can start. Consumers gate
-/// per unit of work (per call, per polling cycle) rather than starting/stopping on leadership
-/// changes. This is deliberately <em>not</em> a distributed-lock API: no per-key acquisition, no
+/// per unit of work (per call, per polling cycle) rather than starting on leadership
+/// changes, and give that unit <see cref="HoldEnded"/>, so one that waits stops with the role. This is deliberately <em>not</em> a distributed-lock API: no per-key acquisition, no
 /// lock scopes — per-work-item coordination belongs to job claims.
 /// </remarks>
 public interface IRoleLease {
@@ -25,16 +25,30 @@ public interface IRoleLease {
     bool IsHeld { get; }
 
     /// <summary>
+    /// Fires when the hold this instance has now ends: when <see cref="IsHeld"/> turns <see langword="false"/> because no
+    /// renewal came in time, when another instance has the role, and at an ordinary stop before the role is given up. A
+    /// renewal does not fire it. While the role is not held, the token is cancelled already, so what is started with it
+    /// ends at once.
+    /// </summary>
+    /// <remarks>
+    /// Ask for it in every cycle and do not keep it: the next hold has a token of its own. It fires as early before
+    /// another instance can take the role as <see cref="IsHeld"/> turns <see langword="false"/>, and that is the time the
+    /// work has to stop. A callback registered on it must be short, because the lease waits for it before it gives the
+    /// role up.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// if (lease.IsHeld) {
+    ///     using var cycle = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lease.HoldEnded);
+    ///     await RunOneCycleAsync(cycle.Token);
+    /// }
+    /// </code>
+    /// </example>
+    CancellationToken HoldEnded { get; }
+
+    /// <summary>
     /// The instance currently believed to hold the role (for diagnostics/errors), or
     /// <see langword="null"/> when unknown.
     /// </summary>
     string? CurrentHolder { get; }
-
-    /// <summary>
-    /// The holder's advertised base address (ADR-0050), or <see langword="null"/> when the holder is
-    /// unknown or does not advertise one. Like <see cref="IsHeld"/>, answered from local state
-    /// refreshed at heartbeat cadence — consumers (e.g. the role-holder proxy) tolerate it lagging a
-    /// failover by up to one renew interval.
-    /// </summary>
-    string? CurrentHolderAddress => null;
 }

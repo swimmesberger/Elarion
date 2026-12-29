@@ -17,14 +17,14 @@ partial static classes:
 using Elarion.Abstractions.Resilience;
 
 [ResiliencePolicy(
-    "invoice-email",
+    "collections-agency",
     MaxRetryAttempts = 4,
     Delay = "10s",
     Backoff = ResilienceBackoffType.Exponential,
     MaxDelay = "5m",
     UseJitter = true,
     Timeout = "30s")]
-public static partial class InvoiceEmailPolicy;
+public static partial class CollectionsAgencyPolicy;
 ```
 
 The generator emits the policy name, a typed `Reference` and a per-policy registration method, and adds every
@@ -76,9 +76,9 @@ Microsoft/Polly pipelines. A custom runtime can register its own `IResiliencePip
 Handlers opt into request-path resilience with `[Resilient]`:
 
 ```csharp
-[Resilient(InvoiceEmailPolicy.Name)]
-public sealed class SendInvoiceEmail
-    : IHandler<SendInvoiceEmail.Command, Result<SendInvoiceEmail.Response>> {
+[Resilient(CollectionsAgencyPolicy.Name)]
+public sealed class HandOverInvoice
+    : IHandler<HandOverInvoice.Command, Result<HandOverInvoice.Response>> {
     // ...
 }
 ```
@@ -121,8 +121,8 @@ attempts. The flow with the policy above:
 A [durable job](/docs/capabilities/jobs) names the policy with `Retry`:
 
 ```csharp
-[Job("invoicing.sendInvoiceEmail", Retry = InvoiceEmailPolicy.Name)]
-public sealed class SendInvoiceEmail(/* … */) : IHandler<SendInvoiceEmail.Command> { /* … */ }
+[Job("invoicing.handOverInvoice", Retry = CollectionsAgencyPolicy.Name)]
+public sealed class HandOverInvoice(/* … */) : IHandler<HandOverInvoice.Command> { /* … */ }
 ```
 
 The job store applies the policy's attempts, delays and timeout itself. A failed attempt is written to the job's

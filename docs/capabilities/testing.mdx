@@ -383,6 +383,55 @@ and jobs in turns until neither is left, and `host.Workflows.AdvanceAsync(time)`
 Turn both workers off.
 - Under a [store per tenant](#a-store-per-tenant), `QueuesIn(tenant)` gives the same calls for one tenant's store.
 
+## The mails
+
+`host.Mail` has the [mails](/docs/capabilities/mail#in-tests) the application sent. Set `Elarion:Mail:Service` to `Capture`, so
+nothing leaves the machine, and turn the worker of the queues off.
+
+```csharp
+await host.Queues.RunDueAsync();
+var mail = (await host.Mail.ListAsync()).Should().ContainSingle().Which;
+mail.Content.To.Should().Be("ada@example.com");
+var link = mail.Links.Should().ContainSingle().Which;
+```
+
+- `ListAsync()` answers the committed mails, oldest first, with their `State`, their `Content` and the `Links` of the text and the
+  HTML part. `scope.Mail.ListAsync()` answers what an open test scope enqueued.
+- `AnswerNext(MailTestAnswer.Bounced(), …)` says what the mail service answers to the next calls: also `Refused(code)` and
+  `NoAnswer()`.
+- Under a [store per tenant](#a-store-per-tenant), `MailIn(tenant)` gives the same for one tenant's store.
+
+## The webhook events
+
+`host.Webhooks` has the [webhook events](/docs/capabilities/webhooks) the application published, as a receiver gets them. No endpoint is
+needed: under the fixture each event is written, also one that no endpoint chose, and without an endpoint nothing leaves the machine.
+
+```csharp
+var paid = (await host.Webhooks.ListAsync("invoice.paid")).Should().ContainSingle().Which;
+paid.Data.GetProperty("number").GetString().Should().Be("2026-0117");
+```
+
+- `ListAsync(eventType)` answers the committed events, oldest first, and those of all types without a name. `Data` is the published record
+  under the names a receiver reads, and `Body` the whole JSON. `scope.Webhooks.ListAsync(eventType)` answers what an open test scope published.
+- Under a [store per tenant](#a-store-per-tenant), `WebhooksIn(tenant)` gives the same for one tenant's store.
+
+## A webhook from outside
+
+A test sends a webhook to a [receiver](/docs/capabilities/receiving-webhooks) of the application. It is signed with the secret the host has, so set
+one in the test's configuration (`Elarion:WebhookReceivers:payments:Secrets`), and goes through the same check as a real one. Its handler runs with
+the queue:
+
+```csharp
+var answer = await host.SendWebhookAsync<PaymentWebhook>("""{"type":"payment.succeeded","data":{"id":"pay_1"}}""", id: "msg_1");
+answer.EnsureSuccessStatusCode();
+await host.Queues.RunDueAsync();
+```
+
+- `SendWebhookAsync` is a member of `ElarionWebTestFixture` and an extension of `HttpClient`, both in `Elarion.Testing.AspNetCore`. A host behind a
+  `WebApplicationFactory` uses the second: `client.SendWebhookAsync<PaymentWebhook>(factory.Services, body)`.
+- The same `id` twice is a repetition. `account` sends to an account of the application's own sources.
+- A receiver with a scheme of its own needs a request the test signs itself.
+
 ## The entries of a journal
 
 `host.Journals` lists the entries of a [journal](/docs/capabilities/journals) and lets its consumers read them. Turn the

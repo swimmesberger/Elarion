@@ -71,10 +71,11 @@ internal sealed partial class SqlQueueStore {
             var queues = QueueCatalog.QueuesOf(consumer);
             var queue = queues.Count == 1 ? new SqlStatement($"{queues[0]}") : SqlStatement.Verbatim("m.queue");
             var inQueue = queues.Count == 1 ? new SqlStatement($"m.queue = {queues[0]}") : new SqlStatement($"m.queue {sql.In(queues)}");
+            var keyIsOpen = QueueCatalog.HasKeys(consumer) ? new SqlStatement($" AND {MessageEndings.KeyIsOpen(store.Tables, now)}") : SqlStatement.Empty;
             var due = new SqlStatement(
                 $"""
                  {inQueue} AND {which} AND m.state = 'waiting' AND m.due_on_utc <= {now} AND {MessageEndings.MayBegin(now)}
-                       AND {MessageEndings.IsOpen(store.Tables, queue, now)}
+                       AND {MessageEndings.IsOpen(store.Tables, queue, now)}{keyIsOpen}
                  """);
             return consumer.ExclusiveKeys
                 ? TakeByKeyAsync(store, sql, due, takenBy, take, now, token)

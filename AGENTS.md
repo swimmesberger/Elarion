@@ -118,6 +118,12 @@ default's complexity or configuration surface. Test every new feature with: “w
 and “does it cover ten nodes on one Postgres, once the setting is on?” (ADR-0025). PostgreSQL extensions are
 composition, not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
 
+**Most applications have no tenants.** They run one instance per tenant: a process, a configuration and a database each, and
+no tenant in the code. One instance that serves many tenants is supported as well, and only that is what the tenancy features
+are for (`docs/capabilities/multi-tenancy.mdx`). Design and document every feature for the application without tenants first:
+it needs no tenant, no setting for one, and says so in plain words. Then make it hold with rows per tenant and with a store
+per tenant. Test both; a unique key that includes a null `tenant_id` is the usual mistake.
+
 **PostgreSQL first.** Design for PostgreSQL and use what it offers; never build for the lowest common denominator.
 SQLite is a second-class database: it must not shape, weaken or delay a feature, nor add a setting, an abstraction or a
 package for PostgreSQL applications. Ship when it works on PostgreSQL; add SQLite support only when it is cheap or an

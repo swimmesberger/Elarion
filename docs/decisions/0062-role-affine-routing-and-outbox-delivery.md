@@ -2,15 +2,20 @@
 type: Architecture Decision Record
 title: "ADR-0062: Role-affine routing and target-group outbox delivery"
 description: "Role-affine routing and target-group outbox delivery."
-status: stable
+status: deprecated
+superseded_by: 0310
 ---
 # ADR-0062: Role-affine routing and target-group outbox delivery
+
+> Superseded: the partitions, the partition proxy and the role of an event's delivery go with the actor home. What stays
+> is the role of a job and of a message ([ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md), points 2
+> to 4). The packages behave as decided here until [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
 
 > **Amended by [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (2026-12-23):** the outbox is
 > gone. A delivery is a job, one per consumer, and names the role it is bound to (`JobOptions.Role`); role routing of
 > requests stays as decided here.
 
-- Status: Accepted
+- Status: Superseded by [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) on 2026-12-28
 - Date: 2026-07-15
 - Related: [ADR-0049](0049-role-leases.md), [ADR-0050](0050-role-holder-proxy.md),
   [ADR-0061](0061-virtual-sharded-actors.md), and

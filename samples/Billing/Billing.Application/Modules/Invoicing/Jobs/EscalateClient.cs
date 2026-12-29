@@ -10,7 +10,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 /// decides to escalate and enqueues this job in the same transaction; the call to the agency is here, because a call to
 /// another system cannot be rolled back and may have to be retried while the agency is down.
 /// </summary>
-[Job("invoicing.escalateClient")]
+[Job("invoicing.escalateClient", Retry = CollectionsAgencyPolicy.Name)]
 // The agency is outside the database: the job runs at least once, and its id, the same in every attempt, is the
 // idempotency key the agency recognises a repeated call by.
 [NoTransaction]

@@ -497,10 +497,9 @@ See [Queues](/docs/capabilities/queues).
 
 ### `[ConsumeJournal]`
 
-- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class, method (single, not inherited)
+- **Package:** `Elarion.Abstractions` (Journals) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes a handler of a journal's entries, an `IHandler<T>` or an `IHandler<Batch<T>>`, a consumer with a
-  position of its own. `T` is the journal's type or one of its entry types. On a public method of an `[Actor]` that takes one
-  `T`, the entries of a key go to the [actor of that key](/docs/concepts/actors/integrations#events-in-order) in order.
+  position of its own. `T` is the journal's type or one of its entry types.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -652,6 +651,38 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 
 See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends](/docs/capabilities/events/backends).
 
+### `[WebhookEvent]`
+
+- **Package:** `Elarion.Abstractions` (Webhooks) · **Applies to:** class or record that implements `IWebhookEvent` (single, not inherited)
+- **Triggers:** registers the record as an event for the servers of other companies, which an endpoint chooses by its name and `IWebhookPublisher` sends ([Webhooks](/docs/capabilities/webhooks)). `[RequirePermission]`, `[RequireRole]`, `[RequireClaim]` and `[RequirePolicy]` on the record say who may let an endpoint get it.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The name of the event type, parts of letters, digits and `_` separated by dots: `invoice.paid`. It never changes. |
+| `Description` | `string?` | `null` | What happened, for the person who chooses the events of an endpoint. |
+
+```csharp
+[WebhookEvent("invoice.paid", Description = "An invoice was paid in full.")]
+[RequirePermission("invoices", "list")]
+public sealed record InvoicePaidWebhook : IWebhookEvent { /* … */ }
+```
+
+### `[WebhookReceiver]`
+
+- **Package:** `Elarion.Abstractions` (Webhooks) · **Applies to:** record that derives from `ReceivedWebhook` (single, not inherited)
+- **Triggers:** takes the webhooks of one sender at `POST /webhooks/{name}` and hands them to the `IHandler<T>` of the record from the queue `webhooks.{name}` ([Receiving webhooks](/docs/capabilities/receiving-webhooks)). `[ConsumeQueue]` and `[NoTransaction]` on the handler work as for any queue.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The part of the URL and the name of the queue: up to 50 lower-case letters, digits and `-`, starting with a letter. |
+| `Aliases` | `string[]` (init) | empty | The names the receiver had before. Their URLs still work, and what waits in their queues is handled. |
+| `Scheme` | `Type?` (init) | Standard Webhooks | A class that implements `IWebhookScheme` and has a constructor without parameters, for a sender that signs in its own way. |
+
+```csharp
+[WebhookReceiver("payments")]
+public sealed record PaymentWebhook : ReceivedWebhook;
+```
+
 ## Devices
 
 ### `[DeviceKind]`
@@ -706,19 +737,13 @@ A [command to a device](/docs/capabilities/devices#commands) is declared with [`
 | `MailboxFullMode` | `ActorMailboxFullMode` (init) | `Wait` | Full-mailbox behaviour: `Wait` (async backpressure) or `Fail` (`ActorMailboxFullException`). No drop modes — facade calls are request/reply. |
 | `IdleTimeoutSeconds` | `double` (init) | `0` (5 min) | Inactivity window before passivation; `-1` disables passivation. |
 | `CallTimeoutSeconds` | `double` (init) | `0` (30 s) | End-to-end facade call timeout (queue wait + execution) failing with `TimeoutException` — the deadlock backstop for actor→actor call cycles; `-1` disables it. |
-| `Placement` | `ActorPlacementMode` (init) | `Local` | `SingleHome` runs only on the actor-home holder; `VirtualShards` assigns a keyed actor to a fixed virtual-shard role lease. Register the corresponding PostgreSQL placement recipe; calls elsewhere fail with `ActorNotHomedException` and are never forwarded. |
 
-**`ActorPlacementMode`:** `Local` (default), `SingleHome`, `VirtualShards`. **`ActorMailboxFullMode`:** `Wait` (default), `Fail`.
+**`ActorMailboxFullMode`:** `Wait` (default), `Fail`.
 
 ### `[Reentrant]`
 
 - **Package:** `Elarion.Actors` · **Applies to:** class (alongside `[Actor]`)
 - **Triggers:** opts the actor into Orleans-style turn-based interleaving: while one message awaits, the mailbox may start another, but turns never run in parallel (an exclusive scheduler serializes every continuation). State observed across an `await` may have been changed by an interleaved message; `ConfigureAwait(false)` in the actor's own code escapes the scheduler and forfeits the guarantee (flagged by `ELACT006`; libraries the actor calls may use it internally without harm).
-
-### `[ActorKey]`
-
-- **Package:** `Elarion.Actors` · **Applies to:** method (alongside `[ConsumeEvent]` on a keyed actor)
-- **Triggers:** names the consumed event's property that supplies the actor key when the generator cannot infer it (the event has zero or more than one property assignable to the actor's key type). Constructor arg `propertyName` (use `nameof`); the property's type must be assignable to the key type, else `ELACT008`. Not needed when inference is unambiguous or the actor is a singleton. `[ConsumeEvent]` itself stays an actor-agnostic contract in `Elarion.Abstractions` — the key selector is an actor concern, so it lives here (ADR-0046).
 
 See [Actors](/docs/concepts/actors).
 

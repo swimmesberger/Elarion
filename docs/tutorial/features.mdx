@@ -115,7 +115,7 @@ module that invoices.
 
 <Callout type="info">
   A `[ModuleContract]` is for a genuine, bespoke **domain** call between modules. It is *not* a platform
-  *port* (intent-only infrastructure like sending email lives outside the modules, with an adapter in
+  *port* (intent-only infrastructure like another company's API lives outside the modules, with an adapter in
   `Billing.Infrastructure`), and it is *not* for cross-cutting concerns the framework already solves —
   **auditing** (`[Auditable]`, next), validation, and authorization all attach in the pipeline with no
   contract to publish.
@@ -400,6 +400,6 @@ registration contributes it. A shape they cannot describe (a struct, a field, ex
 
 <Cards>
   <Card title="Next: Background work" href="/docs/tutorial/background-work">
-    The Invoicing module: a resilient email job, runtime scheduling, and a nightly cron reminder.
+    The Invoicing module: mails that survive a restart, a job every morning, and a call to another system that retries.
   </Card>
 </Cards>

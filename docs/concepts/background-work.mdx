@@ -61,16 +61,16 @@ event would say it more naturally. In that case the event's consumer enqueues th
 
 Three of the seven run work after a command, and two of those are durable. A durable job and an
 [integration event](/docs/capabilities/events/backends#the-journal) are both written in the command's
-transaction, both survive a crash, and both are retried, an event for each consumer alone. For the simplest case, "after the invoice is stored, send
-the mail once", either works. They differ in who decides what happens, and in what you can do with the work
+transaction, both survive a crash, and both are retried, an event for each consumer alone. For the simplest case, "after the invoice is stored, tell
+the ledger once", either works. They differ in who decides what happens, and in what you can do with the work
 afterwards.
 
 | | Durable job | Integration event | After-commit work |
 | --- | --- | --- | --- |
-| What you write | An instruction: "send this mail" | A fact: "an invoice was created" | A callback |
+| What you write | An instruction: "tell the ledger" | A fact: "an invoice was created" | A callback |
 | Who runs it | One handler, which the caller names | Every consumer of the event, in any module; the publisher knows none of them | The process that handled the request |
 | Survives a crash | Yes | Yes | No |
-| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]`, a method and an actor at least once | At most once |
+| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]` and a method at least once | At most once |
 | Due later, or after a delay | Yes | No | No |
 | One at a time per thing | `[JobKey]` | No | No |
 | Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
@@ -132,7 +132,8 @@ deployment would stall.
 
 | Work | Use | Because |
 | --- | --- | --- |
-| Send the invoice mail after the invoice is created | Job | One instruction with one handler. It can have its own retry policy, and an operator can see and retry the one that failed. |
+| Send the invoice mail after the invoice is created | [`IMailer`](/docs/capabilities/mail) | It is stored with the invoice, sent once and followed until it is known what became of it. You write no job for a mail. |
+| Hand an unpaid invoice over to the collections agency, another company's API | Job, `[NoTransaction]` | One instruction with one handler. It can have its own retry policy, and an operator can see and retry the one that failed. |
 | Tell the search index, the statistics and the customer sync that an invoice was created | Integration event | Three reactions in three modules, and invoicing knows none of them. A fourth needs no change to `CreateInvoice`. |
 | Remind the customer three days after the order, unless it was paid | Job with `Delay` | An event has no due time. Keep the job's id and cancel it when the payment arrives, or let the job check the order when it runs. |
 | Export a year of bookings, which takes an hour; the user watches it and may cancel | Job, `[NoTransaction]` | A long run with a state to follow and a cancel button. It [reports its progress and saves a cursor](/docs/capabilities/jobs#long-jobs-progress-and-saved-state), so a crash in page 312 goes on at page 313. A consumer would keep a place for events for an hour. |
@@ -155,12 +156,12 @@ deployment would stall.
 | Drop a cached price list after a change | A [hint](/docs/capabilities/node-hints), sent with the commit | It reaches every node that keeps the list, and a rollback sends none. After-commit work reaches this process only. |
 
 The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing#durable-work-one-example-per-layer)
-has one of each in code: the invoice mail as a job, the overdue flags on a schedule, receipt OCR in queues by customer
+has one of each in code: the handover of an unpaid invoice as a job, the overdue flags on a schedule, receipt OCR in queues by customer
 tier, a yearly export with progress, dunning per invoice as a workflow and the escalation per client as a durable object.
 
 ## Signs of the wrong choice
 
-- **An event with a name like an order** (`SendInvoiceEmailRequested`), one consumer, in the same module: it is a job.
+- **An event with a name like an order** (`InvoiceHandoverRequested`), one consumer, in the same module: it is a job.
 - **A consumer that runs for minutes**, or that must not run twice at once for one customer: let it enqueue a job.
 - **A table, a column or a timer of your own** that remembers "send this later", "already queued" or "how far is it":
   a job has the due time, the waiting rule and the state.
@@ -213,10 +214,10 @@ Each pattern names the mistake it avoids.
 Enqueue the job in the command's transaction. The job exists exactly when the command's data does.
 
 ```csharp
-await jobs.EnqueueAsync(new SendInvoiceEmail.Command { InvoiceId = invoice.Id }, ct);
+await jobs.EnqueueAsync(new HandOverInvoice.Command { InvoiceId = invoice.Id }, ct);
 ```
 
-**Avoids:** after-commit work that is lost when the process stops between the commit and the mail, and an enqueue
+**Avoids:** after-commit work that is lost when the process stops between the commit and the call, and an enqueue
 after the commit that can be lost the same way.
 
 ### A fact that leads to slow work
@@ -309,7 +310,7 @@ var result = await unitOfWork.RunEachInTransactionAsync(due, async (id, ct) => {
 
 ### A call to another system
 
-A payment or a mail cannot be rolled back. When the process dies after the call and before the job is marked done,
+A payment or a parcel label cannot be taken back by a rollback. When the process dies after the call and before the job is marked done,
 the call is made again, and no framework can prevent that. Pass `IJobContext.Id`, which is the same in every
 attempt, as the idempotency key, so that the other system recognises the second call.
 
@@ -487,7 +488,7 @@ runs at least once, so its one write must replace the result of an earlier attem
 | --- | --- |
 | change several rows together | one command |
 | let other modules react to a fact | an integration event |
-| have an actor hear of its events in order | a journal, and [`[ConsumeJournal]` on its method](/docs/concepts/actors/integrations#events-in-order) |
+| handle the events of one thing in order | [a journal with a key](/docs/capabilities/events/backends#events-in-order) and a `[ConsumeJournal]` handler |
 | list, join or report on it, also when it has a status | a table and commands |
 | keep live state in memory per key, which may be lost | an [actor](/docs/concepts/actors) |
 

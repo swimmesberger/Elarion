@@ -14,13 +14,6 @@ public delegate ValueTask EventSubscriberInvokeDelegate(
     IEventContext context,
     CancellationToken ct);
 
-/// <summary>Resolves the coarse role that must execute one durable consumer delivery.</summary>
-/// <remarks>
-/// A <see langword="null"/> result means any node may run the delivery. The resolver runs after the publish committed, when
-/// the delivery is written, in a scope of the publish's tenant, and must not perform remote I/O.
-/// </remarks>
-public delegate string? EventDeliveryRoleResolver(IServiceProvider serviceProvider, object @event);
-
 /// <summary>
 /// Immutable source-generated metadata and invocation logic for one event consumer (a fan-out subscriber).
 /// </summary>
@@ -68,12 +61,6 @@ public sealed record EventSubscriptionDescriptor {
     /// belongs to no module (mapped ungated).
     /// </summary>
     public string? Module { get; init; }
-
-    /// <summary>
-    /// Optional role-affinity resolver for durable delivery. It selects where this consumer executes;
-    /// it does not affect in-memory event dispatch.
-    /// </summary>
-    public EventDeliveryRoleResolver? ResolveDeliveryRole { get; init; }
 
     /// <summary>The fan-out subscriber delegate.</summary>
     public EventSubscriberInvokeDelegate? InvokeAsync { get; init; }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Hosting;
 using Elarion.AspNetCore;
 using Elarion.Hosting;
@@ -62,6 +63,22 @@ public sealed class ElarionHealthTests {
                 new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         }, static app => app.UseAuthorization());
 
+        (await AskAsync(app)).Should().Be((HttpStatusCode.OK, "Healthy"));
+    }
+
+    // The endpoint the page on coordination shows for an ingress: a node without the role is healthy all the same.
+    [Fact]
+    public async Task Spec0157_FR032_AnEndpointAnswersForARole_AndTheHealthDoesNotAskIt() {
+        var lease = new Lease();
+        await using var app = await StartAsync(new Probe(),
+            services => services.AddKeyedSingleton<IRoleLease>("market-feed", lease),
+            static app => app.MapGet("/roles/market-feed", ([FromKeyedServices("market-feed")] IRoleLease lease) =>
+                lease.IsHeld ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous());
+
+        (await AskAsync(app, "/roles/market-feed")).Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await AskAsync(app)).Should().Be((HttpStatusCode.OK, "Healthy"));
+        lease.IsHeld = true;
+        (await AskAsync(app, "/roles/market-feed")).Status.Should().Be(HttpStatusCode.OK);
         (await AskAsync(app)).Should().Be((HttpStatusCode.OK, "Healthy"));
     }
 
@@ -202,9 +219,9 @@ public sealed class ElarionHealthTests {
         return app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
     }
 
-    private static async Task<(HttpStatusCode Status, string Text)> AskAsync(WebApplication app) {
+    private static async Task<(HttpStatusCode Status, string Text)> AskAsync(WebApplication app, string path = "/healthz") {
         using var client = new HttpClient();
-        using var answer = await client.GetAsync($"{Address(app)}/healthz", Ct);
+        using var answer = await client.GetAsync($"{Address(app)}{path}", Ct);
         return (answer.StatusCode, await answer.Content.ReadAsStringAsync(Ct));
     }
 
@@ -219,6 +236,16 @@ public sealed class ElarionHealthTests {
             Arguments = ["health", .. arguments], Output = output, Error = error
         }, Ct);
         return (exitCode, output.ToString().Trim(), error.ToString().Trim());
+    }
+
+    private sealed class Lease : IRoleLease {
+        public string Role => "market-feed";
+
+        public bool IsHeld { get; set; }
+
+        public CancellationToken HoldEnded => new(!IsHeld);
+
+        public string? CurrentHolder => null;
     }
 
     private sealed class Probe : IDatabaseProbe {

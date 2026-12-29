@@ -5,39 +5,30 @@ using Microsoft.Extensions.Logging;
 
 namespace LiveQuotes.Api.Modules.Market.Feed;
 
-/// <summary>Configures the simulated feed (read from the <c>Market</c> configuration section).</summary>
-public sealed class MarketFeedOptions {
-    /// <summary>The default symbol set, applied when configuration names none.</summary>
-    public static readonly string[] DefaultSymbols = ["ELN", "ACME", "INIT", "MBOX", "SNAP"];
-
-    /// <summary>The symbols the feed produces.</summary>
-    public string[] Symbols { get; set; } = [];
-
-    /// <summary>Ticks produced per symbol per second. At the default the whole feed runs well past
-    /// what any dashboard needs — which is the point: the actor conflates it back down.</summary>
-    public int TicksPerSecondPerSymbol { get; set; } = 20;
-}
-
 /// <summary>
 /// The feed. In a real system this class owns the vendor connection — the proprietary TCP client, the
-/// login/heartbeat, the snapshot-then-increments protocol — and this is the <b>only</b> file that would
-/// change: parse a tick, call the typed facade. Here it simulates one with a random walk per symbol.
+/// login/heartbeat, the snapshot-then-increments protocol — and it and <see cref="SimulatedVendor"/> are the <b>only</b>
+/// files that would change: parse a tick, call the typed facade.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Ticks are in-process facade calls, deliberately not integration events.</b> The durable bus
-/// writes every event to the database — exactly the per-tick write load this design exists to avoid — and adds
-/// delivery latency. Integration events are for durable business facts; a market tick is neither. The
-/// feed and the actors are pinned to the same instance by module gating, so the call is always local.
+/// <b>Every node reads the feed</b>, because the vendor gives each subscriber the same. So the actors of each node have the
+/// same quotes, a browser gets them from whichever node it reaches, and no node has to know of another one. A source that
+/// allows one connection for the whole application needs another shape; the README says which.
 /// </para>
 /// <para>
-/// Each symbol carries its own monotonically increasing sequence number, the property a multi-channel
-/// vendor feed provides: the actor's mailbox serializes processing, the sequence number lets the actor
+/// <b>Ticks are in-process facade calls, deliberately not integration events.</b> The durable bus
+/// writes every event to the database — exactly the per-tick write load this design exists to avoid — and hands each to
+/// one node, while here every node needs all of them. Integration events are for durable business facts; a market tick is none.
+/// </para>
+/// <para>
+/// Each tick carries the vendor's sequence number: the actor's mailbox serializes processing, and the number lets the actor
 /// drop anything delivered out of order.
 /// </para>
 /// </remarks>
 internal sealed class MarketFeedService(
     IActorSystem actors,
+    SimulatedVendor vendor,
     MarketFeedOptions options,
     TimeProvider timeProvider,
     ILogger<MarketFeedService> logger) : BackgroundService {
@@ -46,21 +37,14 @@ internal sealed class MarketFeedService(
             "Simulated market feed: {Symbols} at {Rate} ticks/s each.",
             string.Join(", ", options.Symbols), options.TicksPerSecondPerSymbol);
 
-        var prices = options.Symbols.ToDictionary(s => s, _ => 50m + (decimal)(Random.Shared.NextDouble() * 200));
-        var sequences = options.Symbols.ToDictionary(s => s, _ => 0L);
-        var interval = TimeSpan.FromSeconds(1.0 / Math.Max(1, options.TicksPerSecondPerSymbol));
-        using var timer = new PeriodicTimer(interval, timeProvider);
-
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
-            foreach (var symbol in options.Symbols) {
-                // Random walk: ±0.2% per tick.
-                var price = prices[symbol];
-                price = Math.Round(Math.Max(0.01m, price * (1m + (decimal)(Random.Shared.NextDouble() - 0.5) * 0.004m)),
-                    2);
-                prices[symbol] = price;
-
-                var tick = new QuoteTick(++sequences[symbol], price, timeProvider.GetUtcNow());
-                await actors.Get<IStockQuote>(symbol).Apply(tick, stoppingToken).ConfigureAwait(false);
-            }
+        using var timer = new PeriodicTimer(vendor.Interval, timeProvider);
+        var next = vendor.LatestAt(timeProvider.GetUtcNow());
+        do {
+            var latest = vendor.LatestAt(timeProvider.GetUtcNow());
+            // A timer that fired late catches up. After a longer pause the feed goes on from a second ago, as a vendor's does.
+            for (next = Math.Max(next, latest - options.TicksPerSecondPerSymbol); next <= latest; next++)
+                foreach (var symbol in options.Symbols)
+                    await actors.Get<IStockQuote>(symbol).Apply(vendor.TickOf(symbol, next), stoppingToken).ConfigureAwait(false);
+        } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 }

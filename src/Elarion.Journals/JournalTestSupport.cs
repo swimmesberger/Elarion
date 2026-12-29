@@ -1,11 +1,9 @@
-using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.Sql;
-using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -61,8 +59,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         var queues = services.GetRequiredService<IQueueTestSupport>();
         string[] failed = [.. catalog.Consumers.Where(consumer => only?.Contains(consumer.Name) != false).SelectMany(JournalPrivateQueues.NamesOf)];
         List<JournalCallReport> reports = [];
-        var roles = new WorkerRoles(services.GetService<IRoleLeaseRegistry>());
-        var runner = new JournalRunner(roles, options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
+        var runner = new JournalRunner(options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
         try {
             while (true) {
                 ct.ThrowIfCancellationRequested();

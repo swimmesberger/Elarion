@@ -82,7 +82,7 @@ for counts from the top once the publish returned.
 `IIntegrationEventBus` **records** the event in the caller's unit of work and delivers it **after the
 transaction commits**, on a fresh scope, retried independently. A consumer failure never fails the
 command, and **a rollback discards the event**. This is the plane for independent, after-the-fact
-reactions — notifications, read-model projections, outbound webhooks, cross-module fan-out.
+reactions — notifications, read-model projections, [webhooks](/docs/capabilities/webhooks), cross-module fan-out.
 
 ```csharp
 await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);

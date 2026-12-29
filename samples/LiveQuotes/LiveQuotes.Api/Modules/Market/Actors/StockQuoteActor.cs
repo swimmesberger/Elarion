@@ -13,26 +13,24 @@ namespace LiveQuotes.Api.Modules.Market.Actors;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Deliberately no <c>IActorState</c>.</b> The state is transient by contract: after a restart, old
+/// <b>Nothing is stored.</b> The state is transient by contract: after a restart, old
 /// prices are worth nothing — the feed re-primes every symbol within a tick interval (a real vendor feed
-/// does the same with its snapshot-then-increments protocol). Snapshots would only add write load for
+/// does the same with its snapshot-then-increments protocol). A row per tick would only add write load for
 /// data whose durability nobody wants.
 /// </para>
 /// <para>
 /// <b>Conflation is the actor's second job.</b> No dashboard needs every tick; the actor keeps the true
 /// current value on every turn but publishes at most one client event per
-/// <see cref="PublishInterval"/> per symbol — latest value wins. That bounds the SSE/pg_notify volume to
+/// <see cref="PublishInterval"/> per symbol — latest value wins. That bounds the SSE volume to
 /// human-readable rates no matter how hot the feed runs, and it needs no timer: the tick stream itself
 /// drives the clock.
 /// </para>
 /// <para>
-/// <b>SingleHome</b> states the topology intent: exactly one instance runs the feed and these actors.
-/// In this single-process sample it is unenforced (no home lease registered — you'll see the startup
-/// warning); on a worker + web-nodes deployment, module gating places the actors and
-/// <c>AddElarionPostgreSqlActorHome</c> turns a wrong-instance call into a pointed error.
+/// <b>On several nodes each has its own actor per symbol</b>, fed by its own subscription to the feed. An actor
+/// lives in one process, and here that is what is wanted: a browser is served by the node it reached.
 /// </para>
 /// </remarks>
-[Actor(Placement = ActorPlacementMode.SingleHome)]
+[Actor]
 public sealed class StockQuoteActor(
     IActorContext<string> context,
     IClientEventPublisher clientEvents,
@@ -48,11 +46,8 @@ public sealed class StockQuoteActor(
     // order, with completion — for the consumer that wants the full sequence rather than latest-wins.
     private readonly StreamHub<Quote> _stream = new(StreamOptions);
 
-    private decimal _price;
-    private decimal _sessionOpen;
-    private long _seq = -1;
+    private Quote? _current;
     private long _lastPublishTimestamp;
-    private bool _hasValue;
 
     public ValueTask OnActivateAsync(CancellationToken cancellationToken) {
         return ValueTask.CompletedTask;
@@ -72,19 +67,15 @@ public sealed class StockQuoteActor(
     /// sequence number preserves the feed's order.
     /// </summary>
     public async Task Apply(QuoteTick tick, CancellationToken cancellationToken) {
-        if (tick.Seq <= _seq) return;
+        if (tick.Seq <= _current?.Seq) return;
 
-        _seq = tick.Seq;
-        _price = tick.Price;
-        if (!_hasValue) {
-            _hasValue = true;
-            _sessionOpen = tick.Price;
-        }
+        var change = tick.Open == 0 ? 0 : Math.Round((tick.Price - tick.Open) / tick.Open * 100m, 2);
+        _current = new Quote(context.Key, tick.Price, change, tick.Seq, tick.At);
 
         // The ordered stream gets every accepted tick BEFORE the interest/conflation gates below —
         // full fidelity is its contract. With zero subscribers this is one ring append; the warm ring
         // is what makes a Watch reconnect resumable.
-        await _stream.PublishAsync(ToQuote(tick.At), cancellationToken);
+        await _stream.PublishAsync(_current, cancellationToken);
 
         // Lazy on the wire: nobody watching this symbol → keep the value, publish nothing. Safe to skip
         // because the subscription observer greets every new watcher with the current value — a skipped
@@ -101,42 +92,23 @@ public sealed class StockQuoteActor(
         _lastPublishTimestamp = now;
         // The ephemeral publish tier: the payload carries the value (nothing to re-query), scoped to
         // this symbol so only its watchers receive it.
-        await clientEvents.PublishAsync(ToQuoteChanged(tick.At), ClientEventScope.Resource(context.Key),
-            cancellationToken);
+        await clientEvents.PublishAsync(QuoteChanged.From(_current), ClientEventScope.Resource(context.Key), cancellationToken);
     }
 
     /// <summary>The current value: the query path (<c>GET /quotes</c>) and the subscription observer's
     /// greeting both read it through this turn.</summary>
     public Task<Quote?> GetQuote() {
-        return Task.FromResult(_hasValue
-            ? new Quote(context.Key, _price, ChangePercent, _seq, timeProvider.GetUtcNow())
-            : null);
+        return Task.FromResult(_current);
     }
 
     /// <summary>
     /// The ordered stream (<c>GET /quotes/{symbol}/stream</c>): greets with the latest tick (or resumes
     /// after <paramref name="resumeAfter"/> from the replay ring), then every accepted tick in order —
-    /// no conflation, no interest gate. The attach runs as a mailbox turn; enumeration never holds the
+    /// no conflation, no interest gate. A reader that reconnects at another node comes with a position in
+    /// that node's stream and is greeted here as a new one. The attach runs as a mailbox turn; enumeration never holds the
     /// mailbox. Contrast with the conflated <c>market.quoteChanged</c> hints on <c>/events</c>.
     /// </summary>
-    public IAsyncEnumerable<StreamItem<Quote>> Watch(long? resumeAfter) {
-        return _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = resumeAfter });
-    }
-
-    private decimal ChangePercent =>
-        _sessionOpen == 0 ? 0 : Math.Round((_price - _sessionOpen) / _sessionOpen * 100m, 2);
-
-    private Quote ToQuote(DateTimeOffset at) {
-        return new Quote(context.Key, _price, ChangePercent, _seq, at);
-    }
-
-    private QuoteChanged ToQuoteChanged(DateTimeOffset at) {
-        return new QuoteChanged {
-            Symbol = context.Key,
-            Price = _price,
-            ChangePercent = ChangePercent,
-            Seq = _seq,
-            At = at
-        };
+    public IAsyncEnumerable<StreamItem<Quote>> Watch(StreamPosition? resumeAfter) {
+        return _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = resumeAfter });
     }
 }
