@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Journals;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
@@ -45,10 +46,12 @@ public sealed class OneNodeStatementTests(JournalFixture fixture) : IClassFixtur
         var worker = node.Host.Services.GetRequiredService<QueueWorker>();
         var script = node.Host.Services.GetRequiredService<QueueScript>();
         // No turn from here on, only what they are told.
-        // The count is read before the interval changes: a worker that takes a turn in between already rests that long.
+        // They are told once: a worker that is in a turn while the interval changes would take its next one in ten minutes.
         var (ofQueue, ofJournal) = (worker.Turns, node.Worker.Turns);
         node.Host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>().CurrentValue.PollingInterval = TimeSpan.FromMinutes(10);
         node.Options.PollingInterval = TimeSpan.FromMinutes(10);
+        node.Host.Services.GetRequiredService<QueueWakeUp>().Signal("");
+        node.Host.Services.GetRequiredService<JournalWakeUp>().Signal("");
         await node.WaitAsync(() => Task.FromResult(worker.Turns > ofQueue && node.Worker.Turns > ofJournal));
 
         Assert.InRange(await CountAsync(async _ => {
