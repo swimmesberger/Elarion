@@ -3598,6 +3598,9 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The browser's own parts follow the dark theme** (`@swimmesberger/elarion-ui`). `theme.css` sets `color-scheme`, light by default and dark
+  under `.dark`. The icon of a date field was black on a dark page, and scroll bars and the lists of native selects stayed light. An
+  application that wants another scheme sets `color-scheme` in its own stylesheet, which wins.
 - **A refused settings write answers its error over HTTP** (`Elarion.Settings`). A handler that returned the error of a pinned setting or of a
   version conflict from `ISettingsManager` answered 500 in a host without reflection-based JSON, because nothing had the metadata of the
   error's data, `SettingWriteFailure`. The package brings it now; a line for it in a JSON context of your own can go.

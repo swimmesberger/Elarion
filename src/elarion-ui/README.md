@@ -49,7 +49,8 @@ npm install @swimmesberger/elarion-ui @swimmesberger/elarion-ui-headless @swimme
 }
 ```
 
-An application already themed for shadcn/ui keeps its stylesheet. Dark mode is the `.dark` class on an ancestor.
+An application already themed for shadcn/ui keeps its stylesheet. Dark mode is the `.dark` class on an
+ancestor, best the root element; `theme.css` sets `color-scheme` with it, so date fields and scroll bars are dark too.
 
 ## A list page
 

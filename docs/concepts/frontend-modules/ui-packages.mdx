@@ -53,7 +53,9 @@ one colour, for text and icons on the page, on a card and on a light tint of its
 there. `Badge` has a variant for each, and `text-success` or `bg-warning/10` are Tailwind utilities for your own parts.
 
 An application already themed for shadcn/ui keeps its stylesheet: the names are the same. Dark mode is the
-`.dark` class on an ancestor, as in shadcn/ui.
+`.dark` class on an ancestor, as in shadcn/ui. Put it on the root element: `theme.css` sets `color-scheme` with it, and the browser
+draws the page's scroll bars, the icon of a date field and the like by that. A stylesheet of your own in place of `theme.css` sets
+`color-scheme: dark` under `.dark` itself.
 
 ## Bind the generated client
 
