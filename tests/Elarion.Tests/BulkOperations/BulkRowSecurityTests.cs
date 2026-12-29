@@ -27,7 +27,7 @@ public sealed class BulkRowSecurityFixture : IAsyncLifetime {
         await _database.InitializeAsync();
         if (!_database.IsAvailable) return;
 
-        // A password of this fixture's own, for a role that lives only in this fixture's container.
+        // A password of this fixture's own, for a role that no other fixture makes.
         var password = Guid.NewGuid().ToString("N");
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
@@ -62,7 +62,7 @@ public sealed class BulkRowSecurityFixture : IAsyncLifetime {
         return _database.CreateContext(TenantConnectionString);
     }
 
-    /// <summary>A context of the container's superuser, which row-level security never applies to.</summary>
+    /// <summary>A context of the server's superuser, which row-level security never applies to.</summary>
     public BulkInsertDbContext CreateOwnerContext() {
         return _database.CreateContext();
     }

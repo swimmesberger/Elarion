@@ -7,7 +7,6 @@ using Elarion.Sql.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.Infrastructure;
@@ -26,15 +25,14 @@ public enum StoreHost {
 }
 
 /// <summary>
-/// Docker-gated PostgreSQL fixture for the store tests (ADR-0145): one container, and per <see cref="StoreHost"/> a
+/// Docker-gated PostgreSQL fixture for the store tests (ADR-0145): on the shared server, per <see cref="StoreHost"/> a
 /// database of its own whose store tables were created by running the host's migration plan — the store's migration
 /// stream (ADR-0143) — so every store test also exercises the shipped steps. Skips (never fails) when Docker is
 /// unavailable. A subclass registers the store under test.
 /// </summary>
 public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
     private readonly ConcurrentDictionary<StoreHost, Task<StoreTestHost>> _hosts = new();
-    private PostgreSqlContainer? _container;
-    private int _databaseCounter;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -42,8 +40,7 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            _container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
             IsAvailable = true;
         }
         catch (Exception ex) {
@@ -53,7 +50,7 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         foreach (var host in _hosts.Values) await (await host).DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>Registers the store under test, and whatever it needs besides the database and the migration plan.</summary>
@@ -97,7 +94,8 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
     /// </summary>
     public async Task<string> RestoreDumpAsync(string connectionString, CancellationToken cancellationToken) {
         var restored = await CreateDatabaseAsync(cancellationToken);
-        string[] dump = ["pg_dump", "-U", Login(), "-Fc", "-f", "/tmp/elarion.dump", NameOf(connectionString)];
+        var file = $"/tmp/{NameOf(restored)}.dump";
+        string[] dump = ["pg_dump", "-U", Login(), "-Fc", "-f", file, NameOf(connectionString)];
         // Under load, Podman's API was seen to close the connection of the first command before it ran. A dump may be asked for again.
         for (var attempt = 1;; attempt++)
             try {
@@ -106,16 +104,16 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
             }
             catch (HttpRequestException) when (attempt < 4) { }
 
-        await RunAsync(["pg_restore", "-U", Login(), "--exit-on-error", "-d", NameOf(restored), "/tmp/elarion.dump"]);
+        await RunAsync(["pg_restore", "-U", Login(), "--exit-on-error", "-d", NameOf(restored), file]);
         return restored;
 
         async Task RunAsync(string[] command) {
-            var result = await _container!.ExecAsync(command, cancellationToken);
+            var result = await _databases!.Container.ExecAsync(command, cancellationToken);
             if (result.ExitCode != 0) throw new InvalidOperationException($"{command[0]} failed: {result.Stderr}");
         }
 
         string Login() {
-            return new NpgsqlConnectionStringBuilder(_container!.GetConnectionString()).Username!;
+            return new NpgsqlConnectionStringBuilder(connectionString).Username!;
         }
 
         static string NameOf(string connectionString) {
@@ -144,18 +142,9 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
     }
 
     /// <summary>Creates a fresh, empty database and returns a connection string targeting it.</summary>
-    public async Task<string> CreateDatabaseAsync(CancellationToken cancellationToken) {
+    public Task<string> CreateDatabaseAsync(CancellationToken cancellationToken) {
         Assert.SkipUnless(IsAvailable, SkipReason);
-        var name = $"store_test_{Interlocked.Increment(ref _databaseCounter)}";
-        await using var connection = new NpgsqlConnection(_container!.GetConnectionString());
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection) {
-            // CREATE DATABASE copies the template and waits on a checkpoint, which outlasts the default 30 s on an
-            // engine busy with the rest of the suite.
-            CommandTimeout = 120
-        };
-        await command.ExecuteNonQueryAsync(cancellationToken);
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
+        return _databases!.CreateAsync(cancellationToken);
     }
 }
 
