@@ -157,7 +157,7 @@ describe("the state of the trail", () => {
     open("/admin/audit-trail", {fetch: server.fetch})
 
     expect((await screen.findByText(/^Sealed/)).textContent).toBe("Sealed: a later change shows. The newest seal is of 1 Jun 2026, 13:59. "
-      + "3 entries wait for a seal, the oldest since 1 Jun 2026, 13:59. Entries are kept for 365 days. The oldest is of 1 Dec 2025, 10:00.")
+      + "Entries that wait for a seal: 3, the oldest since 1 Jun 2026, 13:59. Entries are kept for 365 days. The oldest is of 1 Dec 2025, 10:00.")
   })
 })
 

@@ -78,8 +78,8 @@ export function ManyAtOnce({address: {state}, filter}: { readonly address: RunsA
 function questionOf(labels: Labels, kind: Kind): UseChangeManyOptions {
   const text = (part: string, count: string) => labels.t(`workflows.${kind}.confirm.${part}`, {count})
   return {
-    question: ({count, more}) => ({
-      title: text("title", count),
+    question: ({count, isOne, more}) => ({
+      title: text(isOne ? "titleOne" : "title", count),
       description: [text("description", count), ...(more ? [labels.t("workflows.many.first", {count})] : [])].join(" "),
       confirmLabel: text("action", count),
       cancelLabel: kind === "cancelMany" || kind === "undoMany" ? "workflows.cancel.keep" : undefined,

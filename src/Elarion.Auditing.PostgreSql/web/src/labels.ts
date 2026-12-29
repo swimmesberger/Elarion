@@ -16,7 +16,7 @@ export const labels = {
   "auditTrail.status.retained.forever": "Entries are kept for ever.",
   "auditTrail.status.oldest": "The oldest is of {time}.",
   "auditTrail.status.newestSeal": "The newest seal is of {time}.",
-  "auditTrail.status.waiting": "{count} entries wait for a seal, the oldest since {time}.",
+  "auditTrail.status.waiting": "Entries that wait for a seal: {count}, the oldest since {time}.",
 
   "auditTrail.filter": "Filter",
   "auditTrail.filter.resource": "Record type",

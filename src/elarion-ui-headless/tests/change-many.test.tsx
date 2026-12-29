@@ -48,7 +48,7 @@ function change(answer: (params: Params) => Answer | Promise<Answer>, confirm: (
     <QueryClientProvider client={queryClient}><ShellProvider value={shell}>{children}</ShellProvider></QueryClientProvider>
   )
   const {result} = renderHook(() => useChangeMany(client, "orders.retryMany", {
-    question: ({count, more}) => ({title: `Retry ${more ? "the first " : ""}${count}?`}),
+    question: ({count, isOne, more}) => ({title: isOne ? "Retry the only one?" : `Retry ${more ? "the first " : ""}${count}?`}),
   }), {wrapper})
   return {result, calls, asked, notify}
 }
@@ -66,6 +66,14 @@ describe("useChangeMany", () => {
     expect(result.current.result?.retried).toBe(1200)
     expect(result.current.goOn).toBeUndefined()
     expect(result.current.isPending).toBe(false)
+  })
+
+  it("tells the question that it is about a single record, for which a text needs other words", async () => {
+    const {result, asked} = change(() => ({retried: 0, matched: 1, more: false}))
+
+    await act(() => result.current.run(PARAMS))
+
+    expect(asked).toEqual([{title: "Retry the only one?"}])
   })
 
   it("changes nothing after a no", async () => {

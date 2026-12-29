@@ -20,8 +20,8 @@ the upgrade. The second step comes before every other: put each context on the s
   the Jobs and Devices modules use it; an open job is read up to half a second later than before. See
   [Following a client event](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#following-a-client-event).
 - **A page changes every record of a filter with one hook** (`@swimmesberger/elarion-ui-headless`, spec 0165). `useChangeMany` counts
-  first, asks with the number, changes after a yes, and goes on where more records match than one call changes. `formatTimeSpan` writes
-  the text of a .NET `TimeSpan` in the reader's language. See
+  first, asks with the number, changes after a yes, and goes on where more records match than one call changes. The question learns
+  whether it is about a single record (`isOne`). `formatTimeSpan` writes the text of a .NET `TimeSpan` in the reader's language. See
   [A change of every record of a filter](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#a-change-of-every-record-of-a-filter).
 - **`RefreshButton` and `JsonBlock`** (`@swimmesberger/elarion-ui`), and `shorten` and `traceTime` (`@swimmesberger/elarion-ui-headless`),
   which the pages of the modules had each written for themselves. The labels `jobs.refresh`, `devices.refresh`, `deviceUpdates.refresh`

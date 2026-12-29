@@ -43,6 +43,22 @@ describe("a change to many jobs", () => {
     expect(view.confirms[0].confirmLabel).toBe("Retry 40 jobs")
   })
 
+  it.each([
+    ["Retry all", "Retry this job?", "The filter holds 1 failed, interrupted or cancelled job. It waits again, due now.", "Retry 1 job"],
+    ["Cancel all", "Cancel this job?", /^The filter holds 1 job that can be cancelled\./, "Cancel 1 job"],
+  ])("asks about one job in the singular: %s", async (button, title, description, confirmLabel) => {
+    const cancelled = {cancelled: 0, stopRequested: 0, alreadyEnded: 0, notFound: 0, matched: 1, more: false, next: null}
+    const fake = fakeServer({"jobs.list": () => page([job()]), "jobs.retryMany": () => counted(1), "jobs.cancelMany": () => cancelled})
+    const view = renderPage(<JobsPage/>, {fetch: fake.fetch, confirm: () => false})
+    await filterByName()
+
+    await userEvent.click(screen.getByRole("button", {name: button}))
+
+    await waitFor(() => expect(view.confirms).toHaveLength(1))
+    expect(view.confirms[0]).toMatchObject({title, confirmLabel})
+    expect(view.confirms[0].description).toMatch(description)
+  })
+
   it("after the confirmation sends the same filter, and shows the counts of the answer", async () => {
     const fake = server((params) => params.countOnly === true
       ? counted(40)

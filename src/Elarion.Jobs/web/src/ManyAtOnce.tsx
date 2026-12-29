@@ -70,10 +70,10 @@ function countsOf(labels: Labels, answer: object): Record<string, string> {
 function useChange(kind: Kind) {
   const labels = useLabels()
   return useChangeMany(useJobsClient(), `jobs.${kind}`, {
-    question: ({count, more}) => ({
-      title: labels.t(`jobs.${kind}.confirm.title`),
-      description: labels.t(more ? `jobs.${kind}.confirm.descriptionMore` : `jobs.${kind}.confirm.description`, {count}),
-      confirmLabel: labels.t(`jobs.${kind}.confirm.action`, {count}),
+    question: ({count, isOne, more}) => ({
+      title: labels.t(`jobs.${kind}.confirm.title${isOne ? "One" : ""}`),
+      description: labels.t(`jobs.${kind}.confirm.description${more ? "More" : isOne ? "One" : ""}`, {count}),
+      confirmLabel: labels.t(`jobs.${kind}.confirm.action${isOne ? "One" : ""}`, {count}),
       destructive: kind === "cancelMany",
     }),
   })

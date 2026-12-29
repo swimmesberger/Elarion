@@ -520,7 +520,9 @@ An operation that changes many records takes the filter of the list, `after` and
 
 ```tsx
 const retryAll = useChangeMany(client, "jobs.retryMany", {
-  question: ({ count, more }) => ({ title: more ? `Retry the first ${count} jobs?` : `Retry ${count} jobs?` }),
+  question: ({ count, isOne, more }) => ({
+    title: more ? `Retry the first ${count} jobs?` : isOne ? "Retry this job?" : `Retry ${count} jobs?`,
+  }),
 })
 
 <Button disabled={filter === undefined || retryAll.isPending} onClick={() => void retryAll.run({ filter })}>Retry all</Button>

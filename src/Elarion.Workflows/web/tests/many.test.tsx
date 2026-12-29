@@ -62,6 +62,22 @@ describe("a change to many runs", () => {
     expect(server.of("workflows.runs.acceptChangeMany").map(({params}) => params)).toEqual([{filter, countOnly: true}, {filter}])
   })
 
+  it.each([
+    ["Failed", "Let all go on", "Let 1 run go on?"],
+    ["Stalled", "Accept the change for all", "Go on with the current code for 1 run?"],
+    ["Running", "Cancel all", "Cancel 1 run?"],
+    ["Running", "Undo and cancel all", "Undo the steps of 1 run and cancel it?"],
+  ] as const)("asks about one run in the singular: %s, %s", async (state, button, title) => {
+    const one = {matched: 1, more: false, next: null}
+    const repaired = () => ({...one, repaired: 0, notRepaired: []})
+    const {confirms} = show({state}, {
+      "workflows.runs.retryMany": repaired, "workflows.runs.acceptChangeMany": repaired,
+      "workflows.runs.cancelMany": () => ({...one, cancelled: 0, undoing: 0, stopRequested: 0, alreadyEnded: 0, notFound: 0}),
+    }, {confirm: () => false})
+    await userEvent.click(await screen.findByRole("button", {name: button}))
+    await waitFor(() => expect(confirms.map((asked) => asked.title)).toEqual([title]))
+  })
+
   it("changes nothing when the operator says no", async () => {
     const {server} = show({state: "Failed"}, {"workflows.runs.retryMany": () => ({repaired: 0, notRepaired: [], matched: 3, more: false, next: null})}, {confirm: () => false})
     await userEvent.click(await screen.findByRole("button", {name: "Let all go on"}))

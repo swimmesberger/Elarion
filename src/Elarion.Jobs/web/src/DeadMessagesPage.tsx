@@ -147,9 +147,9 @@ function FilterForm({onApply}: { readonly onApply: (filter: DeadMessageFilter | 
 function RetryAll({filter, onStart}: { readonly filter: DeadMessageFilter | undefined; readonly onStart: () => void }) {
   const labels = useLabels()
   const {allowed, isPending, foundNothing, error, result, goOn, run} = useChangeMany(useJobsClient(), "jobs.deadMessages.retryMany", {
-    question: ({count, more}) => ({
-      title: labels.t("jobs.deadMessages.retryMany.confirm.title"),
-      description: labels.t(more ? "jobs.deadMessages.retryMany.confirm.descriptionMore" : "jobs.deadMessages.retryMany.confirm.description", {count}),
+    question: ({count, isOne, more}) => ({
+      title: labels.t(`jobs.deadMessages.retryMany.confirm.title${isOne ? "One" : ""}`),
+      description: labels.t(`jobs.deadMessages.retryMany.confirm.description${more ? "More" : isOne ? "One" : ""}`, {count}),
       confirmLabel: labels.t("jobs.deadMessages.retryMany.confirm.action", {count}),
     }),
   })

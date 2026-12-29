@@ -25,8 +25,11 @@ export type ChangeManyMethod<M extends MethodMap<M>> = {
 
 /** Options of {@link useChangeMany}. */
 export interface UseChangeManyOptions {
-  /** What to ask before the change: `count` is how many records it looks at, and with `more` they are only the first. */
-  readonly question: (found: { readonly count: string; readonly more: boolean }) => ConfirmRequest
+  /**
+   * What to ask before the change: `count` is how many records it looks at, as a text of the locale, and with `more` they are
+   * only the first. `isOne` says that it is a single record, for which a text may need other words.
+   */
+  readonly question: (found: { readonly count: string; readonly isOne: boolean; readonly more: boolean }) => ConfirmRequest
 }
 
 /** A change of many records and what a page shows of it. */
@@ -85,7 +88,7 @@ export function useChangeMany<M extends MethodMap<M>, K extends ChangeManyMethod
       return
     }
     setStep("changing")
-    if (!await shell.confirm(question({count: shell.labels.formatNumber(matched), more}))) return
+    if (!await shell.confirm(question({count: shell.labels.formatNumber(matched), isOne: matched === 1, more}))) return
     const outcome = await command.submit(request as P)
     if (outcome.status === "succeeded") setDone({params, result: outcome.result})
     else if (outcome.status === "failed") setError(outcome.error)
