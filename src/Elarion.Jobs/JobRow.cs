@@ -159,12 +159,10 @@ internal static class JobErrors {
     public const string Overtaken = "job.overtaken";
 
     public static AppError? Of(AppError? error) {
-        // The attempt answers it as an error no retry can heal; what is wrong is the application's, not the caller's.
-        if (error is { Code: Unreadable }) return AppError.Internal(error.Message, Unreadable);
-
         var code = error?.Code switch {
             QueueErrors.Exception => Exception,
             QueueErrors.Lost => Interrupted,
+            QueueErrors.Unreadable => Unreadable,
             QueueErrors.PostponedTooLong => JobError.PostponedTooLongCode,
             _ => null
         };

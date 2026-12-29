@@ -106,6 +106,9 @@ internal sealed class QueueStoreWorker(
 
     private QueuesOptions Options => options.CurrentValue;
 
+    /// <summary>The host's time.</summary>
+    public DateTimeOffset Now => time.GetUtcNow();
+
     private MessageEndings Endings => new(sql, tables, catalog, Options, time);
 
     // Five chances to renew a lease before it ends.
@@ -471,6 +474,12 @@ internal sealed class QueueStoreWorker(
         AppError error, object? request) {
         return InTransactionAsync((services, count) => Endings.PostponeAsync(services, MessageHolder.Worker(lease.Id), queue, messages, delay,
             error, count, CancellationToken.None), request);
+    }
+
+    /// <summary>Messages this build cannot read: they wait for a node that can, and no attempt is used up.</summary>
+    public Task SetAsideAsync(WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<(MessageRow Row, AppError Error)> messages) {
+        return InTransactionAsync((services, count) =>
+            Endings.SetAsideAsync(services, MessageHolder.Worker(lease.Id), queue, messages, count, CancellationToken.None));
     }
 
     /// <summary>The messages of a call that was cut off, which are not to run again.</summary>

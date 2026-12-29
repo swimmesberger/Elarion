@@ -792,6 +792,11 @@ interrupted and runs after the restart.
 A worker leaves a job alone whose name its application does not know, and logs a warning once such jobs are overdue.
 During a rolling deployment the old nodes therefore do not touch the jobs of a handler that only the new nodes have.
 
+A job whose stored command the application cannot read, such as one with an enum value that only the new nodes know, waits for a node
+that can. It uses up no attempt. When no node could read it for an hour, it ends as failed with the error `job.unreadable`, and
+`IJobs.RetryAsync` runs it again once a build is there that reads it. The one exception is a job that is merged with a newer one of
+its key: the two cannot both wait, so the one that cannot be read fails at once.
+
 ## Long jobs: progress and saved state
 
 An export of a year of bookings writes 400 pages and takes an hour. Two things are missing from a plain job: nobody

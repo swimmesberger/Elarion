@@ -64,28 +64,24 @@ internal sealed class JobConsumers : IQueueHandlerSource {
             InOrder = job.InOrder,
             ContinueAfterFailure = job.ContinueAfterFailure,
             OneWaiting = JobMessages.RuleOf(job),
-            OpenAsync = (_, messages, _) => new ValueTask<object>(Open(job, messages[0])),
+            OpenAsync = (_, messages, _) => new ValueTask<object>(new JobAttempt(messages[0].Id, job, CommandOf(job, messages[0].Body))),
             DispatchAsync = (services, request, ct) => DispatchAsync(services, (JobAttempt)request, policy, ct),
             EndedAsync = _endings.EndedAsync,
             WaitsAgainAsync = _endings.WaitsAgainAsync
         };
     }
 
-    private JobAttempt Open(JobDescriptor job, StoredMessage message) {
+    // The queue knows no type of a job's message, so what cannot be read is told here.
+    private object CommandOf(JobDescriptor job, string body) {
         try {
-            return new JobAttempt(message.Id, job, job.Deserialize(message.Body, _json.Options), null);
+            return job.Deserialize(body, _json.Options);
         }
         catch (Exception ex) {
-            _logger.LogError(ex, "The stored command of the job {JobId} ({JobName}) cannot be read.", message.Id, job.Name);
-            // No error the queue tries again after: reading it once more would fail the same way.
-            return new JobAttempt(message.Id, job, null,
-                AppError.BusinessRule($"The stored command cannot be read: {ex.Message}", JobErrors.Unreadable));
+            throw UnreadablePayloadException.Of(ex, job.CommandType, _json.Options);
         }
     }
 
     private async ValueTask<AppError?> DispatchAsync(IServiceProvider services, JobAttempt call, JobRetryPolicy policy, CancellationToken ct) {
-        if (call.Unreadable is { } unreadable) return unreadable;
-
         var job = call.Job;
         var message = services.GetRequiredService<MessageRun>();
         await using var store = JobStores.OpenForRun(services);
@@ -101,7 +97,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
         using var kept = new JobRunStore(store, call, _time, _logger, ApartAsync,
             running is null ? null : progress => _changes.Changed(running with { Progress = progress }));
         var run = services.GetRequiredService<JobRun>();
-        run.Begin(call.Command!, call.Id, message, row?.PlannedFor, kept, _ends.Any && job.SerializeAnswer is not null);
+        run.Begin(call.Command, call.Id, message, row?.PlannedFor, kept, _ends.Any && job.SerializeAnswer is not null);
         call.Run = run;
         // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope refuses
         // inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
@@ -113,7 +109,7 @@ internal sealed class JobConsumers : IQueueHandlerSource {
             ? TimeProvider.System.CreateTimer(WarnLongTransaction, call, LongTransaction, Timeout.InfiniteTimeSpan)
             : null;
         try {
-            return await job.DispatchAsync(services, call.Command!, limited?.Token ?? ct).ConfigureAwait(false);
+            return await job.DispatchAsync(services, call.Command, limited?.Token ?? ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (limited is { IsCancellationRequested: true } && !ct.IsCancellationRequested) {
             _logger.LogWarning(ex, "The job {JobId} ({JobName}) ran longer than its timeout.", call.Id, job.Name);

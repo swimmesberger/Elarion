@@ -39,9 +39,9 @@ public sealed class PackageMovesTests {
         "Elarion.Journals.Catalog in elarion_catalog_journals_schema_history: 1 JournalCatalogTablesMigration",
         "Elarion.Mail in elarion_mail_schema_history: 1 MailTablesMigration",
         "Elarion.Queues in elarion_queues_schema_history: 1 QueueTablesMigration, 2 QueueExpiryMigration, "
-        + "4 QueueKeysMigration",
+        + "3 QueueUnreadableMigration, 4 QueueKeysMigration",
         "Elarion.Queues.Catalog in elarion_catalog_queues_schema_history: 1 QueueCatalogTablesMigration, 2 QueueCatalogExpiryMigration, "
-        + "4 QueueCatalogKeysMigration",
+        + "3 QueueCatalogUnreadableMigration, 4 QueueCatalogKeysMigration",
         "Elarion.ResourceGrants in elarion_resource_grants_schema_history: 1 ResourceGrantsTableMigration",
         "Elarion.Settings in elarion_settings_schema_history: 1 SettingsTableMigration",
         "Elarion.Tenancy in elarion_tenancy_schema_history: 1 TenantCatalogTablesMigration",

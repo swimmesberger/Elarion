@@ -5,9 +5,12 @@ namespace Elarion.Tests.Devices;
 
 /// <summary>What the categories under a prefix logged; everything else in the host is no business of the test.</summary>
 internal sealed class CollectedLogs(string categoryPrefix) : ILoggerProvider {
-    private readonly ConcurrentQueue<(LogLevel Level, string Message)> _entries = new();
+    private readonly ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> _entries = new();
 
     public IReadOnlyList<string> All => [.. _entries.Select(static entry => entry.Message)];
+
+    /// <summary>What a console shows: each message with its exception.</summary>
+    public string Printed => string.Join('\n', _entries.Select(static entry => $"{entry.Level}: {entry.Message}\n{entry.Exception}"));
 
     public IReadOnlyList<string> Of(LogLevel level) {
         return [.. _entries.Where(entry => entry.Level == level).Select(static entry => entry.Message)];
@@ -31,7 +34,7 @@ internal sealed class CollectedLogs(string categoryPrefix) : ILoggerProvider {
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) {
-            if (collects) logs._entries.Enqueue((logLevel, formatter(state, exception)));
+            if (collects) logs._entries.Enqueue((logLevel, formatter(state, exception), exception));
         }
     }
 }

@@ -35,6 +35,37 @@ public sealed class DurableAlarmTests(PostgreSqlJobStoreFixture fixture)
     }
 
     [Fact]
+    public async Task Spec0161_FR016_AnAlarmOfAnObjectWhoseStateABuildCannotRead_WaitsWithoutAnAttempt_ForANodeThatCan() {
+        var host = await ObjectHostAsync();
+        var key = Guid.NewGuid();
+        await OnScopeAsync(host, scope => PairingOf(scope, key).StartAsync("1234", TimeSpan.FromMinutes(10), Ct).AsTask());
+        var readable = await StateTextAsync(host, Pairing.Name, key.ToString());
+        // As a node of a newer build left it: this one does not know the shape.
+        await WriteStateAsync("""{"Code":["1234"]}""");
+        Clock.Advance(TimeSpan.FromMinutes(10));
+
+        (await DrainAsync(host)).Should().ContainSingle().Which.Error!.Code.Should().Be(QueueErrors.Unreadable);
+
+        Probe(host).Calls.Should().BeEmpty();
+        (await host.ValueAsync<int>(
+                $"SELECT attempt FROM elarion_queue_messages WHERE name = {Pairing.Name + ".alarm"} AND state = {"waiting"}"))
+            .Should().Be(0, "no attempt is used up");
+        (await AlarmAtRowAsync()).Should().NotBeNull("the alarm did not run");
+
+        await WriteStateAsync(readable);
+        Clock.Advance(TimeSpan.FromSeconds(5));
+        (await DrainAsync(host)).Should().ContainSingle().Which.Error.Should().BeNull();
+        Probe(host).Calls.Should().ContainSingle().Which.State!.Code.Should().Be("1234");
+        return;
+
+        Task<int> WriteStateAsync(string state) => host.ExecuteAsync(
+            $"UPDATE elarion_durable_objects SET state = {state}::json WHERE name = {Pairing.Name} AND key = {key.ToString()}");
+
+        Task<DateTimeOffset?> AlarmAtRowAsync() => host.ValueAsync<DateTimeOffset?>(
+            $"SELECT alarm_on_utc FROM elarion_durable_objects WHERE name = {Pairing.Name} AND key = {key.ToString()}");
+    }
+
+    [Fact]
     public async Task Spec0074_FR022_FR025_AnAlarmMovedLater_DoesNotRunForTheOldTime() {
         var host = await ObjectHostAsync();
         var key = Guid.NewGuid();

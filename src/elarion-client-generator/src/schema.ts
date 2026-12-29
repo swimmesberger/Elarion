@@ -4,6 +4,8 @@ export interface JsonSchema {
   properties?: Record<string, JsonSchema>
   required?: string[]
   items?: JsonSchema
+  /** The schema of a dictionary's values, or whether an object may hold more than `properties` names. */
+  additionalProperties?: JsonSchema | boolean
   enum?: Array<string | number | boolean | null>
   /**
    * The one value the node admits (JSON Schema 2020-12). The server exports the type discriminator of each case of a

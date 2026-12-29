@@ -16,6 +16,15 @@ the upgrade. The second step comes before every other: put each context on the s
 `AddDbContext` compiles with the new calls and loses rows and events without an error.
 
 ### Added
+- **Stored work a build cannot read waits for one that can** (`Elarion.Queues`, `Elarion.Jobs`, `Elarion.Journals`,
+  `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, spec 0161, ADR-0315). After a deployment that changed a type, or one that was
+  taken back, a build may meet a message, a job, an integration event or a journal entry with a value or a type it does not know. It used
+  to fail there: a job at once, a message after its attempts. Now it waits, no attempt is used up, and the rest of its batch goes on. After
+  an hour it is dead with `queue.unreadable`, and an operator can send it again. `MessageInfo.UnreadableSince` says since when it waits. The
+  alarm of a durable object whose state cannot be read waits the same way. The migration stream `Elarion.Queues` has a step more. See
+  [A message this build cannot read](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-message-this-build-cannot-read).
+- **`UnreadablePayloadException`** (`Elarion.Abstractions`, namespace `Elarion.Abstractions.Serialization`, ADR-0315) says of a stored payload
+  that cannot be read which type and which member it was, and has nothing of the payload.
 - **A host states a use the build does not see** (`Elarion.Abstractions`, spec 0155, ADR-0306).
   `elarion.DeclareUse(ElarionCapability.Jobs)` in `builder.AddElarion(…)` registers the store of a referenced package for a minimal API,
   a middleware or a service asked for by name. `[UsesCapability(ElarionCapability.Jobs)]` on a contract says that a type that injects
@@ -2062,6 +2071,22 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A generated client passes what only a newer server sends** (`@swimmesberger/elarion-client-generator`, spec 0162, ADR-0316). A page that
+  stays open through a deployment used to lose a whole list over one enum value it did not know. In a result, an event and the data of a
+  declared error, an unknown enum value, an unknown kind of a union with a discriminator, an unknown member and a value outside a declared
+  limit now pass. Params are checked as before, and the TypeScript types go on naming the known values only. **Breaking**: an answer that
+  does not fit throws `RpcResultValidationError` (`method`, `readOnly`, `fieldErrors`), whose `cause` is the `ZodError` that was thrown until
+  now, so write `error instanceof RpcResultValidationError` instead of `error instanceof ZodError`. An answer is no longer checked for
+  limits. Its schema has no `z.enum`, so take a list of values from the schema of the params instead of `.options`. Generate the clients
+  again. See [Result validation](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#result-validation).
+- **A job whose stored command cannot be read ends as `job.unreadable` after an hour**, not at the first try (`Elarion.Jobs`, ADR-0315).
+  **Breaking** for a layer of your own over the queue or a journal: a `QueueHandlerDescriptor.OpenAsync` or
+  `JournalConsumerDescriptor.OpenAsync` that throws now says that the message cannot be read, so move what may fail for another reason to
+  `DispatchAsync`.
+- **A workflow run whose input a build cannot read stalls** (`Elarion.Workflows`, ADR-0315) instead of ending as failed with
+  `workflow.input_unreadable`, and goes on when a node of a build that reads it starts. **Breaking**: let an alert on failed runs watch
+  stalled ones too. See
+  [Deploying while runs are in flight](https://elarion.wimmesberger.dev/docs/capabilities/workflows#deploying-while-runs-are-in-flight).
 - **Fewer packages: one per feature, its store included** (spec 0154, ADR-0305) **[BREAKING]**. 21 packages went into the one they serve, and two
   have a new name. Namespaces, types, registration methods, migration streams, tables and configuration keys stay as they are, so code
   compiles once the references are replaced, and an existing database has nothing to migrate.
@@ -3589,6 +3614,9 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
+  `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
+  serializer, in which a converter or a constructor may quote the value.
 - **A host that stops while its database is away ends quietly** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Connections`). When a
   connection failed just after the stop began, the worker of the queues or journals, or the clean-up of client calls, reported it as its
   own failure, and `Host.StopAsync` threw it. It is logged at debug level now.

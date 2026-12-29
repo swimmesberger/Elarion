@@ -220,7 +220,8 @@ public abstract class JournalScenarios {
                 new NewEntry { Id = Guid.CreateVersion7(), Name = "shipped", Key = "b", Body = """{"order":"b","number":8}""" }
             ], Ct);
         await node.StartAsync();
-        await node.WaitAsync(async () => await node.InfoAsync("order-state") is { End: 2, Behind: 0, Waiting: 0, Dead: 1 });
+        // It waits for a build that knows the name (spec 0161, FR-016).
+        await node.WaitAsync(async () => await node.InfoAsync("order-state") is { End: 2, Behind: 0, Waiting: 1, Dead: 0 });
         Assert.Equal([7], node.Got("order-state"));
         await node.DoneAsync("order-paid");
         Assert.Equal([7], node.Got("order-paid"));

@@ -68,6 +68,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
                 ("Elarion.Devices.Work", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "2", MigrationOutcome.Applied),
+                ("Elarion.Queues", "3", MigrationOutcome.Applied),
                 ("Elarion.Queues", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
@@ -124,7 +125,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(11);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(12);
 
         // No second copy of an index the EF Core model created, and the one version 3 adds.
         (await ScalarAsync<long>(connectionString,

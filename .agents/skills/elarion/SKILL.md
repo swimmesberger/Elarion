@@ -927,7 +927,9 @@ the Vite dev server and proxy the operations to the host.
   transaction; nothing to register (`Elarion.Queues`, on the host's SQL database). The message ends with the handler's
   transaction and is deleted. `Key = nameof(…)` runs one message per key at a time, `InOrder = true` in the order of the
   commits, `OneWaiting = OneWaiting.Replace` keeps one waiting per key. An error that is no internal one makes the message
-  dead at once; a handler of `DeadMessage<T>` learns of it, and of a message that did not begin before its `Expires = "15m"`. A `[NoTransaction]` handler calls the other system with
+  dead at once; a handler of `DeadMessage<T>` learns of it, and of a message that did not begin before its `Expires = "15m"`. A message, job, event or journal
+  entry a build cannot read (a new enum value after a rollback) waits up to an hour for a build that can: add optional members and
+  values, never a required member. A `[NoTransaction]` handler calls the other system with
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
@@ -995,6 +997,9 @@ the Vite dev server and proxy the operations to the host.
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169). A module's UI package generates with
   `--framework elarion-ui` and imports `use{Module}Client()` from `generated/module-client.js`; never bind the client by hand.
+  An answer may come from a server that is newer than the page (ADR-0316): an enum value or a kind the types do not name passes, so
+  write `labels[status] ?? status` and give a `switch` over a kind a `default`. An answer with a known member missing or of another type
+  throws `RpcResultValidationError`.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else
