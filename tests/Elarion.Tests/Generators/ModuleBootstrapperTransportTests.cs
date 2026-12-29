@@ -717,12 +717,12 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var generated = RunGenerator(modulesSource, out _);
 
-        // The [Idempotent] POST endpoint carries the inert marker the OpenAPI package reads; the plain GET does not,
-        // so the marker appears exactly once across both mapped endpoints.
+        // The [Idempotent] POST endpoint carries the inert marker the OpenAPI package reads, with the request type that leads
+        // to its handler; the plain GET does not, so the marker appears exactly once across both mapped endpoints.
         generated.Should().Contain("app.MapPost(\"payments\",");
         generated.Should().Contain("app.MapGet(\"payments/{id}\",");
-        generated.Should()
-            .Contain(".WithMetadata(global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata.Instance)");
+        generated.Should().Contain(".WithMetadata(new global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata("
+                                   + "typeof(global::Sample.Payments.CreatePayment.Command)))");
         generated.Should().Contain(".WithTags(\"Payments\")");
         generated.Split("ElarionIdempotentEndpointMetadata").Length.Should().Be(2);
     }

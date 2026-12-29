@@ -3,6 +3,7 @@
 ## 2026-12-29
 
 * **Update**: the pages on [mail](capabilities/mail.mdx), [webhooks](capabilities/webhooks.mdx) and [receiving webhooks](capabilities/receiving-webhooks.mdx) say what registers them, since [ADR-0306](decisions/0306-a-reference-makes-a-default-available-and-a-use-registers-it.md) holds for them too
+* **Update**: the document of an HTTP API marks the idempotency key as required where the server refuses a call without it; [ADR-0026](decisions/0026-openapi-http-transport.md) is amended and [OpenAPI](capabilities/transports/openapi.mdx) says when
 * **Update**: [ADR-0294](decisions/0294-the-innermost-tenant-scope-wins.md) covers a call in a tenant that writes for no tenant: it saved the caller's unsaved rows under none; [multi-tenancy](capabilities/multi-tenancy.mdx) and [jobs](capabilities/jobs.mdx) say what happens to them
 * **Update**: sending device commands was measured on a quiet machine: 5,000 take 2.8 s, not 1.3 s, since they are messages of the queue. [Devices](capabilities/devices.mdx), [ADR-0291](decisions/0291-a-queue-has-consumers-outside-the-application-and-device-commands-are-one.md), [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) and [spec 0144](../specs/0144-client-commands.md) say so
 * **Update**: [receiving webhooks](capabilities/receiving-webhooks.mdx) after a review of the endpoint: a scheme makes the expected signature once per secret, a rename keeps the memory of the ids, and a secret needs 24 bytes. [Spec 0160](../specs/0160-incoming-webhooks.md) has the three rules
