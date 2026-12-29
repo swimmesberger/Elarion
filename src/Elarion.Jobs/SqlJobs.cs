@@ -87,7 +87,7 @@ internal sealed class SqlJobs(
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190), and
             // a job of the application's own store none either, whoever enqueued it (spec 0070, FR-001).
             descriptor.OwnStore ? null : TenantLabel.Read(services)) with { Queue = queue, Role = options.Role };
-        await using var store = JobStores.Open(services, descriptor.OwnStore, descriptor);
+        await using var store = await JobStores.OpenToWriteAsync(services, descriptor.OwnStore, ct, descriptor).ConfigureAwait(false);
         return await EnqueueAsync(store, descriptor, row, command, due, options.OnceKey, ct).ConfigureAwait(false);
     }
 
@@ -106,7 +106,7 @@ internal sealed class SqlJobs(
         var row = NewRow(descriptor, command, now, null, descriptor.OwnStore ? null : TenantLabel.Read(services)) with {
             Id = id, ParentId = parent.Id, ParentResource = parent.Resource
         };
-        await using var store = JobStores.Open(services, descriptor.OwnStore, descriptor);
+        await using var store = await JobStores.OpenToWriteAsync(services, descriptor.OwnStore, ct, descriptor).ConfigureAwait(false);
         return await EnqueueAsync(store, descriptor, row, command, now, null, ct).ConfigureAwait(false);
     }
 

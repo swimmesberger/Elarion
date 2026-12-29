@@ -48,6 +48,12 @@ In that nesting, entering the tenant did nothing:
    are gone. Outside a unit of work it does not write them, because that write would stand even where the call
    then fails; another tenant's row is then refused with `TenantScopeViolationException`, and one without a tenant gets the
    one entered. An application that enters a tenant itself saves before it enters and before it leaves.
+
+   The other way round, a caller in a tenant makes a call that writes for no tenant: it enqueues a job of the application's
+   own store on one database, or changes a schedule. Such a call works in the system scope, where a commit would save the
+   caller's rows neither stamped nor checked: a new row was stored under no tenant, and another tenant's row went through.
+   In a unit of work the call writes the unsaved rows first, still in the caller's tenant. Outside one it works in a DI
+   scope of its own, which it already does on a store per tenant, and the unsaved rows stay unsaved.
 4. **A label is compared with what rows get now.** The framework used to skip entering when `TenantId` was the row's
    tenant already. An operator whose own tenant is the row's, in the system scope, was skipped too.
 
@@ -63,9 +69,9 @@ In that nesting, entering the tenant did nothing:
   library enlisted in it, and before a savepoint is taken: a setting made after the savepoint goes when it is rolled back,
   and what stood before may now be the system scope's. SQL sent to a `DbConnection` taken from the session earlier runs
   with the value set last.
-- Not covered: a call in a tenant that writes for no tenant (a job of the application's own store on one database, a
-  schedule) enters the system scope the other way round, and a commit there saves the caller's unsaved rows neither stamped
-  nor checked. That was so before this decision.
+- A call in a tenant that writes for no tenant takes a second connection from the pool when it is made outside a unit of
+  work, and does not save the caller's rows as a side effect; `SaveChangesAsync` does. A transaction begun on
+  `DbContext.Database`, which the session does not know, does not hold such a call either: it commits on its own.
 - `ITenantContext` implementations of an application follow the same rule; the interface says so.
 
 ## Rejected alternatives
@@ -78,5 +84,9 @@ In that nesting, entering the tenant did nothing:
   that is forgotten fails without a sign.
 - **A way to enter a tenant for the framework alone.** Two meanings of "in a tenant", and a bulk delete in an
   application's `Scope(id)` still reaches every tenant.
+- **Let the queue take a message for no tenant from a caller in one, without the system scope.** The schedules also read and
+  rewrite messages, so half of the queue's calls would need the parameter, and one that is forgotten finds nothing.
+- **Begin the call's own unit of work and write the caller's rows in it, where the caller has none.** It needs no second
+  connection, and a call that then fails takes the rows back while their context holds them for saved.
 - **Refuse `Scope(id)` inside the system scope.** Loud and safe, but an operator's call could not cancel or retry a
   tenant's work without leaving the system scope it was found in.
