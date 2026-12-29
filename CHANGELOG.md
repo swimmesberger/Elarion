@@ -3476,6 +3476,10 @@ the upgrade. The second step comes before every other: put each context on the s
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
+- **A host on SQLite stops after the grace of its workers** (`Elarion.Queues`, `Elarion.Journals`, spec 0068). While a handler of a queue
+  held the database file in its transaction, the worker of the journals waited for that file in its stop, and only then the handler was
+  cancelled: 30 to 60 seconds after the host began to stop, or later. Now both workers begin their `ShutdownGrace` at once. PostgreSQL is
+  as before.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,

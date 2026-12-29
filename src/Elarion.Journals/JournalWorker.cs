@@ -21,7 +21,7 @@ namespace Elarion.Journals;
 /// A node that runs no consumers (<see cref="JournalsOptions.RunWorker"/>) only says at its start which ones it knows, so a
 /// new one starts there and not when the first node that runs it comes.
 /// </remarks>
-internal sealed class JournalWorker : BackgroundService {
+internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService {
     private static readonly TimeSpan BehindRefresh = TimeSpan.FromSeconds(15);
 
     private readonly IServiceScopeFactory _scopes;
@@ -40,6 +40,7 @@ internal sealed class JournalWorker : BackgroundService {
     private readonly ConcurrentDictionary<long, Task> _running = new();
     private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
+    private Task? _ending;
     private JournalRunner _runner;
     private long _runId;
     private int _places;
@@ -92,6 +93,7 @@ internal sealed class JournalWorker : BackgroundService {
     public override Task StartAsync(CancellationToken cancellationToken) {
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
+        _ending = null;
         _runner = new JournalRunner(_options, _time, _logger, _stopping.Token);
         _stores.Clear();
         return base.StartAsync(cancellationToken);
@@ -250,17 +252,29 @@ internal sealed class JournalWorker : BackgroundService {
     }
 
     /// <summary>
+    /// On SQLite the grace begins here, for every worker of the host at once. The host asks them to stop one after the other, and a handler
+    /// of one may hold the file that another waits for in its stop, so nobody would cancel it.
+    /// </summary>
+    public Task StoppingAsync(CancellationToken cancellationToken) {
+        if (_stores.Values.Any(static store => store.HasOneWriter)) _ending = EndRunsAsync(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// Starts nothing more, lets the running handlers go on for <see cref="JournalsOptions.ShutdownGrace"/>, then cancels them,
     /// and lets go of its slices.
     /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken) {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        var runs = Task.WhenAll(_running.Values);
-        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
-        if (!runs.IsCompleted)
-            await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await runs.ConfigureAwait(false);
+        await (_ending ?? EndRunsAsync(cancellationToken)).ConfigureAwait(false);
         JournalTelemetry.ForgetBehind(this);
         foreach (var store in _stores.Values)
             try {
@@ -269,6 +283,20 @@ internal sealed class JournalWorker : BackgroundService {
             catch (Exception ex) {
                 _logger.LogDebug(ex, "The journals' worker could not remove its registration; its lease ends instead.");
             }
+    }
+
+    private async Task EndRunsAsync(CancellationToken ct) {
+        var ended = EndedAsync();
+        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
+        if (!ended.IsCompleted) await Task.WhenAny(ended, Task.Delay(_options.CurrentValue.ShutdownGrace, ct)).ConfigureAwait(false);
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await ended.ConfigureAwait(false);
+
+        // The loop is part of it: on SQLite it may wait for the file that a running handler holds.
+        async Task EndedAsync() {
+            await base.StopAsync(ct).ConfigureAwait(false);
+            await Task.WhenAll(_running.Values).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
