@@ -50,11 +50,12 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
             await hold.ExecuteNonQueryAsync(cancellationToken);
 
         var running = statement();
-        // Only a lock of this database: the other classes on the server wait for theirs.
-        await using (var waits = new NpgsqlCommand("""
-            SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON l.classid = 'pg_database'::regclass AND l.objid = d.oid
-                           WHERE NOT l.granted AND d.datname = $1)
-            """, other, transaction) { Parameters = { new NpgsqlParameter { Value = database } } })
+        // Other classes use the same server, and a wait of theirs says nothing about this statement.
+        await using (var waits = new NpgsqlCommand(
+                         "SELECT EXISTS (SELECT 1 FROM pg_locks JOIN pg_database ON classid = 'pg_database'::regclass AND objid = pg_database.oid "
+                         + "WHERE NOT granted AND datname = $1)", other, transaction) {
+                         Parameters = { new NpgsqlParameter { Value = database } }
+                     })
             while (!running.IsCompleted && await waits.ExecuteScalarAsync(cancellationToken) is not true)
                 await Task.Delay(20, cancellationToken);
         await Task.WhenAny(running, Task.Delay(wait, cancellationToken));
