@@ -27,16 +27,16 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
 
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreated> {
+public sealed class UpdateCustomerIndex(ICustomerIndex index) : IHandler<InvoiceCreated> {
     public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        await email.SendAsync(e.ClientEmail, ct);
+        await index.AddInvoiceAsync(e.InvoiceId, ct);
         return Result.Success();
     }
 }
 ```
 
 <Callout type="info">
-  This consumer and a [durable job](/docs/capabilities/jobs) both send the mail after the commit, and both survive a
+  This consumer and a [durable job](/docs/capabilities/jobs) both do the work after the commit, and both survive a
   crash. Consume the event when the publisher should not know who reacts, or when several modules react. Enqueue a job
   when the sending code knows this one piece of work, or when the work needs a delay, a key, a limit, a run of minutes
   or a way to follow and cancel it. See
@@ -304,17 +304,21 @@ public sealed class CreateInvoiceHandler(ISqlSession db, IIntegrationEventBus ev
 [ConsumeEvent]
 public sealed class GenerateInvoicePdf(ISqlSession db, IBlobStore blobs) : IHandler<InvoiceCreated> { … }
 
-// A provider that takes a key gets the delivery's id, so a mail sent right before a crash is not sent again.
+// The mail commits with the end of the delivery, and the mailer sends it once.
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email, IMessageContext message) : IHandler<InvoiceCreated> { … }
+public sealed class SendInvoice(ISqlSession db, IMailer mailer) : IHandler<InvoiceCreated> { … }
+
+// Another system that takes a key gets the delivery's id, so a call made right before a crash is recognised as a repeat.
+[ConsumeEvent]
+public sealed class TellTheLedger(ILedgerClient ledger, IMessageContext message) : IHandler<InvoiceCreated> { … }
 
 // An increment ("stats.Total += e.Amount") is safe too: it commits with the end of the delivery.
 [ConsumeEvent]
 public sealed class UpdateStatistics(ISqlSession db) : IHandler<InvoiceCreated> { … }
 ```
 
-When the mail provider is down, `SendInvoiceEmail` alone is retried and ends as a dead message if it stays down; the
-PDF and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
+When the ledger is down, `TellTheLedger` alone is retried and ends as a dead message if it stays down; the
+PDF, the mail and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
 escalate to `[Idempotent]` only for a named reason — no natural key, replay-beats-rejection, money, or
 increments (see [when does a command need it](/docs/concepts/idempotency#when-does-a-command-need-it)).
 

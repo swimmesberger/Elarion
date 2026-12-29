@@ -5,6 +5,7 @@ using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.UI.Services;
 
 namespace Elarion.AotHost.Members;
 
@@ -26,6 +27,7 @@ public static partial class MembersModule {
         services.AddElarionPostgreSqlIdentityPrincipalDirectory<Guid>();
         services.AddCodeMigration<AddMemberDisplayName>();
         services.AddElarionIdentitySignInCheck<Member, MemberRole>();
+        services.AddElarionIdentityMails();
     }
 }
 
@@ -85,6 +87,21 @@ public sealed class SignUp(UserManager<Member> users, RoleManager<MemberRole> ro
 
     private static void Check(IdentityResult result) {
         if (!result.Succeeded) throw new InvalidOperationException(result.ToString());
+    }
+}
+
+/// <summary>Sends the link that resets a password with the sender of Identity, as its own endpoints do.</summary>
+[Operation("members.forgotPassword")]
+[HttpEndpoint("members/forgot-password")]
+public sealed class ForgotPassword(UserManager<Member> users, IEmailSender sender) : IHandler<ForgotPassword.Command> {
+    public sealed record Command(string Name, string Email) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var user = await users.FindByNameAsync(command.Name);
+        if (user is null) return AppError.NotFound("No such member.");
+        var code = Uri.EscapeDataString(await users.GeneratePasswordResetTokenAsync(user));
+        await sender.SendEmailAsync(command.Email, "Reset your password", $"<a href=\"https://aot.test/reset?code={code}\">Reset</a>");
+        return Result.Success();
     }
 }
 

@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Queues;
 
 /// <summary><see cref="IQueueControl"/> on the scope's SQL session.</summary>
-internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog catalog, TimeProvider time) : IQueueControl {
+internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog catalog, QueueDatabase database, TimeProvider time) : IQueueControl {
     /// <inheritdoc />
     public async ValueTask<IReadOnlyList<QueueInfo>> ListAsync(CancellationToken ct = default) {
         await using var store = QueueStoreCall.Open(services);
@@ -27,9 +27,12 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
                  """, ct)
             .ConfigureAwait(false);
         var states = await store.Session.QueryAsync<QueueStateRow>($"SELECT * FROM {store.Tables.S}", ct).ConfigureAwait(false);
+        var heldKeys = await store.Session.QueryAsync<HeldKeyCount>(
+                $"SELECT queue, count(*) AS keys FROM {store.Tables.K} WHERE held_until > {now} GROUP BY queue", ct)
+            .ConfigureAwait(false);
         return [
             .. catalog.Queues.Select(static queue => queue.Name).Concat(catalog.OutsideQueues).Concat(counts.Select(static count => count.Queue))
-                .Concat(states.Select(static state => state.Queue)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                .Concat(states.Select(static state => state.Queue)).Concat(heldKeys.Select(static held => held.Queue)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
                 .Select(queue => {
                     var state = states.Find(row => row.Queue == queue);
                     var held = state?.HeldUntil > now;
@@ -39,7 +42,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
                         Dead = Count(counts, queue, MessageStates.Dead), BehindDead = Count(behindDead, queue, MessageStates.Blocked),
                         OldestDueAt = counts.Find(count => count.Queue == queue && count.State == MessageStates.Waiting)?.OldestDue,
                         PausedAt = state?.PausedOnUtc, PauseNote = state?.PauseNote, HeldUntil = held ? state!.HeldUntil : null,
-                        HoldReason = held ? state!.HoldReason : null
+                        HoldReason = held ? state!.HoldReason : null, HeldKeys = heldKeys.Find(count => count.Queue == queue)?.Keys ?? 0
                     };
                 })
         ];
@@ -75,6 +78,53 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
         ArgumentException.ThrowIfNullOrWhiteSpace(queue);
         await using var store = QueueStoreCall.Open(services);
         await MessageEndings.HoldQueueAsync(store.Session, store.Tables, queue, until, reason, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask HoldKeyAsync(string queue, MessageKey key, DateTimeOffset until, string? reason = null, CancellationToken ct = default) {
+        var stored = Stored(queue, key);
+        await using var store = QueueStoreCall.Open(services);
+        await MessageEndings.HoldKeyAsync(store.Session, store.Tables, queue, stored, until, reason, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> ResumeKeyAsync(string queue, MessageKey key, CancellationToken ct = default) {
+        var stored = Stored(queue, key);
+        await using var store = QueueStoreCall.Open(services);
+        var resumed = await store.Session.ExecuteAsync($"DELETE FROM {store.Tables.K} WHERE queue = {queue} AND key = {stored}", ct)
+            .ConfigureAwait(false) > 0;
+        if (resumed) store.Services.GetRequiredService<QueueCommitted>().Resumed(store.Key, queue);
+        return resumed;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<HeldKey>> FindHeldKeysAsync(string queue, IReadOnlyCollection<MessageKey> keys,
+        CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(keys);
+        var asked = keys.Distinct().ToDictionary(key => Stored(queue, key), StringComparer.Ordinal);
+        if (asked.Count == 0) return [];
+
+        await using var store = QueueStoreCall.Open(services);
+        var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var held = await store.Session.QueryAsync<HeldKeyRow>(
+                $"""
+                 SELECT key, held_until, hold_reason FROM {store.Tables.K}
+                 WHERE queue = {queue} AND key {sql.In(asked.Keys)} AND held_until > {time.GetUtcNow()} ORDER BY held_until, key
+                 """, ct)
+            .ConfigureAwait(false);
+        return [.. held.Select(row => new HeldKey(asked[row.Key], row.HeldUntil, row.HoldReason))];
+    }
+
+    // A generated consumer stores the name of its queue and the tenant before the value; a layer's key is stored as it is.
+    private string Stored(string queue, MessageKey key) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(queue);
+        ArgumentException.ThrowIfNullOrEmpty(key.Text, nameof(key));
+        if (!catalog.MayHaveKeys(queue))
+            throw new InvalidOperationException(
+                $"The messages of the queue '{queue}' have no key, so none can be held. Name a member with [Queue(…, Key = nameof(…))], or hold "
+                + "the whole queue with HoldAsync.");
+
+        return catalog.Find(queue) is { KeyOf: not null } consumer ? QueueKeys.Of(services, consumer, key) : key.Text;
     }
 
     /// <inheritdoc />

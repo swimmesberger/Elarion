@@ -12,7 +12,7 @@ namespace Elarion.Generators;
 /// <para>
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
-/// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, each entry type of its journals, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
+/// <c>IIntegrationEvent</c>, <c>IClientEvent</c> and <c>IWebhookEvent</c> it declares, each entry type of its journals, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, the status and the configuration behind each <c>[DeviceKind]</c>, each
 /// <c>[ClientCall]</c> and <c>[ClientCommand]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
@@ -51,6 +51,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _unit;
     private readonly INamedTypeSymbol? _integrationEvent;
     private readonly INamedTypeSymbol? _clientEvent;
+    private readonly INamedTypeSymbol? _webhookEvent;
     private readonly INamedTypeSymbol? _sqlRecord;
     private readonly INamedTypeSymbol? _sqlJson;
     private readonly INamedTypeSymbol? _settingDefinitions;
@@ -58,6 +59,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _queueAttribute;
+    private readonly INamedTypeSymbol? _webhookReceiverAttribute;
     private readonly INamedTypeSymbol? _consumedOutsideAttribute;
     private readonly INamedTypeSymbol? _journalAttribute;
     private readonly INamedTypeSymbol? _journalEntryAttribute;
@@ -86,6 +88,7 @@ internal sealed class JsonMetadataPlanner {
         _unit = compilation.GetTypeByMetadataName("Elarion.Abstractions.Unit");
         _integrationEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.Messaging.IIntegrationEvent");
         _clientEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.ClientEvents.IClientEvent");
+        _webhookEvent = compilation.GetTypeByMetadataName(WebhookEventRegistrationGenerator.WebhookEventInterfaceMetadataName);
         _sqlRecord = compilation.GetTypeByMetadataName("Elarion.Sql.SqlRecordAttribute");
         _sqlJson = compilation.GetTypeByMetadataName("Elarion.Sql.SqlJsonAttribute");
         _settingDefinitions =
@@ -95,6 +98,7 @@ internal sealed class JsonMetadataPlanner {
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _consumedOutsideAttribute = compilation.GetTypeByMetadataName(OutsideConsumerGenerator.AttributeMetadataName);
         _queueAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.QueueAttributeMetadataName);
+        _webhookReceiverAttribute = compilation.GetTypeByMetadataName(WebhookReceiverGenerator.AttributeMetadataName);
         _journalAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.JournalAttributeMetadataName);
         _journalEntryAttribute = compilation.GetTypeByMetadataName(JournalRegistrationGenerator.EntryAttributeMetadataName);
         _journalItem1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Journals.JournalItem`1");
@@ -183,7 +187,9 @@ internal sealed class JsonMetadataPlanner {
                     // The entries of a journal are roots where they are declared, and its own type may be abstract.
                     if (JournalRegistrationGenerator.JournalOf(request) is not null) continue;
 
-                    var queued = _queueAttribute is not null && request is INamedTypeSymbol message && HasAttribute(message, _queueAttribute);
+                    var queued = request is INamedTypeSymbol message
+                                 && ((_queueAttribute is not null && HasAttribute(message, _queueAttribute))
+                                     || (_webhookReceiverAttribute is not null && HasAttribute(message, _webhookReceiverAttribute)));
                     yield return new Root(request, "request", type, stored || queued);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);
@@ -253,7 +259,7 @@ internal sealed class JsonMetadataPlanner {
 
         if (type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.IsAbstract) {
             foreach (var contract in type.AllInterfaces)
-                if (Is(contract, _integrationEvent) || Is(contract, _clientEvent)) {
+                if (Is(contract, _integrationEvent) || Is(contract, _clientEvent) || Is(contract, _webhookEvent)) {
                     yield return new Root(type, "event", type, true);
                     break;
                 }

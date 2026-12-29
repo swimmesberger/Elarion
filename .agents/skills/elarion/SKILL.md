@@ -215,7 +215,7 @@ migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
-For routes `[HttpEndpoint]` can't express (streaming, SSE, file download, third-party webhooks),
+For routes `[HttpEndpoint]` can't express (streaming, SSE, file download; not webhooks, which `[WebhookReceiver]` takes),
 the **module** declares hooks — never the host, so the routes stay module-owned and feature-gated:
 
 ```csharp
@@ -792,6 +792,10 @@ the Vite dev server and proxy the operations to the host.
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A job with a
   `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **Add tenancy only when one instance serves several tenants.** Most applications run an instance per tenant: each
+  deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add a
+  tenant column, `AddElarionTenantScoping()` or `UsePostgreSqlTenantStores`
+  ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
@@ -880,8 +884,8 @@ the Vite dev server and proxy the operations to the host.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
   integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
   writing any of them.
-  `[Job("invoices.sendEmail")]` on a command handler, then
-  `await jobs.EnqueueAsync(new SendInvoiceEmail.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
+  `[Job("invoices.handOver")]` on a command handler, then
+  `await jobs.EnqueueAsync(new HandOverInvoice.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
   the job commits with it or not at all, and a worker of any node runs it through the handler's pipeline, retries it
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
@@ -909,6 +913,29 @@ the Vite dev server and proxy the operations to the host.
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Mail is `Elarion.Mail`, never an email sender, an SMTP client or a mail job of your own.**
+  `await mailer.EnqueueAsync(new OutgoingMail { To = …, Subject = …, Text = … }, new MailSendOptions { OnceKey = $"invoice/{id}" }, ct)`
+  (`IMailer`) in the command's transaction, and return its error when it is not a success. It is sent once, over Resend or a relay
+  (`Elarion:Mail:Service`, `ApiKey`, `From`), and tried again while that is away. One mail has one recipient. A link or code others must not
+  read is `Confidential = true` with an `ExpiresAt`. A mail that did not arrive is the event `MailUndelivered`; `mailer.FindAsync([id])`
+  answers the state. A spam complaint is `MailComplained`, which comes only with `Elarion:Mail:Receipts` set to `Webhook` and the package
+  `Elarion.WebhookReceivers.AspNetCore`; write no receiver for Resend yourself. `AddElarionIdentity` sends the mails of ASP.NET Core Identity this way, so write no `IEmailSender` for them. Operators
+  get `mail.list`, `mail.sendAgain` and `mail.settle` with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
+  `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
+- **The servers of other companies get webhooks from `Elarion.Webhooks`, never from an `HttpClient` in a job or a consumer.** Declare
+  `[WebhookEvent("invoice.paid", Description = …)]` with `[RequirePermission(…)]` on a record of its own that implements `IWebhookEvent`, never
+  on an integration event, and call `await webhooks.PublishAsync(new InvoicePaidWebhook { … }, ct)` (`IWebhookPublisher`) in the command or in
+  a consumer. Users enter the endpoints with `webhooks.endpoints.create` (`ElarionPermissionSets.Webhooks`). Signature, retries, replay and the
+  check of the address are the package's. It needs PostgreSQL and `Elarion.DataProtection`. In tests `host.Webhooks.ListAsync("invoice.paid")`
+  lists what was published, without an endpoint. See <https://elarion.wimmesberger.dev/docs/capabilities/webhooks>.
+- **The webhooks of others are taken by a receiver of `Elarion.WebhookReceivers.AspNetCore`, never by a route of your own.** Declare
+  `[WebhookReceiver("payments")] public sealed record PaymentWebhook : ReceivedWebhook;` and write `IHandler<PaymentWebhook>`, which reads
+  `webhook.Type` and deserializes `webhook.Body`. The package maps `POST /webhooks/payments`, checks the signature, takes each webhook once,
+  answers at once and runs the handler from the queue `webhooks.payments`. Set the secret in `Elarion:WebhookReceivers:payments:Secrets`. Let the
+  handler work under a key of the business, such as the payment's id. A sender that does not follow Standard Webhooks needs a class with
+  `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.Of(key, content).MatchesHex(…)`, made once per secret; several accounts need an `IWebhookSources`. It needs
+  PostgreSQL. In tests `host.SendWebhookAsync<PaymentWebhook>(json)` sends a signed one. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.

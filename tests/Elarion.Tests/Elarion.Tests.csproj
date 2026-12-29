@@ -15,6 +15,7 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>
+    <PackageReference Include="StandardWebhooks.StandardWebhooks"/>
     <PackageReference Include="Testcontainers.Azurite"/>
     <PackageReference Include="Testcontainers.PostgreSql"/>
     <PackageReference Include="xunit.v3.mtp-v2"/>
@@ -110,6 +111,9 @@
     <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientCommands/Elarion.ClientCommands.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Mail/Elarion.Mail.csproj"/>
+    <ProjectReference Include="../../src/Elarion.WebhookReceivers.AspNetCore/Elarion.WebhookReceivers.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Webhooks/Elarion.Webhooks.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <!-- The modules whose code the generators write, built as an application's assembly (the durable objects' tests). -->

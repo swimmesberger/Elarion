@@ -1,25 +1,29 @@
 using Billing.Application.Domain;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Mail;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-/// <summary>Reports whether an invoice's email went out, from the invoice itself: <c>Draft</c> while the durable
-/// <see cref="Jobs.SendInvoiceEmail"/> job is still queued or retrying, <c>Sent</c> (with the time) once it delivered.
-/// Requires the <c>invoices.sendStatus</c> permission (ADR-0141).</summary>
+/// <summary>Reports what became of an invoice's mail, as <see cref="IMailer"/> knows it: <c>Waiting</c> until the mail service
+/// took it, and <c>Bounced</c> or <c>Failed</c> when the client did not get it. Requires the <c>invoices.sendStatus</c>
+/// permission (ADR-0141).</summary>
 [Operation("invoices.sendStatus")]
-public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
+public sealed class GetSendStatus(ISqlSession db, ICurrentUser user, IMailer mailer)
     : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response, InvoiceNotFound>> {
     public sealed record Query(Guid InvoiceId) : IQuery;
 
-    public sealed record Response(string Status, DateTimeOffset? SentAt);
+    /// <param name="Mail">The state of the mail, or null for an invoice whose mail is no longer kept.</param>
+    /// <param name="SentAt">When the mail service took it.</param>
+    public sealed record Response(MailState? Mail, DateTimeOffset? SentAt);
 
     public async ValueTask<Result<Response, InvoiceNotFound>> HandleAsync(Query query, CancellationToken ct) {
         var invoice = await db.FindAsync(Invoice.ByKey(query.InvoiceId), ct);
         if (invoice is null || invoice.OwnerId != user.UserId) return new InvoiceNotFound(query.InvoiceId);
 
-        return new Response(invoice.Status.ToString(), invoice.SentAt);
+        var mail = invoice.MailId is { } id ? (await mailer.FindAsync([id], ct)).SingleOrDefault() : null;
+        return new Response(mail?.State, mail?.AcceptedAt);
     }
 }
 

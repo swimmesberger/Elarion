@@ -30,7 +30,8 @@ For everything else another block does the job, and it does it on any number of 
 | What you need | Take |
 | --- | --- |
 | Two users change one record | A version column and optimistic concurrency |
-| A webhook arrives twice | `[Idempotent]` |
+| A client sends its command twice | `[Idempotent]` |
+| A webhook arrives twice | A [webhook receiver](/docs/capabilities/receiving-webhooks) |
 | Something follows from a request and must happen | An [integration event](/docs/capabilities/events) or a [job](/docs/capabilities/jobs) |
 | One import at a time per tenant | A job with a `[JobKey]` |
 | Rules, state and a deadline per key, saved with the caller's data | A [durable object](/docs/capabilities/durable-objects) |

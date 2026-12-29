@@ -15,6 +15,44 @@ minor releases may include breaking changes.
   it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
   role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
   own, such as a fake in a test, has to add the member.
+- **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
+  transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
+  of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
+  each mail until it is known what became of it. A mail that did not arrive publishes `MailUndelivered`; one that may have been sent is
+  `Uncertain` and is never sent again. With `Elarion:Mail:Receipts` set to `Webhook` and `Elarion.WebhookReceivers.AspNetCore`, Resend tells
+  what became of a mail at `POST /webhooks/resend`, and a mail that its recipient marked as spam publishes `MailComplained`.
+  `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
+  `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
+  package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
+  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
+  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
+  test host. The migration creates `elarion_mails` and `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
+- **The mails of ASP.NET Core Identity go through `IMailer`** (`Elarion.AspNetCore`, spec 0158). In a host with `Elarion.Mail`,
+  `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
+  `IEmailSender` of the application stays. A host that sets up Identity itself calls `AddElarionIdentityMails()`. See
+  [The mails of Identity](https://elarion.wimmesberger.dev/docs/capabilities/identity#the-mails-of-identity).
+- **Outgoing webhooks** (new package `Elarion.Webhooks`, spec 0159, ADR-0312). `[WebhookEvent("invoice.paid")]` on a record that implements
+  `IWebhookEvent` declares an event for the servers of other companies, and `IWebhookPublisher.PublishAsync` sends it from the caller's
+  transaction to every endpoint that chose it: signed after Standard Webhooks, ten attempts within about three days, one request at a time for
+  each endpoint. A server that is away rests, one that is gone is switched off and publishes `WebhookEndpointDisabled`. The package calls public
+  addresses only, unless `Elarion:Webhooks:AllowedNetworks` names a network. The module `Webhooks` has the operations
+  `webhooks.eventTypes.list`, `webhooks.endpoints.*` and `webhooks.deliveries.*`, which nobody may call before the host grants
+  `ElarionPermissionSets.Webhooks.Read` or `.Operate`; an endpoint gets only events whose own requirements the caller meets.
+  `ElarionTestFixture.Webhooks` lists the published events of a test host. A host composed with `AddElarion` on PostgreSQL has it by referencing
+  the package and `Elarion.DataProtection`; SQLite is refused at the start. The migration creates `elarion_webhook_endpoints`,
+  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Sending webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
+- **Incoming webhooks** (new package `Elarion.WebhookReceivers.AspNetCore`, spec 0160, ADR-0313). `[WebhookReceiver("payments")]` on a record
+  that derives from `ReceivedWebhook` takes the webhooks of one sender at `POST /webhooks/payments`, and the `IHandler<T>` of the record works on
+  them from the queue `webhooks.payments`. The package checks the signature over the raw body, stores each webhook once and answers before the
+  handler runs. It knows Standard Webhooks; an `IWebhookScheme` checks another format, and an `IWebhookSources` knows several accounts or tenants.
+  A host composed with `AddElarion` on PostgreSQL has it by referencing the package and setting `Elarion:WebhookReceivers:{name}:Secrets`; it does
+  not start without a secret, without a handler or on SQLite. `SendWebhookAsync<T>` of `Elarion.Testing.AspNetCore` sends a signed one in a test.
+  See [Receiving webhooks](https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks).
+- **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
+  key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
+  `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds
+  the table `elarion_queue_keys`. See
+  [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues#when-one-customers-system-is-away).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
