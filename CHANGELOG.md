@@ -2120,22 +2120,31 @@ minor releases may include breaking changes.
   tenant and by trace id. The indexes are built without holding up a write, so the first start after the update takes longer on a
   large trail. An audit seal covers the tenant from now on; seals made before verify as they did. **What to do:** nothing in a
   host that does not seal. In one that does, pause a scheduled verification while the update is deployed: a node of the build
-  before does not know the new seals and calls them altered. `AuditTrailVerification.TenantNotCovered` counts the records whose
+  before does not know the new seals and calls them altered, in a host without tenants too. After a rollback it goes on to do so
+  for as long as such a seal is kept: verify with this build then. No release could seal, so this is for an application that runs a
+  build of `main` from before this change. `AuditTrailVerification.TenantNotCovered` counts the records whose
   tenant such a node left out of a seal. See
   [What a record contains](https://elarion.wimmesberger.dev/docs/concepts/auditing#what-a-record-contains).
+- **The id of a workflow's step is another one** (`Elarion.Workflows`, spec 0165), for an application that runs a build of `main` from
+  before this change; no release had workflows. It has the time of its run in front, so a step's job is listed among the jobs of its time.
+  Recorded steps keep theirs. A step that was tried before the update and is tried again after it, or after a rollback, has two ids,
+  so another system that was given the first as an idempotency key does the work again. **What to do:** where a `[NoTransaction]`
+  step or its job hands its id (`IJobContext.JobId`) to another system, let the runs that are in such a step finish it before you update.
 - **The operations on workflow runs are the module `Workflows`** (`Elarion.Workflows`, `Elarion.Jobs`, spec 0165, ADR-0317)
-  **[BREAKING]**. They were a part of the module `Jobs`. Their names stay (`workflows.runs.*`). **What to do:** name the module,
+  **[BREAKING]** for an application that runs a build of `main` from before this change; no release had workflows. They were a
+  part of the module `Jobs`. Their names stay (`workflows.runs.*`). **What to do:** name the module,
   `[assembly: OptInModules("Jobs", "Workflows")]`, and grant its sets: `ElarionPermissionSets.Jobs` no longer holds a permission on
   runs, so a role that operates runs gets `ElarionPermissionSets.Workflows.Operate`, or `Workflows.Read` to look. The constants are
   on `WorkflowsModule` (`WorkflowsModule.CancelRun`), and an MCP tool selection that names `Jobs` names `Workflows` too. A module that
   references the package of an opt-in module is no longer reported by `ELMOD018`. See
   [Operating workflows](https://elarion.wimmesberger.dev/docs/capabilities/operating-workflows).
 - **The operations of a package are a module the host names** (`Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Jobs`,
-  `Elarion.Devices`, `Elarion.Devices.Updates`, spec 0165, ADR-0317) **[BREAKING]**. A host that references one of these packages no
+  `Elarion.Devices`, `Elarion.Devices.Updates`, spec 0165, ADR-0317) **[BREAKING]** for an application that runs a build of `main`
+  from before this change; no release had these modules. A host that references one of these packages no
   longer has its operations, permissions, client event and page by the reference alone. **What to do:** name the modules the
   application uses on the host's assembly, `[assembly: OptInModules("Jobs", "Devices", "DeviceUpdates")]`. A host that names their
-  permission sets (`ElarionPermissionSets.Jobs`) does not compile without the line; one that only calls the operations gets
-  `404`; and one whose MCP tools or agents name the module does not start, with a message that says so. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
+  permission sets (`ElarionPermissionSets.Jobs`) does not compile without the line; one that grants a set by its name in a string
+  does not start; one that only calls the operations gets `404`; and one whose MCP tools or agents name the module does not start, with a message that says so. Jobs, devices and device updates work without the module, so a host that switched it off with `SwitchableModules` and
   `Modules:Jobs:Enabled` removes both. `[AppModule("Name", OptIn = true)]` declares such a module of your own package. A wrong
   name is `ELMOD036`, and `composition` lists what the host could name as `availableModules`. See
   [Opt-in modules](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules).

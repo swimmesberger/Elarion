@@ -110,6 +110,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 - **Given** a sealed trail, **when** a caller in no tenant opens the page, **then** it shows when the last seal was made and
   how many entries wait, so that a trail that stopped sealing is noticed.
 - **Given** a trail that is not sealed, **when** it is shown, **then** the page says so once and claims nothing.
+- **Given** a deployment in which a node of the build before still seals entries that name a tenant, **when** a node of this
+  build verifies the trail, **then** it holds, and the answer counts the entries whose tenant no seal covers.
 
 ### An auditor takes a range away (P2)
 

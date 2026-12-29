@@ -131,9 +131,7 @@ Slices 1 and 2 break consumers and belong in one release. 3 and 4 are independen
 
 ## Needs from others
 
-- **`package-map`**: whether the packages with an operator module name a lower stability level for the module and its page
-  than for the battery. The operations of a page change more often than `IJobs` does. It should also list, per package, the
-  module it offers.
+- **`package-map`**: the list of packages names, per package, the module it offers.
 - **`contracts`**: the wire names stay as they are; the new operations follow them. That design lets a message wait that no
   node can read so far. A run whose advance waits for this reason is in trouble as well, and the list says so in place of
   an error; the jobs page shows such messages beside the dead ones.

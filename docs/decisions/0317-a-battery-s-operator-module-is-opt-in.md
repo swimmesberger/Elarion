@@ -68,8 +68,8 @@ every application that has a module `Settings` of its own (`ELMOD006`).
    from the author because the author cannot know which application needs the module. That still holds. `OptIn` says
    something the author does know: the package does its work without this module. A package that exists for its module's
    operations (`Elarion.Agents`, a packaged business module) does not declare it, and a reference composes it as before.
-4. **An opt-in module owns no tables.** A battery's tables belong to its package's migration stream and exist whether or
-   not the module is composed. `OptIn` together with `Schema` is a build error in the module's own project, because
+4. **An opt-in module owns no tables.** The tables of a battery that is used belong to its package's migration stream and
+   exist whether or not the module is composed. `OptIn` together with `Schema` is a build error in the module's own project, because
    leaving such a module out would leave out its migrations.
 5. **A mistake is a build error.** A name in `OptInModules` that no referenced opt-in module has is an error, and so is
    the name of a module that is composed anyway: a typing error would otherwise be a page that is missing without a
@@ -142,8 +142,10 @@ framework contracts and carry no look (ADR-0112).
 ## Consequences
 
 - An application that uses the Jobs, Devices or DeviceUpdates operations has to add one line. Without it the build
-  breaks where it names their permission sets or imports their UI packages, and an application that does neither loses
-  the operations without an error. The changelog says so first.
+  breaks where it names their permission sets or imports their UI packages. One that grants a set by its name in a string,
+  or offers the module's operations to MCP or an agent, does not start. One that does none of these, because it grants
+  everything, single permissions or by claims, loses the operations without an error, and a caller gets `404`. The changelog
+  says so first.
 - A role that holds `jobs:operate` no longer operates workflow runs. The host grants `workflows:operate`.
 - The native binary of the repository's AOT host (macOS, arm64) is 41.7 MB with the three modules, 40.4 MB without `Jobs`
   and 38.9 MB without any. That was measured by dropping the modules in the host's generator, which is also how this

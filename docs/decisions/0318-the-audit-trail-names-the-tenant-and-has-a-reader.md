@@ -29,9 +29,11 @@ application's, so each application writes the same statement over a table whose 
   signed content starts with the name of that layout, `elarion.audit.seal/v1`. A new column outside the digest could be
   changed without a trace. One inside it would make every existing seal fail.
 - **A call in no tenant has nowhere to go under a store per tenant.** The trail writes through the scope's SQL session,
-  which has no database there without a tenant. By the code, a denied call logs an error and leaves no record, and a
-  successful one fails while it is being recorded. That concerns exactly the operations a page adds: devices, releases
-  and tenants belong to the catalog, and an operator works on them in no tenant.
+  which has no database there without a tenant. A denied call logs an error and leaves no record, and a call without a
+  transaction does its work and then fails while it is being recorded. A command in a transaction fails before its handler,
+  with the trail and without it, because the unit of work asks for a database as well
+  ([ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) says what it does since). That concerns exactly the operations a page
+  adds: devices, releases and tenants belong to the catalog, and an operator works on them in no tenant.
 
 ## Decision
 
@@ -68,8 +70,9 @@ application's, so each application writes the same statement over a table whose 
   write-ahead log showed about one record more per index.
 - A filter that no index serves and that matches nothing, an action that never happened, walks the whole time range. The
   operations therefore bound the range (spec 0164).
-- A node of the old build that verifies the trail while the new build seals reports the first v2 seal as broken. The
-  changelog says to pause a scheduled verification during that deployment.
+- A node of the old build that verifies the trail reports the first v2 seal as broken, in a host without tenants too, and
+  after a rollback for as long as the seal is kept. No release has the old verifier, so this concerns applications that run a
+  build of `main`. The changelog says to pause a scheduled verification during that deployment, and what a rollback means.
 - An `IAuditTrail` of an application's own gets a member more on the record it is handed. It has no reader until it
   implements one, and the module `AuditTrail` then refuses to start with a sentence that says so.
 - An application that wrote the tenant into the details can stop. Its old records keep it there.
@@ -80,6 +83,9 @@ application's, so each application writes the same statement over a table whose 
   index serves it, and the rule "a tenant sees its own" would rest on a text inside JSON.
 - **A layout column on the seal.** It is readable without trying two layouts. It would also be one more thing in the
   database that whoever forges a seal can write, and it says nothing the signature does not.
+- **The second layout only for a seal that holds a record with a tenant.** A host without tenants would never see the false
+  alarm of an old node. A tenant that somebody writes into a record sealed under the first layout is then no alteration but
+  one more record in `TenantNotCovered`, in every trail and for good, to spare one deployment of a build no release has.
 - **Sealing old records again under the new layout.** It would sign today what was written long ago, which is what a seal
   exists to show.
 - **Row-level tenancy (`[TenantScoped]`) on the table.** The framework's own predicate is one line. The attribute would
