@@ -1,6 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Identity;
-using Elarion.ClientCommands;
+using Elarion.Coordination;
 using Elarion.Sql;
 
 namespace Elarion.Devices.PostgreSql;
@@ -115,7 +115,7 @@ internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWake
     : DeviceChangeNotice(feed) {
     /// <summary>Wakes the link of the device once the transaction of the session commits, or now without one.</summary>
     public void Wake(ISqlSession session, string deviceId) {
-        if (session.CurrentTransaction is null) ClientCommandNotice.WakeNow((wakes, deviceId), static who => who.wakes.Wake(who.deviceId));
+        if (session.CurrentTransaction is null) AmbientCommit.WakeNow((wakes, deviceId), static who => who.wakes.Wake(who.deviceId));
         else SendAfterCommit((ISqlSessionEnlistment)session, deviceId);
     }
 

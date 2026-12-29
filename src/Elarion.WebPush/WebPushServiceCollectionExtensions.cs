@@ -12,7 +12,7 @@ public static class WebPushServiceCollectionExtensions {
     /// Registers <see cref="IWebPushSender"/>, <see cref="IWebPushQueue"/>, <see cref="WebPushSubscriptionService"/>,
     /// <see cref="IVapidKeyProvider"/>, and the named <see cref="WebPushOptions.HttpClientName"/> client.
     /// Stores default to <see cref="InMemoryPushSubscriptionStore"/>/<see cref="InMemoryVapidKeyStore"/>
-    /// (only where none is registered) — use <c>AddElarionSqlWebPush()</c> (Elarion.WebPush.Sql)
+    /// (only where none is registered) — use <c>AddElarionSqlWebPush()</c>
     /// for durable ones. Safe to call repeatedly; later <paramref name="configure"/> delegates compose onto
     /// the same options instance.
     /// </summary>

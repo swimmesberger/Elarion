@@ -30,9 +30,9 @@ no result, as the other publishers do not: a type that is not declared and a bod
 The size is checked before anybody asks for the event, so that it does not fail for the first time with the first customer.
 `WebhookErrorCodes` is in the package, whose operations are the only ones that answer them.
 
-A `[WebhookEvent]` is a contract with people nobody can ask to change. ADR-0315, proposed at the same time, judges it as the answer of an
-HTTP API: removing or renaming an event or a member is a break, adding a member is none. Whichever of the two comes second adds the block
-`webhooks` to the recorded contracts.
+A `[WebhookEvent]` is a contract with people nobody can ask to change: removing or renaming an event or a member is a break, adding a
+member is none. Nothing compares it with the last release; [ADR-0315](../docs/decisions/0315-stored-work-a-build-cannot-read-waits.md)
+sets that comparison aside.
 
 ## Generator
 

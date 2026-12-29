@@ -29,7 +29,10 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      than the values AMBIENT lists, and each of those is directly preceded by a comment that starts with
      `// Ambient state (ADR-0247):` and names its reason. The source text is read with its comments and string
      literals blanked, so prose that names AsyncLocal is not ambient state.
- 12. EF Core stays an adapter with a closed list of features (ADR-0303): no project under src/ or samples/ references a
+ 12. No project under src/ opens its internals to another package (ADR-0305): a grant of InternalsVisibleTo, in a
+     project, a props or targets file or in C#, names Elarion.Tests or Elarion.Benchmarks.
+ 13. Every package of src/, NuGet and npm, has a row on the package page (docs/reference/packages.mdx).
+ 14. EF Core stays an adapter with a closed list of features (ADR-0303): no project under src/ or samples/ references a
      package or a project whose name contains EntityFrameworkCore, other than the projects EF_CORE lists with a reason,
      and every entry of that list names a project that has such a reference. No other C# file under src/ uses
      IQueryable, Expression<…> or System.Linq.Expressions, source generators aside; comments and strings do not count.
@@ -92,6 +95,12 @@ EF_PAGES = {
 }
 CSHARP_BLOCK = re.compile(r"^[ \t]*```(?:csharp|cs|c#)\b[^\n]*\n(.*?)^[ \t]*```", re.S | re.M | re.I)
 EF_RECORD = "EF Core is an adapter with a closed list of features (ADR-0303), and an extension needs a decision record"
+
+# Who may use the internals of a package: its tests and its benchmarks (ADR-0305).
+INTERNALS_FRIENDS = ("Elarion.Tests", "Elarion.Benchmarks")
+INTERNALS_GRANT = re.compile(r"""<InternalsVisibleTo\s[^>]*?\bInclude\s*=\s*["']([^"']*)["']""")
+INTERNALS_ATTRIBUTE = re.compile(r"\bInternalsVisibleTo(?:Attribute)?\s*\(")
+PACKAGE_PAGE = "docs/reference/packages.mdx"
 
 
 def frontmatter(path: Path) -> tuple[dict[str, object], str]:
@@ -163,6 +172,21 @@ def code_only(text: str) -> str:
         blank(min(end, n))
         i = min(end, n)
     return "".join(out)
+
+
+def project_friends(text: str) -> list[str]:
+    """The assemblies an MSBuild file opens its project's internals to."""
+    items = INTERNALS_GRANT.findall(re.sub(r"<!--.*?-->", "", text, flags=re.S))
+    return [name.strip() for item in items for name in item.split(";") if name.strip()]
+
+
+def cs_friends(text: str) -> list[str]:
+    """The assemblies a C# file opens its assembly's internals to; blanking keeps the offsets of the source."""
+    friends = []
+    for grant in INTERNALS_ATTRIBUTE.finditer(code_only(text)):
+        literal = re.match(r'\s*"([^"]*)"', text[grant.end():])
+        friends.append(literal[1] if literal else "an assembly whose name is not written out")
+    return friends
 
 
 def globs(value: object) -> set[str]:
@@ -442,6 +466,38 @@ class Checker:
                     self.fail(source, f"line {number}: the ambient state {field} is not directly preceded by a comment that "
                                       f"starts with `{AMBIENT_MARK}` and names its reason (ADR-0247)")
 
+    def internals(self) -> None:
+        for pattern in ("*.csproj", "*.props", "*.targets", "*.cs"):
+            for source in walk(self.root / "src", pattern):
+                text = source.read_text(encoding="utf-8")
+                if "InternalsVisibleTo" not in text:
+                    continue
+                folder = source.relative_to(self.root / "src").parts[0]
+                for friend in cs_friends(text) if pattern == "*.cs" else project_friends(text):
+                    # The public key of a strong-named friend is not part of its name.
+                    name = friend.partition(",")[0].strip()
+                    if name not in INTERNALS_FRIENDS:
+                        self.fail(source, f"opens the internals of {folder} to {name}, which ADR-0305 does not allow: make public "
+                                          "what the other package needs, move the code to the package that needs it, or compile "
+                                          "it into both from src/Shared")
+
+    def packages(self) -> None:
+        names = {}
+        for folder in sorted(p for p in (self.root / "src").glob("*") if p.is_dir()):
+            project = folder / f"{folder.name}.csproj"
+            if project.exists() and not re.search(r"<IsPackable>\s*false\s*</IsPackable>", project.read_text(encoding="utf-8")):
+                names[folder.name] = project
+            manifest = folder / "package.json"
+            if manifest.exists():
+                fields = json.loads(manifest.read_text(encoding="utf-8"))
+                if not fields.get("private"):
+                    names[fields["name"]] = manifest
+        page = self.root / PACKAGE_PAGE
+        rows = set(re.findall(r"^\|\s*`([^`]+)`\s*\|", page.read_text(encoding="utf-8"), re.M)) if page.exists() else set()
+        for name, source in names.items():
+            if name not in rows:
+                self.fail(source, f"{name} has no row on the package page ({PACKAGE_PAGE}), which names every package and who adds it")
+
     def ef_core(self) -> None:
         found: set[str] = set()
         for folder in ("src", "samples"):
@@ -520,7 +576,7 @@ class Checker:
 
     def run(self) -> list[str]:
         for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs,
-                     self.workspace, self.ambient, self.ef_core):
+                     self.workspace, self.ambient, self.internals, self.packages, self.ef_core):
             step()
         return self.findings
 

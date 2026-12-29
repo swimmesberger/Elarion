@@ -8,14 +8,13 @@ using Elarion.Tests.Authorization;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>Docker-gated PostgreSQL fixture for spec 0138: the filtered tables and the grants table.</summary>
 public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -26,8 +25,7 @@ public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            _container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
@@ -35,7 +33,8 @@ public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
         }
 
         // Outside the catch: a schema that does not apply is a failure, not a missing container.
-        _dataSource = NpgsqlDataSource.Create(_container.GetConnectionString());
+        var connectionString = await _databases.CreateAsync();
+        _dataSource = NpgsqlDataSource.Create(connectionString);
         await using var command = _dataSource.CreateCommand(
             """
             CREATE TABLE filtered_contacts (
@@ -49,13 +48,13 @@ public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
             CREATE TABLE filtered_documents (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, owner_id uuid NOT NULL);
             """);
         await command.ExecuteNonQueryAsync();
-        await ResourceGrantSchema.CreateAsync(_container.GetConnectionString());
+        await ResourceGrantSchema.CreateAsync(connectionString);
         IsAvailable = true;
     }
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

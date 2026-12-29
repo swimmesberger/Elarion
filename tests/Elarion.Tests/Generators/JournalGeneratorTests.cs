@@ -214,7 +214,7 @@ public sealed class JournalGeneratorTests {
     private static CSharpCompilation Compile(string source) {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(static path => Path.GetFileName(path) is not "Elarion.Tests.Fixtures.dll")
-            .Select(static path => MetadataReference.CreateFromFile(path));
+            .Select(static path => SharedMetadataReferences.FromFile(path));
         return CSharpCompilation.Create("JournalSample",
             [CSharpSyntaxTree.ParseText(Whole(source), new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: TestContext.Current.CancellationToken)],
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

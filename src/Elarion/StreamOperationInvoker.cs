@@ -56,7 +56,7 @@ public static class StreamOperationInvoker {
     }
 
     /// <summary>What a caller is told whose sign-in no longer holds.</summary>
-    internal const string SignInEnded = "The sign-in is no longer valid.";
+    public const string SignInEnded = "The sign-in is no longer valid.";
 
     /// <summary>
     /// Fully inferred stream start for requests implementing the self-typed marker
@@ -102,7 +102,7 @@ public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, 
     public CancellationToken SignInEnded { get; }
 
     /// <summary>What the enumeration throws when the sign-in ended, for a transport with an exception of its own.</summary>
-    internal Func<Exception> SignInEndedFailure { get; set; } = static () => new SignInEndedException();
+    public Func<Exception> SignInEndedFailure { get; set; } = static () => new SignInEndedException();
 
     /// <inheritdoc />
     public IAsyncEnumerator<TItem> GetAsyncEnumerator(CancellationToken cancellationToken = default) {

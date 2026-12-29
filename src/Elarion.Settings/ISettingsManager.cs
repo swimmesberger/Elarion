@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.Primitives;
 
 namespace Elarion.Settings;
@@ -20,6 +21,7 @@ namespace Elarion.Settings;
 /// (throws) when there is no authenticated user. Pass <see cref="SettingsScope.User"/> to target a specific user.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingsManager {
     /// <summary>Reads the effective value: the pinned configuration value, else the stored value, else the default.</summary>
     /// <exception cref="SettingProtectionException">A stored secret cannot be unprotected.</exception>

@@ -22,7 +22,7 @@ all three meet in ASP.NET Core's `KeyManagementOptions`.
 | --- | --- | --- |
 | `KeyRingOptions` | public | `MasterKey`, `PreviousMasterKey`; section `Elarion:KeyRing`, configuration wins over code. No timeout of its own: the connection string's applies |
 | `KeyRingServiceCollectionExtensions.AddElarionPostgreSqlKeyRing(configuration, configure)` | public | the registration without `AddElarion`; a second call adds nothing |
-| `DataProtectionPostgreSqlPackageDefaults` | public (`IElarionPackageDefaults`) | registers on `UsePostgreSql`, does nothing on `UseInMemory`, adds the refusal on SQLite |
+| `DataProtectionPostgreSqlPackageDefaults` | public (`IElarionPackageDefaults`) | registers on `UsePostgreSql`, does nothing on `UseInMemory`, adds the refusal on SQLite with a master key |
 | `MasterKey`, `MasterKeys` | internal | parse, checksum, generate, derive; `ToString` gives the id; the current and the previous one |
 | `KeyRingCipher` | internal | version 1 of the encrypted form |
 | `SqlKeyRingStore` | internal | the statements, on a catalog session of its own |
@@ -98,7 +98,8 @@ CREATE TABLE elarion_key_ring (
   itself after its content root, as FR-028 tells it to, is told from one that sets no name. With a source that has entries the
   database lacks, the fixed name is the refusal of FR-028.
 - In Development without a master key, none of this is done; the start step only looks whether the table has rows.
-- `CheckAtStart` (no infrastructure): form of the master keys, master key missing, previous equal to current, SQLite.
+- `CheckAtStart` (no infrastructure): form of the master keys, master key missing without another place, previous equal to current, SQLite.
+  Whether the database holds a key ring of a host that names another place is checked after the migrations.
 - **Start check of the pair**: repository and encryptor in the final options are both the package's. If a host's later
   `PostConfigure` replaced one, refuse. `KeyRingRest` (ADR-0227) sees a repository with an encryptor and passes; its rule
   is unchanged.

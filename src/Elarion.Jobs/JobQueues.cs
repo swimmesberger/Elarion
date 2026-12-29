@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
@@ -18,6 +19,7 @@ namespace Elarion.Jobs;
 /// have their own; in a store that several tenants share, a queue holds the jobs of every tenant, so only a caller in no
 /// tenant or in the system scope pauses or resumes it (<see cref="CrossesTenants"/>).
 /// </remarks>
+[UsesCapability(ElarionCapability.Jobs)]
 internal sealed class JobQueues(JobCatalog catalog, IOptionsMonitor<QueuesOptions> options, IServiceProvider services) {
     /// <summary>
     /// Whether a pause or a resume in the caller's scope would stop or start the jobs of other tenants

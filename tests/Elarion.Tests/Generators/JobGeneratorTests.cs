@@ -80,9 +80,9 @@ public sealed class JobGeneratorTests {
             .And.NotContain("Key = __JobKey")
             .And.NotContain("Merge = __JobMerge")
             .And.NotContain("RetryPolicy =");
-        Module(result).Should()
-            .Contain("services.AddSingleton(Sample.App.SubjectHandlerRegistration.__JobDescriptor(\"App\"));")
-            .And.Contain("Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Jobs, Module = \"App\", Handler = \"SubjectHandler\"");
+        Module(result).Should().Contain("services.AddSingleton(Sample.App.SubjectHandlerRegistration.__JobDescriptor(\"App\"));");
+        File(result, "Sample_App_AppModuleElarionModuleServices.HandlerUses.g.cs").Should()
+            .Contain("Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Jobs, Module = \"App\", Handler = \"SubjectHandler\"");
     }
 
     [Fact]

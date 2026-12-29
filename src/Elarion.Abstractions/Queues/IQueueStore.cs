@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Elarion.Abstractions.Queues;
 /// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
 /// application's own.
 /// </remarks>
+[UsesCapability(ElarionCapability.Queues)]
 public interface IQueueStore {
     /// <summary>Writes a message under an id of the caller.</summary>
     ValueTask<EnqueuedMessage> EnqueueAsync(StoredMessage message, CancellationToken ct = default);
@@ -290,6 +293,12 @@ public sealed record MessageInfo {
     /// <summary>How it was postponed, or <see langword="null"/> when no handler asked for it.</summary>
     public MessagePostponement? Postponement { get; init; }
 
+    /// <summary>
+    /// Since when no node that tried could read it, or <see langword="null"/>. It waits for one that can, and is dead after an
+    /// hour (<see cref="QueueErrors.Unreadable"/>); <see cref="Error"/> says why it cannot be read.
+    /// </summary>
+    public DateTimeOffset? UnreadableSince { get; init; }
+
     /// <summary>Whether it runs and was asked to stop.</summary>
     public bool CancelRequested { get; init; }
 
@@ -408,10 +417,12 @@ public sealed record MessageWait {
     /// <summary>When it is due.</summary>
     public required DateTimeOffset DueAt { get; init; }
 
-    /// <summary>What the handler answered.</summary>
+    /// <summary>What the handler answered, or why this node could not read the message (<see cref="QueueErrors.Unreadable"/>).</summary>
     public required AppError Error { get; init; }
 
-    /// <summary>Whether the handler asked to wait, so the call did not fail.</summary>
+    /// <summary>
+    /// Whether no attempt was used up: the handler asked to wait, or this node could not read the message, so no handler ran.
+    /// </summary>
     public required bool Postponed { get; init; }
 
     /// <summary>

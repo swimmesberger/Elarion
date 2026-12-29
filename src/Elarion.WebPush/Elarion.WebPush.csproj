@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Web Push for Elarion (RFC 8030/8291/8292, ADR-0076): VAPID key management (configuration → store → generate, race-safe), the IPushSubscriptionStore seam with an in-memory default, and IWebPushSender — aes128gcm encryption and VAPID signing on the .NET crypto primitives, bounded fan-out, and cleanup of subscriptions the push service reports gone. No third-party push SDK.</Description>
+    <Description>Web Push for Elarion (RFC 8030/8291/8292, ADR-0076): VAPID key management (configuration → store → generate, race-safe), subscriptions and the key pair in the host's SQL database (PostgreSQL, SQLite), IWebPushQueue, which sends with the command's transaction, and IWebPushSender — aes128gcm encryption and VAPID signing on the .NET crypto primitives, bounded fan-out, and cleanup of subscriptions the push service reports gone. No third-party push SDK.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -14,9 +14,25 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The durable VAPID key store validates an imported pair as the in-memory one does (VapidKeys.Validate). -->
-    <InternalsVisibleTo Include="Elarion.WebPush.Sql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- An enqueued notification is a message per device (spec 0123): AddElarionSqlWebPush brings the queues. -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
+    <!-- ISettingValueProtector is the framework's at-rest protection seam (ADR-0078); the VAPID private key goes through it. -->
+    <ProjectReference Include="..\Elarion.Settings\Elarion.Settings.csproj"/>
+    <!-- The stores are written once against the SQL session (ADR-0145); their rows are generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
   </ItemGroup>
 
 </Project>

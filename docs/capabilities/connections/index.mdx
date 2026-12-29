@@ -171,16 +171,10 @@ The codes are constants in `ClientCallErrorCodes`, and all of them are conflicts
 ### On several nodes
 
 `IClientCalls` reaches the clients of its own node. For those of the other nodes set
-[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) and reference `Elarion.Connections.PostgreSql`, which
-[`Elarion.Devices`](/docs/capabilities/devices) brings along:
-
-```bash
-dotnet add package Elarion.Connections.PostgreSql
-```
-
-A host composed with `AddElarion` that names PostgreSQL needs no more; another one calls `AddElarionPostgreSqlClientCalls()`.
-**Without the package or the setting, a client of another node is `client.not_connected`.** If that code comes back for some requests and not
-for others while the client is connected, this is why.
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints). A host composed with `AddElarion` that names PostgreSQL needs no more, as soon as
+a type of the application injects `IClientCalls`; another one calls `AddElarionPostgreSqlClientCalls()`.
+**On any other database, and without the setting, a client of another node is `client.not_connected`.** If that code comes back for some
+requests and not for others while the client is connected, this is why.
 
 The call travels as a short-lived row in the table `elarion_client_calls`, and the nodes wake each other over the connection
 they listen on anyway. No node keeps a list of who is connected where, so none can be wrong about it. What to know:
@@ -333,7 +327,7 @@ indistinguishable).
   `connection.identity_promotions` (tagged `elarion.connection.promotion.outcome`),
   `connection.event_subscriptions.active`, and `client_call.duration` (seconds, tagged with the declared
   `elarion.client_call.name` and `elarion.client_call.outcome`: `answered`, `cancelled` or the error code). The activity source
-  of the same name has a span per client call with the same two tags. Arguments and answers are in neither. And, for TCP endpoints, `Elarion.Connections.Tcp`:
+  of the same name has a span per client call with the same two tags. Arguments and answers are in neither. And, for TCP endpoints, the meter `Elarion.Connections.Tcp`:
   `elarion.tcp.tls.handshake.duration` (seconds, tagged `elarion.tcp.tls.outcome`),
   `elarion.tcp.connection.failures` (bounded `elarion.tcp.failure.stage`),
   `elarion.tcp.connection.closed` (`elarion.tcp.close.mode` = `graceful`/`forced`),

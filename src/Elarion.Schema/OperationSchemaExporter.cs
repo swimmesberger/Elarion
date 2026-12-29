@@ -860,6 +860,20 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
+    /// The schema of a request as the export writes it, with the keywords of its DataAnnotations, for a transport that describes an
+    /// operation in a document of its own, as MCP does with a tool. Trimming- and AOT-safe over Elarion's generated JSON metadata.
+    /// </summary>
+    /// <param name="requestType">The request's metadata, from the serializer options its calls are read with.</param>
+    /// <param name="transform">Changes each node after the export wrote it, or <see langword="null"/>.</param>
+    public static JsonNode ExportRequest(JsonTypeInfo requestType,
+        Func<JsonSchemaExporterContext, JsonNode, JsonNode>? transform = null) {
+        ArgumentNullException.ThrowIfNull(requestType);
+        return BuildSchemaNode(requestType, SchemaDirection.Request, transform is null
+            ? InjectReflectedConstraints
+            : (ctx, schema) => transform(ctx, InjectReflectedConstraints(ctx, schema)));
+    }
+
+    /// <summary>
     /// Builds the JSON Schema node of <paramref name="typeInfo"/>, as <see cref="BuildSchemaNode(Type, JsonSerializerOptions, SchemaDirection, Func{JsonSchemaExporterContext, JsonNode, JsonNode}?)"/>
     /// does, from metadata the caller already resolved. It reflects over nothing the metadata does not root: member
     /// attributes come through the metadata's attribute providers, and a request member's initializer from Elarion's

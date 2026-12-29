@@ -43,6 +43,9 @@ internal sealed partial record MessageRow {
     /// <summary>What the handler said; null again once the message failed.</summary>
     public string? PostponedReason { get; init; }
 
+    /// <summary>Since when no node that tried could read it; null again once one did.</summary>
+    public DateTimeOffset? UnreadableSinceUtc { get; init; }
+
     public string? Role { get; init; }
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
@@ -63,8 +66,8 @@ internal sealed partial record MessageRow {
     public MessageInfo ToInfo() {
         return new MessageInfo {
             Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), EnqueuedAt = EnqueuedOnUtc,
-            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested,
-            ExpiresAt = ExpiresOnUtc, TakenBy = TakenBy, TakenUntil = TakenUntil
+            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, UnreadableSince = UnreadableSinceUtc,
+            CancelRequested = CancelRequested, ExpiresAt = ExpiresOnUtc, TakenBy = TakenBy, TakenUntil = TakenUntil
         };
     }
 

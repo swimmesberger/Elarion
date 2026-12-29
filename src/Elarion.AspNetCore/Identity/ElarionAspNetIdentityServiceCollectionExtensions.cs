@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
+using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Mail;
 using Elarion.AspNetCore.Identity;
 using Elarion.Authorization;
 using Elarion.Identity;
@@ -25,7 +27,7 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// <see cref="AddElarionIdentitySignInCheck{TUser, TRole}"/> and <see cref="AddElarionIdentityMails"/> as well.
     /// </summary>
     /// <remarks>
-    /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity.PostgreSql</c>
+    /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity</c>
     /// keeps the accounts on the SQL session. An application whose accounts stay on EF Core adds Microsoft's stores,
     /// <c>AddEntityFrameworkStores&lt;TContext&gt;()</c>, and maps their tables itself.
     /// <para>
@@ -94,7 +96,7 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// <remarks>
     /// The words are Identity's until the application registers an <see cref="IEmailSender{TUser}"/>, which can use <c>IMailer</c> itself. An
     /// <see cref="IEmailSender"/> of the application is left as it is. In a host without <c>Elarion.Mail</c> no mail is sent, as without this
-    /// call, and the log says so.
+    /// call, and the log says so. Call it before <c>AddElarion</c>, which registers the mailer for what sends mails.
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <returns>The same service collection for chaining.</returns>
@@ -106,6 +108,13 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
                      && service is { IsKeyedService: false } && service.ImplementationType == typeof(NoOpEmailSender)).ToList())
             services.Remove(nothing);
         services.TryAddSingleton(MailerEmailSender.Create);
+        // Optional: a host without a mailer starts and says in the log that these mails are not sent.
+        if (services.All(static service => service.IsKeyedService
+                || service.ImplementationInstance is not ElarionCapabilityUse { Handler: nameof(MailerEmailSender) }))
+            services.AddSingleton(new ElarionCapabilityUse {
+                Capability = ElarionCapability.Mail, Module = ElarionCapabilityUse.Host, Handler = nameof(MailerEmailSender),
+                Contract = typeof(IMailer), IsOptional = true
+            });
         return services;
     }
 

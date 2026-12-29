@@ -224,6 +224,29 @@ a parameter, has no statement built from a string, and warns with `ELSQL042` on 
 that must stay apart even from the application's own login need a [store per tenant](/docs/capabilities/tenant-stores)
 or a login per tenant.
 
+#### Behind a connection pooler
+
+`EnforceTenantRows()` needs a connection string that names the PostgreSQL server itself. `elarion.tenant` belongs to the
+database session, and a pooler in transaction mode, such as PgBouncer, gives each transaction another session. The policy
+would read the tenant that another client set there, or every row if that client was in the system scope.
+
+So the framework refuses such a connection instead of running on it:
+
+- **The SQL session and an EF Core context on it** throw an `InvalidOperationException` that names `EnforceTenantRows()`,
+  before the first statement of a scope runs. No tenant is set, so none is left behind for another client.
+- **`db migrate`** throws the same before it takes its lock or changes anything.
+- **The host** logs the error `TenantRowsBehindPooler` when it starts. With `Multiplexing=true` in the connection string,
+  where Npgsql itself runs each statement in any session, it does not start.
+
+The check is part of the statement that sets the tenant, so it costs no round trip, and a host without
+`EnforceTenantRows()` does not run it. It compares the process id that PostgreSQL gave the connection at its login with
+the one that runs the statement. It therefore refuses everything that answers the login in the server's place: a pooler in
+session mode as well, and a hosting provider's proxy that makes up its own id, although a session would stay with its
+client there. A proxy that only passes the bytes on, such as a TCP load balancer, is not affected.
+
+Without `EnforceTenantRows()` a pooler does not weaken rows per tenant: the predicate is part of each generated statement
+and needs no setting. A hand-written statement then has no second guard but the build's warning.
+
 ## Work that spans every tenant
 
 Declare it. A background job crossing tenants is legitimate; *silently omitting a filter* is not, and

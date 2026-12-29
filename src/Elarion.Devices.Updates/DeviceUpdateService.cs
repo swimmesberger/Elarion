@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Elarion.ClientCommands;
 using Elarion.Sql;
 
 namespace Elarion.Devices.Updates;
@@ -10,7 +11,7 @@ namespace Elarion.Devices.Updates;
 /// </summary>
 internal sealed class DeviceUpdateService(
     ISqlCatalogSession session,
-    IDeviceStore devices,
+    IDeviceNotes devices,
     DeviceUpdateOptions options,
     TimeProvider time) : IDeviceUpdates {
     /// <summary>How often a device may start with other software before its update has failed.</summary>
@@ -63,7 +64,7 @@ internal sealed class DeviceUpdateService(
     // Ends the updates the device's report decides: it runs the release, or says why it does not.
     private async ValueTask SettleAsync(DeviceSoftwareRow device, DeviceUpdateFailure? failure,
         CancellationToken cancellationToken) {
-        var now = DeviceTimes.Now(time);
+        var now = CommandTimes.Now(time);
         await using var work = await devices.BeginAsync(cancellationToken).ConfigureAwait(false);
         const short updated = (short)DeviceUpdateState.Updated;
         // Also of a rollout that stopped, and of an update that was given up: the device came late.
@@ -112,7 +113,7 @@ internal sealed class DeviceUpdateService(
 
         // Most of the devices wait for others most of the time. That is seen without the lock, which would let all of them wait for
         // each other, and is looked at again under it when the device may begin or something is to be noted.
-        var now = DeviceTimes.Now(time);
+        var now = CommandTimes.Now(time);
         if (await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
                 $"{DeviceRolloutRow.Select} WHERE release_id = {release.Id} AND state = 0", cancellationToken).ConfigureAwait(false)
             is not { } seen) return null;
@@ -133,7 +134,7 @@ internal sealed class DeviceUpdateService(
     }
 
     // Under the lock of the rollout.
-    private async ValueTask<bool> DecideAsync(IDeviceWork work, DeviceRolloutRow rollout, DeviceReleaseRow release,
+    private async ValueTask<bool> DecideAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, DeviceReleaseRow release,
         DeviceSoftwareRow device, DateTimeOffset now, CancellationToken cancellationToken) {
         await GiveUpAsync(work, rollout, release, now, cancellationToken).ConfigureAwait(false);
         var update = await session.FindAsync(DeviceUpdateRow.ByKey(rollout.Id, device.DeviceId), cancellationToken)
@@ -229,7 +230,7 @@ internal sealed class DeviceUpdateService(
     }
 
     // The devices that are not back in time. Nothing waits for them: another device of the rollout asks.
-    private async ValueTask GiveUpAsync(IDeviceWork work, DeviceRolloutRow rollout, DeviceReleaseRow release, DateTimeOffset now,
+    private async ValueTask GiveUpAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, DeviceReleaseRow release, DateTimeOffset now,
         CancellationToken cancellationToken) {
         const short failed = (short)DeviceUpdateState.Failed;
         var late = await session.QueryAsync<DeviceUpdateRow>(
@@ -244,7 +245,7 @@ internal sealed class DeviceUpdateService(
                 cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask FailAsync(IDeviceWork work, DeviceRolloutRow rollout, string deviceId, string? tenant, string error,
+    private async ValueTask FailAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, string deviceId, string? tenant, string error,
         DateTimeOffset now, CancellationToken cancellationToken) {
         const short failed = (short)DeviceUpdateState.Failed;
         await session.ExecuteAsync(
@@ -259,15 +260,10 @@ internal sealed class DeviceUpdateService(
             .ConfigureAwait(false);
     }
 
-    private static async ValueTask NoteAsync(IDeviceWork work, string deviceId, string? tenant, string kind, string message,
+    private static async ValueTask NoteAsync(IDeviceNotesWork work, string deviceId, string? tenant, string kind, string message,
         DateTimeOffset now, CancellationToken cancellationToken) {
-        await work.AddHistoryAsync([
-            new DeviceHistoryDraft {
-                DeviceId = deviceId, Kind = kind, At = now,
-                Message = Text(message, DeviceReportEntry.MaxMessageLength)
-            }
-        ], cancellationToken).ConfigureAwait(false);
-        work.Announce(DeviceChange.OfWork(deviceId, tenant));
+        await work.AddAsync(deviceId, tenant, kind, Text(message, DeviceReportEntry.MaxMessageLength), now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     // As PostgreSQL can store it: without the null character, and cut between two characters.
@@ -283,7 +279,7 @@ internal sealed class DeviceUpdateService(
 
     private async ValueTask<DeviceRolloutCountsRow> CountAsync(DeviceRolloutRow rollout, CancellationToken cancellationToken) {
         return (await session.QueryFirstOrDefaultAsync<DeviceRolloutCountsRow>(
-            $"{DeviceRolloutCounts.ForDecision(DeviceTimes.Now(time) - options.ReturnsWithin)} WHERE o.id = {rollout.Id}",
+            $"{DeviceRolloutCounts.ForDecision(CommandTimes.Now(time) - options.ReturnsWithin)} WHERE o.id = {rollout.Id}",
             cancellationToken).ConfigureAwait(false))!;
     }
 }

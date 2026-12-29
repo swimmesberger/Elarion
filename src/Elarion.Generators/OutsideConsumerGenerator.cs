@@ -120,6 +120,9 @@ public sealed class OutsideConsumerGenerator : IIncrementalGenerator {
             var prefix = module.Namespace.Length > 0 ? $"global::{module.Namespace}." : "global::";
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName, ModuleDefaultsEmitter.AddOutsideConsumersMethod, "OutsideConsumers",
                 $"{prefix}{className}.{methodName}(services);");
+            ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName,
+                ModuleDefaultsEmitter.RecordOutsideConsumerUsesMethod, "OutsideConsumerUses",
+                pair.Value.Select(consumer => CapabilityUseEmission.OfModule("Queues", module.Name, consumer.TypeName)));
         }
 
         void Refuse(OutsideInfo consumer, string problem) {
@@ -145,13 +148,8 @@ public sealed class OutsideConsumerGenerator : IIncrementalGenerator {
         sb.AppendLine("{");
         sb.AppendLine($"    public static {ModuleDefaultsEmitter.ServiceCollectionFqn} {methodName}(this {ModuleDefaultsEmitter.ServiceCollectionFqn} services)");
         sb.AppendLine("    {");
-        foreach (var consumer in consumers) {
+        foreach (var consumer in consumers)
             AppendDescriptor(sb, consumer);
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Queues, "
-                + $"Module = {SourceLiterals.String(module.Name)}, Handler = {SourceLiterals.String(consumer.TypeName)} }});");
-        }
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");

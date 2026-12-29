@@ -1,13 +1,36 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Bidirectional client-connection kernel for Elarion: the node-local connection registry with lifecycle observer dispatch, the client-events bridge that makes any connection adapter a peer delivery leg of SSE, and client calls that ask one connected client and wait for its answer — transport-neutral by design (ADR-0053, ADR-0282).</Description>
+    <Description>Bidirectional client-connection kernel for Elarion: the node-local connection registry with lifecycle observer dispatch, the client-events bridge that makes any connection adapter a peer delivery leg of SSE, client calls that ask one connected client and wait for its answer, on whichever node of the host's PostgreSQL database it is connected (ADR-0282), and raw TCP endpoints and outbound connections, whose framing the adapter owns (ADR-0053). WebSockets are in Elarion.Connections.AspNetCore.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
+  </ItemGroup>
+
+  <!-- The queries are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The calls are rows, written against the SQL session (ADR-0145), and the nodes wake each other with its hints. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <!-- Starts what the relay runs for itself without the creator's execution context (spec 0086, FR-042). -->
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+    <!-- How long one send may take, the same rule on every adapter (spec 0110, FR-024). -->
+    <Compile Include="..\Shared\SendDeadline\**\*.cs" LinkBase="SendDeadline"/>
   </ItemGroup>
 
 </Project>

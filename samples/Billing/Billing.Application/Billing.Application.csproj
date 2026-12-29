@@ -18,7 +18,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
     <!-- Framework audit trail (ADR-0045, ADR-0145): the durable trail on the SQL session, with its own migration
          stream. Handlers opt in with [Auditable]. -->
-    <ProjectReference Include="..\..\..\src\Elarion.Auditing.PostgreSql\Elarion.Auditing.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Auditing\Elarion.Auditing.csproj"/>
     <!-- Declarative request validation (ADR-0027): referencing Elarion.Validation is what activates the
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
          IValidatableInfoResolvers wired through each module's ConfigureDefaultServices. -->

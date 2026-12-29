@@ -51,7 +51,6 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger,
         IReadOnlyList<string>? modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(options);
-        MigrationTableName.Validate(options.HistoryTableName);
         _options = options;
         _modulesWithoutSchema = modulesWithoutSchema ?? [];
         _advisoryLockKey = advisoryLockKey;
@@ -72,6 +71,9 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
         try {
             // Before anything is locked or changed: a server older than 16 is refused (ADR-0177).
             PostgreSqlServerVersion.EnsureSupported(connection);
+            // The plan works in the system scope, which a pooler would hand to whichever client comes next (ADR-0321).
+            if (_tenantRows && !await ServerSession.IsOwnAsync(connection, cancellationToken))
+                throw SqlTenantRowsSetting.NotOneSession();
             if (exclusive) {
                 await AcquireLockAsync(connection, cancellationToken);
                 if (_schema is not null) await EnsureSchemaAsync(connection, _schema, cancellationToken);

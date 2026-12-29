@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,10 +7,12 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// What the test support asks of the job store (spec 0068, FR-049): the jobs of a command as a session sees them, and a
-/// run of the due ones on the calling test. The job store implements and registers it, so the test support needs no reference to the store's package: a host without it has
-/// no implementation, and the test support says what to reference.
+/// run of the due ones on the calling test. The job store implements and registers it, so the test support needs no reference to
+/// the store's package: a host without it has no implementation, and the test support says what to reference. Not for an
+/// application, whose tests use <c>ElarionTestFixture.Jobs</c>.
 /// </summary>
-internal interface IJobTestSupport {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface IJobTestSupport {
     /// <summary>
     /// The jobs of <paramref name="commandType"/> and its former names, oldest first, as the SQL session of
     /// <paramref name="services"/> sees them: the committed ones from a scope of its own, and the ones of an open
@@ -59,10 +62,12 @@ internal interface IJobTestSupport {
 /// <summary>A job as <see cref="IJobTestSupport.ListAsync"/> found it, with its command read back.</summary>
 /// <param name="Job">The job.</param>
 /// <param name="Command">Its command, as the worker would dispatch it.</param>
-internal sealed record JobListing(JobInfo Job, object Command);
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed record JobListing(JobInfo Job, object Command);
 
 /// <summary>One attempt <see cref="IJobTestSupport.RunDueAsync"/> made, and how it ended.</summary>
-internal sealed record JobAttemptReport {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed record JobAttemptReport {
     /// <summary>The job after the attempt.</summary>
     public required JobInfo Job { get; init; }
 

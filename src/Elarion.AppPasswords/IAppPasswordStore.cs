@@ -1,7 +1,9 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.AppPasswords;
 
 /// <summary>
-/// Where app passwords are kept (ADR-0111). <c>Elarion.AppPasswords.PostgreSql</c> provides the durable store on the
+/// Where app passwords are kept (ADR-0111). <c>AddElarionPostgreSqlAppPasswords</c> registers the durable store on the
 /// application's database, with or without EF Core, <c>AddElarionInMemoryAppPasswordStore()</c> one for tests. An application whose
 /// credentials live elsewhere replaces the scheme's credential check instead and needs no store.
 /// </summary>
@@ -9,6 +11,7 @@ namespace Elarion.AppPasswords;
 /// A store that serves service accounts implements <see cref="IServiceAccountStore"/> as well. One that does not returns
 /// no <see cref="AppPasswordRecord.ServiceAccount"/>, so a service account's app password is refused (ADR-0256).
 /// </remarks>
+[UsesCapability(ElarionCapability.AppPasswords)]
 public interface IAppPasswordStore {
     /// <summary>
     /// Adds <paramref name="record"/> unless its owner already holds <paramref name="maxPerOwner"/> app passwords that were

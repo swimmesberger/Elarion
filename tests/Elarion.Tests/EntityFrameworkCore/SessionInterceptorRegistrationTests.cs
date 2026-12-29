@@ -17,7 +17,7 @@ namespace Elarion.Tests.EntityFrameworkCore;
 public sealed class SessionInterceptorRegistrationTests {
     [Fact]
     public async Task TheInterceptors_AreAttachedByTheTenantSetting() {
-        var interceptors = await InterceptorsAsync(static services => services.AddSingleton(SqlTenantRowsSetting.Instance));
+        var interceptors = await InterceptorsAsync(static services => services.AddSingleton(new SqlTenantRowsSetting(static _ => 0)));
 
         interceptors.Should().ContainSingle(static interceptor => interceptor is SessionStatementCommandInterceptor);
         interceptors.Should().ContainSingle(static interceptor => interceptor is SessionStatementConnectionInterceptor);

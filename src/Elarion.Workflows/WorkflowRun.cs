@@ -3,9 +3,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
-using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
 using Elarion.Pipeline;
 using Elarion.Retries;
@@ -533,10 +534,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             value = JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<T>());
             return null;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             return AppError.Internal(
-                $"The recorded value of '{record.Name}' of the run {RunId} cannot be read as '{typeof(T).FullName}': "
-                + ex.Message, WorkflowErrors.AnswerUnreadable);
+                $"This build cannot read the recorded value of '{record.Name}' of the run {RunId}: "
+                + UnreadablePayloadException.Of(ex, typeof(T), context.Json.Options).Message, WorkflowErrors.AnswerUnreadable);
         }
     }
 
@@ -645,10 +646,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             answer = Result<TResponse>.Success(JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<TResponse>())!);
             return null;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+        catch (Exception ex) {
             return AppError.Internal(
-                $"The recorded answer of the step '{record.Name}' of the run {RunId} cannot be read as "
-                + $"'{typeof(TResponse).FullName}': {ex.Message}", WorkflowErrors.AnswerUnreadable);
+                $"This build cannot read the recorded answer of the step '{record.Name}' of the run {RunId}: "
+                + UnreadablePayloadException.Of(ex, typeof(TResponse), context.Json.Options).Message, WorkflowErrors.AnswerUnreadable);
         }
     }
 
@@ -1056,7 +1057,10 @@ internal enum WorkflowMismatchCause {
     StepsDiffer,
 
     /// <summary>A recorded answer, or a signal's value, cannot be read as the type the method asks for.</summary>
-    AnswerUnreadable
+    AnswerUnreadable,
+
+    /// <summary>The run's input cannot be read, so its method cannot be called (spec 0161, FR-032).</summary>
+    InputUnreadable
 }
 
 /// <summary>
@@ -1064,8 +1068,8 @@ internal enum WorkflowMismatchCause {
 /// and the sentence a stalled run keeps as its reason.
 /// </summary>
 /// <param name="Cause">Why it does not fit.</param>
-/// <param name="Position">The place, from 1: the number of the step the method asked for, or of the unreadable record.</param>
-/// <param name="Recorded">The record's name: the one not asked for, or the one that does not read.</param>
+/// <param name="Position">The place, from 1: the number of the step the method asked for, or of the unreadable record; 0 for the input.</param>
+/// <param name="Recorded">The record's name: the one not asked for, or the one that does not read; empty for the input.</param>
 /// <param name="Asked">What the method asked for there; <see langword="null"/> when it returned, or for an unreadable answer.</param>
 /// <param name="Reason">The sentence that names them.</param>
 internal sealed record WorkflowMismatch(
@@ -1098,6 +1102,20 @@ internal static class WorkflowRunErrors {
     public static WorkflowRunEnd Unreadable(AppError unreadable, WorkflowStepRow record) {
         return WorkflowRunEnd.Differs(unreadable,
             new WorkflowMismatch(WorkflowMismatchCause.AnswerUnreadable, record.Position, record.Name, null, unreadable.Message));
+    }
+
+    /// <summary>
+    /// The end of an advance that cannot read the run's input. A node of another build may read it, so the run stalls; a test
+    /// has one build, so its drain fails the run.
+    /// </summary>
+    public static WorkflowRunEnd InputUnreadable(WorkflowRunContext context, Exception why) {
+        var error = AppError.Internal(
+            $"This build cannot read the stored input of the run {context.Run.Id}: "
+            + UnreadablePayloadException.Of(why, context.Workflow.InputType, context.Json.Options).Message,
+            "workflow.input_unreadable");
+        return context.Message.IsTestDrain
+            ? WorkflowRunEnd.Fail(error)
+            : WorkflowRunEnd.Differs(error, new WorkflowMismatch(WorkflowMismatchCause.InputUnreadable, 0, "", null, error.Message));
     }
 
     /// <summary>The method asked for <paramref name="asked"/> where the record has <paramref name="recorded"/>.</summary>

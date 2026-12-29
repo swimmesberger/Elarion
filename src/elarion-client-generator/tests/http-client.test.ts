@@ -129,6 +129,19 @@ describe('HTTP endpoint client (ADR-0219)', () => {
     expect([file.name, file.type, await file.text()]).toEqual(['Auszüge.pdf', 'application/pdf', '%PDF'])
   })
 
+  it('spec 0162, FR-006: throws RpcResultValidationError for an answer without a known member, and passes one with a new member', async () => {
+    const http = await load()
+    const api = (answer: unknown) => http.createHttpApi({fetch: async () => json(answer)}).banking
+
+    await expect(api([{id: 'a', currency: 'EUR'}]).findStatements({})).resolves.toEqual([{id: 'a'}])
+    await expect(api([{id: 'a'}, {currency: 'EUR'}]).findStatements({})).rejects.toMatchObject({
+      name: 'RpcResultValidationError', method: 'banking.findStatements', readOnly: true, cause: {issues: [{path: [1, 'id']}]},
+    })
+    await expect(api({}).importStatement({file: new File(['x'], 'x.pdf'), accountId: 1})).rejects.toMatchObject({
+      name: 'RpcResultValidationError', readOnly: false,
+    })
+  })
+
   it('spec 0065, P1 2: refuses params over a declared limit before sending, keyed like a server validation error', async () => {
     const http = await load()
     const fetch = vi.fn<Fetch>()

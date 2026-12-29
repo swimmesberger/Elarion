@@ -6,9 +6,13 @@ namespace Elarion.Coordination;
 /// What a database brings for a host with several nodes (ADR-0300). The PostgreSQL package registers one. An application that
 /// wants another channel, such as Redis, registers an <see cref="INodeHints"/> and needs none of this.
 /// </summary>
-internal interface INodeHintsProvider {
-    /// <summary>The hints that travel through the database. Called once, and only when the host says that it has several nodes.</summary>
-    INodeHints Create();
+public interface INodeHintsProvider {
+    /// <summary>
+    /// The hints that travel through the database. Called once, and only when the host says that it has several nodes.
+    /// <see langword="null"/> when the host named no database to connect to: the start check refuses that host and says what is
+    /// missing, and until then its hints stay in the process.
+    /// </summary>
+    INodeHints? Create();
 
     /// <summary>
     /// The names of the other nodes that are connected to the database now. A node that is set up as the only one asks, to warn

@@ -369,8 +369,9 @@ public sealed class WebhookReceiverTests(ReceiverFixture fixture) : IClassFixtur
         Assert.Equal((1, 1), (await host.MessagesAsync(), await host.RememberedAsync()));
     }
 
+    // Under each of its names: a node of the version before a rename claims the former one alone.
     [Fact]
-    public async Task Spec0160_FR014_WhileAnotherCallWithItsId_IsNotDone_TheSenderIsAskedToComeAgain() {
+    public async Task Spec0160_FR014_WhileAnotherCallWithItsId_IsNotDone_TheSenderIsAskedToComeAgain_AfterSeconds() {
         await using var host = await ReceiverTestHost.StartAsync(fixture);
         await using (var other = new NpgsqlConnection(host.ConnectionString)) {
             await other.OpenAsync(Ct);
@@ -378,14 +379,20 @@ public sealed class WebhookReceiverTests(ReceiverFixture fixture) : IClassFixtur
             await using var claim = new NpgsqlCommand(
                 """
                 INSERT INTO elarion_idempotency_keys (operation, scope, owner, key, fingerprint, completed, is_failure, created_on_utc, version)
-                VALUES ('webhooks.receive', 'global', 'payments', 'msg_1', '', false, false, now(), 1)
+                VALUES ('webhooks.receive', 'global', 'old-payments', 'msg_1', '', false, false, now(), 1),
+                       ('webhooks.receive', 'global', 'payments', 'msg_2', '', false, false, now(), 1)
                 """, other, transaction);
             await claim.ExecuteNonQueryAsync(Ct);
-            Assert.Equal(503, await host.SendAsync(Body));
+            var started = Stopwatch.GetTimestamp();
+            var answers = await Task.WhenAll(host.SendAsync(Body), host.SendAsync(Body, "msg_2"));
+            Assert.Equal([503, 503], answers);
+            // Well under the 30 seconds after which the driver gives up by itself.
+            Assert.InRange(Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromSeconds(20));
         }
 
         Assert.Equal(200, await host.SendAsync(Body));
-        Assert.Equal(1, await host.MessagesAsync());
+        Assert.Equal(200, await host.SendAsync(Body, "msg_2"));
+        Assert.Equal(2, await host.MessagesAsync());
     }
 
     [Theory]

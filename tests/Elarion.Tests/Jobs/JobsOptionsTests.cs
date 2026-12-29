@@ -85,7 +85,7 @@ public sealed class JobsOptionsTests {
     private static QueuesOptions Options(
         IEnumerable<KeyValuePair<string, string?>> configuration, Action<QueuesOptions>? configure = null) {
         var root = new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();
-        using var services = new ServiceCollection().AddElarionQueues(root, configure).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton<IConfiguration>(root).AddElarionQueues(configure).BuildServiceProvider();
 
         return services.GetRequiredService<IOptions<QueuesOptions>>().Value;
     }

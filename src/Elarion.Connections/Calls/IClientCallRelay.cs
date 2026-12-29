@@ -4,7 +4,7 @@ namespace Elarion.Connections;
 
 /// <summary>
 /// Brings a client call to a connection of another node. Without one <see cref="IClientCalls"/> reaches the connections of
-/// its own node; <c>Elarion.Connections.PostgreSql</c> registers one for the nodes that share a database.
+/// its own node; <c>AddElarionPostgreSqlClientCalls</c> registers one for the nodes that share a database.
 /// </summary>
 public interface IClientCallRelay {
     /// <summary>Asks the other nodes for the target and waits for the answer.</summary>

@@ -18,8 +18,7 @@ public sealed class JournalsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        // A host that registered the journals itself, with its own options, keeps them.
-        if (elarion.Database is { IsSql: true } && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IJournalStore)))
-            elarion.Services.AddElarionJournals(elarion.Configuration);
+        if (elarion.Uses(ElarionCapability.Journals) && elarion.Database is { IsSql: true })
+            elarion.Services.AddElarionJournals();
     }
 }

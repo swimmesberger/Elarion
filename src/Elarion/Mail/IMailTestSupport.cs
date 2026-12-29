@@ -4,7 +4,7 @@ using Elarion.Abstractions.Mail;
 namespace Elarion.Mail;
 
 /// <summary>
-/// What the package <c>Elarion.Testing.Sql</c> asks a mail sender for (spec 0158, FR-044), so it references none. Not for an
+/// What the package <c>Elarion.Testing</c> asks a mail sender for (spec 0158, FR-044), so it references none. Not for an
 /// application, whose tests use <c>ElarionTestFixture.Mail</c>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

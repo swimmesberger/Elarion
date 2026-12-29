@@ -15,7 +15,7 @@ namespace Elarion.Generators;
 /// The loop is still right in a job that only reads, or that builds one result over all tenants; such a call suppresses
 /// the warning with a reason. Only a call in the class that declares <c>[Job]</c>, or in a class nested in it, is seen: a
 /// loop in a service the handler calls is not. The analyzer does nothing in a compilation that does not reference
-/// <c>Elarion.Sql.Tenancy</c>.
+/// <c>Elarion.Sql</c>.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TenantLoopInJobAnalyzer : DiagnosticAnalyzer {

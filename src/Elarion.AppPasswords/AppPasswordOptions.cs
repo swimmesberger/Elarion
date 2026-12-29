@@ -1,11 +1,11 @@
 namespace Elarion.AppPasswords;
 
 /// <summary>
-/// The app-password settings, bound by <c>AddElarionAppPasswords(configuration)</c> from the <see cref="SectionName"/>
-/// section, for example <c>AppPasswords:MaxPerUser</c>.
+/// The app-password settings, read from the <see cref="SectionName"/> section of the host's configuration, for example
+/// <c>AppPasswords:MaxPerUser</c>.
 /// </summary>
 public sealed class AppPasswordOptions {
-    /// <summary>The conventional configuration section: <c>AppPasswords</c>.</summary>
+    /// <summary>The configuration section: <c>AppPasswords</c>.</summary>
     public const string SectionName = "AppPasswords";
 
     /// <summary>The longest app-password name <see cref="IAppPasswords.CreateAsync(AppPasswordOwner, string, AppPasswordScope, AppPasswordCreateOptions?, CancellationToken)"/> accepts: 200 characters.</summary>

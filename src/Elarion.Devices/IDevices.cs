@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 
 namespace Elarion.Devices;
@@ -29,6 +30,7 @@ namespace Elarion.Devices;
 /// return await devices.IssueCodeAsync(created.Value.Id, cancellationToken: ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDevices {
     /// <summary>Creates a <see cref="DeviceState.Pending"/> device.</summary>
     ValueTask<Result<Device>> CreateAsync(DeviceCreateOptions create, CancellationToken cancellationToken = default);

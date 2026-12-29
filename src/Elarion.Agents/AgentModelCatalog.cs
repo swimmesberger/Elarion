@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Agents;
@@ -26,6 +27,7 @@ public sealed record AgentModelInfo {
 /// The models of the model endpoint (ADR-0207 decision 9): read from its <c>GET /v1/models</c> at run time and kept for
 /// <see cref="AgentsOptions.ModelListCacheDuration"/>; limits configured for a model win over the endpoint's.
 /// </summary>
+[UsesCapability(ElarionCapability.Agents)]
 public sealed class AgentModelCatalog : IDisposable {
     private readonly AgentsOptions _options;
     private readonly TimeProvider _time;

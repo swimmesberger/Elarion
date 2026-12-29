@@ -46,6 +46,21 @@ internal sealed class QueueCatalogExpiryMigration : ICodeMigration {
     }
 }
 
+/// <summary>Version 3: what <see cref="QueueUnreadableMigration"/> adds in every other store.</summary>
+internal sealed class QueueCatalogUnreadableMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Let messages of the application's own store that a node cannot read wait for one that can";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(QueuesMigrations.Unreadable(context, QueueTables.OwnMessages), cancellationToken);
+    }
+}
+
 /// <summary>Version 4: what <see cref="QueueKeysMigration"/> adds in every other store.</summary>
 internal sealed class QueueCatalogKeysMigration : ICodeMigration {
     /// <inheritdoc />

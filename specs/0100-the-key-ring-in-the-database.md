@@ -48,9 +48,13 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 - **Given** that refusal,
   **when** the host starts again with master key A,
   **then** every secret can be read.
-- **Given** a host outside Development without a master key,
+- **Given** a host outside Development without a master key and without another place for its key ring,
   **when** it starts,
   **then** it refuses to start, says which configuration key is missing and which command makes a master key.
+- **Given** a host outside Development that uses the package for protected columns, keeps its key ring in a place of its own
+  (`PersistKeysTo…`) and has no master key,
+  **when** it starts on a database without a key ring,
+  **then** it starts and its key ring stays where it is; **when** the database holds a key ring, **then** it refuses to start.
 - **Given** a master key that lost its last character when it was copied,
   **when** the host starts,
   **then** the message says that the key is damaged, not that it is the wrong one.
@@ -158,7 +162,8 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 
 - **FR-013**: A master key MUST be made by the application's command from 32 random bytes. The host MUST refuse any other
   text as a master key, and MUST tell a damaged master key from a text that never was one.
-- **FR-014**: Outside Development, a host without a master key MUST refuse to start.
+- **FR-014**: Outside Development, a host without a master key MUST refuse to start, unless it configured another place for its
+  key ring and the database holds none. Then its key ring MUST stay in that place.
 - **FR-015**: A host MUST refuse to start when an entry of the key ring does not open with the master keys it holds.
   The message MUST name the master key ids in the database and the ones the host holds.
 - **FR-016**: While an entry does not open, the host MUST NOT write to the key ring, neither at start nor while it runs.
@@ -190,7 +195,7 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 
 ### Taking over a key ring
 
-- **FR-026**: While a host still configures another place for its key ring, every entry there that the database does not
+- **FR-026**: While a host with a master key still configures another place for its key ring, every entry there that the database does not
   have MUST be taken over at start, whichever place it is and however it was encrypted. The old place MUST NOT be changed.
 - **FR-027**: If an entry of the old key ring cannot be decrypted, the host MUST refuse to start and name it.
 - **FR-028**: When an old key ring is taken over and the host never set an application name, the host MUST refuse to start
@@ -208,8 +213,7 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 
 ### Databases
 
-- **FR-032**: On SQLite, a host outside Development that references the package MUST refuse to start and name what to use
-  instead.
+- **FR-032**: On SQLite, a host outside Development with a master key MUST refuse to start and name what to use instead.
 
 ## Success criteria
 
@@ -237,7 +241,10 @@ Terms: [Key ring, Master key, Master key id](../GLOSSARY.md). The design and the
 
 Confirmed with the approval on 2026-12-27. Each has its reasons in the ADR.
 
-- Referencing the package moves the key ring; there is no call to make.
+- Referencing the package and setting a master key moves the key ring; there is no call to make. Until 2026-12-28 the reference
+  alone did. It changed when the store went into the package of protected columns
+  ([ADR-0306](../docs/decisions/0306-a-reference-makes-a-default-available-and-a-use-registers-it.md), point 7), whose hosts may keep
+  their key ring elsewhere.
 - Only a generated master key is accepted, not one from `openssl` or a vault's generator.
 - The old copies are deleted by a command, not by themselves.
 - In Development a host without a master key starts.

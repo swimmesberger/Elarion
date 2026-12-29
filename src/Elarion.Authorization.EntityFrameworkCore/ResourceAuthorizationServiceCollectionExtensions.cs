@@ -16,7 +16,7 @@ public static class ResourceAuthorizationServiceCollectionExtensions {
     /// <c>[ResourceFilter(Shared = true)]</c> rule queries. The context maps them with
     /// <c>modelBuilder.ApplyElarionResourceGrants()</c>; the table, the <c>IResourceGrantStore</c> that writes it and the
     /// grants-backed <c>[RequireResource]</c> point check come from <c>AddElarionPostgreSqlResourceGrants()</c>
-    /// (<c>Elarion.Authorization.PostgreSql</c>, ADR-0145).
+    /// (<c>Elarion.Sql.PostgreSql</c>, ADR-0145).
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <typeparam name="TDbContext">The context whose model includes <see cref="ResourceGrantEntity"/>.</typeparam>

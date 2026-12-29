@@ -45,15 +45,19 @@ internal sealed class WebhookIntake(IServiceScopeFactory scopes) {
         var keys = receiver.Aliases.Append(receiver.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(name => new IdempotencyStoreKey(Operation, IdempotencyScope.Global,
                 Fit(webhook.Account is null ? name : $"{name}/{webhook.Account}", MaxOwner), Fit(webhook.Id, MaxKey))).ToArray();
-        await using var work = await services.GetRequiredService<IUnitOfWork>()
-            .BeginAsync(new UnitOfWorkOptions { LockTimeout = WebhookTimes.WaitForOther }, ct).ConfigureAwait(false);
-        foreach (var key in keys) {
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+        var brief = new UnitOfWorkOptions { LockTimeout = WebhookTimes.WaitForOther };
+        await using var work = await unitOfWork.BeginAsync(brief, ct).ConfigureAwait(false);
+        for (var i = 0; i < keys.Length; i++) {
+            // A claim takes the limit of the wait back when it is through, so each one after the first gets its own.
+            await using var claim = i == 0 ? null : await unitOfWork.BeginAsync(brief, ct).ConfigureAwait(false);
             // A sender that repeats an id with another body repeats it, so there is no fingerprint.
-            var begun = await ids.TryBeginAsync(key, "", IdempotencyConflictBehavior.WaitThenReplay, ct).ConfigureAwait(false);
-            if (begun.Status == IdempotencyBeginStatus.Began) continue;
+            var begun = await ids.TryBeginAsync(keys[i], "", IdempotencyConflictBehavior.WaitThenReplay, ct).ConfigureAwait(false);
+            // Nothing is committed, so what was claimed until here goes back.
+            if (begun.Status != IdempotencyBeginStatus.Began)
+                return begun.Status == IdempotencyBeginStatus.Replay ? WebhookIntakeResult.Repeated : WebhookIntakeResult.Busy;
 
-            await work.RollbackAsync(ct).ConfigureAwait(false);
-            return begun.Status == IdempotencyBeginStatus.Replay ? WebhookIntakeResult.Repeated : WebhookIntakeResult.Busy;
+            if (claim is not null) await claim.CommitAsync(ct).ConfigureAwait(false);
         }
 
         await receiver.EnqueueAsync(services, webhook, ct).ConfigureAwait(false);

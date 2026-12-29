@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
@@ -18,7 +19,8 @@ namespace Elarion.Pipeline;
 /// unit of work rolled back, so it is synchronous and free of I/O; it records the counter, an in-memory add. The
 /// warning is written by <see cref="Report{TResponse}"/>, after the rollback.
 /// </remarks>
-internal static class UnitOfWorkFailureAnswers {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class UnitOfWorkFailureAnswers {
     internal const string StaleRowMessage = "The record was changed by someone else. Reload it and try again.";
 
     internal const string ContendedMessage =
@@ -127,7 +129,12 @@ internal static class UnitOfWorkFailureAnswers {
 /// The answer to an exception that ended a unit of work: the failed result, the concurrency failure kind if it was one,
 /// and whether the framework's default gave it (rather than an application's translator).
 /// </summary>
-internal readonly record struct UnitOfWorkFailureAnswer<TResponse>(
+/// <param name="Failure">The failed result.</param>
+/// <param name="Kind">The concurrency failure, or <see langword="null"/>.</param>
+/// <param name="Handler">The handler whose unit of work ended.</param>
+/// <param name="ByDefault">Whether the framework answered, and no translator.</param>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly record struct UnitOfWorkFailureAnswer<TResponse>(
     TResponse Failure,
     ConcurrencyFailureKind? Kind,
     HandlerMetadata Handler,

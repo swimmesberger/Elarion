@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Idempotency;
 
 /// <summary>The fully-qualified key an idempotency record is stored under: an operation, a scope, an owner, and the key value.</summary>
@@ -12,9 +14,10 @@ public readonly record struct IdempotencyStoreKey(string Operation, IdempotencyS
 
 /// <summary>
 /// The atomic idempotency-record store. Implementations claim, complete, abandon, and purge keys; the durable
-/// PostgreSQL implementation (<c>Elarion.Idempotency.PostgreSql</c>, on the SQL session) writes the record in the
+/// PostgreSQL implementation (<c>Elarion.Sql.PostgreSql</c>, on the SQL session) writes the record in the
 /// caller's transaction and relies on a database unique constraint to serialize concurrent duplicates across nodes.
 /// </summary>
+[UsesCapability(ElarionCapability.Idempotency)]
 public interface IIdempotencyStore {
     /// <summary>
     /// Attempts to claim <paramref name="key"/> within the ambient unit-of-work. On a first-seen key it records

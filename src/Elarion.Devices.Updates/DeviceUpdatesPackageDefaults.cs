@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.Devices.Updates.Operations;
+using Elarion.Hosting.Defaults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -9,40 +10,40 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Elarion.Devices.Updates;
 
 /// <summary>
-/// What <c>Elarion.Devices.Updates</c> adds to a host composed with <c>AddElarion</c> (ADR-0152): the start check that refuses
-/// a host which has the module <c>DeviceUpdates</c> and did not call <c>AddElarionDeviceUpdates</c>, or has no devices on
-/// PostgreSQL.
+/// The default registration of <c>Elarion.Devices.Updates</c> (ADR-0152): a host on PostgreSQL gets the store of releases, beside the
+/// devices, as soon as something uses it. A host that runs such a use refuses to start without the public key of its build.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
 /// call it.</remarks>
 public sealed class DeviceUpdatesPackageDefaults : IElarionPackageDefaults {
-    internal const string Missing =
-        "Module DeviceUpdates rolls device software out, and nothing is registered for it: call "
-        + "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem)) beside AddElarionPostgreSqlDevices(), or switch the "
-        + "module off by naming it in [assembly: SwitchableModules(\"DeviceUpdates\")] and setting "
-        + "Modules:DeviceUpdates:Enabled to false.";
-
-    // It stands in until the host registers the real one, so that the host is refused with the sentence above.
-    private static readonly Func<IServiceProvider, IDeviceReleases> Placeholder =
-        static _ => throw new InvalidOperationException(Missing);
+    internal const string OtherStore =
+        "Device updates keep their rollouts beside the devices in PostgreSQL, and the host registers another store of devices. "
+        + "Remove that registration: on PostgreSQL the host registers the devices by itself.";
 
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        var services = elarion.Services;
-        if (services.All(static descriptor =>
-                descriptor.IsKeyedService || descriptor.ServiceType != typeof(ListDeviceReleasesHandler)))
+        // Releases the host keeps itself bring their own store, and need no table beside it.
+        if (!elarion.Uses(ElarionCapability.DeviceUpdates)
+            || elarion.Database is not { Kind: ElarionDatabaseKind.PostgreSql }
+            || elarion.Services.Any(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IDeviceReleases)
+                                                         && descriptor.ImplementationType != typeof(DeviceReleaseService)))
             return;
 
-        services.TryAddScoped(Placeholder);
-        services.AddElarionAuditing();
-        elarion.CheckAtStart(_ => ReferenceEquals(Last(services, typeof(IDeviceReleases))?.ImplementationFactory, Placeholder)
-                                  || Last(services, typeof(IDeviceStore))?.ImplementationType != typeof(PostgreSql.PostgreSqlDeviceStore)
-            ? Missing
-            : null);
+        // It brings the devices too when their own default did not run yet.
+        HostRegistrations.Keep(elarion.Services, static services => services.AddElarionDeviceUpdates(), typeof(IDeviceUpdates),
+            typeof(IDeviceCredentials), typeof(IDeviceConfigurations), typeof(IDeviceCommands), typeof(IDeviceCalls));
+        elarion.CheckAtStart(Gap);
     }
 
-    private static ServiceDescriptor? Last(IServiceCollection services, Type type) {
-        return services.LastOrDefault(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == type);
+    // Only the host knows the key its build signs with, and only a node that runs the module needs it.
+    private static string? Gap(IServiceProvider provider) {
+        if (!provider.GetServices<ElarionCapabilityUse>().Any(static use => use is { Capability: ElarionCapability.DeviceUpdates, IsRequired: true }))
+            return null;
+
+        // The devices are rows beside the rollouts exactly when they can be noted about.
+        return provider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IDeviceNotes))
+            ? provider.GetRequiredService<DeviceUpdateOptions>().Problem()
+            : OtherStore;
     }
 }

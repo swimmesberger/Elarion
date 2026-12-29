@@ -116,6 +116,8 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 Use(e, ElarionCapability.Auditing);
                 Use(e, ElarionCapability.Idempotency);
                 Use(e, ElarionCapability.Transactions);
+                Use(e, ElarionCapability.Jobs);
+                Use(e, ElarionCapability.IntegrationEvents);
                 JobsPackageDefaults.Register(e);
                 MessagingJournalsPackageDefaults.Register(e);
                 PostgreSqlIdempotencyPackageDefaults.Register(e);

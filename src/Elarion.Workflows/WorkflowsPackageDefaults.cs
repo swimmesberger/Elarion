@@ -18,8 +18,7 @@ public sealed class WorkflowsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { IsSql: true }
-            && elarion.Services.All(static descriptor => descriptor.ServiceType != typeof(IWorkflows)))
-            elarion.Services.AddElarionWorkflows(elarion.Configuration);
+        if (elarion.Uses(ElarionCapability.Workflows) && elarion.Database is { IsSql: true })
+            elarion.Services.AddElarionWorkflows();
     }
 }

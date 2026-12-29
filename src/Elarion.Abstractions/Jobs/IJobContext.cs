@@ -64,7 +64,6 @@ public interface IJobContext {
     /// </summary>
     static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(2);
 
-
     /// <summary>Whether this scope runs a job.</summary>
     bool IsJob { get; }
 
@@ -106,6 +105,19 @@ public interface IJobContext {
     /// </code>
     /// </example>
     DateTimeOffset? PlannedFor { get; }
+
+    /// <summary>
+    /// The type of the command the job of this scope runs, by which a job is known (<see cref="JobDescriptor.CommandType"/>);
+    /// <see langword="null"/> outside a job.
+    /// </summary>
+    Type? CommandType { get; }
+
+    /// <summary>
+    /// The name of the job this scope runs, when its schedule runs it once in every store of the host;
+    /// <see langword="null"/> otherwise, as on a host with one store. Code that would visit every store itself refuses to
+    /// start in such a job, as the loop across tenants does (spec 0069, FR-023).
+    /// </summary>
+    string? ScheduledInEveryStore { get; }
 
     /// <summary>
     /// Stores how far the running job is, so that <see cref="IJobs.GetAsync"/> and the operations of the Jobs module
