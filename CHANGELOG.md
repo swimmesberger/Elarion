@@ -2189,6 +2189,8 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A report of a job's progress is one statement** (`Elarion.Jobs`) instead of two: the update itself asks whether the job is still this
+  run's. Nothing changes for an application.
 - **An advance of a workflow run commits once less** (`Elarion.Workflows`, `Elarion.Queues`, ADR-0325). It no longer starts with a
   transaction of its own, and each step's transaction checks that the message is still this worker's. Another worker cannot take a run
   over while one of its steps is committing. `Advances` of a run counts an advance from its first write, so one whose node died before
