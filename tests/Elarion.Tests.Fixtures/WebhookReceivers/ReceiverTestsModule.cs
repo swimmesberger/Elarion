@@ -79,7 +79,7 @@ public sealed class GitHubScheme : IWebhookScheme {
     public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) {
         var signature = request.Header("X-Hub-Signature-256")![Prefix.Length..];
         foreach (var secret in secrets)
-            if (WebhookSignature.MatchesHex(Encoding.UTF8.GetBytes(secret), request.Body.Span, signature))
+            if (WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), request.Body.Span).MatchesHex(signature))
                 return new VerifiedWebhook(Convert.ToHexStringLower(SHA256.HashData(request.Body.Span)), request.Header("X-GitHub-Event") ?? "", null);
         return null;
     }
@@ -93,13 +93,14 @@ public sealed class StripeScheme : IWebhookScheme {
         if (!long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
 
         byte[] signed = [.. Encoding.UTF8.GetBytes(time + "."), .. request.Body.Span];
-        foreach (var secret in secrets)
-        foreach (var part in parts)
-            if (part[0] == "v1" && WebhookSignature.MatchesHex(Encoding.UTF8.GetBytes(secret), signed, part[1])) {
-                using var body = JsonDocument.Parse(request.Body);
-                return new VerifiedWebhook(body.RootElement.GetProperty("id").GetString()!, body.RootElement.GetProperty("type").GetString()!,
-                    DateTimeOffset.FromUnixTimeSeconds(seconds));
-            }
+        foreach (var secret in secrets) {
+            var expected = WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), signed);
+            if (!parts.Any(part => part[0] == "v1" && expected.MatchesHex(part[1]))) continue;
+
+            using var body = JsonDocument.Parse(request.Body);
+            return new VerifiedWebhook(body.RootElement.GetProperty("id").GetString()!, body.RootElement.GetProperty("type").GetString()!,
+                DateTimeOffset.FromUnixTimeSeconds(seconds));
+        }
 
         return null;
     }

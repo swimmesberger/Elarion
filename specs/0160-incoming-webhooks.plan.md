@@ -24,9 +24,11 @@ The plan for [spec 0160](0160-incoming-webhooks.md). The decisions and the rejec
   signs no time; the endpoint compares every other one with the clock itself, so a scheme cannot forget it. `CheckHeaders(WebhookRequest)`
   answers nothing by default; a scheme that finds its headers missing or their time too old answers the reason, a `WebhookRefusal`, before
   the body is read, and the log has it. `WebhookRequest` has the method, one header by its name (nothing when it is missing or was sent
-  twice), `ReceivedAt`, which is now, and `Body` as `ReadOnlyMemory<byte>`. `WebhookSignature.MatchesHex` and `MatchesBase64` are the
-  comparison in constant time, for schemes of an application. A scheme is a class with a constructor without parameters: it gets everything
-  with the call, so there is nothing to inject.
+  twice), `ReceivedAt`, which is now, and `Body` as `ReadOnlyMemory<byte>`. `WebhookSignature.Of(key, content)` is the signature that is
+  expected, for schemes of an application, and `MatchesHex` and `MatchesBase64` compare it in constant time. It is an object and not one
+  method that hashes and compares, because a scheme calls that for each signature of a header: 600 of them over 1 MB took 215 ms of a
+  processor, for anybody who sends them. A scheme is a class with a constructor without parameters: it gets everything with the call, so
+  there is nothing to inject.
 - `IWebhookSources`, `WebhookSource(Secrets)` with an optional `TenantId`.
 - `ElarionCapability.WebhookReceivers`, with the next free number, for a module that declares a receiver.
 
@@ -43,7 +45,7 @@ Its members are the framework's and hold the sender's text as it came.
 | --- | --- |
 | `ELWHK010` (error) | The name is no path segment of lower-case letters, digits and `-`, or is used twice, or is taken: `deliver`, whose queue is that of the outgoing webhooks, and the options `path` and `maxbodybytes` beside the receivers in the configuration |
 | `ELWHK011` (error) | The type does not derive from `ReceivedWebhook`, has `[Queue]` too, or adds a required member |
-| `ELWHK012` (error) | `Scheme` is no concrete class with `IWebhookScheme` |
+| `ELWHK012` (error) | `Scheme` is no concrete class with `IWebhookScheme` that can be made without anything |
 | `ELWHK013` (warning) | The receiver is outside every module, or no handler takes it |
 
 ## Package, `Elarion.WebhookReceivers.AspNetCore`
@@ -66,7 +68,8 @@ requests, which a server does not send. A call:
 4. The scheme, then the time. A refusal: `401`, a log entry with the reason, a metric.
 5. A scope, in the tenant of the source if it names one, a unit of work, `IIdempotencyStore.TryBeginAsync` with the operation
    `webhooks.receive`, the scope `Global`, the owner `{receiver}/{account}`, the webhook's id, and the behaviour that waits for a concurrent
-   one.
+   one. Once more for each alias, in the order of the names: a webhook that was taken before a rename, or by a node of the former version,
+   is then found.
 6. `Began`: enqueue with `IQueueStore`, `CompleteAsync` with a retention of 30 days, or 365 without a signed time, commit: `200`. `Replay`:
    nothing, `200`. `InProgress`, which the store answers when the wait for the other call ran out: `503`, and the sender comes again.
 7. An exception of the database, or a tenant store that is not there: `503`.

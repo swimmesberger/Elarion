@@ -960,7 +960,7 @@ the Vite dev server and proxy the operations to the host.
   `webhook.Type` and deserializes `webhook.Body`. The package maps `POST /webhooks/payments`, checks the signature, takes each webhook once,
   answers at once and runs the handler from the queue `webhooks.payments`. Set the secret in `Elarion:WebhookReceivers:payments:Secrets`. Let the
   handler work under a key of the business, such as the payment's id. A sender that does not follow Standard Webhooks needs a class with
-  `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.MatchesHex`; several accounts need an `IWebhookSources`. It needs
+  `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.Of(key, content).MatchesHex(…)`, made once per secret; several accounts need an `IWebhookSources`. It needs
   PostgreSQL. In tests `host.SendWebhookAsync<PaymentWebhook>(json)` sends a signed one. See
   <https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**

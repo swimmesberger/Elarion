@@ -19,11 +19,14 @@ internal static class StandardWebhooks {
     public const string TimeHeader = "webhook-timestamp";
     public const string SignatureHeader = "webhook-signature";
 
+    /// <summary>The fewest bytes a secret may have, after the standard. Less is a word somebody typed, and can be guessed.</summary>
+    public const int MinKeyBytes = 24;
+
     /// <summary>The bytes a secret signs with, or <see langword="null"/> when it is none. The prefix may be missing, as in some settings pages.</summary>
     public static byte[]? KeyOf(string secret) {
         var text = secret.StartsWith(SecretPrefix, StringComparison.Ordinal) ? secret.AsSpan(SecretPrefix.Length) : secret;
         var key = new byte[text.Length];
-        return Convert.TryFromBase64Chars(text, key, out var length) && length > 0 ? key[..length] : null;
+        return Convert.TryFromBase64Chars(text, key, out var length) && length >= MinKeyBytes ? key[..length] : null;
     }
 
     /// <summary>What is signed.</summary>

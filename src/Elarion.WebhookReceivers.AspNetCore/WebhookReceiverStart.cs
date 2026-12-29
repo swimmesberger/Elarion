@@ -39,8 +39,8 @@ internal sealed class WebhookReceiverStart(IServiceProvider services) : IHostedS
                     + $"'{ConfiguredWebhookSources.KeyOf(receiver.Name)}' to the secret the sender shows, or register an IWebhookSources.");
             if (receiver.Scheme is null && secrets.Any(static secret => StandardWebhooks.KeyOf(secret) is null))
                 throw new InvalidOperationException(
-                    $"A secret in '{ConfiguredWebhookSources.KeyOf(receiver.Name)}' is none of Standard Webhooks, which start with 'whsec_'. A sender that signs in "
-                    + "another way needs a scheme: [WebhookReceiver(…, Scheme = typeof(…))].");
+                    $"A secret in '{ConfiguredWebhookSources.KeyOf(receiver.Name)}' is none of Standard Webhooks, which are 'whsec_' and the base64 of at least "
+                    + $"{StandardWebhooks.MinKeyBytes} bytes. A sender that signs in another way needs a scheme: [WebhookReceiver(…, Scheme = typeof(…))].");
         }
     }
 

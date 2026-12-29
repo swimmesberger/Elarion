@@ -57,7 +57,8 @@ people in has to let `/webhooks` through.
 A package can bring a receiver too. `Elarion.Mail` has one for [the webhooks of Resend](/docs/capabilities/mail#resend-tells-you), named `resend`,
 when the host asks for it.
 
-The host does not start when a receiver has no secret or no handler, or when the package is missing. A URL that takes everything, or loses what it
+The host does not start when a receiver has no secret or no handler, or when the package is missing. A secret of Standard Webhooks has at least 24
+bytes, so a word like `changeme` is refused too. A URL that takes everything, or loses what it
 takes, would otherwise go unnoticed.
 
 <Callout>
@@ -67,7 +68,8 @@ takes, would otherwise go unnoticed.
 ## The receiver
 
 - **The name** is a part of the URL: lower-case letters, digits and `-`. It is also the name of the queue, `webhooks.payments`. When you rename a
-  receiver, put the former name into `Aliases`. Then the old URL still works, and what waits is not lost.
+  receiver, put the former name into `Aliases`. Then the old URL still works, what waits is not lost, and what was taken under the former name is not
+  taken again.
 - **`Body`** is the text as it came. Read it in the handler. The package reads no more than the `type` of Standard Webhooks, so a body you cannot
   read fails in your handler, where you see it, and not at the door.
 - **Not every type concerns you.** Return `Result.Success()` for the others, or tell the sender not to send them.
@@ -135,22 +137,23 @@ public sealed class StripeScheme : IWebhookScheme {
         if (!long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
 
         byte[] signed = [.. Encoding.UTF8.GetBytes(time + "."), .. request.Body.Span];
-        foreach (var secret in secrets)
-        foreach (var part in parts)
+        foreach (var secret in secrets) {
             // Stripe uses the secret as it is written, with its whsec_.
-            if (part[0] == "v1" && WebhookSignature.MatchesHex(Encoding.UTF8.GetBytes(secret), signed, part[1])) {
-                using var body = JsonDocument.Parse(request.Body);
-                return new VerifiedWebhook(body.RootElement.GetProperty("id").GetString()!, body.RootElement.GetProperty("type").GetString()!,
-                    DateTimeOffset.FromUnixTimeSeconds(seconds));
-            }
+            var expected = WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), signed);
+            if (!parts.Any(part => part[0] == "v1" && expected.MatchesHex(part[1]))) continue;
+
+            using var body = JsonDocument.Parse(request.Body);
+            return new VerifiedWebhook(body.RootElement.GetProperty("id").GetString()!, body.RootElement.GetProperty("type").GetString()!,
+                DateTimeOffset.FromUnixTimeSeconds(seconds));
+        }
 
         return null;
     }
 }
 ```
 
-Compare with `WebhookSignature.MatchesHex` or `MatchesBase64`, never with `==`: they take the same time whatever is wrong, and text that is no
-signature does not throw.
+Compare with `WebhookSignature`, never with `==`: it takes the same time whatever is wrong, and text that is no signature does not throw. Make one
+with `Of` for each secret, outside the loop over the signatures. A header can bring hundreds of them, and the body is then hashed once and not for each.
 
 ### GitHub
 
@@ -168,7 +171,7 @@ public sealed class GitHubScheme : IWebhookScheme {
     public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) {
         var signature = request.Header("X-Hub-Signature-256")![Prefix.Length..];
         foreach (var secret in secrets)
-            if (WebhookSignature.MatchesHex(Encoding.UTF8.GetBytes(secret), request.Body.Span, signature))
+            if (WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), request.Body.Span).MatchesHex(signature))
                 return new VerifiedWebhook(Convert.ToHexStringLower(SHA256.HashData(request.Body.Span)), request.Header("X-GitHub-Event") ?? "", SentAt: null);
         return null;
     }

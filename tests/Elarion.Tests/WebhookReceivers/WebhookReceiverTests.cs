@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -82,6 +83,69 @@ public sealed class WebhookReceiverTests(ReceiverFixture fixture) : IClassFixtur
         twice.Headers.Remove("webhook-signature");
         twice.Headers.Add("webhook-signature", $"v1a,{Convert.ToBase64String(new byte[64])} v1,{Convert.ToBase64String(new byte[32])} {good}");
         Assert.Equal(200, await host.SendAsync(twice));
+    }
+
+    [Fact]
+    public async Task Spec0160_FR007_ASecretThatCannotBeRead_DoesNotKeepTheOthersFromBeingTried() {
+        // Changed after the start, which would have refused it.
+        await using var host = await ReceiverTestHost.StartAsync(fixture, static services => services.AddSingleton<IWebhookSources>(new HalfTypedSecrets()), settings: []);
+        Assert.Equal(200, await host.SendAsync(Body));
+        Assert.Equal(401, await host.SendAsync(host.Signed(Body, "msg_2", secret: ReceiverTestHost.OtherSecret)));
+        Assert.Contains(host.Log, static line => line.Level == LogLevel.Warning && line.Text.Contains(nameof(FormatException)));
+        Assert.DoesNotContain(host.Log, static line => line.Text.Contains("not base64"));
+    }
+
+    private sealed class HalfTypedSecrets : IWebhookSources {
+        public ValueTask<WebhookSource?> FindAsync(string receiver, string? account, CancellationToken ct) {
+            return ValueTask.FromResult<WebhookSource?>(new WebhookSource(["whsec_not base64", ReceiverTestHost.Secret]));
+        }
+    }
+
+    [Fact]
+    public void Spec0160_FR007_HundredsOfSignatures_CostNoMoreThanOne() {
+        // As many as the headers of a call can have, over the largest body: anybody can send that.
+        const int count = 600;
+        var body = new byte[1024 * 1024];
+        var wrong = $"v1,{Convert.ToBase64String(new byte[32])}";
+        var one = Fastest(wrong);
+        var many = Fastest(string.Join(' ', Enumerable.Repeat(wrong, count)));
+        Assert.True(many < one * 50, $"One signature took {one.TotalMilliseconds:0.0} ms, and {count} took {many.TotalMilliseconds:0.0} ms.");
+
+        TimeSpan Fastest(string signature) {
+            var headers = new Dictionary<string, string> {
+                ["webhook-id"] = "msg_1", ["webhook-timestamp"] = "1614265330", ["webhook-signature"] = signature
+            };
+            var request = new WebhookRequest(headers.GetValueOrDefault) { ReceivedAt = DateTimeOffset.UnixEpoch, Body = body };
+            return Enumerable.Range(0, 5).Min(_ => {
+                var started = Stopwatch.GetTimestamp();
+                Assert.Null(StandardWebhooksScheme.Instance.Verify(request, [ReceiverTestHost.Secret]));
+                return Stopwatch.GetElapsedTime(started);
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("acme")]
+    public async Task Spec0160_FR011_AWebhookTakenBeforeARename_IsNotTakenAgain(string? account) {
+        await using var host = await ReceiverTestHost.StartAsync(fixture);
+        var before = host.App.Services.GetServices<WebhookReceiverDescriptor>().Single(static receiver => receiver.Name == "forge");
+        var after = before with { Name = "code", Aliases = ["forge"] };
+        // The sender got no answer, and comes again after the deployment. Without a signed time the memory is all that stops it (FR-012).
+        Assert.Equal(WebhookIntakeResult.Stored, await TakeAsync(before, "push_1"));
+        Assert.Equal(WebhookIntakeResult.Repeated, await TakeAsync(after, "push_1"));
+        // While both run, either may be the first.
+        Assert.Equal(WebhookIntakeResult.Stored, await TakeAsync(after, "push_2"));
+        Assert.Equal(WebhookIntakeResult.Repeated, await TakeAsync(before, "push_2"));
+        Assert.Equal(WebhookIntakeResult.Repeated, await TakeAsync(after, "push_2"));
+        // The former name goes one day, and what was taken since the rename is still known.
+        Assert.Equal(WebhookIntakeResult.Repeated, await TakeAsync(after with { Aliases = [] }, "push_2"));
+        Assert.Equal(2, await host.MessagesAsync());
+
+        Task<WebhookIntakeResult> TakeAsync(WebhookReceiverDescriptor receiver, string id) {
+            return host.App.Services.GetRequiredService<WebhookIntake>()
+                .StoreAsync(receiver, new ForgeWebhook { Id = id, Type = "push", ReceivedAt = host.Now, Account = account, Body = "{}" }, null, Ct);
+        }
     }
 
     [Fact]

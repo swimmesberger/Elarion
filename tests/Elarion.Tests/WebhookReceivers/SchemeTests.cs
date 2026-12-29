@@ -78,16 +78,18 @@ public sealed class SchemeTests(ReceiverFixture fixture) : IClassFixture<Receive
     [InlineData("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e1z")]
     [InlineData("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e1700")]
     public void Spec0160_FR007_TextThatIsNoSignature_DoesNotMatch_AndDoesNotThrow(string text) {
-        Assert.False(WebhookSignature.MatchesHex("It's a Secret to Everybody"u8, "Hello, World!"u8, text));
-        Assert.False(WebhookSignature.MatchesBase64("It's a Secret to Everybody"u8, "Hello, World!"u8, text));
+        var expected = WebhookSignature.Of("It's a Secret to Everybody"u8, "Hello, World!"u8);
+        Assert.False(expected.MatchesHex(text));
+        Assert.False(expected.MatchesBase64(text));
     }
 
     [Fact]
     public void ASignature_Matches_InBothForms() {
         const string hex = "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
-        Assert.True(WebhookSignature.MatchesHex("It's a Secret to Everybody"u8, "Hello, World!"u8, hex));
-        Assert.True(WebhookSignature.MatchesHex("It's a Secret to Everybody"u8, "Hello, World!"u8, hex.ToUpperInvariant()));
-        Assert.True(WebhookSignature.MatchesBase64("It's a Secret to Everybody"u8, "Hello, World!"u8, Convert.ToBase64String(Convert.FromHexString(hex))));
+        var expected = WebhookSignature.Of("It's a Secret to Everybody"u8, "Hello, World!"u8);
+        Assert.True(expected.MatchesHex(hex));
+        Assert.True(expected.MatchesHex(hex.ToUpperInvariant()));
+        Assert.True(expected.MatchesBase64(Convert.ToBase64String(Convert.FromHexString(hex))));
     }
 
     private static string Hex(string secret, byte[] content) {

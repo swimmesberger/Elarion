@@ -40,20 +40,25 @@ internal sealed class WebhookIntake(IServiceScopeFactory scopes) {
         using var tenant = TenantLabel.Enter(services, tenantId);
 
         var ids = services.GetRequiredService<IIdempotencyStore>();
-        var key = new IdempotencyStoreKey(Operation, IdempotencyScope.Global,
-            Fit(webhook.Account is null ? receiver.Name : $"{receiver.Name}/{webhook.Account}", MaxOwner), Fit(webhook.Id, MaxKey));
+        // Under each name the receiver has had: a webhook that was taken before a rename, or by a node that still has the former name, is the same one.
+        // In one order, so two calls do not wait for each other.
+        var keys = receiver.Aliases.Append(receiver.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(name => new IdempotencyStoreKey(Operation, IdempotencyScope.Global,
+                Fit(webhook.Account is null ? name : $"{name}/{webhook.Account}", MaxOwner), Fit(webhook.Id, MaxKey))).ToArray();
         await using var work = await services.GetRequiredService<IUnitOfWork>()
             .BeginAsync(new UnitOfWorkOptions { LockTimeout = WebhookTimes.WaitForOther }, ct).ConfigureAwait(false);
-        // A sender that repeats an id with another body repeats it, so there is no fingerprint.
-        var begun = await ids.TryBeginAsync(key, "", IdempotencyConflictBehavior.WaitThenReplay, ct).ConfigureAwait(false);
-        if (begun.Status != IdempotencyBeginStatus.Began) {
+        foreach (var key in keys) {
+            // A sender that repeats an id with another body repeats it, so there is no fingerprint.
+            var begun = await ids.TryBeginAsync(key, "", IdempotencyConflictBehavior.WaitThenReplay, ct).ConfigureAwait(false);
+            if (begun.Status == IdempotencyBeginStatus.Began) continue;
+
             await work.RollbackAsync(ct).ConfigureAwait(false);
             return begun.Status == IdempotencyBeginStatus.Replay ? WebhookIntakeResult.Repeated : WebhookIntakeResult.Busy;
         }
 
         await receiver.EnqueueAsync(services, webhook, ct).ConfigureAwait(false);
-        await ids.CompleteAsync(key, "", false, webhook.SentAt is null ? WebhookTimes.RememberedWithoutTime : WebhookTimes.Remembered, ct)
-            .ConfigureAwait(false);
+        var remembered = webhook.SentAt is null ? WebhookTimes.RememberedWithoutTime : WebhookTimes.Remembered;
+        foreach (var key in keys) await ids.CompleteAsync(key, "", false, remembered, ct).ConfigureAwait(false);
         await work.CommitAsync(ct).ConfigureAwait(false);
         return WebhookIntakeResult.Stored;
     }

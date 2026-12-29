@@ -22,7 +22,7 @@ namespace Elarion.Abstractions.Webhooks;
 ///         if (signature?.StartsWith("sha256=", StringComparison.Ordinal) != true) return null;
 ///
 ///         foreach (var secret in secrets)
-///             if (WebhookSignature.MatchesHex(Encoding.UTF8.GetBytes(secret), request.Body.Span, signature.AsSpan(7)))
+///             if (WebhookSignature.Of(Encoding.UTF8.GetBytes(secret), request.Body.Span).MatchesHex(signature.AsSpan(7)))
 ///                 return new VerifiedWebhook(Convert.ToHexString(SHA256.HashData(request.Body.Span)), request.Header("X-GitHub-Event") ?? "", null);
 ///         return null;
 ///     }

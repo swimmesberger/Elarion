@@ -29,7 +29,7 @@ public sealed class ReceiverFixture : PostgreSqlStoreFixture {
 internal sealed class ReceiverTestHost(WebApplication app, HttpClient client, string connectionString) : IAsyncDisposable {
     // Those of the documentation of Standard Webhooks, and one more.
     public const string Secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
-    public const string OtherSecret = "whsec_c2VjcmV0IG9mIHNvbWVib2R5IGVsc2U=";
+    public const string OtherSecret = "whsec_c2VjcmV0IG9mIHNvbWVib2R5IGVsc2Uh";
     public const string ForgeSecret = "It's a Secret to Everybody";
     public const string CardSecret = "whsec_a secret that is used as it is written";
 
@@ -137,8 +137,9 @@ internal sealed class ReceiverTestHost(WebApplication app, HttpClient client, st
         return CountAsync("SELECT count(*) FROM elarion_queue_messages");
     }
 
+    /// <summary>How many ids are remembered. A receiver with a former name has a row for each name.</summary>
     public Task<long> RememberedAsync() {
-        return CountAsync("SELECT count(*) FROM elarion_idempotency_keys");
+        return CountAsync("SELECT count(DISTINCT key) FROM elarion_idempotency_keys");
     }
 
     public async Task ExecuteAsync(string sql) {

@@ -88,7 +88,7 @@ public sealed class BookPayment(ISqlSession db) : IHandler<PaymentWebhook> {
 - **FR-003**: `app.MapElarion()` MUST map `POST /webhooks/{receiver}` and `POST /webhooks/{receiver}/{account}` for the receivers of the
   composed modules, without another line in the host. A host MUST be able to set another prefix.
 - **FR-004**: A host with a receiver in a composed module MUST NOT start without the package or, with the default sources, without a secret
-  for it.
+  for it. A secret of Standard Webhooks with fewer than the 24 bytes the standard asks for MUST count as none: it can be guessed.
 
 ### The check
 
@@ -97,7 +97,7 @@ public sealed class BookPayment(ISqlSession db) : IHandler<PaymentWebhook> {
   answered `413` without reading the rest.
 - **FR-007**: Without a scheme the check MUST be that of Standard Webhooks `v1`, with the headers `webhook-id`, `webhook-timestamp` and
   `webhook-signature`, or with the prefix `svix-` for all three. Every secret and every signature MUST be tried, and compared in constant
-  time.
+  time. A call that brings many signatures MUST NOT cost more than one that brings one.
 - **FR-008**: A signed time more than five minutes from now in either direction MUST be refused.
 - **FR-009**: `Scheme` of `[WebhookReceiver]` MUST name a class that implements `IWebhookScheme`, which gets the method, the headers, the
   raw body and the secrets, and answers the verified id, type and time, or a refusal. It MUST be able to say that the sender signs no time.
@@ -106,7 +106,8 @@ public sealed class BookPayment(ISqlSession db) : IHandler<PaymentWebhook> {
 ### Once
 
 - **FR-011**: A verified delivery MUST be stored in one transaction with the memory of its id. Deliveries with the same id for the same
-  receiver and account MUST be answered as the first one and stored once, also when they arrive at the same time on two nodes.
+  receiver and account MUST be answered as the first one and stored once, also when they arrive at the same time on two nodes, and when the
+  receiver was renamed in between and its former name is an alias.
 - **FR-012**: An id MUST be remembered for 30 days, and for a year when the sender signs no time: there the memory is all that stops a
   recorded delivery.
 - **FR-013**: The endpoint MUST NOT call a handler and MUST NOT wait for one.

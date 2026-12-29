@@ -47,6 +47,9 @@ public sealed class WebhookReceiverStartTests {
     [InlineData("cards", null, "'cards' has no secret")]
     [InlineData("payments", "plain", "none of Standard Webhooks")]
     [InlineData("payments", "whsec_", "none of Standard Webhooks")]
+    // Words that happen to be base64: anybody can guess them.
+    [InlineData("payments", "changeme", "at least 24 bytes")]
+    [InlineData("payments", "whsec_test", "at least 24 bytes")]
     public async Task Spec0160_FR004_AReceiverThatCouldTellNobodyFromItsSender_RefusesTheStart(string receiver, string? secret, string says) {
         var settings = ReceiverTestHost.Settings;
         settings.Remove("Elarion:WebhookReceivers:payments:Secrets:0");
@@ -55,7 +58,7 @@ public sealed class WebhookReceiverStartTests {
         var refused = await RefusedAsync(settings);
         Assert.Contains(says, refused);
         Assert.Contains($"Elarion:WebhookReceivers:{receiver}:Secrets", refused);
-        if (secret is "plain") Assert.DoesNotContain(secret, refused);
+        if (secret is "plain" or "changeme") Assert.DoesNotContain(secret, refused);
     }
 
     [Fact]

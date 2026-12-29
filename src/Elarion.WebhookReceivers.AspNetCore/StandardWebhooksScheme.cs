@@ -26,17 +26,25 @@ internal sealed class StandardWebhooksScheme : IWebhookScheme {
         if (Read(request) is not { } headers) return null;
 
         var content = StandardWebhooks.ContentOf(headers.Id, headers.Time, request.Body.Span);
+        // A signature of another version is skipped, as the standard says.
+        var signatures = headers.Signature.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(static signature => signature.StartsWith(StandardWebhooks.SignaturePrefix, StringComparison.Ordinal)).ToArray();
+        var isReadable = true;
         foreach (var secret in secrets) {
-            // The secrets of the configuration were read at the start; those of the application's own sources may be anything.
-            var key = StandardWebhooks.KeyOf(secret) ?? throw new FormatException("A secret is none of Standard Webhooks (whsec_…).");
-            // A signature of another version is skipped, as the standard says.
-            foreach (var signature in headers.Signature.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                if (signature.StartsWith(StandardWebhooks.SignaturePrefix, StringComparison.Ordinal)
-                    && WebhookSignature.MatchesBase64(key, content, signature.AsSpan(StandardWebhooks.SignaturePrefix.Length)))
+            // The secrets of the configuration were read at the start. One that changed since, or that of a source of the application, may be anything,
+            // and must not keep the others from being tried.
+            if (StandardWebhooks.KeyOf(secret) is not { } key) {
+                isReadable = false;
+                continue;
+            }
+
+            var expected = WebhookSignature.Of(key, content);
+            foreach (var signature in signatures)
+                if (expected.MatchesBase64(signature.AsSpan(StandardWebhooks.SignaturePrefix.Length)))
                     return new VerifiedWebhook(headers.Id, TypeOf(request.Body.Span), headers.SentAt);
         }
 
-        return null;
+        return isReadable ? null : throw new FormatException("A secret is none of Standard Webhooks (whsec_…).");
     }
 
     private static Headers? Read(WebhookRequest request) {
