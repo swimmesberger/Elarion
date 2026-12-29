@@ -76,6 +76,8 @@ Statements in five minutes on 2026-12-29, PostgreSQL 18.7, a host of one node wi
 | Renewals | 100 | 34 |
 | Looks for other workers, lost messages and slices | 198 | 10 |
 
+The search for holds of keys, which came later, adds one.
+
 What work costs is as before, counted over ten of each while only signals wake the workers. The seven statements that create the first part of a journal are left out:
 
 | | Before | After |
