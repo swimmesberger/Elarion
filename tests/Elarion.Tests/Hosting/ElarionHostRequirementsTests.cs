@@ -36,14 +36,14 @@ public sealed class ElarionHostRequirementsTests {
         var builder = Compose(elarion => {
             Use(elarion, ElarionCapability.Auditing, "RemoveItem");
             Use(elarion, ElarionCapability.Auditing, "AddItem");
-            Use(elarion, ElarionCapability.Caching, "ListItems");
+            Use(elarion, ElarionCapability.Validation, "ListItems");
             elarion.RequirePort("Items", typeof(IWorkerDirectory));
             elarion.RequirePort("Items", typeof(IClock));
         });
 
         var requirements = ElarionHostRequirements.Of(builder.Services, "Items");
 
-        requirements.Select(static r => r.Service.Name).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IHandlerCache");
+        requirements.Select(static r => r.Service.Name).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IRequestValidator");
         requirements[0].Should().BeEquivalentTo(new {
             Module = "Items", Kind = ElarionHostRequirementKind.RequiredPort, Reason = "required port",
             Remedy = "register exactly one implementation", IsProvided = false

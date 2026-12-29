@@ -91,7 +91,9 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
     public async ValueTask<bool> ResumeKeyAsync(string queue, MessageKey key, CancellationToken ct = default) {
         var stored = Stored(queue, key);
         await using var store = QueueStoreCall.Open(services);
-        var resumed = await store.Session.ExecuteAsync($"DELETE FROM {store.Tables.K} WHERE queue = {queue} AND key = {stored}", ct)
+        // One that is over holds nothing any more, and the upkeep deletes it when it has the time.
+        var resumed = await store.Session.ExecuteAsync(
+                $"DELETE FROM {store.Tables.K} WHERE queue = {queue} AND key = {stored} AND held_until > {time.GetUtcNow()}", ct)
             .ConfigureAwait(false) > 0;
         if (resumed) store.Services.GetRequiredService<QueueCommitted>().Resumed(store.Key, queue);
         return resumed;

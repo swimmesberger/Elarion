@@ -658,15 +658,14 @@ one that needs shares between many tenants needs a dedicated job engine.
 ### Waking other nodes
 
 A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
-start it, the job would otherwise wait for another node's next poll, up to the polling interval. On PostgreSQL the
-node tells the others instead, and one of them starts the job within milliseconds.
+start it, the job would otherwise wait until another node looks by itself, after a polling interval or, where [no other worker is registered](/docs/capabilities/node-hints#when-the-setting-is-missing), after up to 30 seconds. A PostgreSQL host that sets
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) tells the others instead, and one of them starts the job within milliseconds.
 
 - **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not
   run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
   not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
-- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. A node
-  that runs jobs holds one connection of the host's pool to listen, also under a store per tenant, where the hint goes
-  through the catalog and names the tenant's store.
+- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. Each node listens on one
+  connection, which all features share, also under a store per tenant, where the hint goes through the catalog and names the tenant's store.
 - **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
   was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
 - **Turning it off:** set `Elarion:Queues:WakeOtherNodes` to `false`. Jobs are then found by polling only.

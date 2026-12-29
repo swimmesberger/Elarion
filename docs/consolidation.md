@@ -244,9 +244,10 @@ PostgreSQL package although its code uses only types from `Elarion.Abstractions`
    This is [ADR-0017](decisions/0017-dependency-light-core.md), and it is right.
 2. **Someone else references it**: a contract assembly, a device, a test project, a library that must not see the rest.
 
-"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql`, `Elarion.ClientEvents.PostgreSql`,
-`Elarion.Settings.PostgreSql` and `Elarion.Caching.PostgreSql` carry a dependency. The others need `Elarion.Sql` and
-`Elarion.Migrations`, which bring no third-party package. The durable jobs branch already follows this rule:
+"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql` carries a dependency. The others need `Elarion.Sql` and
+`Elarion.Migrations`, which bring no third-party package. (Three more did until
+[ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) and [ADR-0301](decisions/0301-cached-results-leave-every-node-with-the-commit.md)
+took the cache, the settings and the client events to the one channel between the nodes, which needs none.) The durable jobs branch already follows this rule:
 `Elarion.Jobs` holds the battery and its store, for PostgreSQL and SQLite, in one package.
 
 ### 3.3 What has to change first: a reference must not switch a store on

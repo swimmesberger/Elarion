@@ -528,8 +528,6 @@ the upgrade. The second step comes before every other: put each context on the s
   warning where a plain `ICommand` is sent alone, or is a workflow step or its undo, while the handler the build sees
   answers a value: the send finds no handler and throws at run time. What to write instead: declare the response
   (`ICommand<Command, Response>`), or name both type arguments. It fails a build under `TreatWarningsAsErrors`.
-- **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
-  fan-out across nodes on the host's own `NpgsqlDataSource`.
 - **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
   `[DurableObject("name")]` keeps a small state per key, and its calls run one at a time across nodes, each in the
   caller's transaction or one of its own, saving the state when the method succeeds and undoing everything when it
@@ -572,7 +570,7 @@ the upgrade. The second step comes before every other: put each context on the s
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
   [Workflows](https://elarion.wimmesberger.dev/docs/capabilities/workflows).
-- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
+- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
   (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
@@ -670,9 +668,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
   place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
-  interval. A host on PostgreSQL has it without registering anything; `Elarion:Queues:WakeOtherNodes` set to `false`
+  interval. Nothing has to be registered; `Elarion:Queues:WakeOtherNodes` set to `false`
   turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
-  polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
+  polling interval and no job. SQLite keeps polling. Since `Elarion:SeveralNodes` (see Changed) a host of several nodes sets that first. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
 - **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
   `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
@@ -1561,12 +1559,9 @@ the upgrade. The second step comes before every other: put each context on the s
   tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,
   it ran without a tenant and was refused there. A system scope is not carried. See
   [In-memory integration bus](https://elarion.wimmesberger.dev/docs/capabilities/events/backends#in-memory-integration-bus).
-- **Settings change notifications from a tenant store** (`Elarion.Settings.PostgreSql`, ADR-0166, spec 0037). Under a
-  store per tenant, give `AddElarionPostgreSqlSettingsChanges` the catalog's connection string: a setting written in a
-  tenant's store is announced on the catalog once the write's unit of work commits, so the matching watches fire on
-  every node; a rolled-back write is never announced. Before, no node heard it. A write on the catalog's session,
-  which is the request's on a host with one database, keeps its `NOTIFY` inside the transaction. The store's change
-  notifier is now scoped. See
+- **Settings change notifications from a tenant store** (`Elarion.Settings.Sql`, ADR-0166, spec 0037). A setting written in a
+  tenant's store is told on the catalog once the write's unit of work commits, so the matching watches fire on
+  every node; a rolled-back write is never told. Before, no node heard it. See
   [Settings changes across nodes](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#settings-changes-across-nodes).
 - **Declared errors as the cases of the result** (`Elarion.Abstractions`, `Elarion`, ADR-0170, spec 0038). A handler
   names its own errors in its return type: `Result<T, TError1>` up to `Result<T, TError1, …, TError6>` is a C# union of
@@ -2024,9 +2019,8 @@ the upgrade. The second step comes before every other: put each context on the s
 - **`Elarion.Settings.Sql`** (ADR-0145, spec 0018): the durable settings store (`AddElarionSqlSettings()`), written
   once against the SQL session on PostgreSQL and SQLite, so it works in an EF Core host and in an EF-free host alike.
   Its migration stream `Elarion.Settings` (`elarion_settings_schema_history`) creates `elarion_settings` where it is
-  missing. A write inside the unit of work commits with the handler's writes; its in-process change notification
-  follows the session's transaction (announced after commit, dropped on rollback and on a rollback to a savepoint
-  taken before the write). `ISqlSettingsChangeNotifier` is the seam a backend-aware change source replaces. See
+  missing. A write inside the unit of work commits with the handler's writes, and the watches hear of it with that
+  commit (never on rollback, nor after a rollback to a savepoint taken before the write). See
   [Settings](https://elarion.wimmesberger.dev/docs/concepts/settings#the-database-store).
 - **`Elarion.WebPush.Sql`** (ADR-0145, spec 0018): the durable Web Push stores (`AddElarionSqlWebPush()`) for push
   subscriptions and the VAPID key pair, written once against the SQL session on PostgreSQL and SQLite, so they work in
@@ -2059,6 +2053,70 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A host is one node unless it says that it has several** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Sql.PostgreSql` and every
+  package that tells other nodes something, ADR-0300, spec 0150) **[BREAKING]** for a host with more than one process on its database, a worker
+  beside the web application included. **What to do:** set `Elarion:SeveralNodes` to `true` on every node. Without it a node tells the others
+  nothing: a job, message or journal entry waits until they look by themselves (after a second, or up to 30 seconds when the node that sent it runs no worker), a client
+  call to a client of another node is `client.not_connected`, a withdrawn sign-in ends the connections of other nodes up to a minute later, and a change to a device or a
+  client command reaches them up to five minutes later. Nothing is lost or done twice. A node that finds another one a minute after its start logs a warning that names the setting. In return a host of one node holds no listening connection
+  and sends no `NOTIFY`. See [Several nodes and hints](https://elarion.wimmesberger.dev/docs/capabilities/node-hints).
+- **A host of one node leaves its database alone while nothing happens** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Jobs`, `Elarion.Devices`, `Elarion.ClientCommands`, ADR-0322). With queues
+  and a journal it sends 17 statements a minute instead of 200 on PostgreSQL. A worker looks when a commit of the process tells it to, when the next message comes due, and every 30 seconds
+  in any case; once a second it only looks where `Elarion:SeveralNodes` is set, while another worker is registered in the database, and on SQLite. A message starts as fast as before. What to know:
+  - **`Elarion:Queues:PollingInterval`** is on such a host how late a message that was due later may start, and no longer how often the database is asked. `Elarion:Journals:PollingInterval` likewise.
+  - **A waiting message that you insert by hand**, past `IQueue<T>`, starts within 30 seconds instead of one.
+  - **`Device.LastSeenAt`** is answered from memory and written every five minutes and at a stop, so the column `last_seen_at` lags behind, and a crash may lose those minutes. A
+    device that was not heard since the start of the process is marked offline up to seven minutes after its limit instead of 90 seconds, and so is every device while a second process
+    is connected to the database; otherwise in time as before.
+
+  See [What one node leaves out](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#what-one-node-leaves-out).
+- **A cached answer leaves every node with the commit of the command that changes it** (`Elarion`, `Elarion.Abstractions`, `Elarion.Generators`, ADR-0301, spec 0150)
+  **[BREAKING]**. Until now a command evicted on its own node only, so a page that was told to query again could get the old value from another one for as long as
+  the entry lived. `[Cacheable]`, `[CacheInvalidate]`, `[Reads]` and `[Writes]` stay as they are. **What to do:**
+  - **Remove the packages `Elarion.Caching` and `Elarion.Caching.PostgreSql`**, and with them `AddElarionPostgreSqlHandlerCaching` and any `HybridCache` or `IDistributedCache` that was there for the
+    handler cache. The cache is part of `Elarion` and every host has it. Drop the table `elarion_cache` when no node of the old version runs any more.
+  - **With several nodes set `Elarion:SeveralNodes`** (above), on a host that only runs jobs too.
+  - **Add the response type of a cached query to a JSON context** if it is in none. Every result is kept as JSON.
+  - **An `IHandlerCache` of your own:** `InvalidateAsync` is `InvalidateWithCommitAsync` and is called inside the command's transaction, before the commit, where it was called after it. Hand the eviction to
+    `ICommitHints` and evict when the hint arrives. `GetOrCreateAsync` takes an `IHandlerCachePolicy<TRequest, TResponse>`, which also turns the response into bytes and back; `IHandlerCachePayloadPolicy` is gone.
+
+  What else is different: a rollback and a preview evict nothing, an `[Idempotent]` command's replayed answer neither. A handler that read before the commit and ends after it no longer puts the old
+  value back. Inside a transaction a cached query runs its handler. A node takes at most 64 MB for its results (`Elarion:Caching:MemoryLimitMegabytes`), and a result above 1 MB is not kept. Results do not
+  survive a restart. While nodes of the old and the new version run side by side, they do not evict each other's results. `ElarionCapability.Caching` is gone. See [Caching](https://elarion.wimmesberger.dev/docs/capabilities/caching).
+- **A request with `Cache-Control: no-cache` or `max-age=0` gets an answer that has every change so far** (`Elarion`, `Elarion.AspNetCore`, `@swimmesberger/elarion-client-generator`, spec 0150),
+  also from a node that has not heard of the last commit yet, and still from the cache when the result holds. The generated client asks for five seconds after a command, a client event and a
+  reconnect: **generate it again**, and let a `fetch` of your own pass the whole `init` on. Jobs, event consumers and an agent's tool calls always get a current answer. An `IHandlerCache` of
+  your own reads the new `ICacheFreshness`. See [Ask for a current answer](https://elarion.wimmesberger.dev/docs/capabilities/caching#ask-for-a-current-answer).
+- **Client events reach every node without a package of their own** (`Elarion.ClientEvents`, ADR-0300, spec 0150) **[BREAKING]**. With `Elarion:SeveralNodes` an
+  event goes to all nodes over the channel they share, and always after the evictions of the commits before it, so the page it tells does not read an old cached
+  result. On one node it is delivered in the process, of any size. Publishing no longer waits for the database. **What to do:**
+  - **Remove the package `Elarion.ClientEvents.PostgreSql`** and the call `AddElarionPostgreSqlClientEvents`, and set `Elarion:SeveralNodes` on a host of several nodes. `PostgreSqlClientEventOptions` has
+    no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
+  - **Instead of an `IClientEventBroadcaster` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel), which carries everything
+    the nodes tell each other. `IClientEventLocalDelivery` is gone too.
+  - **Put `[PublishedOnEveryNode]` on a contract that each node publishes for its own subscribers,** such as live values every node reads from the same feed. Its events
+    stay on their node; without it each would reach every browser once per node.
+
+  Nodes of the old and the new version hear each other's events during a deployment. See [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#several-nodes).
+- **A changed setting reaches every node without a package of its own** (`Elarion.Settings`, `Elarion.Settings.Sql`, ADR-0300, spec 0150) **[BREAKING]**. With
+  `Elarion:SeveralNodes` a write fires the watches of all nodes over the channel they share, with its commit and only then. The node that wrote has heard it when the
+  unit of work ends. A watcher that throws no longer keeps the others from being called, and the warning at the start of every host with the SQL store is gone. **What to do:**
+  - **Remove the package `Elarion.Settings.PostgreSql`** and the call `AddElarionPostgreSqlSettingsChanges`, and set `Elarion:SeveralNodes` on a host of several nodes.
+    `PostgreSqlSettingsChangeOptions` has no successor: two applications in schemas of their own do not hear each other, and `Elarion:Hints:Scope` separates others.
+  - **In an `ISettingsStore` of your own** replace `ISettingsChangePublisher.Publish(scope, key)` with
+    `ICommitHints.SendAsync(SettingsChangeHint.Channel, SettingsChangeHint.Write(scope, key), ct)`, or with `INodeHints` when the store is no part of the unit of work.
+  - **Instead of an `IEfCoreSettingsChangeNotifier` or `ISqlSettingsChangeNotifier` of your own** register an [`INodeHints`](https://elarion.wimmesberger.dev/docs/capabilities/node-hints#replace-the-channel).
+
+  Nodes of the old and the new version hear each other's changes during a deployment. See
+  [When a change is told](https://elarion.wimmesberger.dev/docs/concepts/settings#when-a-change-is-told).
+- **`ISqlHints` is `INodeHints`** (`Elarion.Abstractions.Coordination`, ADR-0300) **[BREAKING]** for an application that used the seam. It is always registered,
+  also without PostgreSQL. `Send(channel, text)` replaces `ISqlHints.Send`; `SendAsync` waits until the hint is out. `ISqlHintListener` is
+  `INodeHintListener` and may also hear `Interrupted`. New beside it: `ICommitHints` sends a hint with the commit, and `CatchUpAsync` says
+  whether the node has heard everything. Hints arrive in the order of the commits, a failed send is tried again for a minute, and a stopping node sends what waits. Behind a pooler in
+  transaction mode name a direct connection with `Elarion:Hints:ConnectionString`; the log says when that is needed. Two applications in schemas of their own no longer hear each
+  other. `ISignInRelay` and `ISignInRelayListener` are gone; the sign-in checks use the hints. The meter `Elarion.Hints` is new.
+- **The application name of a PostgreSQL connection has a mark behind it** (`Elarion.Sql.PostgreSql`, ADR-0300), ` elarion:{scope}:{node}`, by which nodes find each other in
+  `pg_stat_activity`. Search for the beginning of the name where you filter by it.
 - **Everything over `IQueryable` or an expression is in `Elarion.EntityFrameworkCore`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Paging`,
   spec 0152, ADR-0303) **[BREAKING]**. Reference that package in the project that writes the queries and change the `using` lines; no
   member changed:
@@ -2518,9 +2576,6 @@ the upgrade. The second step comes before every other: put each context on the s
   events })` accepts the result of `createElarionEvents(…)` as it is or its `$client` (`ClientEvents`,
   `clientEventSource`), and so does `useList`'s `events`; `ShellTransport.eventsUrl`, which nothing read, is removed.
   What users must do: delete `eventsUrl` from the transport and pass the events client as `events`.
-- **`Elarion.ClientEvents.PostgreSql` registers itself** on a host that names PostgreSQL, on the host's own data
-  source (the catalog's under a store per tenant); a host that registered a broadcaster of its own keeps it. Calling
-  `AddElarionPostgreSqlClientEvents` again now replaces the options and the broadcaster: the last call wins.
 - **The build describes a job's saved state** (`Elarion.Generators`): the type of every `IJobContext.SaveAsync<T>` and
   `LoadAsync<T>` in a module joins the module's JSON metadata, so no `JsonSerializerContext` is written for it. A `T`
   that is a type parameter is `ELJOB014`; a shape the generator leaves to a context is `ELRPC016` at the call.
@@ -2978,8 +3033,7 @@ the upgrade. The second step comes before every other: put each context on the s
   supersedes ADR-0135). The generated entry, on `IHostApplicationBuilder`, composes the modules, builds the one handler
   dispatcher that JSON-RPC, MCP and the session operation share, registers the kernel services of the host and of every
   referenced Elarion assembly, and calls the default of every package the host references: a package that registers
-  something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Caching`
-  (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
+  something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
   `Elarion.Auditing.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
   `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
   or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
@@ -3099,13 +3153,10 @@ the upgrade. The second step comes before every other: put each context on the s
   are internal now; the package no longer references EF Core.
 - **BREAKING: the settings store is written once against the SQL session; `Elarion.Settings.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The store writes on the scope's SQL session, on PostgreSQL or SQLite, and its table
-  comes from the migration stream `Elarion.Settings`. Its commit-gated change notification is a participant of the
-  session instead of an EF Core transaction interceptor, so it follows the unit of work whichever way the handler
-  wrote. Removed, without an alias: the packages `Elarion.Settings.EntityFrameworkCore` and its bundled generator,
+  comes from the migration stream `Elarion.Settings`. The watches hear of a change with the commit of the session, so whichever way the
+  handler wrote. Removed, without an alias: the packages `Elarion.Settings.EntityFrameworkCore` and its bundled generator,
   `[GenerateElarionSettings]`, `UseElarionSettings()`, `AddElarionSettingsEntityFrameworkCore<TDbContext>()`,
-  `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` (now
-  `ISqlSettingsChangeNotifier`, which takes the write's `ISqlSession`) and `ELSET001`. `Elarion.Settings.PostgreSql`
-  depends on `Elarion.Settings.Sql` instead of EF Core and issues `pg_notify` on the write's session.
+  `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` and `ELSET001`.
 - **BREAKING: the Web Push stores are written once against the SQL session; `Elarion.WebPush.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The subscription store writes on the scope's SQL session, so a subscribe commits with
   the handler's writes whichever way the handler wrote, and the VAPID key store on a session of its own, on PostgreSQL
@@ -3472,12 +3523,25 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
+  `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
+  reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
+  had could read every message that ran. Each now reads that one row. Nothing to change in an application.
 - **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **The export of the schema takes a relative path from the project** (`Elarion.AspNetCore.SchemaGeneration`). A build that was started
+  in another folder, as the build of a solution is, wrote `rpc-schema.json` and the OpenAPI documents into the `obj` of that folder when
+  their path was relative, which the default is. An `ElarionSchemaOutputPath` relative to the folder of the solution is now relative to
+  the project: start it with `$(SolutionDir)`, or write it from the project.
+- **The document of an HTTP API says where the idempotency key is required** (`Elarion.AspNetCore.OpenApi`). It called the
+  `Idempotency-Key` header optional at each `[Idempotent]` operation, also where the server refuses a call without the key, so an
+  outsider found out with the first call. The header is `required` there now. It stays optional for `KeyRequired = false`, for a request
+  that carries the key itself, and in the application's own document. A client generated from the document of an HTTP API asks for the
+  header at such a call. See [Idempotency parity](https://elarion.wimmesberger.dev/docs/capabilities/transports/openapi#idempotency-parity).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

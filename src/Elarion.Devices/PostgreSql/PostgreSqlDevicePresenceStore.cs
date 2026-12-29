@@ -83,7 +83,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
         var at = contacts.ToDictionary(static contact => contact.DeviceId, static contact => contact.At,
             StringComparer.Ordinal);
         skipped.UnionWith(back.Select(static row => row.DeviceId));
-        await InTenantsAsync(back, async (session, mine, publish, token) => {
+        await InTenantsAsync(back.Select(static row => (row.DeviceId, row.TenantId)), async (session, mine, publish, token) => {
             var written = await ReturnAsync(session, mine, at, publish, token).ConfigureAwait(false);
             lock (skipped) {
                 foreach (var device in written) skipped.Remove(device.DeviceId);
@@ -97,14 +97,14 @@ internal sealed class PostgreSqlDevicePresenceStore(
 
     /// <inheritdoc />
     public async ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
-        CancellationToken cancellationToken) {
+        Func<IReadOnlyList<SilentDevice>, CancellationToken, ValueTask<IReadOnlySet<string>>>? confirm, CancellationToken cancellationToken) {
         var kindNames = limits.Select(static limit => limit.Kind).ToArray();
         var before = limits.Select(limit => now - limit.OfflineAfter).ToArray();
-        List<DeviceTenantRow> due;
+        List<SilentDeviceRow> due;
         await using (var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false)) {
-            due = await session.QueryAsync<DeviceTenantRow>(
+            due = await session.QueryAsync<SilentDeviceRow>(
                     $"""
-                     SELECT d.device_id, d.tenant_id, false AS marked, false AS first, d.kind, d.state
+                     SELECT d.device_id, d.tenant_id, d.kind, s.last_seen_at, s.watched_from
                      FROM {DeviceStatusRow.Table} s
                      JOIN {DeviceRow.Table} d ON d.device_id = s.device_id
                      JOIN unnest({SqlArray.Of(kindNames)}, {SqlArray.Of(before)}) AS k (kind, before) ON k.kind = d.kind
@@ -115,8 +115,15 @@ internal sealed class PostgreSqlDevicePresenceStore(
                 .ConfigureAwait(false);
         }
 
+        if (due.Count > 0 && confirm is not null) {
+            var confirmed = await confirm([
+                .. due.Select(static row => new SilentDevice(row.DeviceId, row.Kind, row.LastSeenAt, row.WatchedFrom))
+            ], cancellationToken).ConfigureAwait(false);
+            due.RemoveAll(row => !confirmed.Contains(row.DeviceId));
+        }
+
         if (due.Count == 0) return;
-        await InTenantsAsync(due, async (session, mine, publish, token) => {
+        await InTenantsAsync(due.Select(static row => (row.DeviceId, row.TenantId)), async (session, mine, publish, token) => {
             var marked = await session.QueryAsync<DevicePresenceChange>(
                     $"""
                      WITH silent AS (
@@ -209,7 +216,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
 
     // Runs the work once per tenant, each in a transaction of its own. The work gets the catalog's session, its devices, and
     // a way to publish in the tenant that does nothing where nobody would receive an event.
-    private async ValueTask InTenantsAsync(IReadOnlyCollection<DeviceTenantRow> devices, TenantWork work,
+    private async ValueTask InTenantsAsync(IEnumerable<(string DeviceId, string? TenantId)> devices, TenantWork work,
         CancellationToken cancellationToken) {
         var tenants = devices.GroupBy(static device => device.TenantId ?? "", StringComparer.Ordinal)
             .ToDictionary(static group => group.Key, static group => group.Select(static device => device.DeviceId).ToArray(),

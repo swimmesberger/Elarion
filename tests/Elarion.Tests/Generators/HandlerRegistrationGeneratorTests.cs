@@ -68,13 +68,13 @@ public sealed class HandlerRegistrationGeneratorTests {
 
         var generated = GenerateHandlerRegistrationSource(source);
 
-        // Emitted innermost first (ADR-0146): Inner (by order, the higher order innermost), resilience, cache
-        // invalidation, Admitted, Outer, after-commit, observability.
+        // Emitted innermost first (ADR-0146): Inner (by order, the higher order innermost), cache invalidation, which hands its hint
+        // to the transaction and is repeated with an attempt (spec 0150), resilience, Admitted, Outer, after-commit, observability.
         string[] innermostFirst = [
             "new global::Sample.Decorators.DbConstraintDecorator<",
             "new global::Sample.Decorators.UnitOfWorkDecorator<",
-            "new global::Elarion.Pipeline.ResilienceDecorator<",
             "new global::Elarion.Pipeline.CacheInvalidationDecorator<",
+            "new global::Elarion.Pipeline.ResilienceDecorator<",
             "new global::Sample.Decorators.RequestCheckDecorator<",
             "new global::Sample.Decorators.RequestLogDecorator<",
             "new global::Elarion.Pipeline.AfterCommitDecorator<",
@@ -447,7 +447,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateRegistration_CacheInvalidatingHandler_EmitsInvalidationDecoratorOutermost() {
+    public void GenerateRegistration_CacheInvalidatingHandler_EmitsTheInvalidationOutsideTheInnerSlot() {
         var source = CreateSource(
             DefaultDecorators,
             "",

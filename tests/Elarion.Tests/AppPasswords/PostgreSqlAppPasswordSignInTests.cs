@@ -1,6 +1,8 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Pipeline;
 using Elarion.AppPasswords;
+using Elarion.Identity;
 using Elarion.Sql;
 using Elarion.Tests.Identity;
 using Elarion.Tests.Infrastructure;
@@ -84,41 +86,14 @@ public sealed class PostgreSqlAppPasswordSignInTests(PostgreSqlAppPasswordFixtur
         var open = fixture.CreatePeer(host, services => {
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(time));
             SignInNodes.AddScheme(services);
-            if (!hints) services.Replace(ServiceDescriptor.Singleton<ISqlHints, LostHints>());
+            if (!hints) services.ReplaceNodeHints(new LostHints());
             configure?.Invoke(services);
         });
         // A node listens from the first time something opens. The test does not measure how long that takes.
-        var listening = new TaskCompletionSource();
-        var probe = open.Services.GetRequiredService<ISqlHints>().Listen(SqlSignInRelay.Channel, new Probe(listening));
-        await listening.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var listening = new ListeningProbe();
+        var probe = open.Services.GetRequiredService<INodeHints>().Listen(OpenSignIns.Channel, listening);
+        await listening.Heard.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         return new SignInNodes(changing.Services, open.Services, time, await open.Services.StartSignInsAsync(), probe, open,
             changing);
-    }
-
-    private sealed class Probe(TaskCompletionSource listening) : ISqlHintListener {
-        public void Received(string name) {
-        }
-
-        public void Listening() {
-            listening.TrySetResult();
-        }
-    }
-
-    /// <summary>Hints that never arrive.</summary>
-    private sealed class LostHints : ISqlHints {
-        public void Send(string channel, string name) {
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            // Only the test's own: a node that hears this looks at everything, which would find the change without the interval.
-            if (listener is Probe) listener.Listening();
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

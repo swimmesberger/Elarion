@@ -197,6 +197,34 @@ public sealed class ClientEventGeneratorTests {
     }
 
     [Fact]
+    public void PublishedOnEveryNodeAttributeEmitsTheOptionsCall() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Market {
+                                  [AppModule("Market")]
+                                  public static partial class MarketModule { }
+
+                                  [PublishedOnEveryNode]
+                                  public sealed record QuoteChanged : IClientEvent {
+                                      public required string Symbol { get; init; }
+                                  }
+
+                                  public sealed record OrderPlaced : IClientEvent {
+                                      public required string Symbol { get; init; }
+                                  }
+                              }
+                              """;
+
+        var extensions = GetGenerated(Generate(source), "MarketClientEventExtensions.g.cs");
+
+        extensions.Should().Contain(
+            "events.AddTopic<global::Sample.Market.QuoteChanged>(\"market.quoteChanged\", static topic => topic");
+        extensions.Should().Contain(".PublishedOnEveryNode());");
+        extensions.Should().Contain("events.AddTopic<global::Sample.Market.OrderPlaced>(\"market.orderPlaced\");");
+    }
+
+    [Fact]
     public void SubscriptionObserverAttributeEmitsTheOptionsCalls() {
         const string source = Preamble +
                               """

@@ -170,15 +170,16 @@ The codes are constants in `ClientCallErrorCodes`, and all of them are conflicts
 
 ### On several nodes
 
-`IClientCalls` reaches the clients of its own node. For those of the other nodes reference `Elarion.Connections.PostgreSql`,
-which [`Elarion.Devices`](/docs/capabilities/devices) brings along:
+`IClientCalls` reaches the clients of its own node. For those of the other nodes set
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) and reference `Elarion.Connections.PostgreSql`, which
+[`Elarion.Devices`](/docs/capabilities/devices) brings along:
 
 ```bash
 dotnet add package Elarion.Connections.PostgreSql
 ```
 
 A host composed with `AddElarion` that names PostgreSQL needs no more; another one calls `AddElarionPostgreSqlClientCalls()`.
-**Without the package, a client of another node is `client.not_connected`.** If that code comes back for some requests and not
+**Without the package or the setting, a client of another node is `client.not_connected`.** If that code comes back for some requests and not
 for others while the client is connected, this is why.
 
 The call travels as a short-lived row in the table `elarion_client_calls`, and the nodes wake each other over the connection
@@ -187,7 +188,7 @@ they listen on anyway. No node keeps a list of who is connected where, so none c
 - **Arguments and answers pass through the database in the clear** when two nodes are involved, and the row is deleted when the
   call ends. The table is not in the write-ahead log, so neither backups made from the log nor replicas have it. Do not put a
   secret into a call.
-- **A client nobody has costs up to two seconds**, because only silence says that no node has it.
+- **A client nobody has costs up to two seconds**, because only silence says that no node has it. On one node the answer comes at once.
 - **When a node is killed during a call**, the caller hears `client.no_answer` when its time is over. What the node left behind
   is deleted within ten minutes.
 - **Nodes on different versions**: a node that does not declare the call answers `client.call_unsupported`.

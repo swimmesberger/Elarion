@@ -91,7 +91,7 @@ That one rule answers most of the hard questions:
 
 - **The device is off.** Nothing is lost; the rows wait. A command that waited too long expires instead of opening a
   valve tomorrow.
-- **The device is connected to another node.** The hint reaches every node (`ISqlHints`, as jobs use it) and only the
+- **The device is connected to another node.** The hint reaches every node (`INodeHints`, as jobs use it) and only the
   one with the link acts. No home node, no actor, no presence store.
 - **The caller rolls back.** The device never hears of it.
 - **The device sleeps and only polls.** It asks over HTTP and gets the same answer. The link is an optimisation.
