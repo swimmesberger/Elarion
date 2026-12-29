@@ -59,10 +59,13 @@ internal sealed partial class SqlQueueStore {
         }
 
         taken.Sort(static (a, b) => a.DueOnUtc != b.DueOnUtc ? a.DueOnUtc.CompareTo(b.DueOnUtc) : a.Id.CompareTo(b.Id));
-        if (taken.Count > 0)
+        if (taken.Count > 0) {
+            committed.Coming(store.Key, null, now + take.For);
             committed.Measured(() => {
                 foreach (var queue in taken.GroupBy(static row => row.Queue)) QueueTelemetry.RecordStarted([.. queue], now);
             });
+        }
+
         if (consumer.InOrder && sql.MayMissOrder(store.Session.CurrentTransaction)) committed.OrderMissed(store.Key);
         if (alone is not null) await alone.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return taken;
@@ -167,9 +170,12 @@ internal sealed partial class SqlQueueStore {
         await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var which = Taken(store, sql, of, id, takenBy);
+        var until = time.GetUtcNow() + by;
         var extended = await store.Session.ExecuteAsync(
-                $"UPDATE {store.Tables.M} SET taken_until = {time.GetUtcNow() + by} WHERE {which} AND NOT cancel_requested", ct)
+                $"UPDATE {store.Tables.M} SET taken_until = {until} WHERE {which} AND NOT cancel_requested", ct)
             .ConfigureAwait(false);
+        // It may be less than it had.
+        if (extended > 0) store.Services.GetRequiredService<QueueCommitted>().Coming(store.Key, null, until);
         if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
         if (extended > 0) return Result.Success();
 
@@ -225,6 +231,8 @@ internal sealed partial class SqlQueueStore {
 
         var committed = store.Services.GetRequiredService<QueueCommitted>();
         committed.Measured(count.Record);
+        // One that waits again may expire, which its take kept it from.
+        if (error is not null) committed.Coming(store.Key, null, row.ExpiresOnUtc);
         if (row.OrderNo > 0 && sql.MayMissOrder(store.Session.CurrentTransaction)) committed.OrderMissed(store.Key);
         if (alone is not null) await alone.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return Result.Success();

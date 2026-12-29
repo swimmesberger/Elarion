@@ -452,8 +452,9 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
 
     [Fact]
     public async Task Spec0070_AWorkerWokenForTheApplicationsOwnStore_LooksIntoThatStoreOnly() {
-        // No poll by the clock, and no listening for hints, whose start would look into every store once more.
-        var host = await ProvisionedAsync(services => services.PostConfigure<QueuesOptions>(static options => {
+        // No poll by the clock, and no listening for hints, whose start would look into every store once more: the only node listens,
+        // and one of several does not when its workers are not to be woken.
+        var host = await ProvisionedAsync(services => services.ReplaceNodeHints(new LostHints()).PostConfigure<QueuesOptions>(static options => {
             options.PollingInterval = TimeSpan.FromHours(1);
             options.WakeOtherNodes = false;
         }), false, "acme", "globex");

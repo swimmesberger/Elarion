@@ -34,7 +34,7 @@ internal sealed class ClientCommandLayer(ClientCommandWakes wakes) : ICommandLay
             services.GetRequiredService<ClientCommandNotice>().AfterCommit((ISqlSessionEnlistment)session, wakesNext ? Key(command.Principal) : null, ended);
         else {
             if (ended is not null) ClientCommandTelemetry.RecordEnded(ended);
-            if (wakesNext) wakes.Send(Key(command.Principal));
+            if (wakesNext) ClientCommandNotice.WakeNow((wakes, Key: Key(command.Principal)), static who => who.wakes.Send(who.Key));
         }
     }
 

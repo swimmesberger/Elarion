@@ -11,15 +11,18 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// The links of this node, each with a loop that sends its device what is open (spec 0121, ADR-0280). A hint wakes a loop when
-/// a change commits; every 30 seconds all of them are compared with the rows, because a hint can be lost. Commands whose time
-/// is over are ended by the store.
+/// a change commits; every 30 seconds all of them are compared with the rows, because a hint can be lost between nodes. The only
+/// node loses none and compares every few minutes (ADR-0322). Commands whose time is over are ended by the store.
 /// </summary>
 internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintListener {
     /// <summary>The channel of the hints: <c>w:{device}</c> wakes its link, <c>l:{number}:{device}</c> names its newest one.</summary>
     internal const string Channel = "elarion_device_links";
 
-    /// <summary>How often the links are compared with the rows.</summary>
+    /// <summary>How often the links are compared with the rows where another node may have changed them.</summary>
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    /// <summary>The same on the only node.</summary>
+    internal static readonly TimeSpan OnlyNodeInterval = TimeSpan.FromMinutes(5);
 
     private static readonly TimeSpan PurgeInterval = TimeSpan.FromHours(1);
 
@@ -46,6 +49,8 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintLi
     // Not a constructor parameter: the host creates this service before its start checks run, and a store that cannot be
     // created would then hide what they say about the host.
     private IDeviceLinkStore Store => _services.GetRequiredService<IDeviceLinkStore>();
+
+    private TimeSpan Between => _hints.ReachesOtherNodes ? Interval : OnlyNodeInterval;
 
     /// <summary>The hint that wakes the link of a device.</summary>
     public static string WakeHint(string deviceId) {
@@ -98,7 +103,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintLi
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         _ = Store; // a missing database registration stops the host here instead of being logged at each round
         var listening = _hints.Listen(Channel, this);
-        var timer = _time.CreateTimer(static state => ((DeviceLinks)state!).Listening(), this, TimeSpan.Zero, Interval);
+        var timer = _time.CreateTimer(static state => ((DeviceLinks)state!).Listening(), this, TimeSpan.Zero, Between);
         try {
             await foreach (var _ in _rounds.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
                 await RunOnceAsync(stoppingToken).ConfigureAwait(false);
@@ -155,7 +160,7 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintLi
             await work(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
-            _logger.LogWarning(ex, "{Failure}; it is tried again in {Interval}.", failure, Interval);
+            _logger.LogWarning(ex, "{Failure}; it is tried again in {Interval}.", failure, Between);
         }
         catch (Exception) {
             // The host stops, whatever the database makes of that.

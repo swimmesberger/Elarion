@@ -40,7 +40,8 @@ internal sealed class OtherNodesCheck(
                         logger.LogWarning(
                             "Another node works on this database: {OtherNodes}. This node is set up as the only one, so neither "
                             + "hears what the other one changes: cached results, settings and client events stay on their node, and "
-                            + "work waits for the next poll. Set {Setting} to true on every node.",
+                            + "a message or command for the other one waits until that one looks by itself, which may take "
+                            + "minutes. Set {Setting} to true on every node.",
                             string.Join(", ", stayed), NodeHintsOptions.SeveralNodesKey);
                     }
 

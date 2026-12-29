@@ -658,7 +658,7 @@ one that needs shares between many tenants needs a dedicated job engine.
 ### Waking other nodes
 
 A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
-start it, the job would otherwise wait for another node's next poll, up to the polling interval. A PostgreSQL host that sets
+start it, the job would otherwise wait until another node looks by itself, after a polling interval or, where [no other worker is registered](/docs/capabilities/node-hints#when-the-setting-is-missing), after up to 30 seconds. A PostgreSQL host that sets
 [`Elarion:SeveralNodes`](/docs/capabilities/node-hints) tells the others instead, and one of them starts the job within milliseconds.
 
 - **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not

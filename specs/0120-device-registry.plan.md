@@ -82,6 +82,9 @@ moves to an old one can be marked offline until the old node is gone. The change
 
   A row that is skipped because a handler holds it stays due. A failure is logged once until it works again, and what was
   collected stays, so the map holds one entry per device and does not grow.
+- **On a host of one node** (ADR-0322) the node judges and answers from `DeviceContacts` itself, so it writes everything every 5 minutes,
+  and at once only what others wait for: the first contact after a minute of silence or after the device was paired or unblocked. A
+  stopping node writes what it has.
 - For the devices that came back: the history entry and `DeviceCameBack` in the same transaction.
 
 ## Silence
@@ -99,6 +102,10 @@ RETURNING …
 
 - The limit it passes is `OfflineAfter` plus 40 seconds: the 30 of the batch, and ten for a slow write and clocks that differ.
   With the interval of 25 seconds this stays inside the 90 of FR-011.
+- On a host of one node it looks once a minute, passes `OfflineAfter` plus ten seconds, and confirms what the statement finds: a device
+  the node heard is judged by its memory, and its contact is written before the mark, so the event has the right time. One it never
+  heard gets 5 minutes more, because the process before it may have heard it and not written it. So does every device while
+  `FindOtherNodesAsync` names another process, which is asked only when a device is about to be marked.
 - PostgreSQL evaluates the condition again on a row another transaction changed meanwhile, so a contact that commits first
   wins, and two nodes mark a device once.
 - **FR-012**: the node keeps the time since when it could listen: its start, or the first write that worked after one that
@@ -159,6 +166,7 @@ Times are driven by the test clock, which never shows whole microseconds.
 | FR-004, FR-005 | a configured limit over a declared one and for an undeclared kind |
 | FR-006, FR-007 | one test per source; a refused token; an idle WebSocket with and without `KeepAliveTimeout`; the TCP adapter; the simulation |
 | FR-008, FR-009, SC-003 | statements counted over a minute for 1,000 devices; the database gone while requests go on; a row locked by a handler, for a contact, a mark and a return |
+| FR-008, FR-011 on one node | the contract of the registry on a host of one node; the writes of ten minutes counted; a device marked by what was heard; a process beside the first, and a device that goes back to it |
 | FR-010 to FR-014 | one device through every state and presence; the limit less a second, and plus 90 seconds |
 | FR-012 | a restart; a node that starts next to another; a database that is away for longer than the limit |
 | FR-015, FR-016 | ten checks at once: one mark, one event, one entry; the transaction rolled back: none; no bus |

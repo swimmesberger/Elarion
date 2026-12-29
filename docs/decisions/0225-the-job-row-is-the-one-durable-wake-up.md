@@ -11,7 +11,8 @@ status: stable
 - Related: [ADR-0224](0224-tenancy-builds-on-jobs.md) (tenancy builds on jobs),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 12 (workers only poll)
-- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (what a hint is, and that it leaves the process only on a host that is set up for several nodes; point 4 on when a wake-up is sent stays)
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (what a hint is, and that it leaves the process only on a host that is set up for several nodes; point 4 on when a wake-up is sent stays),
+  [ADR-0322](0322-what-only-several-nodes-need-rests-on-one.md) (how often the only node polls)
 
 ## Context
 
