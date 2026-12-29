@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: [plan 0152](../specs/0152-ef-core-is-an-adapter.plan.md) says that `db dump --adopted` keeps a stream with `RunsFirst` in its first run, now that search has one
 * **Creation**: the published page [Search](capabilities/search.mdx): a search field over records, similar words, and a recipe for texts and meaning. [Spec 0166](../specs/0166-search-over-an-application-s-records.md) is built; the [migrations](capabilities/migrations.mdx) page says how a type that a migration creates reaches the running host
 * **Update**: a workflow step whose handler answers after a request to stop is recorded and taken back, and the run ends cancelled there: [workflows](capabilities/workflows.mdx) says which step has a record, and FR-028 of [spec 0083](../specs/0083-workflows.md) requires it
 * **Decision**: accepted [ADR-0325](decisions/0325-a-workflow-advance-is-fenced-by-its-message.md): each transaction of a workflow advance asks for its message in the statement that locks the run, so an advance no longer starts with a transaction of its own. The [plan of spec 0083](../specs/0083-workflows.plan.md) says so, and it amends [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md)

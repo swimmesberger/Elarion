@@ -8,7 +8,8 @@ internal sealed record PlannedStreamDefinition(
     MigrationHistoryLocation Location,
     IReadOnlyList<MigrationStreamScope> Scopes,
     MigrationStore Store = MigrationStore.Tenant,
-    IReadOnlyList<string>? ReadSurface = null) {
+    IReadOnlyList<string>? ReadSurface = null,
+    bool RunsFirst = false) {
     /// <summary>How logs and messages name the stream.</summary>
     public string DisplayName => Name is null ? "the application's stream" : $"stream '{Name}'";
 }
@@ -86,7 +87,8 @@ internal sealed class MigrationStreamSet {
                 },
                 stream.Scopes,
                 stream.Store,
-                stream.ReadSurface))
+                stream.ReadSurface,
+                stream.RunsFirst))
             .Append(application)
             .ToList();
         return new MigrationStreamSet(ordered);

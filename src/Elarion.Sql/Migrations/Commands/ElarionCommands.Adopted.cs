@@ -23,10 +23,11 @@ internal static partial class ElarionCommands {
 
     /// <summary>
     /// Runs the application's own steps without the streams beside them, as a database went through them that is older than
-    /// those streams; the whole plan runs after this.
+    /// those streams; the whole plan runs after this. A stream that runs first stays: it creates what these steps may use,
+    /// such as the function of search.
     /// </summary>
     private static async Task RunWithoutStreamsBesideAsync(MigrationRunner runner, CancellationToken cancellationToken) {
-        runner.OnlyStreams = stream => !IsBesideTheApplication(stream.Name, stream.Location.Schema);
+        runner.OnlyStreams = stream => stream.RunsFirst || !IsBesideTheApplication(stream.Name, stream.Location.Schema);
         try {
             await runner.MigrateAsync(cancellationToken);
         }
