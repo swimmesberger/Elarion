@@ -105,6 +105,9 @@ internal sealed class JournalStoreWorker {
     /// <summary>Whether no other worker lives in the store, as of the last look.</summary>
     public bool IsAlone => _alone;
 
+    /// <summary>Whether one writer keeps every other out of the store, as on SQLite.</summary>
+    public bool HasOneWriter => !_sql.IsPostgreSql;
+
     public WorkerLease Lease => _lease ?? throw new InvalidOperationException("The worker is not registered.");
 
     public bool IsRegistered => _lease is not null;
