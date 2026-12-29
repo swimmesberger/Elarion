@@ -601,7 +601,7 @@ Generated registration of `[WebhookEvent]` and `[WebhookReceiver]` records. See 
 | ELWHK004 | Error | A webhook event is also a domain, integration or client event. What leaves the application would then change with its inside. | Declare a record of its own, and publish it from a consumer of the other event. |
 | ELWHK010 | Error | The name of a webhook receiver, or an alias, cannot be used: it is no part of a URL, the framework has it (`deliver`, `path`, `maxbodybytes`), or another receiver has it. Two assemblies with the same name refuse the start of the host instead. | Do what the message says. |
 | ELWHK011 | Error | A webhook receiver cannot be used: it does not derive from `ReceivedWebhook`, has `[Queue]` too, or the endpoint cannot make one, because it is abstract, generic, private, has a constructor with parameters or a `required` member. | Declare a plain record, and read the rest from `Body` in the handler. |
-| ELWHK012 | Error | The scheme of a webhook receiver cannot check a webhook: it does not implement `IWebhookScheme`, or has no constructor without parameters. | Name a class that does. The secrets are given to `Verify`. |
+| ELWHK012 | Error | The scheme of a webhook receiver cannot check a webhook: it does not implement `IWebhookScheme`, has no constructor without parameters, or has a `required` member. | Name a class that does. The secrets are given to `Verify`. |
 | ELWHK013 | Warning | A webhook receiver takes nothing: it is under no `[AppModule]` namespace, or no handler takes it. | Move it into a module, or write a class with `IHandler<T>` of it. |
 
 ## ELSHEET — Spreadsheet records

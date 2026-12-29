@@ -214,7 +214,7 @@ public sealed class WebhookEventRegistrationGenerator : IIncrementalGenerator {
 
         return DeviceKindGenerator.IsNameable(type)
             ? null
-            : "its class is private or protected; make it public or internal, so the generated registration can name it";
+            : "its class is private, protected or file-local; make it public or internal, so the generated registration can name it";
     }
 
     private static void Emit(SourceProductionContext spc, IReadOnlyList<ModuleScanner.Module> modules, string rootNamespace,

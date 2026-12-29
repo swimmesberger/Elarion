@@ -84,7 +84,8 @@ public sealed class WebhookReceiverGeneratorTests {
     [InlineData("[WebhookReceiver(\"a\")] public sealed record E(string Name) : ReceivedWebhook;", "no constructor without parameters")]
     [InlineData("[WebhookReceiver(\"a\")] public sealed record E : ReceivedWebhook { public required string Name { get; init; } }", "Name is required")]
     [InlineData("[WebhookReceiver(\"a\"), Queue(\"b\")] public sealed record E : ReceivedWebhook;", "[Queue] too")]
-    [InlineData("public static class Outer { [WebhookReceiver(\"a\")] private sealed record E : ReceivedWebhook; }", "private or protected")]
+    [InlineData("public static class Outer { [WebhookReceiver(\"a\")] private sealed record E : ReceivedWebhook; }", "private, protected or file-local")]
+    [InlineData("[WebhookReceiver(\"a\")] file sealed record E : ReceivedWebhook;", "private, protected or file-local")]
     public void Spec0160_FR002_ARecordTheEndpointCannotMake_IsReported(string declaration, string reason) {
         Expect($"{Preamble}{declaration}\n}}", "ELWHK011", reason);
     }
@@ -93,10 +94,15 @@ public sealed class WebhookReceiverGeneratorTests {
     [InlineData("typeof(string)", "does not implement IWebhookScheme")]
     [InlineData("typeof(IWebhookScheme)", "no class that can be created")]
     [InlineData("typeof(Other)", "no constructor without parameters")]
+    [InlineData("typeof(Unset)", "Header is required, and nobody sets it")]
     public void Spec0160_FR009_ASchemeThatCannotCheck_IsReported(string scheme, string reason) {
         Expect($$"""
             {{Preamble}}{{Handler}}
                 public sealed class Other(string key) : IWebhookScheme {
+                    public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) => null;
+                }
+                public sealed class Unset : IWebhookScheme {
+                    public required string Header { get; init; }
                     public VerifiedWebhook? Verify(WebhookRequest request, IReadOnlyList<string> secrets) => null;
                 }
                 [WebhookReceiver("payments", Scheme = {{scheme}})] public sealed record PaymentWebhook : ReceivedWebhook;

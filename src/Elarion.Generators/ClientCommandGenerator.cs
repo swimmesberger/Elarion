@@ -161,7 +161,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.TypeParameters.Length > 0)
             return "it is not on a record or class that can be created and has no type parameters";
         if (!DeviceKindGenerator.IsNameable(type))
-            return "its class is private or protected; make it public or internal, so the generated registration can name it";
+            return "its class is private, protected or file-local; make it public or internal, so the generated registration can name it";
         if (contracts.Count > 0 && type.AllInterfaces.Any(static contract => contract is { Name: "IDeviceCommand", ContainingType: null }
                 && contract.ContainingNamespace.ToDisplayString() == "Elarion.Devices"))
             return "it implements both IClientCommand and IDeviceCommand; a command is for a device or for another client";
@@ -174,7 +174,7 @@ public sealed class ClientCommandGenerator : IIncrementalGenerator {
         var results = type.AllInterfaces.Select(ResultOf).OfType<ITypeSymbol>().ToList();
         if (results.Count > 1) return "it names more than one type of result; a command has one";
         return results.Count == 1 && results[0] is INamedTypeSymbol result && !DeviceKindGenerator.IsNameable(result)
-            ? $"{result.Name} is private or protected; make it public or internal, so the generated registration can name it"
+            ? $"{result.Name} is private, protected or file-local; make it public or internal, so the generated registration can name it"
             : null;
     }
 

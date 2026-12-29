@@ -180,7 +180,7 @@ public sealed class WebhookReceiverGenerator : IIncrementalGenerator {
         if (JournalRegistrationGenerator.AttributeOf(type, HandlerRegistrationGenerator.QueueAttributeMetadataName) is not null)
             return "it has [Queue] too, and a receiver has a queue of its own; remove [Queue]";
         if (type.IsAbstract || type.TypeParameters.Length > 0) return "it is abstract or generic, so the endpoint cannot make one";
-        if (!DeviceKindGenerator.IsNameable(type)) return "it is private or protected; make it public or internal, so the generated registration can name it";
+        if (!DeviceKindGenerator.IsNameable(type)) return "it is private, protected or file-local; make it public or internal, so the generated registration can name it";
         if (!HasPlainConstructor(type)) return "it has no constructor without parameters, and the endpoint has nothing to give one";
 
         for (var current = type; current is not null && current.ToDisplayString() != BaseName; current = current.BaseType)
@@ -193,8 +193,14 @@ public sealed class WebhookReceiverGenerator : IIncrementalGenerator {
     private static string? SchemeProblem(ITypeSymbol scheme) {
         if (scheme is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsUnboundGenericType: false } type) return "it is no class that can be created";
         if (!type.AllInterfaces.Any(static contract => contract.ToDisplayString() == SchemeName)) return "it does not implement IWebhookScheme";
-        if (!DeviceKindGenerator.IsNameable(type)) return "it is private or protected; make it public or internal";
-        return HasPlainConstructor(type) ? null : "it has no constructor without parameters";
+        if (!DeviceKindGenerator.IsNameable(type)) return "it is private, protected or file-local; make it public or internal";
+        if (!HasPlainConstructor(type)) return "it has no constructor without parameters";
+
+        for (var current = type; current is not null; current = current.BaseType)
+            foreach (var member in current.GetMembers())
+                if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
+                    return $"its member {member.Name} is required, and nobody sets it";
+        return null;
     }
 
     private static bool HasPlainConstructor(INamedTypeSymbol type) {

@@ -82,7 +82,8 @@ public sealed class WebhookEventGeneratorTests {
     [InlineData("[WebhookEvent(\"webhook.test\")] public sealed record E : IWebhookEvent;", "the event of a test")]
     [InlineData("public sealed record E : IWebhookEvent;", "it has no name")]
     [InlineData("[WebhookEvent(\"a\")] public sealed record E<T> : IWebhookEvent;", "without type parameters")]
-    [InlineData("public static class Outer { [WebhookEvent(\"a\")] private sealed record E : IWebhookEvent; }", "private or protected")]
+    [InlineData("public static class Outer { [WebhookEvent(\"a\")] private sealed record E : IWebhookEvent; }", "private, protected or file-local")]
+    [InlineData("[WebhookEvent(\"a\")] file sealed record E : IWebhookEvent;", "file-local")]
     [InlineData("[WebhookEvent(\"a\"), RequireResource(typeof(Guid))] public sealed record E(Guid Id) : IWebhookEvent;", "[RequireResource] cannot be asked")]
     [InlineData("[WebhookEvent(\"a\"), AllowAnonymous] public sealed record E : IWebhookEvent;", "[AllowAnonymous] cannot be asked")]
     public void Spec0159_FR002_ADeclarationThatCannotBeUsed_IsReported(string declaration, string reason) {
