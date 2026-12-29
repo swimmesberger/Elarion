@@ -114,6 +114,8 @@ One deployment can stall two hundred runs, and one outage can fail as many. `wor
 - **Ask first with `countOnly`.** The call changes nothing and answers `matched`.
 - **Each run is changed on its own,** newest first, and stays changed whatever happens to the next. A repair answers how many runs were
   `repaired` and, by error code, how many were not; `cancelMany` counts the outcomes of a cancel.
+- **When the caller goes away,** the call finishes the run it is at and stops; the next call changes the rest. The audit trail has the
+  counts of what it did, with the detail `interrupted`. A node that is killed on the way leaves the runs it changed and no record.
 - **Only the runs a change can act on are visited:** failed and cancelled runs and those in trouble for a retry, stalled ones for
   `acceptChangeMany`, open ones for a cancel.
 - **A call looks at up to 1,000 runs.** When more match, the answer says `more` and carries `next`. Call again with the same filter and

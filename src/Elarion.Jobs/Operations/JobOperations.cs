@@ -295,23 +295,23 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
         }
 
         int retried = 0, notRetryable = 0, newerWaits = 0, recordedByParent = 0, notFound = 0;
-        foreach (var id in ids)
-            switch (await jobs.RetryAsync(id, ct).ConfigureAwait(false)) {
+        var part = await ChangeByFilter.ChangeAsync(audit, ids, more, command.After, async id => {
+            switch (await jobs.RetryAsync(id, CancellationToken.None).ConfigureAwait(false)) {
                 case JobRetryOutcome.Waiting: retried++; break;
                 case JobRetryOutcome.NotRetryable: notRetryable++; break;
                 case JobRetryOutcome.NewerWaits: newerWaits++; break;
                 case JobRetryOutcome.RecordedByParent: recordedByParent++; break;
                 default: notFound++; break;
             }
-
-        var answer = new RetriedJobs {
-            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, RecordedByParent = recordedByParent, NotFound = notFound,
-            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
-        };
-        ChangeByFilter.Record(audit, ids.Count, more,
+        }, () => [
             ("retried", retried), ("notRetryable", notRetryable), ("newerWaits", newerWaits), ("recordedByParent", recordedByParent),
-            ("notFound", notFound));
-        return answer;
+            ("notFound", notFound)
+        ], ct).ConfigureAwait(false);
+
+        return new RetriedJobs {
+            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, RecordedByParent = recordedByParent, NotFound = notFound,
+            Matched = part.Matched, More = part.More, Next = part.Next
+        };
     }
 }
 
@@ -401,27 +401,60 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
         }
 
         int cancelled = 0, stopRequested = 0, alreadyEnded = 0, notFound = 0;
-        foreach (var id in ids)
-            switch (await jobs.CancelAsync(id, ct).ConfigureAwait(false)) {
+        var part = await ChangeByFilter.ChangeAsync(audit, ids, more, command.After, async id => {
+            switch (await jobs.CancelAsync(id, CancellationToken.None).ConfigureAwait(false)) {
                 case JobCancelOutcome.Cancelled: cancelled++; break;
                 case JobCancelOutcome.StopRequested: stopRequested++; break;
                 case JobCancelOutcome.AlreadyEnded: alreadyEnded++; break;
                 default: notFound++; break;
             }
+        }, () => [
+            ("cancelled", cancelled), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded), ("notFound", notFound)
+        ], ct).ConfigureAwait(false);
 
-        var answer = new CancelledJobs {
+        return new CancelledJobs {
             Cancelled = cancelled, StopRequested = stopRequested, AlreadyEnded = alreadyEnded, NotFound = notFound,
-            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            Matched = part.Matched, More = part.More, Next = part.Next
         };
-        ChangeByFilter.Record(audit, ids.Count, more,
-            ("cancelled", cancelled), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded),
-            ("notFound", notFound));
-        return answer;
     }
 }
 
-// What the two changes by filter share: the refusals, the cursor and the audit record's counts.
+// What a change by filter did: how many it looked at, whether more match, and where to go on.
+internal readonly record struct ChangedPart(int Matched, bool More, string? Next);
+
+// What the changes by filter share: the refusals, the cursor, the change of one after the other and the audit record's counts.
 internal static class ChangeByFilter {
+    /// <summary>
+    /// Changes one after the other, and stops where the caller went away. Each commits on its own, so what was changed is
+    /// answered, and with it recorded, in place of a cancelled call, which leaves no audit entry. A change that throws leaves
+    /// the counts so far for the entry of the failure. <paramref name="change"/> does without the caller's token, so one that
+    /// is begun is finished and counted; <paramref name="counts"/> answers the outcomes so far, by name.
+    /// </summary>
+    public static async ValueTask<ChangedPart> ChangeAsync(IAuditScope audit, IReadOnlyList<Guid> ids, bool more, string? after,
+        Func<Guid, ValueTask> change, Func<(string Name, int Count)[]> counts, CancellationToken ct) {
+        // Nothing has changed yet, so a call that is cancelled here is one.
+        ct.ThrowIfCancellationRequested();
+        var changed = 0;
+        try {
+            foreach (var id in ids) {
+                if (ct.IsCancellationRequested) break;
+
+                await change(id).ConfigureAwait(false);
+                changed++;
+            }
+        }
+        finally {
+            if (changed < ids.Count) {
+                more = true;
+                audit.AddDetail("interrupted", "true");
+            }
+
+            Record(audit, changed, more, counts());
+        }
+
+        return new ChangedPart(changed, more, !more ? null : changed > 0 ? Cursor(ids[changed - 1]) : after);
+    }
+
     // An empty filter (FR-010), or a cursor this change did not answer.
     public static AppError? Refuse(JobFilter filter, string? cursor, out Guid? after) {
         var known = TryReadCursor(cursor, out after);

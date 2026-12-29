@@ -221,6 +221,40 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         (await host.GetAsync(all[0])).State.Should().Be(JobState.Waiting);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0165_FR022_AChangeOfManyJobsWhoseCallerGoesAway_RecordsWhatItDid_AndTheNextCallGoesOn(bool retry) {
+        using var caller = new CancellationTokenSource();
+        var host = await OperatorHostAsync(configure: services => CallObserver.Decorate<IJobs>(services,
+            retry ? nameof(IJobs.RetryAsync) : nameof(IJobs.CancelAsync), calls => {
+                if (calls == 2) caller.Cancel();
+            }));
+        await StoreAsync(host, 5, Plain, retry ? "failed" : "waiting", Outage, ended: retry ? Outage.AddMinutes(1) : null);
+
+        var first = await ChangeAsync(null, caller.Token);
+        var second = await ChangeAsync(first.Next, Ct);
+
+        (first.Changed, first.Matched, first.More).Should().Be((2, 2, true), "the second was begun, and what is begun is finished");
+        (second.Changed, second.Matched, second.More, second.Next).Should().Be((3, 3, false, null));
+        _trail.Records.Should().HaveCount(2);
+        _trail.Records[0].Outcome.Should().Be(AuditOutcome.Succeeded);
+        _trail.Records[0].Details.Should().Contain(retry ? "retried" : "cancelled", "2").And.Contain("matched", "2")
+            .And.Contain("more", "true").And.Contain("interrupted", "true");
+        _trail.Records[1].Details.Should().NotContainKey("interrupted");
+
+        async Task<(int Changed, int Matched, bool More, string? Next)> ChangeAsync(string? after, CancellationToken ct) {
+            var filter = new JobFilter { Name = Plain };
+            if (retry) {
+                var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = filter, After = after }, ct: ct));
+                return (retried.Retried, retried.Matched, retried.More, retried.Next);
+            }
+
+            var cancelled = await OkAsync(await CallAsync<CancelJobs, CancelledJobs>(host, new CancelJobs { Filter = filter, After = after }, ct: ct));
+            return (cancelled.Cancelled, cancelled.Matched, cancelled.More, cancelled.Next);
+        }
+    }
+
     [Fact]
     public async Task Spec0082_FR032_ACountOnlyCall_CountsTheJobsTheChangeWouldLookAt_AndChangesNone() {
         var host = await OperatorHostAsync();
@@ -640,7 +674,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     /// when one is given, or in the system scope for <see cref="JobStoreTestBase.SystemCaller"/>.
     /// </summary>
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null) {
+        string role = Operator, string? tenant = null, CancellationToken? ct = null) {
         await using var scope = host.CreateScope();
         scope.Get<TestCaller>().Role = role;
         using var entered = tenant switch {
@@ -649,7 +683,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
             _ => scope.Get<ITenantContext>().Scope(tenant)
         };
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
-        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);
     }
 
     private static Task<T> OkAsync<T>(Result<T> result) {

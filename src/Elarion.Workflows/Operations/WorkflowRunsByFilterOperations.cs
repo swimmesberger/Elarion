@@ -208,24 +208,28 @@ internal sealed class CancelRunsHandler(WorkflowRunBrowser runs, IWorkflows work
         var (ids, more) = await runs.MatchingAsync(command.Filter, WorkflowRunBrowser.Open, after, WorkflowsModule.MaxRunsPerChange, ct)
             .ConfigureAwait(false);
         int cancelled = 0, undoing = 0, stopRequested = 0, alreadyEnded = 0, notFound = 0;
-        if (!command.CountOnly)
-            foreach (var id in ids)
-                switch (await workflows.CancelAsync(id, command.Undo, ct).ConfigureAwait(false)) {
-                    case WorkflowCancelOutcome.Cancelled: cancelled++; break;
-                    case WorkflowCancelOutcome.Undoing: undoing++; break;
-                    case WorkflowCancelOutcome.StopRequested: stopRequested++; break;
-                    case WorkflowCancelOutcome.AlreadyEnded: alreadyEnded++; break;
-                    default: notFound++; break;
-                }
+        var part = await RunsByFilter.ChangeAsync(audit, command.CountOnly, ids, more, command.After, async id => {
+            switch (await workflows.CancelAsync(id, command.Undo, CancellationToken.None).ConfigureAwait(false)) {
+                case WorkflowCancelOutcome.Cancelled: cancelled++; break;
+                case WorkflowCancelOutcome.Undoing: undoing++; break;
+                case WorkflowCancelOutcome.StopRequested: stopRequested++; break;
+                case WorkflowCancelOutcome.AlreadyEnded: alreadyEnded++; break;
+                default: notFound++; break;
+            }
+        }, () => [
+            ("cancelled", cancelled), ("undoing", undoing), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded),
+            ("notFound", notFound)
+        ], ct).ConfigureAwait(false);
 
-        RunsByFilter.Record(audit, command.CountOnly, ids.Count, more, ("cancelled", cancelled), ("undoing", undoing),
-            ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded), ("notFound", notFound));
         return new CancelledRuns {
             Cancelled = cancelled, Undoing = undoing, StopRequested = stopRequested, AlreadyEnded = alreadyEnded, NotFound = notFound,
-            Matched = ids.Count, More = more, Next = RunsByFilter.Next(ids, more)
+            Matched = part.Matched, More = part.More, Next = part.Next
         };
     }
 }
+
+// What a change by a filter did, or would do: how many runs it looked at, whether more match, and where to go on.
+internal readonly record struct ChangedRuns(int Matched, bool More, string? Next);
 
 // What the changes by a filter share.
 internal static class RunsByFilter {
@@ -238,21 +242,59 @@ internal static class RunsByFilter {
         var (ids, more) = await runs.MatchingAsync(filter, only, after, WorkflowsModule.MaxRunsPerChange, ct).ConfigureAwait(false);
         var repaired = 0;
         var reasons = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (!countOnly)
+        var part = await ChangeAsync(audit, countOnly, ids, more, cursor, async id => {
+            var answer = await repair(id, CancellationToken.None).ConfigureAwait(false);
+            if (answer.IsSuccess) repaired++;
+            else reasons[answer.Error.Code] = reasons.GetValueOrDefault(answer.Error.Code) + 1;
+        }, () => [("repaired", repaired), .. NotRepaired().Select(static reason => (reason.Code, reason.Count))], ct).ConfigureAwait(false);
+
+        return new RepairedRuns {
+            Repaired = repaired, NotRepaired = [.. NotRepaired()], Matched = part.Matched, More = part.More, Next = part.Next
+        };
+
+        IEnumerable<RunsNotRepaired> NotRepaired() {
+            return reasons.OrderByDescending(static reason => reason.Value).ThenBy(static reason => reason.Key, StringComparer.Ordinal)
+                .Select(static reason => new RunsNotRepaired { Code = reason.Key, Count = reason.Value });
+        }
+    }
+
+    /// <summary>
+    /// Changes one run after the other, unless the call only counts, and stops where the caller went away. Each run commits on
+    /// its own, so what was changed is answered, and with it recorded, in place of a cancelled call, which leaves no audit
+    /// entry. A change that throws leaves the counts so far for the entry of the failure. <paramref name="change"/> does
+    /// without the caller's token, so a run that is begun is finished and counted; <paramref name="counts"/> answers the
+    /// outcomes so far, by name.
+    /// </summary>
+    public static async ValueTask<ChangedRuns> ChangeAsync(IAuditScope audit, bool countOnly, IReadOnlyList<Guid> ids, bool more,
+        string? cursor, Func<Guid, ValueTask> change, Func<(string Name, int Count)[]> counts, CancellationToken ct) {
+        if (countOnly) {
+            // A count is a call of the changing operation too, so its entry says that it only counted.
+            audit.AddDetail("countOnly", "true");
+            Record(audit, ids.Count, more, []);
+            return new ChangedRuns(ids.Count, more, more ? CursorOf(ids[^1]) : null);
+        }
+
+        // Nothing has changed yet, so a call that is cancelled here is one.
+        ct.ThrowIfCancellationRequested();
+        var changed = 0;
+        try {
             foreach (var id in ids) {
-                var answer = await repair(id, ct).ConfigureAwait(false);
-                if (answer.IsSuccess) repaired++;
-                else reasons[answer.Error.Code] = reasons.GetValueOrDefault(answer.Error.Code) + 1;
+                if (ct.IsCancellationRequested) break;
+
+                await change(id).ConfigureAwait(false);
+                changed++;
+            }
+        }
+        finally {
+            if (changed < ids.Count) {
+                more = true;
+                audit.AddDetail("interrupted", "true");
             }
 
-        RunsNotRepaired[] notRepaired = [
-            .. reasons.OrderByDescending(static reason => reason.Value).ThenBy(static reason => reason.Key, StringComparer.Ordinal)
-                .Select(static reason => new RunsNotRepaired { Code = reason.Key, Count = reason.Value })
-        ];
-        Record(audit, countOnly, ids.Count, more, [("repaired", repaired), .. notRepaired.Select(static reason => (reason.Code, reason.Count))]);
-        return new RepairedRuns {
-            Repaired = repaired, NotRepaired = notRepaired, Matched = ids.Count, More = more, Next = Next(ids, more)
-        };
+            Record(audit, changed, more, counts());
+        }
+
+        return new ChangedRuns(changed, more, !more ? null : changed > 0 ? CursorOf(ids[changed - 1]) : cursor);
     }
 
     public static AppError? Refuse(WorkflowRunFilter filter, string? cursor, IServiceProvider services, out Guid? after) {
@@ -270,19 +312,13 @@ internal static class RunsByFilter {
     }
 
     // The id of the last run a call looked at; the next call goes on after it, in the same newest-first order.
-    public static string? Next(IReadOnlyList<Guid> ids, bool more) {
-        return more ? ids[^1].ToString("N", CultureInfo.InvariantCulture) : null;
+    private static string CursorOf(Guid last) {
+        return last.ToString("N", CultureInfo.InvariantCulture);
     }
 
-    // A count is a call of the changing operation too, so its record says that it only counted.
-    public static void Record(IAuditScope audit, bool countOnly, int matched, bool more, params ReadOnlySpan<(string Name, int Count)> counts) {
-        if (!audit.IsActive) return;
-
-        if (countOnly) audit.AddDetail("countOnly", "true");
+    private static void Record(IAuditScope audit, int matched, bool more, (string Name, int Count)[] counts) {
         audit.AddDetail("matched", matched.ToString(CultureInfo.InvariantCulture));
         audit.AddDetail("more", more ? "true" : "false");
-        if (countOnly) return;
-
         foreach (var (name, count) in counts) audit.AddDetail(name, count.ToString(CultureInfo.InvariantCulture));
     }
 }

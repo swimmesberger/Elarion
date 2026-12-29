@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
+using Elarion.Auditing;
 using Elarion.Fields;
 using Elarion.Jobs;
 using Elarion.Tests.Jobs;
@@ -578,6 +580,54 @@ public abstract partial class WorkflowOperationsTests {
         (await GetAsync(host, ended))!.State.Should().Be(WorkflowRunState.Failed);
         Steps.CallsOf(tag + "-undo").Should().ContainSingle();
         _trail.Records.Should().ContainSingle().Which.Details.Should().Contain("undo", "true").And.Contain("matched", "2");
+    }
+
+    [Fact]
+    public async Task Spec0165_FR022_AChangeOfManyWhoseCallerGoesAway_RecordsWhatItDid_AndTheNextCallGoesOn() {
+        using var caller = new CancellationTokenSource();
+        var host = await OperationsHostAsync(configure: services =>
+            CallObserver.Decorate<IWorkflows>(services, nameof(IWorkflows.CancelAsync), calls => {
+                if (calls == 2) caller.Cancel();
+            }));
+        var runs = new List<Guid>();
+        for (var i = 1; i <= 5; i++) runs.Add(await WaitingAsync(host, $"order:{i}"));
+        var command = new CancelRuns { Filter = new WorkflowRunFilter { Workflow = WorkflowTestRegistration.Scripted }, Undo = false };
+
+        var first = await OkAsync(await CallAsync<CancelRuns, CancelledRuns>(host, command, ct: caller.Token));
+        var states = new List<WorkflowRunState>();
+        foreach (var run in runs) states.Add((await GetAsync(host, run))!.State);
+        var rest = await OkAsync(await CallAsync<CancelRuns, CancelledRuns>(host, command with { After = first.Next }));
+
+        (first.Cancelled, first.Matched, first.More).Should().Be((2, 2, true), "the second was begun, and what is begun is finished");
+        states.Count(static state => state == WorkflowRunState.Cancelled).Should().Be(2);
+        (rest.Cancelled, rest.Matched, rest.More).Should().Be((3, 3, false));
+        _trail.Records.Should().HaveCount(2);
+        _trail.Records[0].Outcome.Should().Be(AuditOutcome.Succeeded);
+        _trail.Records[0].Details.Should().Contain("cancelled", "2").And.Contain("matched", "2").And.Contain("more", "true")
+            .And.Contain("interrupted", "true").And.Contain("filter.workflow", WorkflowTestRegistration.Scripted);
+        _trail.Records[1].Details.Should().Contain("cancelled", "3").And.NotContainKey("interrupted");
+    }
+
+    [Fact]
+    public async Task Spec0165_FR022_AChangeOfManyThatThrows_LeavesTheCountsForTheEntryOfTheFailure_AndOneNobodyWaitsFor_BeginsNone() {
+        var audit = new AuditScope();
+        audit.Begin("workflows.runs.retryMany", "Workflows", "op-1", null);
+        Guid[] ids = [Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7()];
+        var done = 0;
+
+        var run = async (CancellationToken ct) => await RunsByFilter.ChangeAsync(audit, false, ids, false, null, _ => {
+            if (done == 1) throw new InvalidOperationException("The database is away.");
+
+            done++;
+            return ValueTask.CompletedTask;
+        }, () => [("repaired", done)], ct);
+
+        await run.Invoking(change => change(new CancellationToken(true))).Should().ThrowAsync<OperationCanceledException>();
+        done.Should().Be(0);
+        audit.BuildRecord(AuditOutcome.Failed, null).Details.Should().BeEmpty();
+        await run.Invoking(change => change(Ct)).Should().ThrowAsync<InvalidOperationException>();
+        audit.BuildRecord(AuditOutcome.Failed, null).Details.Should().Contain("repaired", "1").And.Contain("matched", "1")
+            .And.Contain("more", "true").And.Contain("interrupted", "true");
     }
 
     [Fact]

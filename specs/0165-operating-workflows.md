@@ -93,6 +93,15 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
   answer says how many went on and how many did not, by reason.
 - **Given** a filter without any part, **when** one of the operations for many runs is called, **then** it is refused.
 - **Given** more matches than one call changes, **when** the call returns, **then** the answer says so and where to go on.
+- **Given** a call that cancels sixty runs, **when** the caller's connection ends after five, **then** the sixth is not begun,
+  and the audit trail names the caller, the filter and the five.
+
+### A deployment runs, with nodes of two builds (P1)
+
+- **Given** a run whose step's job was enqueued by a node of the build before, **when** a node of this build runs the job,
+  **then** the run goes on, and a retry of the job is refused as for any other step.
+- **Given** a table of a million jobs, **when** the first node of this build changes it, **then** the nodes of the build before
+  go on to enqueue and to end jobs, and wait for the change of the table's definition alone.
 
 ### Who may do what (P1)
 
@@ -200,7 +209,8 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 - **FR-021**: A retry of a job that ran as a step of a run MUST be refused with the run's id once the run has recorded the
   job's answer or has ended, by the operations for one job and for many, and by `IJobs`.
 - **FR-022**: An operation that changes a run MUST be recorded in the audit trail of a host that has one, with the run or
-  the filter and the counts, and without the value of a signal.
+  the filter and the counts, and without the value of a signal. A change of many runs or jobs whose caller goes away MUST
+  finish the one it is at, stop, and be recorded with the counts of what it changed.
 
 ### Tenants
 

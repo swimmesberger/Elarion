@@ -126,8 +126,9 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
   out.
 - **A call looks at up to 1,000 jobs.** When more match, the answer says `more` and carries `next`. Call again with
   the same filter and `next` as `after`, so the call goes on after the jobs it has looked at.
-- **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes
-  the rest.
+- **Each job commits on its own.** When the caller goes away, the call finishes the job it is at and stops; the next call
+  changes the rest. The audit trail has the counts of what it did, with the detail `interrupted`. A node that is killed on the way
+  leaves the jobs it changed and no record.
 - **Ask first with `countOnly`.** The same call with `"countOnly": true` changes nothing and answers `matched`, the
   number of jobs the change would act on, up to the 1,000 of one call, with `more` when further jobs match. It needs
   the same permission and is recorded in the audit trail like the change.

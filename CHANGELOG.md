@@ -3405,6 +3405,10 @@ minor releases may include breaking changes.
   migration streams `Elarion.Auditing.Catalog` and, in a host that seals, `Elarion.Auditing.Sealing.Catalog` add the tables. A host
   that registers the trail without `AddElarion` registers it after the tenant stores. See
   [Auditing](https://elarion.wimmesberger.dev/docs/concepts/auditing).
+- **A change of many jobs whose caller goes away is recorded** (`Elarion.Jobs`, spec 0165). `jobs.retryMany`, `jobs.cancelMany` and
+  `jobs.deadMessages.retryMany` had changed up to 1,000 jobs when the connection of the caller ended, and the audit trail held nothing.
+  They now finish the job they are at, stop, and are recorded with the counts so far and the detail `interrupted`. One that fails on the
+  way has the counts in the record of the failure.
 - **Under a store per tenant, a command in no tenant runs when it needs no tenant's store** (`Elarion.Sql`,
   `Elarion.Sql.Tenancy`, ADR-0160). Every command begins a unit of work, which asked for a tenant's database first: an operator
   without a tenant could not block a device or cancel a job of the application, although neither is in a tenant's store. The unit of

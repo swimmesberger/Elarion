@@ -382,7 +382,10 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
   outside the authorization gate, so rejected attempts are audited too. Failure records carry the changes
   from flushes that actually happened — attempted, not applied; the `Outcome` says which.
 - **Idempotent replay** — deliberately records nothing: the action executed once, the trail says so once.
-- **Cancellation** — cooperative cancellation is not an auditable outcome.
+- **Cancellation** — cooperative cancellation is not an auditable outcome: the transaction rolls back what the call began. A
+  `[NoTransaction]` handler that throws on cancellation after it committed something leaves that and no record. One that commits piece
+  by piece looks at the token between two pieces and answers what it did, so its record says so; the
+  [operations on many jobs](/docs/capabilities/operating-jobs#many-jobs-at-once) do.
 
 ## Under a store per tenant
 

@@ -88,7 +88,9 @@ works for the registrations, the metadata and trimming. It was not run, and noth
   whose repetition is allowed. A run that was cancelled while it waited for a step's job repeats that step, since it missed
   the job's end. `IJobStore.FindAsync(ids)` reads the jobs of the steps at once, for the repair and for the detail of a run.
 - Repairs of many: one unit of work per run, in the order of the list, 1,000 per call as in `jobs.retryMany`, the cursor
-  the last run's id.
+  the last run's id. The caller's token stops the call between two runs and never within one, and the call then answers, since
+  a cancelled one is not recorded. A node that is killed leaves what it changed without a record, as every handler without a
+  transaction does; a second record, written before the first change, would be one more per call for that case alone.
 - `workflows.list` counts by one grouped statement over the runs, which gives the names the build does not know as well. It
   reads the whole table: 85 ms at one million ended runs on PostgreSQL 18. A partial index on the open and failed runs made it
   57 ms, which is not worth an index. The lists needed none either: failed runs 0.4 ms by the primary key, stalled runs under
