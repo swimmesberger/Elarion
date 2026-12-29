@@ -517,6 +517,22 @@ internal sealed class QueueStoreWorker(
     }
 
     /// <summary>
+    /// What <see cref="HoldAsync"/> asks for one message, as a condition for a statement of a layer (<see cref="MessageHold"/>).
+    /// </summary>
+    /// <param name="lease">The registration the message was claimed under.</param>
+    /// <param name="message">The message as it was claimed.</param>
+    /// <param name="keep">Whether the message is kept until the transaction of the statement ends.</param>
+    public SqlStatement IsHeld(WorkerLease lease, MessageRow message, bool keep) {
+        if (_crashed) return SqlStatement.Verbatim("1 = 0");
+
+        return new SqlStatement(
+            $"""
+             EXISTS (SELECT 1 FROM {tables.M}
+                     WHERE id = {message.Id} AND worker_id = {lease.Id} AND state = 'running' AND attempt = {message.Attempt}{(keep ? sql.KeyShare : SqlStatement.Empty)})
+             """);
+    }
+
+    /// <summary>
     /// Lets messages wait whose end could not be written, with their attempt used. This worker lives and renews its lease, so
     /// nobody else would ever take them: it goes on until the write succeeds or they belong to another node.
     /// </summary>

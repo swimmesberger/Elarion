@@ -83,7 +83,7 @@ public static class SqlPagingExtensions {
         var rows = OffsetStatement(sql, order, size, offset);
         long total;
         List<T> items;
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         if (SqlBatch.IsSentAsOne(session, connection)) {
             // One round trip for both (ADR-0263), which outweighs the page's statement an empty list would not need.
             var batch = session.CreateBatch();

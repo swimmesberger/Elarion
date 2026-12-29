@@ -71,6 +71,14 @@ internal sealed class SqlSession(
     // level deep.
     private int _nestingDepth;
 
+    // The statement that sets the lock timeout of the open transaction, while it still has to be sent: it goes with the first
+    // statement of the transaction (ConnectionToRunAsync). Null once it was sent, and without a timeout.
+    private string? _setLockTimeout;
+
+    // Whether somebody besides the tier was given the connection. They may keep it and run a statement on it without asking
+    // again, so from then on a transaction sets its lock timeout when it begins.
+    private bool _connectionIsShared;
+
     // The units of work that are open and began in a scope without a database (ISqlDatabase.HasDataSource).
     private int _unitsWithoutDatabase;
 
@@ -101,7 +109,20 @@ internal sealed class SqlSession(
     public bool HasPendingChanges => PendingChanges() is not null;
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Read for the first time in a transaction that has not sent anything, it sends the transaction's lock timeout, on the
+    /// calling thread: whoever has the connection may use it at once.
+    /// </remarks>
     public DbConnection Connection {
+        get {
+            var connection = ScopeConnection;
+            _connectionIsShared = true;
+            SetLockTimeout();
+            return connection;
+        }
+    }
+
+    private DbConnection ScopeConnection {
         get {
             var dataSource = database.GetDataSource();
             // The unit of work has no transaction this statement could be part of, and its handler would take it for one.
@@ -130,10 +151,116 @@ internal sealed class SqlSession(
     }
 
     /// <inheritdoc />
-    public async ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
+    public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
+        _connectionIsShared = true;
+        return SettledConnectionAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The connection for a command that runs through <see cref="SqlSessionExecution"/>. When the open transaction still has to
+    /// set its lock timeout, that command takes the statement with it, and a transaction waits for the server once less.
+    /// </summary>
+    internal async ValueTask<DbConnection> ConnectionToRunAsync(CancellationToken cancellationToken) {
         var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
         return connection;
+    }
+
+    /// <summary>The connection for any other command of the tier: the open transaction has its lock timeout.</summary>
+    internal async ValueTask<DbConnection> SettledConnectionAsync(CancellationToken cancellationToken) {
+        var connection = await ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        await SetLockTimeoutAsync(cancellationToken).ConfigureAwait(false);
+        return connection;
+    }
+
+    /// <summary>Whether the open transaction still has to set its lock timeout.</summary>
+    internal bool HasLockTimeoutToSet => _setLockTimeout is not null;
+
+    /// <summary>
+    /// Runs <paramref name="command"/>, the first of the transaction, behind the statement that sets the lock timeout: as a batch
+    /// of the two, or as one text where the command holds several statements: Npgsql takes those apart when the parameters have
+    /// names, or there are none, and never in a batch.
+    /// </summary>
+    internal async Task<T> RunFirstAsync<T>(DbCommand command, Func<DbCommand, CancellationToken, Task<T>> run,
+        Func<DbBatch, CancellationToken, Task<T>> runBatch, CancellationToken cancellationToken) {
+        var parameters = command.Parameters;
+        var severalStatements = command.CommandText.Contains(';')
+                                && (parameters.Count == 0 || parameters[0].ParameterName.Length > 0);
+        // Without a parameter the host can have switched that off (Npgsql.EnableSqlRewriting), and the text still be good.
+        if (severalStatements && parameters.Count == 0) {
+            await SetLockTimeoutAsync(cancellationToken).ConfigureAwait(false);
+            return await run(command, cancellationToken).ConfigureAwait(false);
+        }
+
+        try {
+            T answer;
+            if (severalStatements) {
+                command.CommandText = _setLockTimeout + "; " + command.CommandText;
+                answer = await run(command, cancellationToken).ConfigureAwait(false);
+            }
+            else {
+                // Not disposed: a reader reads from it, and it holds nothing of its own.
+                var batch = ScopeConnection.CreateBatch();
+                batch.Transaction = CurrentTransaction;
+                batch.Timeout = command.CommandTimeout;
+                AddLockTimeout(batch);
+                ISqlBatchStatement.Move(command, batch);
+                answer = await runBatch(batch, cancellationToken).ConfigureAwait(false);
+            }
+
+            LockTimeoutWasSet();
+            return answer;
+        }
+        catch (Exception exception) when (SqlBatch.IsAStatementsFailure(exception)) {
+            // The statement failed, behind the timeout. Any other error, as a value the driver cannot write, may have come before
+            // anything was sent: then the next statement takes the timeout along.
+            LockTimeoutWasSet();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Puts the statement that sets the lock timeout in front of a batch that is the first of the transaction. Its caller says with
+    /// <see cref="LockTimeoutWasSet"/> that the batch ran.
+    /// </summary>
+    internal void AddLockTimeout(DbBatch batch) {
+        if (_setLockTimeout is not { } statement) return;
+
+        var command = batch.CreateBatchCommand();
+        command.CommandText = statement;
+        batch.BatchCommands.Add(command);
+    }
+
+    /// <summary>The server has the statement of <see cref="AddLockTimeout"/>.</summary>
+    internal void LockTimeoutWasSet() {
+        _setLockTimeout = null;
+    }
+
+    /// <summary>Sets the lock timeout of the open transaction, when that is still to be done, in a round trip of its own.</summary>
+    internal async ValueTask SetLockTimeoutAsync(CancellationToken cancellationToken) {
+        if (_setLockTimeout is not { } statement) return;
+
+        var command = CreateLockTimeoutCommand(statement);
+        await using (command.ConfigureAwait(false)) {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        _setLockTimeout = null;
+    }
+
+    private void SetLockTimeout() {
+        if (_setLockTimeout is not { } statement) return;
+
+        using var command = CreateLockTimeoutCommand(statement);
+        command.ExecuteNonQuery();
+        _setLockTimeout = null;
+    }
+
+    private DbCommand CreateLockTimeoutCommand(string statement) {
+        var command = ScopeConnection.CreateCommand();
+        command.Transaction = CurrentTransaction;
+        command.CommandText = statement;
+        return command;
     }
 
     /// <inheritdoc />
@@ -141,12 +268,14 @@ internal sealed class SqlSession(
         if (_connection is not { State: ConnectionState.Open } connection) return;
 
         if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
+        await SetLockTimeoutAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public void PrepareStatement() {
         if (_connection is not { State: ConnectionState.Open } connection) return;
 
+        SetLockTimeout();
         if (tenantRows is not null) {
             var value = TenantValue();
             if (!string.Equals(value, _tenantSetting, StringComparison.Ordinal)) {
@@ -177,14 +306,14 @@ internal sealed class SqlSession(
         var value = TenantValue();
         if (string.Equals(value, _tenantSetting, StringComparison.Ordinal)) return;
 
-        await setting.ApplyAsync(connection, CurrentTransaction, value, cancellationToken).ConfigureAwait(false);
+        await setting.ApplyAsync(connection, this, value, cancellationToken).ConfigureAwait(false);
         _tenantSetting = value;
     }
 
     private async ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken) {
         // One connection object for the scope. It is opened here when it is not open: a participant that opened it
         // itself outside a transaction may have closed it again, which returns it to the pool and is harmless.
-        var connection = Connection;
+        var connection = ScopeConnection;
         if (connection.State == ConnectionState.Open) return connection;
 
         if (connection.State == ConnectionState.Broken) await connection.CloseAsync().ConfigureAwait(false);
@@ -229,6 +358,8 @@ internal sealed class SqlSession(
                     $"A unit of work asked for isolation level {requested}, but it joins an open transaction at " +
                     $"{ambient.IsolationLevel}. Declare the level on the outermost handler.");
 
+            // Before the savepoint: rolling back to it would take the timeout of the whole transaction back.
+            await SetLockTimeoutAsync(ct).ConfigureAwait(false);
             var savepoint = "elarion_uow_nested_" + Interlocked.Increment(ref _nestingDepth)
                 .ToString(CultureInfo.InvariantCulture);
             await ambient.SaveAsync(savepoint, ct).ConfigureAwait(false);
@@ -240,8 +371,7 @@ internal sealed class SqlSession(
                 // must not block unbounded on the claim row while holding the outer scope's locks). SET LOCAL lasts
                 // to the end of the PHYSICAL transaction, so capture the ambient value first: the commit path
                 // restores it when this nested scope exits. (Rolling back to the savepoint reverts it by itself.)
-                restoreLockTimeout = await ReadLockTimeoutAsync(connection, ambient, ct).ConfigureAwait(false);
-                await ApplyLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
+                restoreLockTimeout = await ExchangeLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
             }
 
             if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
@@ -265,8 +395,11 @@ internal sealed class SqlSession(
                 foreach (var participant in participants)
                     participant.Join(transaction);
 
-            if (options.LockTimeout is { } lockTimeout && SqlProviderDetection.IsNpgsql(connection))
-                await ApplyLockTimeoutAsync(connection, transaction, lockTimeout, ct).ConfigureAwait(false);
+            if (options.LockTimeout is { } lockTimeout && SqlProviderDetection.IsNpgsql(connection)) {
+                // SET LOCAL scopes it to the transaction. The value is a number computed here, not input, so it is safe to inline.
+                _setLockTimeout = "SET LOCAL lock_timeout = " + Milliseconds(lockTimeout);
+                if (_connectionIsShared) await SetLockTimeoutAsync(ct).ConfigureAwait(false);
+            }
 
             if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
         }
@@ -308,18 +441,16 @@ internal sealed class SqlSession(
         ArgumentNullException.ThrowIfNull(keys);
         if (SqlSessionLocking.EnsureLockable(this) != SqlLockDialect.PostgreSql) return;
 
-        var connection = await GetConnectionAsync(ct).ConfigureAwait(false);
-        var transaction = CurrentTransaction!;
-        string? restoreLockTimeout = null;
-        if (lockTimeout is { } timeout) {
-            restoreLockTimeout = await ReadLockTimeoutAsync(connection, transaction, ct).ConfigureAwait(false);
-            await ApplyLockTimeoutAsync(connection, transaction, timeout, ct).ConfigureAwait(false);
+        if (lockTimeout is not { } timeout) {
+            foreach (var key in keys) await SqlSessionLockExtensions.LockAsync(this, key, ct).ConfigureAwait(false);
+            return;
         }
 
+        var connection = await SettledConnectionAsync(ct).ConfigureAwait(false);
+        var transaction = CurrentTransaction!;
+        var restoreLockTimeout = await ExchangeLockTimeoutAsync(connection, transaction, timeout, ct).ConfigureAwait(false);
         foreach (var key in keys) await SqlSessionLockExtensions.LockAsync(this, key, ct).ConfigureAwait(false);
-
-        if (restoreLockTimeout is not null)
-            await RestoreLockTimeoutAsync(connection, transaction, restoreLockTimeout, ct).ConfigureAwait(false);
+        await RestoreLockTimeoutAsync(connection, transaction, restoreLockTimeout, ct).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync() {
@@ -327,6 +458,7 @@ internal sealed class SqlSession(
         // scoped too and are already gone.
         if (CurrentTransaction is { } transaction) {
             CurrentTransaction = null;
+            _setLockTimeout = null;
             await transaction.DisposeAsync().ConfigureAwait(false);
         }
 
@@ -367,6 +499,8 @@ internal sealed class SqlSession(
         if (!ReferenceEquals(CurrentTransaction, transaction)) return;
 
         CurrentTransaction = null;
+        // Not sent: the transaction ran no statement that could have waited.
+        _setLockTimeout = null;
         // A rollback takes back a set_config made inside the transaction: set the tenant again before the next statement.
         if (!committed) {
             _tenantSetting = null;
@@ -387,27 +521,21 @@ internal sealed class SqlSession(
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
     }
 
-    private static async Task ApplyLockTimeoutAsync(
-        DbConnection connection, DbTransaction transaction, TimeSpan lockTimeout, CancellationToken ct) {
-        // lock_timeout takes a value in milliseconds when no unit is given. SET LOCAL scopes it to the current
-        // transaction. The value is a bounded integer we compute, not user input, so it is safe to inline.
-        var milliseconds = (int)Math.Max(0, Math.Round(lockTimeout.TotalMilliseconds));
-        var command = connection.CreateCommand();
-        await using (command.ConfigureAwait(false)) {
-            command.Transaction = transaction;
-            command.CommandText = "SET LOCAL lock_timeout = " + milliseconds.ToString(CultureInfo.InvariantCulture);
-            await command.RunNonQueryAsync(ct).ConfigureAwait(false);
-        }
+    // lock_timeout takes a value in milliseconds when no unit is given.
+    private static string Milliseconds(TimeSpan lockTimeout) {
+        return ((int)Math.Max(0, Math.Round(lockTimeout.TotalMilliseconds))).ToString(CultureInfo.InvariantCulture);
     }
 
-    private static async Task<string> ReadLockTimeoutAsync(
-        DbConnection connection, DbTransaction transaction, CancellationToken ct) {
+    // Sets the timeout for the rest of the transaction, as SET LOCAL does, and answers the one that held until then. The value is
+    // read before it is set: OFFSET 0 keeps the inner query one of its own.
+    private static async Task<string> ExchangeLockTimeoutAsync(
+        DbConnection connection, DbTransaction transaction, TimeSpan lockTimeout, CancellationToken ct) {
         var command = connection.CreateCommand();
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
-            command.CommandText = "SELECT current_setting('lock_timeout')";
-            var value = await command.RunScalarAsync(ct).ConfigureAwait(false);
-            return value as string ?? "0";
+            command.CommandText = "SELECT held.value, set_config('lock_timeout', '" + Milliseconds(lockTimeout)
+                                  + "', true) FROM (SELECT current_setting('lock_timeout') AS value OFFSET 0) held";
+            return await command.RunScalarAsync(ct).ConfigureAwait(false) as string ?? "0";
         }
     }
 
@@ -470,6 +598,7 @@ internal sealed class SqlSession(
         }
 
         public async ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
+            await session.SetLockTimeoutAsync(ct).ConfigureAwait(false);
             await transaction.SaveAsync(name, ct).ConfigureAwait(false);
             await session.NotifySavepointAsync(SqlSavepointAction.Created, name, ct).ConfigureAwait(false);
         }

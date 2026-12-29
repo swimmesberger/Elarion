@@ -35,7 +35,7 @@ public static partial class SqlManyStatements {
         if (set.Length == 0) return 0;
 
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             if (CanUpsertInOneStatement<T>(connection)) {
@@ -94,7 +94,7 @@ public static partial class SqlManyStatements {
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
-            var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
             var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try {
                 var scope = await Scope.BeginAsync(connection, session, cancellationToken).ConfigureAwait(false);
@@ -141,7 +141,7 @@ public static partial class SqlManyStatements {
         if (set.Length == 0) return 0;
 
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (!CanUpsertInOneStatement<T>(connection)) throw NoSetBasedUpsert<T>(connection);
 
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -166,7 +166,7 @@ public static partial class SqlManyStatements {
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
-            var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
             if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) throw NoSetBasedUpsert<T>(connection);
 
             var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);

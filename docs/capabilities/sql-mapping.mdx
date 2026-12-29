@@ -1936,8 +1936,8 @@ public sealed class PlaceOrder(ISqlSession db) {
   through `IHandlerSender` on the same scope joins the ambient transaction via a **savepoint** (commit
   releases it, rollback discards only the inner writes) — PostgreSQL forbids a second physical
   transaction on one connection.
-- **Lock timeout.** `UnitOfWorkOptions.LockTimeout` applies `SET LOCAL lock_timeout` on PostgreSQL
-  (five seconds for a command by default, see
+- **Lock timeout.** `UnitOfWorkOptions.LockTimeout` applies `SET LOCAL lock_timeout` on PostgreSQL, in one round trip
+  with the first statement of the transaction (five seconds for a command by default, see
   [declaring the transaction](/docs/concepts/persistence-and-transactions#declaring-the-transaction); how
   `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET providers ignore it,
   the closest semantics they can offer.

@@ -153,6 +153,8 @@ public sealed class ThumbnailMaker(ISqlSession db) : IHandler<MakeThumbnail> { â
   rules an error of a handler has, the message waits for its next attempt or is dead at once, and holds its key either way.
 - **FR-036**: It MUST be able to ask which of many keys have a message of a name, in any state, and to remove every message
   of a name at once. The transaction of one that runs meanwhile MUST NOT commit.
+- **FR-037**: It MUST be able to find the messages of a key and keep what it found true until its transaction ends: none of
+  them starts or is taken over before. A cancel MUST NOT wait for the transaction that holds a running message (FR-031).
 
 ### Composition
 

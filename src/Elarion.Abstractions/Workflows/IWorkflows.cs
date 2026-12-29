@@ -322,7 +322,10 @@ public sealed record WorkflowRunInfo {
     /// </summary>
     public AppError? Error { get; init; }
 
-    /// <summary>How often a worker started an advance of the run.</summary>
+    /// <summary>
+    /// How many advances the run had. An advance counts from its first write, so one whose node died before it wrote anything is
+    /// not in it.
+    /// </summary>
     public required int Advances { get; init; }
 
     /// <summary>When the run was started; the same in every advance.</summary>

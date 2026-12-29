@@ -269,7 +269,7 @@ public sealed record WorkflowRunSummary {
     /// <summary>Where the run stands; <see cref="WorkflowRunState.Stalled"/> for an open run whose steps no longer fit the code.</summary>
     public required WorkflowRunState State { get; init; }
 
-    /// <summary>The advances a worker started.</summary>
+    /// <summary>The advances of the run; the one that runs now counts from its first write.</summary>
     public required int Advances { get; init; }
 
     /// <summary>When the run was started.</summary>

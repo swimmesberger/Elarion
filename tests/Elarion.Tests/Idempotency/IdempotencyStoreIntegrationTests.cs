@@ -227,6 +227,23 @@ public sealed class IdempotencyStoreIntegrationTests(PostgreSqlIdempotencyStoreF
         handler.ObservedLockTimeout.Should().Be(sessionDefault);
     }
 
+    [Theory]
+    [InlineData(IdempotencyConflictBehavior.Conflict)]
+    [InlineData(IdempotencyConflictBehavior.WaitThenReplay)]
+    public async Task ACommandWithAKey_ClaimsItAndGivesUpTheClaimsTimeout_InOneRoundTrip(IdempotencyConflictBehavior conflict) {
+        var trips = new RoundTrips();
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, trips.AddTo);
+        // The first one has what a host does once.
+        (await BuildDecorator(host, UniqueKey(), conflict: conflict).HandleAsync(new DemoCommand(1), Ct)).IsSuccess.Should().BeTrue();
+        trips.Clear();
+
+        (await BuildDecorator(host, UniqueKey(), conflict: conflict).HandleAsync(new DemoCommand(1), Ct)).IsSuccess.Should().BeTrue();
+
+        // The claim with its timeout, the handler's row and the result.
+        trips.Sent.Should().HaveCount(3, string.Join("\n", trips.Sent));
+        trips.Committed.Should().ContainSingle();
+    }
+
     private sealed class LockTimeoutProbeHandler(StoreScope scope) : IHandler<DemoCommand, Result<string>> {
         public string? ObservedLockTimeout { get; private set; }
 

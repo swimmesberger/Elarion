@@ -272,9 +272,12 @@ a layer uses only the public API of the layer below. Where the sections above sp
   on is a message `{workflow}.advance` in the queue `workflows.advances`, whose key is the run's id: `ExclusiveKeys` keeps
   two advances of a run apart, and one waiting message per run is brought forward by whoever wakes it. *Rejected:* the
   run's row as the queue's row, which is what coupled the packages.
-- **The fence is a number.** An advance raises `advances` on the run's row, and each step's transaction locks the row and
-  compares the number, so an advance that lost its lease writes nothing. The first statement runs in a transaction,
-  because SQLite waits for another writer when a transaction commits and not for a single statement with `RETURNING`.
+- **The fence is the message** ([ADR-0325](../docs/decisions/0325-a-workflow-advance-is-fenced-by-its-message.md)). An advance
+  begins with a read of the run and its records. Each transaction it writes in locks the run's row and asks in the same statement
+  whether the message is still its own, and nobody takes the message over before that transaction ends, so an advance that lost its
+  lease writes nothing. `advances` is a count that the first of these transactions raises. A cancel and a repair lock the run's
+  messages after its row, so no advance begins before they commit. *Replaced:* a number raised in a
+  transaction at the start of the advance and compared by the others, which cost a commit per advance.
 - **A step's job is enqueued through `IJobStore`,** with the step id as its id and the run as its parent, and its end is
   told to `IJobParentObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
   wakes the run. The trigger, the copy by the next advance and `workflow.step_job_missing` are gone: an ended job's answer

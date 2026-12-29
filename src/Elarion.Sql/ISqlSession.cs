@@ -15,6 +15,11 @@ public interface ISqlStatementSession : IAsyncDisposable {
     /// Returns the session's connection, opening it from the underlying data source on first call and returning
     /// the same open connection thereafter so a transaction opened on it stays in effect for the whole scope.
     /// </summary>
+    /// <remarks>
+    /// Call this before you use <see cref="CurrentTransaction"/> yourself, for a command on its connection or a savepoint with its
+    /// <see cref="DbTransaction.SaveAsync"/>: the session brings its settings in line first, as the lock timeout of the transaction and
+    /// the tenant of the rows. For a savepoint, <see cref="Abstractions.Pipeline.IUnitOfWorkScope.CreateSavepointAsync"/> does it by itself.
+    /// </remarks>
     ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default);
 
     /// <summary>

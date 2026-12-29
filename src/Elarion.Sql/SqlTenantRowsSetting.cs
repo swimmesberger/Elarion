@@ -61,11 +61,11 @@ public sealed class SqlTenantRowsSetting {
     /// <exception cref="InvalidOperationException">
     /// Something stands between the connection and the server; nothing was set.
     /// </exception>
-    internal async ValueTask ApplyAsync(DbConnection connection, DbTransaction? transaction, string value,
+    internal async ValueTask ApplyAsync(DbConnection connection, SqlSession session, string value,
         CancellationToken cancellationToken) {
-        var command = CreateCommand(connection, transaction, value);
+        var command = CreateCommand(connection, session.CurrentTransaction, value);
         await using (command.ConfigureAwait(false)) {
-            if (await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is null) throw NotOneSession();
+            if (await command.RunScalarAsync(session, cancellationToken).ConfigureAwait(false) is null) throw NotOneSession();
         }
     }
 

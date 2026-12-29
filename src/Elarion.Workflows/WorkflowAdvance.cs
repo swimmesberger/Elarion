@@ -15,9 +15,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Elarion.Workflows;
 
 /// <summary>
-/// One advance of a workflow run (spec 0083): the dispatch of a message that makes the run go on. It counts itself on the
-/// run's row, reads the run's records, calls the method from its start with a <see cref="WorkflowRun"/>, and writes how
-/// the run goes on together with the end of the message.
+/// One advance of a workflow run (spec 0083): the dispatch of a message that makes the run go on. It reads the run and its
+/// records, calls the method from its start with a <see cref="WorkflowRun"/>, and writes how the run goes on together with the
+/// end of the message.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -26,9 +26,11 @@ namespace Elarion.Workflows;
 /// advance after a step would only add a claim and a replay per step. An advance of N new steps costs one claim.
 /// </para>
 /// <para>
-/// <b>The fence.</b> The advance raises <c>advances</c> on the run's row when it starts, and every transaction it writes in
-/// locks the row and checks that the number is still its own (<see cref="WorkflowRunContext.HoldAsync"/>). An advance whose
-/// node lost its lease finds the next one's number and rolls back.
+/// <b>The fence (ADR-0325).</b> Every transaction the advance writes in locks the run's row, asks in the same statement whether
+/// the message is still its own, and keeps the message until it commits (<see cref="WorkflowRunContext.HoldAsync"/>). So nobody
+/// takes the message over between the two, the next advance reads whatever this one committed, and one whose node lost its lease
+/// finds the message gone and rolls back. Nothing is written before the first step: <c>advances</c>, which counts the advances
+/// for whoever looks at the run, is raised in the first of these transactions.
 /// </para>
 /// <para>
 /// <b>Waiting (FR-012, FR-018, FR-021, FR-022).</b> A run that waits for a time ends the advance with a message due then. One
@@ -59,6 +61,7 @@ internal sealed class WorkflowAdvance(
     IServiceProvider services,
     ISqlSession session,
     MessageRun message,
+    MessageHold hold,
     WorkflowRunStore runs,
     IElarionJsonSerialization json,
     TimeProvider time,
@@ -77,8 +80,8 @@ internal sealed class WorkflowAdvance(
     /// it runs as it is, with nothing of the instrumentation.
     /// </remarks>
     public async ValueTask<AppError?> RunAsync(WorkflowDescriptor workflow, Guid runId, CancellationToken ct) {
-        var (run, records) = await BeginAsync(runId, ct).ConfigureAwait(false);
-        // Ended by the advance before, by a cancel, or purged: a message that came late has nothing to do.
+        var (run, records) = await ReadAsync(runId, ct).ConfigureAwait(false);
+        // Ended by the advance before, by a cancel, or purged, or the message is another worker's: there is nothing to do.
         if (run is null) return null;
 
         if (!WorkflowTelemetry.Source.HasListeners() && !WorkflowTelemetry.Advances.Enabled)
@@ -96,26 +99,19 @@ internal sealed class WorkflowAdvance(
         }
     }
 
-    // Takes the run for this advance and reads what it did so far. In a transaction, because SQLite waits for another writer
-    // when one commits, and not when a single statement that answers rows does.
-    private async ValueTask<(WorkflowRunRow?, List<WorkflowStepRow>)> BeginAsync(Guid runId, CancellationToken ct) {
-        await using var scope = await BeginTransactionAsync().ConfigureAwait(false);
-        var run = await session.QueryFirstOrDefaultAsync<WorkflowRunRow>(
-                $"""
-                 UPDATE elarion_workflow_runs SET advances = advances + 1
-                 WHERE id = {runId} AND state = {WorkflowRunStates.Running}
-                 RETURNING {WorkflowRunRow.Columns}
-                 """,
-                ct)
-            .ConfigureAwait(false);
-        if (run is null) return (null, []);
-
-        var records = await session.QueryAsync<WorkflowStepRow>(
-                $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {runId} ORDER BY position",
-                ct)
-            .ConfigureAwait(false);
-        await scope.CommitAsync(ct).ConfigureAwait(false);
-        return (run, records);
+    // Reads the run and what it did so far, in one round trip and without a write: the message keeps every other advance away, and
+    // each transaction that writes asks for it again. The run is read first, so a record may be newer than the run, never older.
+    private async ValueTask<(WorkflowRunRow?, List<WorkflowStepRow>)> ReadAsync(Guid runId, CancellationToken ct) {
+        var batch = session.CreateBatch();
+        var found = batch.QueryFirstOrDefault<WorkflowRunRow>(
+            $"""
+             SELECT {WorkflowRunRow.Columns} FROM elarion_workflow_runs
+             WHERE id = {runId} AND state = {WorkflowRunStates.Running} AND {hold.Now}
+             """);
+        var records = batch.Query<WorkflowStepRow>(
+            $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {runId} ORDER BY position");
+        await batch.RunAsync(ct).ConfigureAwait(false);
+        return found.Value is { } run ? (run with { Advances = run.Advances + 1 }, records.Value) : (null, []);
     }
 
     private async ValueTask<AppError?> RunFencedAsync(WorkflowDescriptor workflow, WorkflowRunRow run,
@@ -134,7 +130,7 @@ internal sealed class WorkflowAdvance(
     private async ValueTask<AppError?> RunCoreAsync(WorkflowDescriptor workflow, WorkflowRunRow run,
         List<WorkflowStepRow> records, CancellationToken ct) {
         var runId = run.Id;
-        var context = new WorkflowRunContext(services, session, message, json, _logger, workflow, run, records, ct);
+        var context = new WorkflowRunContext(services, session, message, hold, json, _logger, workflow, run, records, ct);
 
         // FR-028: a run cancelled without undo ends at its next advance, without its method.
         if (run.CancelMode == WorkflowCancelModes.End)
@@ -157,7 +153,7 @@ internal sealed class WorkflowAdvance(
         if (Undoes(mode, end)) {
             if (live.HasUndos && !run.Undoing)
                 await session.ExecuteAsync(
-                        $"UPDATE elarion_workflow_runs SET undoing = {true} WHERE id = {runId} AND advances = {run.Advances}", ct)
+                        $"UPDATE elarion_workflow_runs SET undoing = {true} WHERE id = {runId} AND {hold.UntilCommit}", ct)
                     .ConfigureAwait(false);
             // Every undo done: a cancelled run ends as cancelled, any other with the method's error. An undo that failed
             // for good ends it with an error that names the undo, and the method's error too.
@@ -266,8 +262,8 @@ internal sealed class WorkflowAdvance(
 
         await session.ExecuteAsync(
                 $"""
-                 UPDATE elarion_workflow_runs SET error = {StoredError.Write(error)}
-                 WHERE id = {context.Run.Id} AND advances = {context.Run.Advances} AND state = {WorkflowRunStates.Running}
+                 UPDATE elarion_workflow_runs SET error = {StoredError.Write(error)}, advances = {context.Run.Advances}
+                 WHERE id = {context.Run.Id} AND state = {WorkflowRunStates.Running} AND {hold.UntilCommit}
                  """,
                 CancellationToken.None)
             .ConfigureAwait(false);
@@ -437,11 +433,16 @@ internal sealed class WorkflowAdvance(
 internal sealed class WorkflowRunContext {
     private readonly Dictionary<string, WorkflowStepRow> _byName = new(StringComparer.Ordinal);
 
-    public WorkflowRunContext(IServiceProvider services, ISqlSession session, MessageRun message, IElarionJsonSerialization json,
-        ILogger logger, WorkflowDescriptor workflow, WorkflowRunRow run, List<WorkflowStepRow> records, CancellationToken ct) {
+    // Whether a transaction counted the advance, also one that rolled back since.
+    private bool _counted;
+
+    public WorkflowRunContext(IServiceProvider services, ISqlSession session, MessageRun message, MessageHold hold,
+        IElarionJsonSerialization json, ILogger logger, WorkflowDescriptor workflow, WorkflowRunRow run,
+        List<WorkflowStepRow> records, CancellationToken ct) {
         Services = services;
         Session = session;
         Message = message;
+        Hold = hold;
         Json = json;
         Logger = logger;
         Workflow = workflow;
@@ -465,6 +466,8 @@ internal sealed class WorkflowRunContext {
 
     public MessageRun Message { get; }
 
+    private MessageHold Hold { get; }
+
     /// <summary>The run as the last <see cref="HoldAsync"/> read it under its lock.</summary>
     public WorkflowRunHead? Held { get; private set; }
 
@@ -477,6 +480,7 @@ internal sealed class WorkflowRunContext {
 
     public WorkflowDescriptor Workflow { get; }
 
+    /// <summary>The run as the advance began, with the number of this advance.</summary>
     public WorkflowRunRow Run { get; }
 
     /// <summary>The records, in the order the steps ran; a step recorded in this advance is added.</summary>
@@ -497,13 +501,20 @@ internal sealed class WorkflowRunContext {
     public IConcurrencyFailureClassifier[] Classifiers => [.. Services.GetServices<IConcurrencyFailureClassifier>()];
 
     /// <summary>
-    /// Locks the run in the open transaction, so what the advance writes in it commits only while the run is its own.
-    /// Answers whether someone asked the run to stop since the advance began (FR-028).
+    /// Locks the run in the open transaction and keeps the message, so what the advance writes in it commits only while the run
+    /// is its own. Answers whether someone asked the run to stop since the advance began (FR-028).
     /// </summary>
-    /// <exception cref="WorkflowTakenOverException">Another advance has the run, or it ended.</exception>
+    /// <exception cref="WorkflowTakenOverException">Another worker has the message, or the run ended.</exception>
     public async ValueTask<bool> HoldAsync(CancellationToken ct) {
-        Held = await Services.GetRequiredService<WorkflowRunStore>().LockAsync(Run.Id, ct).ConfigureAwait(false);
-        if (Held is not { IsOpen: true } held || held.Advances != Run.Advances) throw new WorkflowTakenOverException(Run.Id);
+        var runs = Services.GetRequiredService<WorkflowRunStore>();
+        Held = _counted
+            ? await runs.HoldAsync(Run.Id, Hold, ct).ConfigureAwait(false)
+            : await runs.HoldAndCountAsync(Run.Id, Run.Advances, Hold, ct).ConfigureAwait(false);
+        // The transaction that counted the advance rolled back.
+        if (_counted && Held is { IsOpen: true } && Held.Advances < Run.Advances)
+            Held = await runs.HoldAndCountAsync(Run.Id, Run.Advances, Hold, ct).ConfigureAwait(false);
+        _counted = true;
+        if (Held is not { IsOpen: true } held) throw new WorkflowTakenOverException(Run.Id);
 
         return held.CancelMode != Run.CancelMode;
     }

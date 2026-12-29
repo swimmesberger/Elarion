@@ -146,6 +146,7 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
                 messages.Max(static row => row.Attempt), token => store.EndAsync(services, lease, queue, messages, opened, count, token),
                 token => store.HoldAsync(services, lease, messages, token));
             run.IsTestDrain = report is not null;
+            if (messages.Count == 1) services.GetRequiredService<MessageHold>().Begin(keep => store.IsHeld(lease, messages[0], keep));
             if (await queue.DispatchAsync!(services, request, stop.Token).ConfigureAwait(false) is { } error) {
                 // The message reads and what it is about does not, as the state of a durable object whose alarm is due.
                 if (messages.Count > 1 || error.Code != QueueErrors.Unreadable) return new Answer(request, error);

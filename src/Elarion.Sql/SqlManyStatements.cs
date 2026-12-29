@@ -102,7 +102,7 @@ public static partial class SqlManyStatements {
         if (set.Length == 0) return 0;
 
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             if (SqlProviderDetection.IsNpgsql(connection) && statement.ArrayCommandText is { } arrayText) {
@@ -154,7 +154,7 @@ public static partial class SqlManyStatements {
         if (set.Length == 0) return new List<T>();
 
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var stored = new Dictionary<TKey, T>(set.Length);
@@ -178,7 +178,7 @@ public static partial class SqlManyStatements {
                         await using (command.ConfigureAwait(false)) {
                             T.BindUpdateParameters(command, row);
                             tenant?.Apply(command);
-                            var (found, written) = await SqlKeyStatements.ReadSingleAsync<T>(command, cancellationToken)
+                            var (found, written) = await SqlKeyStatements.ReadSingleAsync<T>(command, session, cancellationToken)
                                 .ConfigureAwait(false);
                             if (found) stored[T.KeyOf(row)] = written!;
                         }
@@ -251,7 +251,7 @@ public static partial class SqlManyStatements {
         TState state, Action<DbCommand, TState>? bind, CancellationToken cancellationToken,
         SqlTenantStamp? tenant = null)
         where TKey : struct {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             // As the rows by keys (ADR-0157): one array per key column on PostgreSQL, an expanded list elsewhere.
@@ -263,7 +263,7 @@ public static partial class SqlManyStatements {
                 if (arrays) statement.BindArrays(command, keys);
                 else keys.BindList(command, statement);
                 tenant?.Apply(command);
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
         finally {

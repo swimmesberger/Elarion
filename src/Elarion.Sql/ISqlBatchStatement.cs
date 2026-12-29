@@ -20,7 +20,7 @@ internal interface ISqlBatchStatement {
     /// Adds the text and the parameters of <paramref name="command"/> to <paramref name="batch"/>. The parameters move
     /// over, because one belongs to one collection at a time.
     /// </summary>
-    protected static DbBatchCommand Move(DbCommand command, DbBatch batch) {
+    static DbBatchCommand Move(DbCommand command, DbBatch batch) {
         var parameters = new DbParameter[command.Parameters.Count];
         command.Parameters.CopyTo(parameters, 0);
         command.Parameters.Clear();

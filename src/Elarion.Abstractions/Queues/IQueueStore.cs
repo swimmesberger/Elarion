@@ -41,6 +41,14 @@ public interface IQueueStore {
     ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default);
 
     /// <summary>
+    /// What <see cref="FindAsync(string, string, CancellationToken)"/> answers, and it stays true until the caller's transaction
+    /// ends: no worker starts one that waits, and one that runs goes on, but neither ends nor is taken over before. For a layer
+    /// that decides from it what to do with something of its own.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No transaction is open, which would keep the messages.</exception>
+    ValueTask<IReadOnlyList<MessageInfo>> LockAsync(string name, string key, CancellationToken ct = default);
+
+    /// <summary>
     /// Which of <paramref name="keys"/> have a message of <paramref name="name"/>, or of a former name of its consumer, that
     /// waits, runs or is dead.
     /// </summary>
