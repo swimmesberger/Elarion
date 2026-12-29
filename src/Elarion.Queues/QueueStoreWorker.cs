@@ -43,6 +43,9 @@ internal sealed class QueueStoreWorker(
     // not know, whose layer another node would have to tell.
     private readonly IReadOnlyList<string> _known = only ?? [.. catalog.Names, .. catalog.OutsideNames];
     private readonly CancellationTokenSource _ended = new();
+    // SQLite's driver asks for a busy file again after 150 milliseconds, so ends that ask together keep each other from it, although each
+    // needs it for a millisecond. Those of this node ask one after the other.
+    private readonly SemaphoreSlim _writer = new(1);
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellable = new();
     // The messages it claimed whose run has not ended, with the queue and the call of each.
     private readonly ConcurrentDictionary<Guid, (string Queue, int? CallNo)> _held = new();
@@ -579,7 +582,21 @@ internal sealed class QueueStoreWorker(
             Cancel(message);
     }
 
-    private async Task InTransactionAsync(Func<IServiceProvider, MessageTally, ValueTask> write, object? request = null) {
+    private Task InTransactionAsync(Func<IServiceProvider, MessageTally, ValueTask> write, object? request = null) {
+        return sql.IsPostgreSql ? CommitAsync(write, request) : InTurnAsync(write, request);
+    }
+
+    private async Task InTurnAsync(Func<IServiceProvider, MessageTally, ValueTask> write, object? request) {
+        await _writer.WaitAsync().ConfigureAwait(false);
+        try {
+            await CommitAsync(write, request).ConfigureAwait(false);
+        }
+        finally {
+            _writer.Release();
+        }
+    }
+
+    private async Task CommitAsync(Func<IServiceProvider, MessageTally, ValueTask> write, object? request) {
         if (_crashed) return;
 
         for (var round = 1;; round++)
