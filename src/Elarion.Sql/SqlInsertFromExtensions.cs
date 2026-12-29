@@ -106,12 +106,12 @@ public static class SqlInsertFromExtensions {
         this ISqlStatementSession session, SqlStatement query, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         var statement = Compose<T>(session, query, SqlInsertFromTexts.Suffix + T.InsertFromTexts.Returning);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, statement);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     var mapper = T.SqlMapper;
@@ -141,12 +141,12 @@ public static class SqlInsertFromExtensions {
         ISqlStatementSession session, SqlStatement query, string suffix, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var statement = Compose<T>(session, query, suffix);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, statement);
             await using (command.ConfigureAwait(false)) {
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
             }
         }
         finally {

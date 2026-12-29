@@ -3,6 +3,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
+using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Elarion.StoredErrorJson;
@@ -18,7 +19,13 @@ namespace Elarion.Workflows;
 /// <para>
 /// <b>One lock.</b> An advance, a signal, a cancel, a repair and the end of a step's job lock the run's row first and
 /// change the run, its records and its messages after. What one of them decides from the row is therefore still true when
-/// it commits.
+/// it commits. An advance keeps its message in the statement that locks the row, with a lock that a cancel of the message does not
+/// wait for (ADR-0325).
+/// </para>
+/// <para>
+/// <b>Whether an advance runs</b> is not in the row, and an advance reads the run and its records without a lock. So a cancel and a
+/// repair, which do something else with a run that nobody advances, lock its messages as well (<see cref="LockMessagesAsync"/>):
+/// until they commit no advance begins. The others need not know, since they send a message.
 /// </para>
 /// <para>
 /// <b>A run that has something to do has a message.</b> <see cref="WakeAsync"/> makes the waiting message of the run due, or
@@ -67,14 +74,39 @@ internal sealed class WorkflowRunStore(
     public void Tell(WorkflowRunHead run, WorkflowRunState state) => Tell(run.Id, run.Workflow, run.TenantId, state);
 
     /// <summary>Locks the row of the run and reads it; <see langword="null"/> when there is none.</summary>
-    public async ValueTask<WorkflowRunHead?> LockAsync(Guid runId, CancellationToken ct) {
+    public ValueTask<WorkflowRunHead?> LockAsync(Guid runId, CancellationToken ct) {
+        return LockAsync(runId, SqlStatement.Empty, ct);
+    }
+
+    /// <summary>
+    /// <see cref="LockAsync(Guid, CancellationToken)"/> for an advance: <see langword="null"/> also when its message is another
+    /// worker's now, and otherwise nobody takes the message over before the transaction ends (ADR-0325).
+    /// </summary>
+    public ValueTask<WorkflowRunHead?> HoldAsync(Guid runId, MessageHold hold, CancellationToken ct) {
+        return LockAsync(runId, new SqlStatement($" AND {hold.UntilCommit}"), ct);
+    }
+
+    /// <summary>
+    /// <see cref="HoldAsync"/> for the first transaction of an advance, which counts it: the write locks the row as the read does.
+    /// </summary>
+    public async ValueTask<WorkflowRunHead?> HoldAndCountAsync(Guid runId, int advances, MessageHold hold, CancellationToken ct) {
+        return await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
+                $"""
+                 UPDATE elarion_workflow_runs SET advances = {advances}
+                 WHERE id = {runId} AND state = {WorkflowRunStates.Running} AND {hold.UntilCommit}
+                 RETURNING {WorkflowRunHead.Columns}
+                 """, ct)
+            .ConfigureAwait(false);
+    }
+
+    private async ValueTask<WorkflowRunHead?> LockAsync(Guid runId, SqlStatement also, CancellationToken ct) {
         // SQLite has one writer, which the open transaction is.
         var connection = await session.GetConnectionAsync(ct).ConfigureAwait(false);
-        var hold = StoreDatabase.PostgreSqlOrSqlite(connection, WorkflowsMigrations.StoreName) == StoreProvider.PostgreSql
+        var locked = StoreDatabase.PostgreSqlOrSqlite(connection, WorkflowsMigrations.StoreName) == StoreProvider.PostgreSql
             ? SqlStatement.Verbatim(" FOR NO KEY UPDATE")
             : SqlStatement.Empty;
         return await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
-                $"SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs WHERE id = {runId}{hold}", ct)
+                $"SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs WHERE id = {runId}{also}{locked}", ct)
             .ConfigureAwait(false);
     }
 
@@ -103,6 +135,14 @@ internal sealed class WorkflowRunStore(
     public async ValueTask<IReadOnlyList<MessageInfo>> FindMessagesAsync(string workflow, Guid runId, CancellationToken ct) {
         return await queue.FindAsync(WorkflowCatalog.AdvanceNameOf(catalog.CurrentName(workflow)), KeyOf(runId), ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="FindMessagesAsync"/> after the lock of the run's row, for a decision that needs to know whether an advance runs: until
+    /// the transaction ends, none begins.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<MessageInfo>> LockMessagesAsync(WorkflowRunHead run, CancellationToken ct) {
+        return await queue.LockAsync(NameOf(run), KeyOf(run.Id), ct).ConfigureAwait(false);
     }
 
     /// <summary>Ends the run, and tells (FR-046) and counts (FR-048) its end once the transaction committed.</summary>

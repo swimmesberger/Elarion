@@ -141,14 +141,14 @@ public static class SqlKeyStatements {
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false) > 0;
             }
         }
         finally {
@@ -168,7 +168,7 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             int affected;
@@ -176,7 +176,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 T.BindKeyAndVersion(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                affected = await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                affected = await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
             }
 
             if (affected > 0) return Result.Success();
@@ -209,14 +209,14 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindUpdateParameters(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                var (found, stored) = await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
                 if (found) return stored!;
             }
 
@@ -248,7 +248,7 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
@@ -256,11 +256,11 @@ public static class SqlKeyStatements {
                 T.BindUpdateParameters(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
                 if (returnsRow) {
-                    var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                    var (found, stored) = await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
                     return found ? Result<T>.Success(stored!) : NotFound();
                 }
 
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false) > 0
                     ? Result<T>.Success(row)
                     : NotFound();
             }
@@ -286,7 +286,7 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
@@ -294,7 +294,7 @@ public static class SqlKeyStatements {
                 T.BindInsertParameters(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
                 if (!returnsRow) {
-                    var affected = await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    var affected = await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
                     // A tenant-scoped upsert updates only a row of its own tenant (ADR-0190): none is the key of another's.
                     if (affected == 0 && T.Tenant is not null) throw OtherTenantsKey<T>();
 
@@ -303,7 +303,7 @@ public static class SqlKeyStatements {
 
                 // A record whose columns are all key columns upserts with DO NOTHING, which returns no row on
                 // conflict: the stored row then equals the given one.
-                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                var (found, stored) = await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
                 if (!found && T.Tenant is not null) throw OtherTenantsKey<T>();
 
                 return found ? stored! : row;
@@ -334,7 +334,7 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var key = T.KeyOf(row);
@@ -343,7 +343,7 @@ public static class SqlKeyStatements {
                 await using (command.ConfigureAwait(false)) {
                     T.BindInsertParameters(command, row);
                     SqlTenantRows.For<T>(session)?.Apply(command);
-                    var (inserted, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                    var (inserted, stored) = await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
                     if (inserted) return new SqlInsertOrGet<T>(stored!, true);
                 }
 
@@ -384,7 +384,7 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         var commandText = ComposeAssignments<T, TKey>(assignments, prefix, suffix);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
@@ -392,7 +392,7 @@ public static class SqlKeyStatements {
                 BindAssignments<T, TKey>(command, assignments);
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+                return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false) > 0;
             }
         }
         finally {
@@ -424,7 +424,7 @@ public static class SqlKeyStatements {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(row);
         var commandText = ComposeAssignments<T, TKey>(assignments, prefix, suffix);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
@@ -432,7 +432,7 @@ public static class SqlKeyStatements {
                 BindAssignments<T, TKey>(command, assignments);
                 T.BindKeyAndVersion(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                var (found, stored) = await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
                 if (found) return stored!;
             }
 
@@ -502,7 +502,7 @@ public static class SqlKeyStatements {
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
         where TKey : struct {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             // PostgreSQL takes one array per key column, so the text is one and its plan is cached; elsewhere the keys
@@ -519,7 +519,7 @@ public static class SqlKeyStatements {
                 else keys.BindList(command, statement);
                 SqlTenantRows.For<T>(session)?.Apply(command);
 
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -549,14 +549,14 @@ public static class SqlKeyStatements {
         ISqlStatementSession session, TKey key, string commandText, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                return await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                return await ReadSingleAsync<T>(command, session, cancellationToken).ConfigureAwait(false);
             }
         }
         finally {
@@ -565,9 +565,9 @@ public static class SqlKeyStatements {
     }
 
     internal static async ValueTask<(bool Found, T? Row)> ReadSingleAsync<T>(
-        DbCommand command, CancellationToken cancellationToken)
+        DbCommand command, ISqlStatementSession? session, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
-        var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+        var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
             .ConfigureAwait(false);
         await using (reader.ConfigureAwait(false)) {
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return (false, default);
@@ -586,7 +586,7 @@ public static class SqlKeyStatements {
         await using (command.ConfigureAwait(false)) {
             T.BindKey(command, in key);
             SqlTenantRows.For<T>(session)?.Apply(command);
-            var value = await command.RunScalarAsync(cancellationToken).ConfigureAwait(false);
+            var value = await command.RunScalarAsync(session, cancellationToken).ConfigureAwait(false);
             return value is not null and not DBNull;
         }
     }

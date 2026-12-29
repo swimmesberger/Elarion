@@ -28,7 +28,7 @@ internal sealed record WorkflowRunRepair(string? From, int Position, IReadOnlyLi
 /// <b>No race with an advance.</b> A repair runs in the caller's unit of work, or one of its own, and locks the run's row
 /// first, as a cancel and a signal do. A run that an advance has now is refused
 /// (<see cref="WorkflowOperationErrors.Advancing"/>): the advance holds its records in memory and would write after them.
-/// One that starts meanwhile waits for the lock and then replays the repaired record.
+/// None starts meanwhile, since the repair locks the run's messages too: the next one replays the repaired record.
 /// </para>
 /// <para>
 /// <b>What it deletes.</b> The records from the place on, the waits, delays and undos among them, in the order they ran;
@@ -94,7 +94,7 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
                 .ConfigureAwait(false);
         if (locked is null || run is null) return WorkflowOperationErrors.RunNotFound(runId);
 
-        var messages = await runs.FindMessagesAsync(run.Workflow, runId, ct).ConfigureAwait(false);
+        var messages = await runs.LockMessagesAsync(locked, ct).ConfigureAwait(false);
         var open = locked.IsOpen;
         if (open && messages.Any(static message => message.State == MessageState.Running))
             return AppError.Conflict(

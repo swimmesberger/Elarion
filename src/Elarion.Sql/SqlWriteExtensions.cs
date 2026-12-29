@@ -28,7 +28,7 @@ internal static class SqlWriteExtensions {
     /// </summary>
     public static async Task<T> InsertAsync<T>(
         this DbConnection connection, T row, DbTransaction? transaction = null,
-        CancellationToken cancellationToken = default, SqlTenantStamp? tenant = null)
+        CancellationToken cancellationToken = default, SqlTenantStamp? tenant = null, ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -43,13 +43,13 @@ internal static class SqlWriteExtensions {
                 if (T.InsertReturningCommandText is not { } returning) {
                     command.CommandText = T.InsertCommandText;
                     SqlCommandListeners.Notify(command);
-                    await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
                     return row;
                 }
 
                 command.CommandText = returning;
                 SqlCommandListeners.Notify(command);
-                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -287,16 +287,16 @@ internal static class SqlWriteExtensions {
     /// <summary>Executes a non-query statement in the given transaction; returns the affected row count.</summary>
     public static async Task<int> ExecuteAsync(
         this DbConnection connection, SqlStatement sql, DbTransaction transaction,
-        CancellationToken cancellationToken = default) {
+        CancellationToken cancellationToken = default, ISqlStatementSession? session = null) {
         ArgumentNullException.ThrowIfNull(transaction);
         var command = sql.CreateCommandToRun(connection);
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
-            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    /// <inheritdoc cref="ExecuteAsync(DbConnection, SqlStatement, DbTransaction, CancellationToken)"/>
+    /// <inheritdoc cref="ExecuteAsync(DbConnection, SqlStatement, DbTransaction, CancellationToken, ISqlStatementSession)"/>
     public static Task<int> ExecuteAsync(
         this DbConnection connection, SqlInterpolatedStringHandler sql, DbTransaction transaction,
         CancellationToken cancellationToken = default) {

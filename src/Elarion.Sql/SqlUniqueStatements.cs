@@ -112,7 +112,7 @@ public static class SqlUniqueStatements {
         CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(constraints);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var savepoint = session.CurrentTransaction is not null && SqlProviderDetection.IsNpgsql(connection);
         try {
             var text = savepoint ? GuardedTexts.GetOrAdd(commandText, static text => $"SAVEPOINT {Savepoint}; {text}; RELEASE SAVEPOINT {Savepoint}") : commandText;
@@ -191,7 +191,7 @@ public static class SqlUniqueStatements {
                     parameter.ParameterName = "name";
                     parameter.Value = constraints[i];
                     command.Parameters.Add(parameter);
-                    var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                         .ConfigureAwait(false);
                     await using (reader.ConfigureAwait(false)) {
                         var position = 0;
@@ -220,7 +220,7 @@ public static class SqlUniqueStatements {
         ISqlStatementSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = SqlKeyStatements.CreateCommand(connection, session, commandText);
@@ -228,11 +228,11 @@ public static class SqlUniqueStatements {
                 T.BindInsertParameters(command, row);
                 tenant?.Apply(command);
                 if (!returnsRow) {
-                    await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.RunNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
                     return row;
                 }
 
-                var (found, stored) = await SqlKeyStatements.ReadSingleAsync<T>(command, cancellationToken)
+                var (found, stored) = await SqlKeyStatements.ReadSingleAsync<T>(command, session, cancellationToken)
                     .ConfigureAwait(false);
                 return found ? stored! : throw new InvalidOperationException("The insert returned no row.");
             }

@@ -21,6 +21,7 @@ internal sealed class StoreDialect {
 
         KeyShare = SqlStatement.Verbatim(" FOR KEY SHARE");
         ForShare = SqlStatement.Verbatim(" FOR SHARE");
+        ForNoKeyUpdate = SqlStatement.Verbatim(" FOR NO KEY UPDATE");
         ForUpdate = SqlStatement.Verbatim(" FOR UPDATE");
         SkipLocked = SqlStatement.Verbatim(" FOR UPDATE SKIP LOCKED");
         SkipLockedOfM = SqlStatement.Verbatim(" FOR UPDATE OF m SKIP LOCKED");
@@ -34,6 +35,7 @@ internal sealed class StoreDialect {
     public bool IsPostgreSql { get; }
     public SqlStatement KeyShare { get; } = SqlStatement.Empty;
     public SqlStatement ForShare { get; } = SqlStatement.Empty;
+    public SqlStatement ForNoKeyUpdate { get; } = SqlStatement.Empty;
     public SqlStatement ForUpdate { get; } = SqlStatement.Empty;
     public SqlStatement SkipLocked { get; } = SqlStatement.Empty;
     public SqlStatement SkipLockedOfM { get; } = SqlStatement.Empty;

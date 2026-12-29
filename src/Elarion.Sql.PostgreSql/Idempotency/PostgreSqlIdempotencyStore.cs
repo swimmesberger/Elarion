@@ -31,21 +31,13 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
 
         int inserted;
         try {
-            inserted = await session
-                .RunAsync(InsertPending(key.Operation, scope, key.Owner, key.Key, fingerprint, now), ct)
+            inserted = await ClaimAsync(InsertPending(key.Operation, scope, key.Owner, key.Key, fingerprint, now), ct)
                 .ConfigureAwait(false);
         }
         catch (DbException ex) when (ex.SqlState == PostgresLockNotAvailable) {
             // Blocked on an in-flight duplicate past the lock timeout (Conflict mode) — the winner is running.
             return IdempotencyBeginResult.InProgress();
         }
-
-        // The unit of work applied the short idempotency lock_timeout (SET LOCAL) so only the claim statement
-        // above fast-fails/bounds its wait on a concurrent duplicate's row. That timeout must not govern the
-        // handler's business statements — an ordinary hot-row wait inside the handler would otherwise surface
-        // as 55P03 (a 500). The claim is done, so revert to the session default for the rest of the transaction.
-        if (session.CurrentTransaction is not null)
-            await session.RunAsync(ResetLockTimeout(), ct).ConfigureAwait(false);
 
         if (inserted == 1) return IdempotencyBeginResult.Began();
 
@@ -92,6 +84,20 @@ internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, Ti
     /// <inheritdoc />
     public async ValueTask<int> PurgeCompletedAsync(DateTimeOffset olderThanUtc, CancellationToken ct) =>
         await session.RunAsync(DeleteExpired(olderThanUtc), ct).ConfigureAwait(false);
+
+    // The unit of work applied the short idempotency lock_timeout (SET LOCAL) so only the claim fast-fails/bounds its wait on
+    // a concurrent duplicate's row. That timeout must not govern the handler's business statements — an ordinary hot-row wait
+    // inside the handler would otherwise surface as 55P03 (a 500). So the claim takes the way back to the session default for
+    // the rest of the transaction with it: in one round trip, and after it, as the statements of a batch run in order.
+    private async ValueTask<int> ClaimAsync(SqlQuery<int> insert, CancellationToken ct) {
+        if (session.CurrentTransaction is null) return await session.RunAsync(insert, ct).ConfigureAwait(false);
+
+        var batch = session.CreateBatch();
+        var inserted = batch.Add(insert);
+        batch.Add(ResetLockTimeout());
+        await batch.RunAsync(ct).ConfigureAwait(false);
+        return inserted.Value;
+    }
 
     [SqlQuery("""
         INSERT INTO elarion_idempotency_keys

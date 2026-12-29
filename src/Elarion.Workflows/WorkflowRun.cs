@@ -76,6 +76,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     private readonly TaskCompletionSource _suspended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _answered;
     private bool _busy;
+    // Whether the run was found asked to stop when the record of a step that had run was written (FR-028).
+    private bool _stopRequested;
 
     /// <inheritdoc />
     public Guid RunId => context.Run.Id;
@@ -596,7 +598,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         if (dry) return WorkflowRunEnd.Stop;
 
         try {
-            return await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
+            var answer = await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
+            // FR-028: the step has its record, and the method gets no further, also when it would only return. An undo goes
+            // on: the next one's hold stops it, and after the last one the undo is complete.
+            return _stopRequested && !_undoing ? WorkflowRunEnd.StopRequested : answer;
         }
         catch (Exception ex) {
             // A record that could not be written, a run taken over, a shutdown: the advance ends, never the method.
@@ -966,14 +971,17 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         };
     }
 
-    // A record of its own: in a transaction that locks the run, so a run taken over records nothing.
+    // A record of its own: in a transaction that locks the run, so a run taken over records nothing. Without the advance's
+    // token: the handler has run, and a request to stop, which cancels the token, must not lose the record that lets an undo
+    // take the step back (FR-028).
     private async ValueTask WriteAsync(WorkflowStepRow record) {
-        var ct = context.Token;
-        await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
-            // The record of what ran is written even when the run was asked to stop: the next hold stops it, and the
-            // record lets an undo take the step back.
-            await context.HoldAsync(ct).ConfigureAwait(false);
-            await InsertAsync(record, ct).ConfigureAwait(false);
+        await using (var scope = await context.UnitOfWork.BeginAsync(default, CancellationToken.None).ConfigureAwait(false)) {
+            _stopRequested = await context.HoldAsync(CancellationToken.None).ConfigureAwait(false);
+            // A failure may be the handler's answer to the cancelled token. When nobody asked the run to stop, the node shuts
+            // down or lost its lease: no failure of the step, which runs again.
+            if (!_stopRequested && record.State == WorkflowStepStates.Failed) context.Token.ThrowIfCancellationRequested();
+
+            await InsertAsync(record, CancellationToken.None).ConfigureAwait(false);
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         }
 

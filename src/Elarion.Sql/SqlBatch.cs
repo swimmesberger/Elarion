@@ -308,11 +308,16 @@ public sealed class SqlBatch {
 
     private async Task RunOnSessionAsync(CancellationToken cancellationToken) {
         // Always the session's connection: getting it opens the tenant's store and sets the tenant of its rows.
-        var connection = await _session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await _session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            if (IsSentAsOne(_session, connection)) await SendAsync(connection, cancellationToken).ConfigureAwait(false);
-            else await RunOneByOneAsync(connection, cancellationToken).ConfigureAwait(false);
+            if (IsSentAsOne(_session, connection)) {
+                await SendAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
+            else {
+                await _session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
+                await RunOneByOneAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
         }
         finally {
             if (opened) await connection.CloseAsync().ConfigureAwait(false);
@@ -333,12 +338,16 @@ public sealed class SqlBatch {
         var batch = connection.CreateBatch();
         await using (batch.ConfigureAwait(false)) {
             batch.Transaction = _session.CurrentTransaction;
+            // The first of a transaction takes its lock timeout along, in front of the statements and none of them.
+            var opening = _session as SqlSession;
+            opening?.AddLockTimeout(batch);
             var commands = new DbBatchCommand[_results.Count];
             for (var i = 0; i < commands.Length; i++) commands[i] = _results[i].Statement.AddToRun(batch, connection);
 
             var progress = new Progress(_session.BatchDriver!, commands);
             try {
                 var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                opening?.LockTimeoutWasSet();
                 try {
                     await ReadAsync(reader, commands, progress, cancellationToken).ConfigureAwait(false);
                 }
@@ -352,6 +361,7 @@ public sealed class SqlBatch {
                 await reader.DisposeAsync().ConfigureAwait(false);
             }
             catch (Exception exception) {
+                if (IsAStatementsFailure(exception)) opening?.LockTimeoutWasSet();
                 NameFailed(exception, progress);
                 throw;
             }
@@ -429,7 +439,7 @@ public sealed class SqlBatch {
     // An error the server gave has a state; a statement that ran out of time has none. A lost connection has neither, and
     // the driver wraps the server's answer to a cancelled statement. Class 57P is the server's farewell to a connection it
     // ends (a shutdown, an administrator's command): it is read or lost with the connection, and is no statement's error.
-    private static bool IsAStatementsFailure(Exception exception) {
+    internal static bool IsAStatementsFailure(Exception exception) {
         return exception switch {
             DbException { SqlState: ['5', '7', 'P', ..] } => false,
             DbException { SqlState: not null } => true,

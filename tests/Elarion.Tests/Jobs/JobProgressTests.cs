@@ -105,6 +105,28 @@ public abstract class JobProgressTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     [Fact]
+    public async Task Spec0082_FR022_AReportOfARunThatLostItsMessage_IsNotWritten() {
+        var host = await RunningHostAsync();
+        var tag = Tag();
+        long written = -1;
+        Script.On(tag, async call => {
+            (await host.ExecuteAsync(
+                $"UPDATE elarion_queue_messages SET attempt = attempt + 1 WHERE state = {"running"}")).Should().Be(1);
+            await call.Context.ReportAsync(40, "too late", call.Token);
+            written = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE progress_text IS NOT NULL");
+            // The message is this run's again, so the job ends within the test.
+            (await host.ExecuteAsync(
+                $"UPDATE elarion_queue_messages SET attempt = attempt - 1 WHERE state = {"running"}")).Should().Be(1);
+            return Result.Success();
+        });
+
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+
+        await host.WaitForStateAsync(job.Id, JobState.Succeeded);
+        written.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Spec0082_FR023_AStateSaved_SurvivesARetryAfterAFailure() {
         var host = await RunningHostAsync();
         var tag = Tag();
@@ -527,7 +549,53 @@ public abstract class JobProgressTests(IJobStoreFixture fixture) : JobStoreTestB
 /// <summary>The progress and the state of long jobs on PostgreSQL. Skips when Docker is unavailable.</summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlJobProgressTests(PostgreSqlJobStoreFixture fixture)
-    : JobProgressTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
+    : JobProgressTests(fixture), IClassFixture<PostgreSqlJobStoreFixture> {
+    [Fact]
+    public async Task ACancelOfAJobThatSavedInTheCommandTransaction_ReturnsAtOnce_AndTheJobStops() {
+        var host = await RunningHostAsync();
+        var tag = Tag();
+        var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            await call.Context.SaveAsync(new JobCursor(1), call.Token);
+            saved.TrySetResult();
+            await Script.GateAsync(tag, call.Token);
+            return Result.Success();
+        });
+        var job = await host.EnqueueAsync(new DeferredJob(tag));
+        await saved.Task.WaitAsync(Wait.Default, Ct);
+
+        JobCancelOutcome outcome;
+        await using (var scope = host.CreateScope())
+            outcome = await scope.Get<IJobs>().CancelAsync(job.Id, Ct).AsTask().WaitAsync(Wait.Default, Ct);
+
+        outcome.Should().Be(JobCancelOutcome.StopRequested);
+        await host.WaitForStateAsync(job.Id, JobState.Cancelled);
+        (await StateAsync(host, job.Id)).Should().BeNull("the save went with the attempt's transaction");
+    }
+
+    [Fact]
+    public async Task AReport_IsOneStatement() {
+        var trips = new RoundTrips();
+        var host = await RunningHostAsync(configure: trips.AddTo);
+        var tag = Tag();
+        var reported = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            trips.Clear();
+            await call.Context.ReportAsync(40, "page 4 of 10", call.Token);
+            reported.TrySetResult(trips.Sent);
+            return Result.Success();
+        });
+
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+
+        // What the worker asks for on its own falls into the same time, and names neither the job nor a message by its id.
+        var ofReport = (await reported.Task.WaitAsync(Wait.Default, Ct)).Where(static text =>
+            text.Contains("elarion_jobs", StringComparison.Ordinal)
+            || text.Contains("FROM elarion_queue_messages WHERE id", StringComparison.Ordinal)).ToList();
+        ofReport.Should().ContainSingle(string.Join("\n", ofReport)).Which.Should().Contain("progress_percent");
+        (await host.WaitForStateAsync(job.Id, JobState.Succeeded)).Progress!.Percent.Should().Be(40);
+    }
+}
 
 /// <summary>The progress and the state of long jobs on SQLite.</summary>
 public sealed class SqliteJobProgressTests(SqliteJobStoreFixture fixture)

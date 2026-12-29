@@ -101,6 +101,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Mail.IMailer",
         "global::Elarion.Abstractions.Webhooks.IWebhookPublisher",
         "global::Elarion.Abstractions.Webhooks.IWebhookSources",
+        "global::Elarion.Queues.MessageHold",
         "global::Elarion.Queues.MessageRun",
         "global::Elarion.Abstractions.Coordination.ICommitHints",
         // The packages. A store that one provider registers per scope counts as scoped, so changing the provider changes no code.

@@ -272,9 +272,12 @@ a layer uses only the public API of the layer below. Where the sections above sp
   on is a message `{workflow}.advance` in the queue `workflows.advances`, whose key is the run's id: `ExclusiveKeys` keeps
   two advances of a run apart, and one waiting message per run is brought forward by whoever wakes it. *Rejected:* the
   run's row as the queue's row, which is what coupled the packages.
-- **The fence is a number.** An advance raises `advances` on the run's row, and each step's transaction locks the row and
-  compares the number, so an advance that lost its lease writes nothing. The first statement runs in a transaction,
-  because SQLite waits for another writer when a transaction commits and not for a single statement with `RETURNING`.
+- **The fence is the message** ([ADR-0325](../docs/decisions/0325-a-workflow-advance-is-fenced-by-its-message.md)). An advance
+  begins with a read of the run and its records. Each transaction it writes in locks the run's row and asks in the same statement
+  whether the message is still its own, and nobody takes the message over before that transaction ends, so an advance that lost its
+  lease writes nothing. `advances` is a count that the first of these transactions raises. A cancel and a repair lock the run's
+  messages after its row, so no advance begins before they commit. *Replaced:* a number raised in a
+  transaction at the start of the advance and compared by the others, which cost a commit per advance.
 - **A step's job is enqueued through `IJobStore`,** with the step id as its id and the run as its parent, and its end is
   told to `IJobParentObserver` in the transaction that ends the job: the observer writes the answer into the step's record and
   wakes the run. The trigger, the copy by the next advance and `workflow.step_job_missing` are gone: an ended job's answer
@@ -283,6 +286,14 @@ a layer uses only the public API of the layer below. Where the sections above sp
   `EndedAsync`, with `workflow.exception` or `workflow.worker_lost`. The queue keeps no dead message; the run's row says it.
 - **Upkeep is the package's own:** once an hour each node wakes the stalled runs of other builds and deletes the ended runs
   past their retention (FR-050), with the jobs of their steps through `IJobStore.DeleteEndedAsync`.
+- **A request to stop reaches a step in two ways** (FR-028). On the node that runs the advance it cancels the advance's token
+  as soon as the cancel commits, on another node with a hint or the next renewal of the lease; and the next lock of the run's row
+  reads it. Only a step outside the advance's transaction can be told: a step inside it holds the row, so the cancel waits for it.
+  The record of a handler that answered is therefore written without the token, and ends the advance there when the lock
+  shows the request. *Rejected:* writing it with the token, which lost the record, and with it the undo, of a step that had
+  changed another system; and letting the method go on after the record, which ended a run as succeeded although the
+  cancel came during its last step. A failure answered under a cancelled token is recorded only when somebody asked the run
+  to stop: a shutdown is no failure of the step, which runs again.
 - **An advance's span** is the child of the start's span and links the queue's span, since the message that wakes a run may
   come from another trace.
 - **The stream starts anew.** The package was not released, so its migrations are one version.

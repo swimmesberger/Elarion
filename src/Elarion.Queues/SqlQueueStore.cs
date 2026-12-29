@@ -233,7 +233,8 @@ internal sealed partial class SqlQueueStore(
         CancellationToken ct) {
         var now = time.GetUtcNow();
         await using var alone = await OneWriterAsync(store, ct).ConfigureAwait(false);
-        await RenameWaitingAsync(store, name, TenantOf(store, messages[0]), ct).ConfigureAwait(false);
+        await RenameWaitingAsync(store, name, TenantOf(store, messages[0]), [.. messages.Select(static message => message.Key ?? "")], ct)
+            .ConfigureAwait(false);
         // What a waiting message takes over from the new one. One whose handler asked to wait keeps its time.
         var takes = rule == OneWaiting.Keep
             ? SqlStatement.Verbatim("due_on_utc = CASE WHEN m.postponed_reason IS NULL AND excluded.due_on_utc < m.due_on_utc "
@@ -276,7 +277,7 @@ internal sealed partial class SqlQueueStore(
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
-        await RenameWaitingAsync(store, message.Name, TenantOf(store, message), ct).ConfigureAwait(false);
+        await RenameWaitingAsync(store, message.Name, TenantOf(store, message), [message.Key ?? ""], ct).ConfigureAwait(false);
         var now = time.GetUtcNow();
         var due = message.DueAt ?? now;
         for (var round = 0; round < MergeRounds; round++) {
@@ -322,8 +323,9 @@ internal sealed partial class SqlQueueStore(
             $"The message '{message.Name}' could not be merged into the waiting one: concurrent sends kept changing it.");
     }
 
-    // One that waits under a former name counts too: it takes the name the unique index compares.
-    private async ValueTask RenameWaitingAsync(QueueStoreCall store, string name, string? of, CancellationToken ct) {
+    // One that waits under a former name counts too: it takes the name the unique index compares. Only those of the keys that are sent,
+    // since a caller may hold the messages of its own key (LockAsync), and two of them would wait for each other's.
+    private async ValueTask RenameWaitingAsync(QueueStoreCall store, string name, string? of, string[] keys, CancellationToken ct) {
         if (catalog.Find(name) is not { Aliases: { Count: > 0 } aliases } queue || queue.Name != name) return;
 
         var tenant = of ?? "";
@@ -332,6 +334,7 @@ internal sealed partial class SqlQueueStore(
                 $"""
                  UPDATE {store.Tables.M} AS m SET name = {name}
                  WHERE m.name {sql.In(aliases)} AND m.state = 'waiting' AND m.one_waiting AND coalesce(m.tenant_id, '') = {tenant}
+                   AND coalesce(m.key, '') {sql.In(keys)}
                    AND NOT EXISTS (SELECT 1 FROM {store.Tables.M} w WHERE w.name = {name} AND w.state = 'waiting' AND w.one_waiting
                                    AND coalesce(w.tenant_id, '') = {tenant} AND coalesce(w.key, '') = coalesce(m.key, ''))
                  """, ct)
@@ -454,18 +457,43 @@ internal sealed partial class SqlQueueStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default) {
+    public ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, CancellationToken ct = default) {
+        return FindAsync(name, key, locks: false, ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<MessageInfo>> LockAsync(string name, string key, CancellationToken ct = default) {
+        return FindAsync(name, key, locks: true, ct);
+    }
+
+    private async ValueTask<IReadOnlyList<MessageInfo>> FindAsync(string name, string key, bool locks, CancellationToken ct) {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentException.ThrowIfNullOrEmpty(key);
         await using var store = QueueStoreCall.Open(services);
+        if (locks && store.Session.CurrentTransaction is null)
+            throw new InvalidOperationException(
+                $"The messages of '{name}' with the key '{key}' cannot be locked without a transaction: open a unit of work first.");
+
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
+        var which = new SqlStatement($"m.key = {key} AND m.name {sql.In(NamesOf(name))}{TenantLabel.Matches(store.Tenant)}");
+        if (locks) await LockOrderAsync(store, sql, which, ct).ConfigureAwait(false);
         var rows = await store.Session.QueryAsync<MessageRow>(
-                $"""
-                 SELECT * FROM {store.Tables.M} WHERE key = {key} AND name {sql.In(NamesOf(name))}{TenantLabel.Matches(store.Tenant)}
-                 ORDER BY due_on_utc, id
-                 """, ct)
+                $"SELECT * FROM {store.Tables.M} m WHERE {which} ORDER BY m.due_on_utc, m.id{(locks ? sql.ForNoKeyUpdate : SqlStatement.Empty)}", ct)
             .ConfigureAwait(false);
         return [.. rows.Select(static row => row.ToInfo())];
+    }
+
+    // The delete of a message in order takes the lock of its key. A transaction that sends to the key holds that lock and may cancel
+    // the same message, so the lock comes before the row here too.
+    private static async ValueTask LockOrderAsync(QueueStoreCall store, StoreDialect sql, SqlStatement which, CancellationToken ct) {
+        if (!sql.IsPostgreSql) return;
+
+        await store.Session.ExecuteAsync(
+                $"""
+                 SELECT pg_advisory_xact_lock({MessageOrder.LockOf(store.Tables, SqlStatement.Verbatim("m.key"))}) FROM {store.Tables.M} m
+                 WHERE {which} AND m.order_no IS NOT NULL AND m.state IN ('waiting', 'blocked')
+                 """, ct)
+            .ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -599,17 +627,12 @@ internal sealed partial class SqlQueueStore(
         await using var unit = await store.Services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct)
             .ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
-        // The delete of one in order takes the lock of its key. A transaction that sends to the key holds that lock and may cancel
-        // the same message, so the lock comes before the row here too.
-        if (waiting && sql.IsPostgreSql)
-            await store.Session.ExecuteAsync(
-                    $"""
-                     SELECT pg_advisory_xact_lock({MessageOrder.LockOf(store.Tables, SqlStatement.Verbatim("m.key"))}) FROM {store.Tables.M} m
-                     WHERE m.id = {id} AND m.order_no IS NOT NULL AND m.state IN ('waiting', 'blocked'){TenantLabel.Matches(store.Tenant)}
-                     """, ct)
-                .ConfigureAwait(false);
+        if (waiting)
+            await LockOrderAsync(store, sql, new SqlStatement($"m.id = {id}{TenantLabel.Matches(store.Tenant)}"), ct).ConfigureAwait(false);
+        // Not FOR UPDATE: a transaction that holds a message that runs (EnsureHeldAsync, MessageHold) has its row FOR KEY SHARE, and
+        // may wait for what this caller has locked. A claim and a takeover pass over the row all the same.
         var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
-                $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForUpdate}", ct)
+                $"SELECT * FROM {store.Tables.M} WHERE id = {id}{TenantLabel.Matches(store.Tenant)}{sql.ForNoKeyUpdate}", ct)
             .ConfigureAwait(false);
         if (row is null) return MessageChange.NotApplicable;
         if (row.State == MessageStates.Running && !running) return MessageChange.Running;

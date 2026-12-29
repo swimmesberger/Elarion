@@ -42,13 +42,13 @@ public static class SqlQueryExtensions {
     private static Task<T> StartAsync<T>(ISqlStatementSession session, SqlQueryDefinition definition,
         Func<DbDataReader, CancellationToken, ValueTask<T>>? read, SqlQueryValues values, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(session);
-        var pending = session.GetConnectionAsync(cancellationToken);
+        var pending = session.ConnectionToRunAsync(cancellationToken);
         if (!pending.IsCompletedSuccessfully)
             return OpenAndRunAsync(session, pending, definition, read, values, cancellationToken);
 
         var connection = pending.Result;
         return connection.State == ConnectionState.Open
-            ? ExecuteAsync(definition.CreateCommand(connection, session.CurrentTransaction, values), read, cancellationToken)
+            ? ExecuteAsync(session, definition.CreateCommand(connection, session.CurrentTransaction, values), read, cancellationToken)
             : OpenAndRunAsync(session, new ValueTask<DbConnection>(connection), definition, read, values, cancellationToken);
     }
 
@@ -59,7 +59,7 @@ public static class SqlQueryExtensions {
         var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = definition.CreateCommand(connection, session.CurrentTransaction, values);
-            return await ExecuteAsync(command, read, cancellationToken).ConfigureAwait(false);
+            return await ExecuteAsync(session, command, read, cancellationToken).ConfigureAwait(false);
         }
         finally {
             if (opened) await connection.CloseAsync().ConfigureAwait(false);
@@ -67,14 +67,14 @@ public static class SqlQueryExtensions {
     }
 
     // Disposes the command. Without a read the answer is the number of rows changed, and T is int.
-    private static async Task<T> ExecuteAsync<T>(DbCommand command,
+    private static async Task<T> ExecuteAsync<T>(ISqlStatementSession session, DbCommand command,
         Func<DbDataReader, CancellationToken, ValueTask<T>>? read, CancellationToken cancellationToken) {
         await using (command.ConfigureAwait(false)) {
             // The JIT drops the box of this cast.
             if (read is null)
-                return (T)(object)await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return (T)(object)await command.ExecuteNonQueryAsync(session, cancellationToken).ConfigureAwait(false);
 
-            var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+            var reader = await command.ExecuteReaderAsync(session, CommandBehavior.SingleResult, cancellationToken)
                 .ConfigureAwait(false);
             await using (reader.ConfigureAwait(false)) {
                 return await read(reader, cancellationToken).ConfigureAwait(false);

@@ -135,25 +135,21 @@ internal sealed class JobRunStore : IJobRunStore, IDisposable {
         // this write.
         if (provider == StoreProvider.Sqlite && _session.CurrentTransaction is not null) return false;
 
-        // The attempt is part of the condition: a run that lost its job must not write over the reports of the next one.
         var row = provider == StoreProvider.PostgreSql
-            ? new SqlStatement($"(SELECT id FROM {_tables.Jobs} WHERE id = {_call.Id} AND state = {JobStates.Open} FOR NO KEY UPDATE SKIP LOCKED)")
+            ? new SqlStatement(
+                $"(SELECT id FROM {_tables.Jobs} WHERE id = {_call.Id} AND state = {JobStates.Open} FOR NO KEY UPDATE SKIP LOCKED)")
             : new SqlStatement($"{_call.Id} AND state = {JobStates.Open}");
-        var attempt = _services.GetRequiredService<IMessageContext>().Attempt;
-        var written = await _apart(_services, async services => {
-            // A run that lost its message must not write over the reports of the next one.
-            if (await services.GetRequiredService<IQueueStore>().FindAsync([_call.Id], ct).ConfigureAwait(false)
-                    is not [{ State: MessageState.Running } message] || message.Attempts != attempt)
-                return false;
-
-            return await services.GetRequiredService<ISqlSession>().ExecuteAsync(
+        // A run that lost its message must not write over the reports of the next one. Asked without a lock, which could wait for
+        // the run's own transaction.
+        var held = _services.GetRequiredService<MessageHold>().Now;
+        var written = await _apart(_services, async services =>
+            await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                     $"""
                      UPDATE {_tables.Jobs}
                      SET progress_percent = {progress.Percent}, progress_text = {progress.Text}, progress_on_utc = {progress.ReportedAt}
-                     WHERE id = {row}
+                     WHERE id = {row} AND {held}
                      """, ct)
-                .ConfigureAwait(false) == 1;
-        }).ConfigureAwait(false);
+                .ConfigureAwait(false) == 1).ConfigureAwait(false);
         if (written) _written?.Invoke(progress);
         return written;
     }

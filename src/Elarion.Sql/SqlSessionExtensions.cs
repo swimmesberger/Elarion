@@ -36,8 +36,8 @@ public static class SqlSessionExtensions {
         // Built before the connection is obtained: a statement that cannot build (e.g. an empty IN list)
         // must fail without touching the database. The same ordering applies to every method below.
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryAsync<T>(sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryAsync<T>(sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -53,8 +53,8 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryFirstOrDefaultAsync<T>(sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryFirstOrDefaultAsync<T>(sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -74,8 +74,8 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QuerySingleOrDefaultAsync<T>(sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QuerySingleOrDefaultAsync<T>(sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QuerySingleOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -100,8 +100,8 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var rows = connection.QueryUnbufferedAsync<T>(sql, session.CurrentTransaction is not null, cancellationToken);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        var rows = connection.QueryUnbufferedAsync<T>(sql, session.CurrentTransaction is not null, cancellationToken, session);
         await foreach (var row in rows.ConfigureAwait(false))
             yield return row;
     }
@@ -169,8 +169,8 @@ public static class SqlSessionExtensions {
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryAsync(mapper, sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryAsync(mapper, sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryAsync{T}(ISqlStatementSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
@@ -187,8 +187,8 @@ public static class SqlSessionExtensions {
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryFirstOrDefaultAsync(mapper, sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryFirstOrDefaultAsync(mapper, sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlStatementSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
@@ -211,8 +211,8 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, tenant).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, tenant, session).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -232,7 +232,7 @@ public static class SqlSessionExtensions {
         CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken,
                 SqlTenantRows.For<T>(session))
             .ConfigureAwait(false);
@@ -271,7 +271,7 @@ public static class SqlSessionExtensions {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
         var tenant = SqlTenantRows.For<T>(session);
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
             return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken, tenant)
                 .ConfigureAwait(false);
@@ -328,7 +328,7 @@ public static class SqlSessionExtensions {
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
-            var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
             if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
                 return await connection.InsertStreamAsync(stream, null, session.CurrentTransaction, tenant, cancellationToken)
                     .ConfigureAwait(false);
@@ -433,11 +433,11 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         // With a transaction active the statement enlists it; without one it runs autonomously.
         return session.CurrentTransaction is { } transaction
-            ? await connection.ExecuteAsync(sql, transaction, cancellationToken).ConfigureAwait(false)
-            : await connection.ExecuteAsync(sql, cancellationToken).ConfigureAwait(false);
+            ? await connection.ExecuteAsync(sql, transaction, cancellationToken, session).ConfigureAwait(false)
+            : await connection.ExecuteAsync(sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="ExecuteAsync(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -464,8 +464,8 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return (await connection.QueryValueAsync<T>(sql, true, cancellationToken).ConfigureAwait(false))!;
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return (await connection.QueryValueAsync<T>(sql, true, cancellationToken, session).ConfigureAwait(false))!;
     }
 
     /// <inheritdoc cref="QueryValueAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -489,8 +489,8 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryValueAsync<T>(sql, false, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryValueAsync<T>(sql, false, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryValueOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
@@ -515,8 +515,8 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.QueryValuesAsync<T>(sql, cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryValuesAsync<T>(sql, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryValuesAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>

@@ -59,6 +59,7 @@ public static class QueuesServiceCollectionExtensions {
         services.AddSingleton<QueueWakeUp>();
         services.AddSingleton<QueueHints>();
         services.AddScoped<QueueCommitted>();
+        services.AddScoped<MessageHold>();
         services.AddScoped<SqlQueueStore>();
         services.AddScoped<IQueueStore>(static sp => sp.GetRequiredService<SqlQueueStore>());
         services.AddScoped<IQueueControl, SqlQueueControl>();

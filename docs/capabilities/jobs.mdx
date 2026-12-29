@@ -874,8 +874,8 @@ answers `null` when the job never saved.
 <Callout type="warn">
   A job that should go on where it stopped is `[NoTransaction]`. A job in the command transaction rolls its saved
   state back with a failed attempt, so its next attempt starts from the state before. It also shows progress less
-  often: on PostgreSQL until its first save, and on SQLite only when the attempt ends. A save inside a long
-  transaction holds the job's row, so a cancel of that job waits until the transaction ends.
+  often: on PostgreSQL until its first save, and on SQLite only when the attempt ends. A cancel of a job inside a long
+  transaction asks it to stop at once on PostgreSQL; on SQLite it waits for the transaction, as every write does.
 </Callout>
 
 A handler that also runs outside a job needs no check: there, `ReportAsync` and `SaveAsync` do nothing and

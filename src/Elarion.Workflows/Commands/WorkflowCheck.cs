@@ -120,8 +120,8 @@ internal static class WorkflowCheckReader {
                 ct)
             .ConfigureAwait(false);
         // A context of no message: the replay reads nothing of it but that it is no test's drain.
-        var context = new WorkflowRunContext(services, session, new MessageRun(), json, NullLogger.Instance, workflow, open,
-            records, ct);
+        var context = new WorkflowRunContext(services, session, new MessageRun(), new MessageHold(), json, NullLogger.Instance,
+            workflow, open, records, ct);
         var mode = open.CancelMode == WorkflowCancelModes.Undo ? WorkflowRunMode.Cancel : WorkflowRunMode.Live;
         var replay = new WorkflowRun(context, mode, dry: true);
         var end = await WorkflowAdvance.DriveAsync(workflow, input, replay).ConfigureAwait(false);

@@ -179,6 +179,20 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Sealing_WithNothingToSeal_AsksOneStatement_AndOpensNoTransaction() {
+        var trips = new RoundTrips();
+        await using var host = await SealedHostAsync(services: trips.AddTo);
+        await RecordAsync(host, 2);
+        await SealAsync(host);
+        trips.Clear();
+
+        (await SealAsync(host)).Should().Be(0);
+
+        trips.Sent.Should().ContainSingle(string.Join("\n", trips.Sent));
+        trips.Transactions.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Sealing_LeavesTheChainToTheNodeThatHoldsIt() {
         await using var host = await SealedHostAsync();
         await RecordAsync(host, 2);

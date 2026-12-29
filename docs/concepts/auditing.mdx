@@ -302,8 +302,8 @@ A worker gathers the records written since the last **audit seal** into a new on
 and is signed with the key you passed. The seals form one chain, in the table `elarion_audit_seals`; each record
 carries the number of its seal in the new column `seal_no`. Both come from the migration stream
 `Elarion.Auditing.Sealing`, which only a host that seals registers. Safe on every node: one seals, the others skip
-the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain, and so has
-the trail of the calls in no tenant.
+the cycle. A cycle that finds no new record is one short query. Under a [store per tenant](/docs/capabilities/tenant-stores)
+every tenant store has its own chain, and so has the trail of the calls in no tenant.
 
 **The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
 sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for

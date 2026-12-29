@@ -96,7 +96,8 @@ without one runs its commands without a transaction step.
 Under the hood it composes the EF-free `IUnitOfWork`/`IUnitOfWorkScope` seam
 (`Elarion.Abstractions.Pipeline`). The SQL session implements it on its connection, with savepoint support and — on
 PostgreSQL — a `SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement fast-fails
-instead of waiting; other providers ignore it). The transaction stage sets it to five seconds unless the host or the
+instead of waiting; other providers ignore it). It goes to the server with the first statement of the transaction, so it
+costs no wait of its own. The transaction stage sets it to five seconds unless the host or the
 command says otherwise ([declaring the transaction](#declaring-the-transaction)). Three behaviors make the boundary
 forgiving:
 

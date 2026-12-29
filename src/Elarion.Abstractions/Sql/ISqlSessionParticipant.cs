@@ -106,9 +106,9 @@ public interface ISqlSessionEnlistment {
     /// <summary>
     /// Brings the settings of <see cref="Connection"/> in line with the scope, as the session does before each of its own
     /// statements: it sets <c>elarion.tenant</c> to the scope's tenant (ADR-0190) when the value differs from the one it
-    /// set last. A library that runs a statement on the connection itself (an EF Core context, through its command
-    /// interceptor) calls it first, with the connection open. Changes nothing unless the host enforces tenant rows
-    /// (<c>SqlTenantRowsSetting</c>).
+    /// set last, and it sends the lock timeout of a transaction that has not sent anything yet. A library that runs a statement on
+    /// the connection itself (an EF Core context, through its command interceptor) calls it first, with the connection open.
+    /// Changes nothing unless the host enforces tenant rows (<c>SqlTenantRowsSetting</c>) or a timeout is still to be sent.
     /// </summary>
     ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 

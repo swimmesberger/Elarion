@@ -31,7 +31,7 @@ public static class SqlBatches {
                 "A read in batches needs a transaction, which its cursor lives in: run QueryBatchesAsync in a unit of work " +
                 "or a transaction. A read that writes nothing meanwhile is QueryUnbufferedAsync, which needs none.");
 
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         if (!SqlProviderDetection.IsNpgsql(connection))
             throw new NotSupportedException(
                 (SqlProviderDetection.IsSqlite(connection) ? "SQLite" : $"'{connection.GetType().FullName}'") +
@@ -72,11 +72,11 @@ public static class SqlBatches {
         where T : ISqlRecord<T> {
         // From the session each time: the loop body may have run in another tenant, and the session then sets this one's
         // again before the fetch, which the row policy filters.
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var command = fetch.CreateCommandToRun(connection);
         await using (command.ConfigureAwait(false)) {
             if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;
-            var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+            var reader = await command.RunReaderAsync(session, CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
             await using (reader.ConfigureAwait(false)) {
                 var rows = new List<T>(capacity);
                 await foreach (var row in T.SqlMapper.ReadAllStreamAsync(reader, cancellationToken).ConfigureAwait(false))
