@@ -3472,6 +3472,9 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A webhook receiver with a former name answers `503` after five seconds again** (`Elarion.WebhookReceivers.AspNetCore`, spec 0160).
+  While another call with the same id was not done, a receiver with `Aliases` waited for it without a limit of its own, and the driver
+  ended the wait after 30 seconds. Senders give up before that.
 - **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
