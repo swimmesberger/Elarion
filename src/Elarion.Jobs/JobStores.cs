@@ -58,14 +58,22 @@ internal static class JobStores {
     /// </param>
     /// <param name="noTenant">
     /// Whether what the call writes belongs to no tenant where the host has one database, as the schedules do: the call then
-    /// works in the system scope there. A job of the application's own store always does.
+    /// works in the system scope there. A job of the application's own store always does. Called in a tenant and outside a
+    /// transaction, it gets a scope of its own, because its commit would save what the caller has not saved yet, in no tenant.
     /// </param>
     public static JobStoreCall Open(IServiceProvider services, bool ownStore, JobDescriptor? refuseIn = null, bool noTenant = false) {
         var label = TenantLabel.Read(services);
-        if (services.GetService(typeof(IStoreLoop)) is not IStoreLoop loop)
-            return new JobStoreCall(services, JobTables.Default, OwnKey, label is not null && (ownStore || noTenant)
-                ? services.GetRequiredService<ITenantContext>().SystemScope()
-                : null);
+        if (services.GetService(typeof(IStoreLoop)) is not IStoreLoop loop) {
+            if (label is null || !(ownStore || noTenant)) return new JobStoreCall(services, JobTables.Default, OwnKey, null);
+
+            if (services.GetRequiredService<ISqlSession>().CurrentTransaction is not null)
+                return new JobStoreCall(services, JobTables.Default, OwnKey, services.GetRequiredService<ITenantContext>().SystemScope());
+
+            var apart = services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+            // Never left: it ends with the scope.
+            _ = apart.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope();
+            return new JobStoreCall(apart.ServiceProvider, JobTables.Default, OwnKey, apart);
+        }
 
         if (ownStore && services.GetService(typeof(JobsOwnStoreTables)) is null)
             throw new InvalidOperationException(OwnTablesMissing(refuseIn is null
@@ -97,6 +105,19 @@ internal static class JobStores {
 
         var scope = loop.OwnStore.CreateAsyncScope();
         return new JobStoreCall(scope.ServiceProvider, JobTables.Own, OwnKey, scope);
+    }
+
+    /// <summary>
+    /// <see cref="Open"/> for a call that writes. In a transaction of a caller in a tenant, what the EF Core contexts of the
+    /// scope have not saved is written first, still in that tenant: every commit on the session saves them, one of a savepoint
+    /// too, and in the system scope they would be neither stamped nor checked (ADR-0294).
+    /// </summary>
+    public static async ValueTask<JobStoreCall> OpenToWriteAsync(IServiceProvider services, bool ownStore, CancellationToken ct,
+        JobDescriptor? refuseIn = null, bool noTenant = false) {
+        if ((ownStore || noTenant) && CrossesTenants(services)
+            && services.GetRequiredService<ISqlSession>() is { CurrentTransaction: not null } and ISqlSessionEnlistment session)
+            await session.FlushAsync(ct).ConfigureAwait(false);
+        return Open(services, ownStore, refuseIn, noTenant);
     }
 
     /// <summary>

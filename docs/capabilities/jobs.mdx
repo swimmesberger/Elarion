@@ -243,8 +243,11 @@ public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command>
   [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
   transaction, is the build error `ELTEN002`.
 
-On a host with one database nothing else changes: the job is stored without a tenant, in the same tables. Under a
-[store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
+On a host with one database the job is stored without a tenant, in the same tables. Enqueued in a unit of work, it commits
+with it, as every job does. Enqueued by a tenant's request outside one, it commits on its own, and what an EF Core context has not
+saved stays unsaved.
+
+Under a [store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
 
 | | A job | A job across tenants |
 | --- | --- | --- |

@@ -3523,6 +3523,13 @@ the upgrade. The second step comes before every other: put each context on the s
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled
   there.
+- **Unsaved EF Core rows keep their tenant when a job across tenants is enqueued or a schedule is changed** (`Elarion.Jobs`,
+  ADR-0294). Called in a tenant on a host with one database, `IJobs.EnqueueAsync` of an `[AcrossTenants]` job, and `PauseAsync`,
+  `ResumeAsync` and `RunNowAsync` of `ISchedules`, saved the caller's unsaved rows neither stamped nor checked: always outside a unit of
+  work, and inside one for a job with `WhenWaiting.Merge`. A new row was stored under no tenant, where nobody finds it. In a unit of work the rows are
+  now written in the caller's tenant. Outside one the call commits on its own and leaves them unsaved; call `SaveChangesAsync`.
+  To find rows stored that way, look for an empty tenant column (`00000000-…` for a `Guid`). See
+  [Work that spans every tenant](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#work-that-spans-every-tenant).
 - **The tenant of `EnforceTenantRows()` stays set after a failed save or a refused retry** (`Elarion.EntityFrameworkCore.UnitOfWork`,
   `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
   back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
