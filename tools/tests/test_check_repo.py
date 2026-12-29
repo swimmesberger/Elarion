@@ -124,7 +124,7 @@ FIXTURE = {
                          '"node_modules/vite/node_modules/tslib": {"version": "2.8.1"}}}\n',
     "src/lib/package.json": '{"name": "lib", "peerDependencies": {"react": ">=19"}, "devDependencies": {"react": "^19.3.1"}}\n',
     "samples/app/package.json": '{"name": "app", "dependencies": {"lib": "file:../../src/lib", "react": "^19.3.1", "vite": "^8.3.1"}}\n',
-    "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": PUMP,
+    "src/Elarion/Messaging/InMemory/EventDispatchPump.cs": PUMP,
     "src/Elarion.Connections/ClientConnectionRegistry.cs": REGISTRY,
     "src/Elarion/MultiTenancy/TenantContext.cs": PROSE,
     "src/Elarion/Elarion.csproj": GRANT.format(friends="Elarion.Tests;Elarion.Benchmarks"),
@@ -338,10 +338,10 @@ class RepositoryCheck(unittest.TestCase):
         self.assertFinding("src/Elarion.Connections/ClientConnectionRegistry.cs", "line 8", "ADR-0247 does not keep")
 
     def test_a_kept_value_without_its_comment_is_reported(self):
-        self.edit("src/Elarion.Messaging.InMemory/EventDispatchPump.cs",
+        self.edit("src/Elarion/Messaging/InMemory/EventDispatchPump.cs",
                   "    // Ambient state (ADR-0247): whether a publish comes from the flow that reads the channel, which must not wait for\n"
                   "    // room in it.\n", "")
-        self.assertFinding("src/Elarion.Messaging.InMemory/EventDispatchPump.cs", "DeliveryFlow",
+        self.assertFinding("src/Elarion/Messaging/InMemory/EventDispatchPump.cs", "DeliveryFlow",
                            "// Ambient state (ADR-0247):")
 
     def test_a_kept_value_whose_comment_starts_otherwise_is_reported(self):
@@ -351,10 +351,10 @@ class RepositoryCheck(unittest.TestCase):
                            "// Ambient state (ADR-0247):")
 
     def test_a_kept_value_whose_comment_names_no_reason_is_reported(self):
-        self.write("src/Elarion.Messaging.InMemory/EventDispatchPump.cs",
+        self.write("src/Elarion/Messaging/InMemory/EventDispatchPump.cs",
                    "class EventDispatchPump {\n    // Ambient state (ADR-0247):\n"
                    "    private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();\n}\n")
-        self.assertFinding("src/Elarion.Messaging.InMemory/EventDispatchPump.cs", "line 3", "names its reason")
+        self.assertFinding("src/Elarion/Messaging/InMemory/EventDispatchPump.cs", "line 3", "names its reason")
 
     def test_a_kept_value_with_a_blank_line_between_it_and_its_comment_is_reported(self):
         self.edit("src/Elarion.Connections/ClientConnectionRegistry.cs", "    // itself.\n", "    // itself.\n\n")

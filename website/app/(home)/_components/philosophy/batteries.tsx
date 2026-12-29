@@ -39,7 +39,7 @@ const batteries: {
     seam: 'IIntegrationEventBus',
     name: 'Events as durable jobs',
     body: 'One job per consumer, written in the same transaction as your data, retried on its own after commit. An in-memory bus for events you can lose — same interface.',
-    packages: 'Elarion.Jobs · Elarion.Messaging.InMemory',
+    packages: 'Elarion.Jobs · Elarion',
     icon: 'mail',
   },
   {

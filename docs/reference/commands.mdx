@@ -532,7 +532,7 @@ statements `EnsureCreated` runs on an empty database, after one comment line nam
 [from `EnsureCreated` to a migration stream](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
 The context is one the application registers (`UseDbContext`, `AddElarionDbContext`), resolved from the host's
 registrations; its connection is never opened, but the connection string must be configured for the host to build it.
-The option needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` then registers (or
+The option needs `Elarion.EntityFrameworkCore`, which `builder.AddElarion(…)` then registers (or
 `services.AddEntityFrameworkCreateScripts()`); without it the command exits with 1 and says so.
 
 - **Where, and what it says**, as for an empty script [above](#migration-add).

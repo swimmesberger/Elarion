@@ -327,7 +327,7 @@ public sealed class UpdateContact : IHandler<UpdateContact.Command, Result> { /*
 ```
 
 The check is one `EXISTS` for the row with that key, among the rows the rule lets the caller access for the declared operation. It
-needs `Elarion.Authorization.EntityFrameworkCore`, but not the grants table.
+does not need the grants table.
 
 - **Without the check** the grants table alone answers, which knows neither the owner nor the bypass. It denies more, never less.
 - **The set's query filters apply**: a soft-deleted row is denied, and tenant scoping holds. To keep a hidden record authorized for

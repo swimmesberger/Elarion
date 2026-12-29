@@ -13,7 +13,7 @@ namespace Elarion.Abstractions.Authorization;
 /// <para>
 /// <b>One check per resource type, then a general backend.</b> A check registered for a resource type answers for
 /// that type: the filter-backed check (<c>AddElarionResourceFilterCheck</c> in
-/// <c>Elarion.Authorization.EntityFrameworkCore</c>) asks the entity's <c>IQueryAuthorizer&lt;T&gt;</c>, so the point
+/// <c>Elarion.EntityFrameworkCore</c>) asks the entity's <c>IQueryAuthorizer&lt;T&gt;</c>, so the point
 /// check and the list filter are one rule — owner, sharing, bypass and every composed alternative included. Every
 /// other type goes to the general backend: the resource-grants table (a share with the caller's user or any of their
 /// roles) once <c>AddElarionPostgreSqlResourceGrants</c> is called, and otherwise a fail-closed denial.

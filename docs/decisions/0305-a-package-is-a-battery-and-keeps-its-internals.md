@@ -81,8 +81,7 @@ in one release than in five. Of the 36 names that go with this map, 13 have neve
 ### The result
 
 96 packages become **62**. The [plan of spec 0154](../../specs/0154-fewer-packages-with-closed-internals.plan.md) has the row of
-every package with its reason. The rows below that are not in italics are built;
-[the package page](../reference/packages.mdx) says what exists today.
+every package with its reason. Every row below is built; [the package page](../reference/packages.mdx) says what exists today.
 
 | What moves | Where | Packages |
 |---|---|---|
@@ -97,10 +96,9 @@ every package with its reason. The rows below that are not in italics are built;
 | *EF Core:* unit of work, migrations and row rules; the in-memory bus; change capture, Identity and design time | `Elarion.EntityFrameworkCore`; `Elarion`; gone | −8 |
 | *The handler cache; its PostgreSQL store, actor snapshots, client events between nodes, settings from notifications* | `Elarion`; gone | −5 |
 
-The rows in italics are part of designs of the same day about which features exist, accepted and not merged yet: ADR-0300 and
-ADR-0301 (hints between nodes, the handler cache), ADR-0303 (EF Core), ADR-0309 and ADR-0310 (actors). `Elarion.ClientCommands`,
-which was merged meanwhile, and three packages for mail and webhooks (ADR-0311 to ADR-0313, proposed) are batteries by the same
-rule and come on top.
+The rows in italics are part of designs of the same day about which features exist: ADR-0300 and ADR-0301 (hints between nodes,
+the handler cache), ADR-0303 (EF Core), ADR-0309 and ADR-0310 (actors). They were built last. `Elarion.ClientCommands` and three
+packages for mail and webhooks (ADR-0311 to ADR-0313) are batteries by the same rule and come on top: 66 packages.
 
 Where the rule needs a second look:
 

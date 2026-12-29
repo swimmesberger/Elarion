@@ -26,7 +26,7 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     /// Adds the in-memory domain (Plane A) and integration (Plane B) event buses and the after-commit delivery tier.
     /// </summary>
     /// <remarks>
-    /// Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/> (from <c>Elarion</c>) with
+    /// Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/> with
     /// <see cref="AddElarionInMemoryIntegrationEventBus(IServiceCollection, EventBusOptions?)"/>: an event published in a
     /// unit of work on the SQL session is delivered after the session commits, with or without an EF Core context.
     /// Generated event consumer descriptor registration must still be called separately.

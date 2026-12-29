@@ -28,6 +28,7 @@ using Elarion.Devices.Updates.Operations;
 using Elarion.Hosting;
 using Elarion.Jobs.Operations;
 using Elarion.Mail.Operations;
+using Elarion.Messaging.InMemory;
 using Elarion.Migrations;
 using Elarion.Settings;
 using Elarion.Settings.Operations;
@@ -199,6 +200,23 @@ public sealed class RegistrationByUseTests {
         with.ServiceProvider.GetService<IJobs>().Should().NotBeNull();
     }
 
+    // The in-memory bus is in Elarion, which every host has, and it loses events when the process ends. So a host that publishes events and has
+    // no durable bus gets none, not this one, until it says so.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0154_FR004_TheInMemoryBus_IsThereOnlyWhenTheHostNamesIt(bool isNamed) {
+        var services = Compose(elarion => {
+            State(elarion, ElarionCapability.IntegrationEvents);
+            if (isNamed) elarion.Services.AddElarionInMemoryEventBus();
+        }, inMemory: true).Services;
+
+        Type[] expected = isNamed ? [typeof(InMemoryIntegrationEventBus)] : [];
+        services.Where(static service => service.ServiceType == typeof(IIntegrationEventBus))
+            .Select(static service => service.ImplementationType).Should().Equal(expected);
+        services.Any(static service => service.ServiceType == typeof(EventDispatchPump)).Should().Be(isNamed);
+    }
+
     [Theory]
     [MemberData(nameof(Capabilities))]
     public void Spec0155_FR009_TheOrderOfThePackages_ChangesNothing(ElarionCapability capability) {
@@ -346,11 +364,12 @@ public sealed class RegistrationByUseTests {
         return Compose(use).Build();
     }
 
-    private static HostApplicationBuilder Compose(Action<IElarionBuilder> use, bool reversed = false, Action<IServiceCollection>? before = null) {
+    private static HostApplicationBuilder Compose(Action<IElarionBuilder> use, bool reversed = false, Action<IServiceCollection>? before = null,
+        bool inMemory = false) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
         builder.Services.AddLogging().AddRouting();
         before?.Invoke(builder.Services);
-        ElarionComposition.Compose(builder, static elarion => elarion.UsePostgreSql("Host=unused"), elarion => {
+        ElarionComposition.Compose(builder, elarion => _ = inMemory ? elarion.UseInMemory() : elarion.UsePostgreSql("Host=unused"), elarion => {
             use(elarion);
             foreach (var register in reversed ? AllDefaults.Reverse() : AllDefaults) register(elarion);
         }, static (services, _) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }));

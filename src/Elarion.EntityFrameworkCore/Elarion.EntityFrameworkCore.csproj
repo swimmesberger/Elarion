@@ -1,14 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>The EF Core adapter of Elarion: generated DbSets and entity configuration, row rules, rules composed into queries, pages of a query and tenant scoping.</Description>
+    <Description>The EF Core adapter of Elarion: a DbContext on the SQL session, which is the unit of work, EF Core migrations as steps of the migration plan, generated DbSets and entity configuration, row rules, rules composed into queries, pages of a query, tenant scoping and row locks on an entity.</Description>
   </PropertyGroup>
 
   <!-- The opt-in enum convention (UseElarionEnumStringConversions) and the tenant filter configure a real
        ModelBuilder, so this package carries EF Core itself.
-       Relational is for one feature: UseElarionJsonMembers registers a method-call translator that builds SQL for
-       the JsonMember reads (ADR-0122). Every relational provider brings it anyway. The package still references no
-       provider: the translator recognizes PostgreSQL by the provider's name and refuses every other one. -->
+       Relational is for what works on a connection, a table or a script: a context on the session, the migration
+       steps, the grants' mapping, and the translator of the JsonMember reads (ADR-0122). Every relational provider
+       brings it anyway. The package still references no provider: the host names one, and the translator recognizes
+       PostgreSQL by the provider's name and refuses every other one. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore"/>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
@@ -21,10 +22,15 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
-  <!-- Paging over IQueryable (ToKeysetPageAsync, ToOffsetPageAsync) counts and reads through EF Core, so it lives here
-       over the provider-neutral paging primitives, which the SQL tier shares (ADR-0158). -->
+  <!-- The SQL session is the unit of work: a context is created on its connection and enlists in it (ADR-0142), and an
+       EF Core migration is a step of the session's migration plan (ADR-0081). Paging over IQueryable (ToKeysetPageAsync,
+       ToOffsetPageAsync) counts and reads through EF Core, over the paging primitives the SQL tier shares (ADR-0158). -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
   <!-- Bundle the EF Core source generator's analyzer into this marker package. Shipping the generator

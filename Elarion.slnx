@@ -23,7 +23,6 @@
     <Project Path="src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <Project Path="src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Identity/Elarion.Identity.csproj"/>
-    <Project Path="src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Contacts/Elarion.Contacts.csproj"/>
     <Project Path="src/Elarion.Blobs/Elarion.Blobs.csproj"/>
     <Project Path="src/Elarion.Calendars/Elarion.Calendars.csproj"/>
@@ -39,9 +38,7 @@
     <Project Path="src/Elarion.Devices.Client/Elarion.Devices.Client.csproj"/>
     <Project Path="src/Elarion.Devices.Updates/Elarion.Devices.Updates.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
-    <Project Path="src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
     <Project Path="src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
-    <Project Path="src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <Project Path="src/Elarion.Journals/Elarion.Journals.csproj"/>
     <Project Path="src/Elarion.Queues/Elarion.Queues.csproj"/>
@@ -62,7 +59,6 @@
     <Project Path="src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
-    <Project Path="src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <Project Path="src/Elarion.Grpc/Elarion.Grpc.csproj"/>
     <Project Path="src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Auditing/Elarion.Auditing.csproj"/>

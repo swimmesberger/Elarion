@@ -14,11 +14,8 @@ public sealed class HostWithoutEntityFrameworkTests {
     // The adapter (ADR-0303). tools/check_repo.py holds the same list for the project files.
     private static readonly HashSet<string> Adapter = new(StringComparer.Ordinal) {
         "Elarion.EntityFrameworkCore",
-        "Elarion.EntityFrameworkCore.UnitOfWork",
         "Elarion.EntityFrameworkCore.BulkOperations",
         "Elarion.EntityFrameworkCore.Generators",
-        "Elarion.Authorization.EntityFrameworkCore",
-        "Elarion.Migrations.EntityFrameworkCore",
     };
 
     [Fact]
@@ -28,7 +25,7 @@ public sealed class HostWithoutEntityFrameworkTests {
             .Where(name => !name.StartsWith("Elarion.Tests", StringComparison.Ordinal) && !Adapter.Contains(name))
             .Order(StringComparer.Ordinal)
             .ToArray();
-        packages.Should().Contain("Elarion.Messaging.InMemory").And.HaveCountGreaterThan(50);
+        packages.Should().Contain("Elarion").And.HaveCountGreaterThan(50);
 
         string.Join(Environment.NewLine, packages.Select(PathToEntityFramework).Where(path => path is not null))
             .Should().BeEmpty("a host without the adapter carries no EF Core");
