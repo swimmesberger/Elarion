@@ -133,10 +133,10 @@ audited this way. An application's own handlers keep the default, so a missing t
 
 The trail writes one row of `elarion_audit_log` per audited invocation on the request's SQL session, so in a host
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
-EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
+EF-free host gets the same trail. Its table is not part of your EF Core model: it is made by the migration stream
 `Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
-with its records. The trail never reads the table (only [verification](#verifying) of a sealed trail does); your audit
-screens read it with a statement or a record of your own.
+with its records. Recording never reads the table. People who operate the application read it with the module `AuditTrail`, and a
+history of your own with `IAuditTrailReader` ([Reading the audit trail](/docs/capabilities/reading-the-audit-trail)).
 
 Attachment is **soft**: without a registered `IAuditTrail` the decorators never attach and the pipeline is
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
@@ -210,6 +210,7 @@ One append-only row per audited invocation, with the searchable facts as structu
 | --- | --- |
 | `Action` / `Module` | The handler's wire name (`properties.update`) — resolved at compile time exactly like the RPC schema name, so audit records and the exported schema agree. |
 | `UserId` | The actor from `ICurrentUser` (`null` for anonymous/system callers). |
+| `TenantId` | The [tenant](/docs/capabilities/multi-tenancy) in force when the record was made; `null` in no tenant, in the system scope, and on a record from before the trail kept it. |
 | `ResourceType` / `ResourceId` | What was acted on, from `IAuditScope.SetResource` or `SetResourceId` (the type falling back to `[Auditable(Resource = …)]`, then to the operation's resource). |
 | `ParentResourceType` / `ParentResourceId` | Optional aggregate reference — "fire extinguisher X **on property Y**" — so the record surfaces on the parent's audit view without joining domain tables. |
 | `Outcome` / `ErrorKind` | `Succeeded`, `Failed`, or `Denied` (unauthorized/forbidden), plus the error kind. |
@@ -217,9 +218,10 @@ One append-only row per audited invocation, with the searchable facts as structu
 | `Changes` | Field-level `{entity, entityId, property, oldValue, newValue, kind}` diffs (JSON). Empty unless the handler adds them. |
 | `Details` | App-supplied string facts (display names, rule ids — keep values free of secrets). |
 
-The classic search — *"alle Änderungen an Feuerlöschern durch Max, letzte Woche"* — is a plain indexed
-`WHERE` over those columns plus [keyset pagination](/docs/capabilities/pagination); querying and display
-stay app-owned (the framework never renders audit UI).
+The classic search, *"alle Änderungen an Feuerlöschern durch Max, letzte Woche"*, is an operation of the opt-in
+[AuditTrail module](/docs/capabilities/reading-the-audit-trail). A history an application shows beside its own records reads the
+trail through [`IAuditTrailReader`](/docs/capabilities/reading-the-audit-trail#a-history-of-your-own). Read it there and not from the
+table: the columns are no contract.
 
 ## A statement that changes many rows
 
@@ -254,7 +256,22 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
   outside the authorization gate, so rejected attempts are audited too. Failure records carry the changes
   from flushes that actually happened — attempted, not applied; the `Outcome` says which.
 - **Idempotent replay** — deliberately records nothing: the action executed once, the trail says so once.
-- **Cancellation** — cooperative cancellation is not an auditable outcome.
+- **Cancellation** — cooperative cancellation is not an auditable outcome: the transaction rolls back what the call began. A
+  `[NoTransaction]` handler that throws on cancellation after it committed something leaves that and no record. One that commits piece
+  by piece looks at the token between two pieces and answers what it did, so its record says so; the
+  [operations on many jobs](/docs/capabilities/operating-jobs#many-jobs-at-once) do.
+
+## Under a store per tenant
+
+With a [store per tenant](/docs/capabilities/tenant-stores) a record is kept where the call worked. A call in a tenant is
+recorded in that tenant's store, in the transaction of its change. A call in no tenant or in the system scope, such as an operator
+who blocks a device, is recorded in the tenant catalog, in `elarion_catalog_audit_log`. Its record is committed on its own,
+because the catalog is not part of the request's unit of work. A call in a tenant whose store is refused, since nobody provisioned the
+tenant or it is suspended, fails or is denied, and that record is in the catalog too, with the tenant's name. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
+has its unit of work on the catalog, and its records commit with it.
+
+`AddElarion` adds the catalog's tables. A host that registers the trail without it calls `AddElarionPostgreSqlAuditing()`
+after `AddElarionPostgreSqlTenantStores(…)`; in the other order a call in no tenant is refused, and the message says so.
 
 ## Retention
 
@@ -285,7 +302,8 @@ A worker gathers the records written since the last **audit seal** into a new on
 and is signed with the key you passed. The seals form one chain, in the table `elarion_audit_seals`; each record
 carries the number of its seal in the new column `seal_no`. Both come from the migration stream
 `Elarion.Auditing.Sealing`, which only a host that seals registers. Safe on every node: one seals, the others skip
-the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain.
+the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain, and so has
+the trail of the calls in no tenant.
 
 **The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
 sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for
@@ -312,9 +330,10 @@ if (!verification.Intact)
 
 It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
 answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
-keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
+keeps growing means sealing does not run), the newest seal (`Head`), and `TenantNotCovered`: the records whose tenant their
+seal does not cover, because a node of a build from before the trail kept tenants sealed them while a deployment ran. It reads the whole trail, so call it from a
 maintenance operation or a [job with a schedule](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
-scoped: under a store per tenant it verifies the tenant in scope.
+scoped: under a store per tenant it verifies the trail of the tenant in scope, and in no tenant that of the application's own store.
 
 ### Retention on a sealed trail
 

@@ -59,7 +59,7 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddScoped<SqlJobs>();
         services.TryAddScoped<IJobs>(static sp => sp.GetRequiredService<SqlJobs>());
         services.TryAddScoped<IJobStore>(static sp => sp.GetRequiredService<SqlJobs>());
-        services.TryAddSingleton<JobEnds>();
+        services.TryAddSingleton<JobParents>();
         // jobs status describes a store's schedules as ISchedules lists them, from rows it read itself.
         services.TryAddScoped<SqlSchedules>();
         services.TryAddScoped<ISchedules>(static sp => sp.GetRequiredService<SqlSchedules>());
@@ -78,6 +78,7 @@ public static class JobsServiceCollectionExtensions {
         if (services.All(static d => d.ServiceType != typeof(JobsMigrationMarker))) {
             services.AddSingleton<JobsMigrationMarker>();
             services.AddCodeMigration<JobTablesMigration>();
+            services.AddCodeMigration<JobParentAndTraceMigration>();
         }
 
         // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
@@ -88,6 +89,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddSingleton<JobsOwnStoreTables>();
             StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
             services.AddCodeMigration<JobsCatalogTablesMigration>();
+            services.AddCodeMigration<JobsCatalogParentAndTraceMigration>();
         }
 
         // jobs status on the application's command line (spec 0082): what waits, and what the build does not know.

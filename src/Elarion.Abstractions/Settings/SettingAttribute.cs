@@ -6,6 +6,11 @@ namespace Elarion.Abstractions.Settings;
 /// the generator emits the property implementation. The default value is either a constant
 /// (<see cref="Default"/>) or a static factory method of the same class (<see cref="DefaultFactory"/>) — not both.
 /// </summary>
+/// <remarks>
+/// The property may carry the standard validation attributes, <c>[Range(0, 20)]</c> or <c>[StringLength(80)]</c>: they are
+/// the limits of the value, and every write through <c>ISettingsManager</c> is refused a value that breaks one. So are those
+/// of the members of a record value. A value that is stored or deployed already is read as it is.
+/// </remarks>
 /// <param name="key">
 /// The hierarchical key (for example <c>"app:smtp:host"</c>), unique case-insensitively across the application so it
 /// can also serve as the <c>IConfiguration</c> key. Must not be blank or start or end with <c>':'</c>.
@@ -36,6 +41,13 @@ public sealed class SettingAttribute(string key) : Attribute {
 
     /// <summary>A human-readable description for admin tooling.</summary>
     public string? Description { get; init; }
+
+    /// <summary>
+    /// Whether the operations of the module <c>Settings</c> may change the setting; <see langword="true"/> unless set. Set it
+    /// to <see langword="false"/> for a setting that only its module's own operation changes, because that checks more than
+    /// the limits or lets fewer people do it: the settings page shows it and does not offer it.
+    /// </summary>
+    public bool OperatorEditable { get; init; } = true;
 
     /// <summary>
     /// A deployment-configuration key consulted <b>below</b> the stored value: the effective value is the stored one,

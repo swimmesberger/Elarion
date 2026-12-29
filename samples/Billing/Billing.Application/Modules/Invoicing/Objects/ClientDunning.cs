@@ -2,13 +2,14 @@ using Billing.Application.Modules.Invoicing.Jobs;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
+using Elarion.Settings;
 
 namespace Billing.Application.Modules.Invoicing.Objects;
 
 /// <summary>
 /// A durable object per client, keyed by the client's id: the rule across a client's invoices. It counts the client's
-/// overdue invoices and escalates the client to collections once, when <see cref="EscalationThreshold"/> of them are
-/// overdue at the same time. The build writes <c>IClientDunning</c> and its handle; handlers reach it through
+/// overdue invoices and escalates the client to collections once, when <see cref="DunningSettings.CollectionsAfter"/> of them
+/// are overdue at the same time. The build writes <c>IClientDunning</c> and its handle; handlers reach it through
 /// <c>IDurableObjects</c>.
 /// </summary>
 /// <remarks>
@@ -31,10 +32,7 @@ namespace Billing.Application.Modules.Invoicing.Objects;
 /// </para>
 /// </remarks>
 [DurableObject("invoicing.clientDunning")]
-public sealed class ClientDunning(IDurableObjectContext<Guid, ClientDunningState> self, IJobs jobs) {
-    /// <summary>Overdue invoices at which a client is escalated to collections.</summary>
-    public const int EscalationThreshold = 3;
-
+public sealed class ClientDunning(IDurableObjectContext<Guid, ClientDunningState> self, IJobs jobs, ISettingsManager settings) {
     /// <summary>
     /// Counts <paramref name="invoiceId"/> as overdue; a second call for the same invoice changes nothing. At the
     /// threshold it escalates the client, once, by enqueueing <see cref="EscalateClient"/>: the job commits with the count
@@ -45,7 +43,7 @@ public sealed class ClientDunning(IDurableObjectContext<Guid, ClientDunningState
         if (state.OverdueInvoices.Contains(invoiceId)) return Result.Success();
 
         var next = state with { OverdueInvoices = [.. state.OverdueInvoices, invoiceId] };
-        if (!next.Escalated && next.OverdueInvoices.Count >= EscalationThreshold) {
+        if (!next.Escalated && next.OverdueInvoices.Count >= await settings.GetAsync(DunningSettings.CollectionsAfter, cancellationToken: ct)) {
             next = next with { Escalated = true };
             await jobs.EnqueueAsync(new EscalateClient.Command(self.Key, next.OverdueInvoices.Count), ct);
         }
@@ -69,14 +67,15 @@ public sealed class ClientDunning(IDurableObjectContext<Guid, ClientDunningState
 
     /// <summary>Where the client stands; waits for no other call and opens no transaction.</summary>
     [ReadsOnly]
-    public ValueTask<Result<DunningStanding>> StandingAsync(CancellationToken ct) {
+    public async ValueTask<Result<DunningStanding>> StandingAsync(CancellationToken ct) {
         var state = self.State ?? ClientDunningState.Initial;
         var count = state.OverdueInvoices.Count;
-        return new(new DunningStanding {
+        var threshold = await settings.GetAsync(DunningSettings.CollectionsAfter, cancellationToken: ct);
+        return new DunningStanding {
             OverdueCount = count,
             Escalated = state.Escalated,
-            NeedsAttention = !state.Escalated && count == EscalationThreshold - 1
-        });
+            NeedsAttention = !state.Escalated && count == threshold - 1
+        };
     }
 }
 

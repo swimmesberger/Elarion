@@ -1,5 +1,7 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Serialization;
 using Elarion.Settings;
 using Elarion.Tests.Authorization;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,6 +64,17 @@ public sealed class SettingsManagerTests {
         result.Error.Code.Should().Be(SettingErrorCodes.ConcurrencyConflict);
         result.Error.Data.Should().Be(new SettingWriteFailure("app:title"));
         (await manager.GetAsync(TestSettings.Title, cancellationToken: Ct)).Should().Be("a");
+    }
+
+    // The data of an error is an object: nothing of the application reaches its type, and a transport writes it.
+    [Fact]
+    public async Task TheDataOfARefusedWrite_IsWrittenWithoutReflection() {
+        using var provider = SettingsTestHost.Build();
+        var refused = await SettingsTestHost.Scoped<ISettingsManager>(provider)
+            .SetAsync(TestSettings.Title, "b", expectedVersion: 5, cancellationToken: Ct);
+        var json = provider.GetRequiredService<IElarionJsonSerialization>();
+
+        JsonSerializer.Serialize(refused.Error.Data, json.GetTypeInfo(refused.Error.Data!.GetType())).Should().Be("""{"key":"app:title"}""");
     }
 
     [Fact]

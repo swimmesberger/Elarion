@@ -115,6 +115,17 @@ A module the host names in `[assembly: SwitchableModules]`, which configuration 
 `Modules:{Name}:Enabled`; when it is off it disappears from registration, validation and every transport together.
 _Avoid_: feature module, optional module, plugin module
 
+**Opt-in module**:
+A module whose package does its work without it, which its author declares with `[AppModule("Jobs", OptIn = true)]`; a host
+composes it only when it names it in `[assembly: OptInModules]`. Whether configuration may switch it off is another
+question, which `[assembly: SwitchableModules]` answers. ADR-0317.
+_Avoid_: optional module, feature module, add-on
+
+**Operator module**:
+The opt-in module in a battery's package with the operations and the page a person operates that battery with (`Jobs`,
+`Workflows`, `Settings`, `AuditTrail`), and the permission sets `Read` and `Operate`. ADR-0317.
+_Avoid_: admin module, dashboard, console, management module
+
 **Foundation module**:
 A module the host keeps always on, holding a foundation capability other modules assume is present. Every module
 the host does not name switchable is always on.
@@ -564,6 +575,11 @@ _Avoid_: permission (on the client), client-side authorization
 A type the validator checks as a whole: a handler request, or a type marked `[ValidationRoot]` that is validated
 outside a handler request. Its module's generated metadata covers it and everything reachable from it.
 _Avoid_: validated type, validation target
+
+**Value field**:
+What a form asks for to get a value whose type it does not know, such as a setting: the kind of the value, the limits its
+declaration states, its choices, and the members of a record (`ValueField`).
+_Avoid_: form schema, input descriptor, setting metadata
 
 **Omitted member**:
 A request member the caller did not send at all, as opposed to one sent as `null`. A nullable member that is omitted
@@ -1857,6 +1873,17 @@ The application's decision about one module's contribution to a point, by contri
 field of the point's payload, and whether it shows (`hidden`). It is passed to the contribution registry with
 `place(point, { [id]: placement })`; the contribution's id and `when` stay the module's (ADR-0216).
 _Avoid_: override (which says nothing of who decides), slot mapping, reorder, layout
+
+**Record page**:
+The page a user interface module names as the one that shows a record of a resource, contributed to `shellRecordPages` as an
+address with the record's id in it. `RecordLink` renders a record as a link to it where the caller may open it, and as
+text otherwise. ADR-0317.
+_Avoid_: detail route, deep link, permalink
+
+**Related link**:
+A link a user interface module contributes to `shellRelatedLinks` for any record or trace ("Audit entries", "Jobs of this
+trace"), which `RelatedLinks` renders on the page of a record, an application's own included. ADR-0317.
+_Avoid_: cross-link, reference, quick action (which acts and does not lead to a record)
 
 **Capability vocabulary**:
 The module, flag, permission and role names a schema declares, which the client generator writes as constants and

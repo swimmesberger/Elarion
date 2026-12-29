@@ -2,6 +2,11 @@
   "authenticated": [],
   "roles": {
     "admin": [
+      "auditTrail.allTenants",
+      "auditTrail.export",
+      "auditTrail.get",
+      "auditTrail.list",
+      "auditTrail.status",
       "clients.create",
       "clients.get",
       "clients.list",
@@ -39,6 +44,9 @@
       "mail.settle",
       "receipts.get",
       "receipts.upload",
+      "settings.list",
+      "settings.reset",
+      "settings.set",
       "timeTracking.addTask",
       "timeTracking.book",
       "timeTracking.listEntries",
@@ -58,12 +66,23 @@
       "webhooks.endpoints.test",
       "webhooks.endpoints.update",
       "webhooks.eventTypes.list",
+      "workflows.list",
       "workflows.runs.acceptChange",
+      "workflows.runs.acceptChangeMany",
       "workflows.runs.cancel",
+      "workflows.runs.cancelMany",
       "workflows.runs.get",
       "workflows.runs.list",
+      "workflows.runs.retry",
       "workflows.runs.retryFrom",
+      "workflows.runs.retryMany",
       "workflows.runs.signal"
+    ],
+    "auditor": [
+      "auditTrail.export",
+      "auditTrail.get",
+      "auditTrail.list",
+      "auditTrail.status"
     ],
     "employee": [
       "timeTracking.book",
@@ -102,11 +121,19 @@
       "mail.list",
       "mail.sendAgain",
       "mail.settle",
+      "settings.list",
+      "settings.reset",
+      "settings.set",
+      "workflows.list",
       "workflows.runs.acceptChange",
+      "workflows.runs.acceptChangeMany",
       "workflows.runs.cancel",
+      "workflows.runs.cancelMany",
       "workflows.runs.get",
       "workflows.runs.list",
+      "workflows.runs.retry",
       "workflows.runs.retryFrom",
+      "workflows.runs.retryMany",
       "workflows.runs.signal"
     ],
     "support": [
@@ -123,6 +150,7 @@
       "webhooks.endpoints.get",
       "webhooks.endpoints.list",
       "webhooks.eventTypes.list",
+      "workflows.list",
       "workflows.runs.get",
       "workflows.runs.list"
     ]

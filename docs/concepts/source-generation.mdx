@@ -83,7 +83,9 @@ directly because source generators cannot consume another generator's same-compi
 A host wires every transport through its bootstrapper, which emits **module-scoped, gated** mapping: the routes
 `app.MapElarion()` maps and the dispatcher `builder.AddElarion(…)` builds hold each enabled module's generated
 `[HttpEndpoint]` routes and its `[Operation]` operations respectively (always-on modules always; the modules the host
-names in `[assembly: SwitchableModules]` gated by `Modules:{Name}:Enabled`). The dispatcher is the one operation
+names in `[assembly: SwitchableModules]` gated by `Modules:{Name}:Enabled`). An
+[opt-in module](/docs/concepts/modules#opt-in-modules) of a reference is left out of everything the host's generators emit
+unless the host names it in `[assembly: OptInModules]`. The dispatcher is the one operation
 registry that the operation wire and the MCP adapter both resolve, each serving only the operations
 flagged for its surface. A handler picks its dispatcher surfaces with `[Operation(Transports = ...)]`. Modules
 are the only path — a host with no modules declares a single core `[AppModule]` (which maps unconditionally). See

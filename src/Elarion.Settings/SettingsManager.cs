@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +22,10 @@ internal sealed class SettingsManager(
     ISettingsChangeSource changeSource,
     IElarionJsonSerialization jsonSerialization,
     IServiceProvider services,
-    ISettingValueProtector? protector = null) : ISettingsManager {
+    SettingLimits limits,
+    SettingFields fields,
+    ISettingValueProtector? protector = null,
+    IAuditScope? audit = null) : ISettingsManager {
     private readonly SettingValueCodec _codec = new(protector);
 
     /// <inheritdoc />
@@ -54,6 +59,13 @@ internal sealed class SettingsManager(
     }
 
     /// <inheritdoc />
+    public async ValueTask<AppError?> CheckAsync<T>(
+        SettingDefinition<T> definition, T value, CancellationToken cancellationToken = default) {
+        catalog.Require(definition);
+        return await RefuseAsync(definition, value, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<Result<SettingWrite>> SetAsync<T>(
         SettingDefinition<T> definition,
         T value,
@@ -62,15 +74,42 @@ internal sealed class SettingsManager(
         CancellationToken cancellationToken = default) {
         var resolvedScope = ResolveScope(scope);
         if (CheckWritable(definition, resolvedScope) is { } refused) return refused;
+        if (await RefuseAsync(definition, value, cancellationToken).ConfigureAwait(false) is { } invalid) return invalid;
 
         var json = JsonSerializer.Serialize(value, jsonSerialization.GetTypeInfo<T>());
-        var (stored, protection) = _codec.Encode(definition, resolvedScope, json);
-        var result = await store.SetAsync(resolvedScope, definition.Key, stored, protection, expectedVersion,
-            cancellationToken).ConfigureAwait(false);
+        return await WriteAsync(definition, json, resolvedScope, expectedVersion, cancellationToken).ConfigureAwait(false);
+    }
 
-        return result.IsSuccess
-            ? Result<SettingWrite>.Success(new SettingWrite(result.Version))
-            : ConcurrencyConflict(definition);
+    /// <inheritdoc />
+    public async ValueTask<Result<SettingWrite>> SetJsonAsync(
+        SettingDefinition definition,
+        string json,
+        SettingsScope? scope = null,
+        int? expectedVersion = null,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(json);
+        var resolvedScope = ResolveScope(scope);
+        if (CheckWritable(definition, resolvedScope) is { } refused) return refused;
+
+        var typeInfo = jsonSerialization.GetTypeInfo(definition.ValueType);
+        object? value;
+        try {
+            value = JsonSerializer.Deserialize(json, typeInfo);
+        }
+        catch (JsonException exception) {
+            return SettingLimits.Refusal([(definition, WhyUnreadable(json, typeInfo, exception))]);
+        }
+
+        if (value is null && !definition.IsNullable) return Refuse(definition, RequestBodyRefusal.Required);
+
+        // As the application would have written it, so a value has one text whoever stores it.
+        var canonical = JsonSerializer.Serialize(value, typeInfo);
+        // An enum reads any number; only a declared member is a value.
+        if (value is not null && fields.Of(definition).Choices is { } choices && !choices.Any(choice => choice.Value.GetRawText() == canonical))
+            return Refuse(definition, RequestBodyRefusal.InvalidValue);
+        if (await RefuseAsync(definition, value, cancellationToken).ConfigureAwait(false) is { } invalid) return invalid;
+
+        return await WriteAsync(definition, canonical, resolvedScope, expectedVersion, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -82,10 +121,21 @@ internal sealed class SettingsManager(
         var resolvedScope = ResolveScope(scope);
         if (CheckWritable(definition, resolvedScope) is { } refused) return Result<bool>.Failure(refused.Error);
 
+        if (expectedVersion is 0)
+            return await store.GetAsync(resolvedScope, definition.Key, cancellationToken).ConfigureAwait(false) is null
+                ? false
+                : Result<bool>.Failure(ConcurrencyConflict(definition).Error);
+
+        var before = await ReadForAuditAsync(definition, resolvedScope, cancellationToken).ConfigureAwait(false);
         var removed = await store.RemoveAsync(resolvedScope, definition.Key, expectedVersion, cancellationToken)
             .ConfigureAwait(false);
         if (!removed && expectedVersion is not null)
             return Result<bool>.Failure(ConcurrencyConflict(definition).Error);
+
+        if (removed && before is { } old) {
+            var after = await ReadForAuditAsync(definition, resolvedScope, cancellationToken).ConfigureAwait(false);
+            AddChange(definition, old, after?.ValueJson, AuditChangeKind.Deleted);
+        }
 
         return removed;
     }
@@ -102,24 +152,41 @@ internal sealed class SettingsManager(
         var descriptions = new List<SettingDescription>(resolved.Count);
         foreach (var setting in resolved) {
             var definition = setting.Definition;
-            var valueJson = definition.IsSecret || setting.IsUnreadable ? null
+            var inForce = setting.IsUnreadable ? null
                 : setting.Source == SettingSource.Default ? definition.SerializeDefault(jsonSerialization)
                 : setting.ValueJson;
+            // What the deployment wrote is checked like what is stored, so one bad value does not break who reads the list.
+            object? value = null;
+            string? reason = null;
+            var isUnreadable = setting.IsUnreadable
+                               || (inForce is not null && !definition.TryReadJson(inForce, jsonSerialization, out value, out reason));
 
             descriptions.Add(new SettingDescription {
                 Key = definition.Key,
+                Module = definition.Module,
                 ValueType = definition.ValueType,
+                Field = fields.Of(definition),
+                IsOperatorEditable = definition.IsOperatorEditable,
                 Scope = resolvedScope,
                 AllowedScopes = definition.Scopes,
                 IsSecret = definition.IsSecret,
                 IsPinnable = definition.IsPinnable,
                 IsPinned = setting.IsPinned,
-                HasValue = setting.HasValue,
+                HasValue = setting.HasValue && !isUnreadable,
                 Source = setting.Source,
-                ValueJson = valueJson,
+                ValueJson = definition.IsSecret || isUnreadable ? null : inForce,
                 Version = setting.Version,
-                IsUnreadable = setting.IsUnreadable,
-                UnreadableReason = setting.UnreadableReason,
+                ChangedAt = setting.ChangedAt,
+                ConfigurationKey = setting.Source switch {
+                    SettingSource.Configuration => definition.Key,
+                    SettingSource.ConfigurationFallback => definition.FallbackConfigurationKey,
+                    _ => null
+                },
+                // Nothing checks the limits of a module that is off (SettingsStartupValidator), and nobody reads its settings.
+                IsOutOfLimits = !isUnreadable && inForce is not null && SettingLimits.HasLimits(definition) && catalog.IsModuleOn(definition)
+                                && await limits.FindBrokenAsync(definition, value, cancellationToken).ConfigureAwait(false) is not null,
+                IsUnreadable = isUnreadable,
+                UnreadableReason = setting.UnreadableReason ?? reason,
                 Description = definition.Description
             });
         }
@@ -150,6 +217,76 @@ internal sealed class SettingsManager(
 
         return new CompositeChangeToken([storeToken, configurationToken]);
     }
+
+    private async ValueTask<AppError?> RefuseAsync(SettingDefinition definition, object? value, CancellationToken cancellationToken) {
+        return SettingLimits.HasLimits(definition)
+               && await limits.FindBrokenAsync(definition, value, cancellationToken).ConfigureAwait(false) is { } broken
+            ? SettingLimits.Refusal([(definition, broken)])
+            : null;
+    }
+
+    private static AppError Refuse(SettingDefinition definition, string message) {
+        return SettingLimits.Refusal([(definition, new Dictionary<string, string[]> { [string.Empty] = [message] })]);
+    }
+
+    // The members the text lacks or has wrong, as for a request (ADR-0130); never a part of the text itself.
+    private static IReadOnlyDictionary<string, string[]> WhyUnreadable(string json, JsonTypeInfo typeInfo, JsonException exception) {
+        try {
+            using var document = JsonDocument.Parse(json);
+            return RequestBodyRefusal.Describe(document.RootElement, typeInfo, exception).FieldErrors!;
+        }
+        catch (JsonException) {
+            return new Dictionary<string, string[]> { [string.Empty] = ["The value is no JSON."] };
+        }
+    }
+
+    private async ValueTask<Result<SettingWrite>> WriteAsync(
+        SettingDefinition definition, string json, SettingsScope scope, int? expectedVersion, CancellationToken cancellationToken) {
+        var before = await ReadForAuditAsync(definition, scope, cancellationToken).ConfigureAwait(false);
+        var (stored, protection) = _codec.Encode(definition, scope, json);
+        var result = await store.SetAsync(scope, definition.Key, stored, protection, expectedVersion, cancellationToken)
+            .ConfigureAwait(false);
+        if (!result.IsSuccess) return ConcurrencyConflict(definition);
+
+        if (before is { } old) AddChange(definition, old, json, old.IsStored ? AuditChangeKind.Modified : AuditChangeKind.Added);
+        return Result<SettingWrite>.Success(new SettingWrite(result.Version));
+    }
+
+    // The value in force before a change, for the record of the audited operation that makes it; nothing is read without one.
+    private async ValueTask<AuditedValue?> ReadForAuditAsync(
+        SettingDefinition definition, SettingsScope scope, CancellationToken cancellationToken) {
+        if (audit is not { IsActive: true }) return null;
+
+        if (definition.IsSecret)
+            return new AuditedValue(
+                await store.GetAsync(scope, definition.Key, cancellationToken).ConfigureAwait(false) is { Value: not null }, null);
+
+        try {
+            var resolved = await resolver.ResolveAsync(definition, scope, cancellationToken).ConfigureAwait(false);
+            return new AuditedValue(resolved.Source == SettingSource.Store,
+                resolved.ValueJson ?? definition.SerializeDefault(jsonSerialization));
+        }
+        catch (SettingProtectionException) {
+            // Stored while the setting was a secret, by a key that is gone: its text is nobody's to record.
+            return new AuditedValue(true, null);
+        }
+    }
+
+    // One change per setting: a secret says that it was set, replaced or removed, and every other setting from which value in
+    // force to which (spec 0163, FR-024 to FR-026).
+    private void AddChange(SettingDefinition definition, AuditedValue before, string? after, AuditChangeKind kind) {
+        if (!definition.IsSecret && before.ValueJson == after) return;
+
+        audit!.AddChange(new AuditChange {
+            Entity = "Setting",
+            Property = definition.Key,
+            OldValue = before.ValueJson,
+            NewValue = definition.IsSecret ? null : after,
+            Kind = definition.IsSecret ? kind : AuditChangeKind.Modified
+        });
+    }
+
+    private readonly record struct AuditedValue(bool IsStored, string? ValueJson);
 
     private Result<SettingWrite>? CheckWritable(SettingDefinition definition, SettingsScope scope) {
         catalog.Require(definition);

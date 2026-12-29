@@ -165,7 +165,8 @@ The module:
 - FR-036: `devices.issueCode` MUST NOT be offered over MCP, because its answer lets somebody in. The other operations MUST be
   available over HTTP, connections and MCP.
 - FR-037: Each operation that changes something MUST be in the audit trail of a host that has one, without the pairing code.
-- FR-038: A host MUST be able to switch the module off; `IDevices` MUST then work as before. A host that has the module and no
+- FR-038: The module MUST be opt-in ([spec 0165](0165-operating-workflows.md), FR-007), and a host MUST be able to switch it off as
+  well; without it `IDevices` MUST work as before. A host that has the module and no
   device store MUST refuse to start and name both ways out.
 - FR-039: The client event `devices.changed` MUST tell subscribers of the device's tenant who hold `devices.get` that a device
   was created, refused a chip, or changed its name, kind, state, presence, versions or status, with its id, state and presence

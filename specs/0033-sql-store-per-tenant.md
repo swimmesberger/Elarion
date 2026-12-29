@@ -147,7 +147,9 @@ session.
   MUST run the catalog's set on the catalog and then the tenant's set on every active tenant's store, with bounded
   concurrency, and record each tenant's position.
 - **FR-004**: The scope's `ISqlSession` MUST refuse a statement when the scope has no tenant, is a system scope, or its
-  tenant is unknown, not active, or behind the node's plan; it MUST NOT fall back to another database.
+  tenant is unknown, not active, or behind the node's plan; it MUST NOT fall back to another database. A command in no
+  tenant or in the system scope MUST run when it needs no tenant's store: its unit of work holds no transaction, a statement
+  of the session stays refused until the command has ended, also in a tenant it enters, and a preview is refused.
 - **FR-005**: The catalog session and the tenant's session MUST be distinct types to the compiler, neither assignable
   to the other, and the generated statements MUST run on both.
 - **FR-006**: The framework MUST ship a loop across the active tenants with bounded concurrency that gives each tenant

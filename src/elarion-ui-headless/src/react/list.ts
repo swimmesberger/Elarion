@@ -1,6 +1,6 @@
 // useList: a list over one list method on TanStack Query. The query key is `[method, params]`, the convention of the
 // generated `invalidationKeys`, so a successful command makes every page of the lists it touches stale.
-import {useCallback, useEffect, useMemo, useState} from "react"
+import {useCallback, useEffect, useMemo, useRef, useState} from "react"
 import {keepPreviousData, useQuery, useQueryClient} from "@tanstack/react-query"
 import type {CallDecision} from "@swimmesberger/elarion-contributions"
 import type {ElarionClient, MethodMap, MethodName, ResultOf} from "../client.js"
@@ -41,6 +41,11 @@ export interface UseListOptions<Row, Result> extends ListConfigOptions {
   readonly requeryOn?: readonly string[]
   /** The source of those events; the shell's when omitted. */
   readonly events?: ClientEvents
+  /**
+   * False reads a page only when the person does something: not when the window gets the focus again, nor after the network
+   * was gone. For a list whose reads leave a trace, such as an audit trail's.
+   */
+  readonly requeryOnFocus?: boolean
   /** False holds the query. */
   readonly enabled?: boolean
 }
@@ -102,6 +107,7 @@ export function useList<M extends MethodMap<M>, K extends MethodName<M>, Row = D
     queryFn: ({signal}) => client.call(method, params as never, {signal}),
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
+    ...(options.requeryOnFocus === false ? {refetchOnWindowFocus: false, refetchOnReconnect: false} : {}),
   })
 
   const select = options.rows
@@ -170,3 +176,20 @@ export function useList<M extends MethodMap<M>, K extends MethodName<M>, Row = D
 
 // The row type of a page envelope (`items`), or unknown for any other result.
 type DefaultRow<R> = R extends { readonly items: readonly (infer T)[] } ? T : unknown
+
+/**
+ * Keeps the filter `name` of a list at `value`, which the page has from its address: when the address changes, by a link or by
+ * the browser's back button, the list starts again at its first page. Give the list the same value as its `initial` filter, so
+ * that its first read has it already. The value is compared by its content; what it names has to be JSON.
+ */
+export function useListFilter<Row>(list: ListHandle<Row>, name: string, value: unknown): void {
+  const setFilter = useRef(list.setFilter)
+  setFilter.current = list.setFilter
+  const asked = JSON.stringify(value) as string | undefined
+  const shown = useRef(asked)
+  useEffect(() => {
+    if (shown.current === asked) return
+    shown.current = asked
+    setFilter.current(name, asked === undefined ? undefined : JSON.parse(asked))
+  }, [name, asked])
+}

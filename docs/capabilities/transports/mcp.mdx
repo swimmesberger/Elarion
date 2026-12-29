@@ -91,7 +91,8 @@ The host's start fails when:
   chooses nothing. The message names `UseMcp`; a host that does not want MCP does not reference the package;
 - the selection names a module, a client tag or an operation that the composition does not declare. A module switched
   off with `Modules:{Name}:Enabled = false` still counts, so configuration never breaks a selection, and a misspelled
-  name in `Except` cannot leave on MCP what it meant to keep off;
+  name in `Except` cannot leave on MCP what it meant to keep off. An [opt-in module](/docs/concepts/modules#opt-in-modules),
+  such as `Jobs`, is declared once the host names it in `[assembly: OptInModules]`;
 - the selection chooses by name an operation whose `Transports` exclude MCP: the module does not offer it there.
 
 A host composed by hand passes the selection to `AddElarionMcp` in the same options, which refuses one that chooses

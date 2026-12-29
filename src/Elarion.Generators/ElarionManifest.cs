@@ -21,6 +21,18 @@ internal static class ElarionManifest {
         DiagnosticSeverity.Warning,
         true);
 
+    /// <summary>
+    /// An <c>[AppModule(OptIn = true)]</c> that cannot be opt-in (ADR-0317): the manifest generator reports one with a
+    /// schema, the bootstrapper one in the application's own assembly.
+    /// </summary>
+    public static readonly DiagnosticDescriptor InvalidOptIn = new(
+        "ELMOD037",
+        "A module cannot be opt-in",
+        "Module '{0}' is declared OptIn, but it {1}",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
     // v2 replaces the declared DependsOn and the module kind with the derived dependencies (ADR-0140); v3 drops the
     // GetJsonTypeInfoResolver hook flag, because a module's JSON contexts are discovered and registered by its own
     // generated services class (ADR-0149).
@@ -110,8 +122,8 @@ internal static class ElarionManifest {
     // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
     // ModuleDependencyDiscovery, sorted; the host bootstrapper orders the modules by it and checks it at start.
     // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143), Database the
-    // ElarionDatabaseKind member it names and DatabaseParts the part it declares per database (ADR-0209); they are the
-    // last fields, and an entry without them decodes with none.
+    // ElarionDatabaseKind member it names and DatabaseParts the part it declares per database (ADR-0209), OptIn whether a
+    // host has to name it (ADR-0317); they are the last fields, and an entry without them decodes with none.
     public sealed record Module(
         string ModuleName,
         string Namespace,
@@ -123,7 +135,8 @@ internal static class ElarionManifest {
         string? Schema = null,
         string? Database = null,
         EquatableArray<DatabasePart> DatabaseParts = default,
-        string? HttpApi = null
+        string? HttpApi = null,
+        bool OptIn = false
     );
 
     // A module's part for one database ([ModuleDatabasePart], ADR-0209): the ElarionDatabaseKind member and the part's
@@ -188,6 +201,36 @@ internal static class ElarionManifest {
                     best = module;
 
             return best?.ModuleName;
+        }
+
+        /// <summary>
+        /// This one assembly's manifest without <paramref name="modules"/> (ADR-0317): without the modules themselves, the
+        /// entries that belong to them, the assembly's part in one of them and its endpoint hooks for one. Setting
+        /// definitions belong to the assembly and stay.
+        /// </summary>
+        public Data Without(ISet<string> modules) {
+            bool Belongs(string ns) {
+                return OwnerOf(ns) is { } owner && modules.Contains(owner);
+            }
+
+            if (!Modules.Any(module => modules.Contains(module.ModuleName))
+                && !ModuleParts.Any(part => modules.Contains(part.ModuleName))
+                && !ModuleEndpointHooks.Any(hooks => modules.Contains(hooks.ModuleName)))
+                return this;
+
+            return new Data(
+                Modules.Where(module => !modules.Contains(module.ModuleName)).ToList(),
+                ModuleEndpointHooks.Where(hooks => !modules.Contains(hooks.ModuleName)).ToList(),
+                HttpEndpoints.Where(endpoint => !Belongs(endpoint.HandlerNamespace)).ToList(),
+                RpcMethods.Where(method => !Belongs(method.HandlerNamespace)).ToList(),
+                ResourceFilters.Where(filter => !Belongs(filter.Namespace)).ToList(),
+                Permissions.Where(permission => !Belongs(permission.Namespace)).ToList(),
+                Roles.Where(role => !Belongs(role.Namespace)).ToList(),
+                Variants.Where(variant => !Belongs(variant.Namespace)).ToList(),
+                SettingContainers,
+                FeatureFlags.Where(flag => !Belongs(flag.Namespace)).ToList(),
+                ModuleParts.Where(part => !modules.Contains(part.ModuleName)).ToList(),
+                PermissionSets.Where(set => !modules.Contains(set.ModuleName)).ToList());
         }
 
         public static Data Combine(IEnumerable<Data> manifests) {
@@ -315,12 +358,15 @@ internal static class ElarionManifest {
             EncodeBool(module.HasConfigureEndpointGroup),
             module.Schema
         ];
-        // A module that declares an HTTP API (ADR-0233) writes every field, the empty ones as null.
-        if (module.HttpApi is not null)
-            return ElarionManifestCodec.EncodeFields([
+        // A module that declares an HTTP API (ADR-0233), or is opt-in (ADR-0317), writes every field up to that one, the
+        // empty ones as null.
+        if (module.HttpApi is not null || module.OptIn) {
+            string?[] all = [
                 .. fields, module.Database,
                 module.DatabaseParts.IsEmpty ? null : EncodeDatabaseParts(module.DatabaseParts), module.HttpApi
-            ]);
+            ];
+            return ElarionManifestCodec.EncodeFields(module.OptIn ? [.. all, EncodeBool(true)] : all);
+        }
 
         // A module that names no database and declares no part for one keeps the eight fields it had before.
         if (!module.DatabaseParts.IsEmpty)
@@ -619,7 +665,7 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8 or 9 or 10 or 11))
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8 or 9 or 10 or 11 or 12))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
@@ -633,6 +679,10 @@ internal static class ElarionManifest {
         if (fields.Count > 9 && fields[9] is not null && !TryDecodeDatabaseParts(fields[9], out databaseParts))
             return false;
 
+        var optIn = false;
+        if (fields.Count > 11 && !TryDecodeBool(fields[11], out optIn))
+            return false;
+
         module = new Module(
             fields[0]!,
             fields[1]!,
@@ -644,7 +694,8 @@ internal static class ElarionManifest {
             fields.Count > 7 ? fields[7] : null,
             fields.Count > 8 ? fields[8] : null,
             databaseParts,
-            fields.Count > 10 ? fields[10] : null);
+            fields.Count > 10 ? fields[10] : null,
+            optIn);
         return true;
     }
 

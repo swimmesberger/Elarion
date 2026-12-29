@@ -171,10 +171,7 @@ public abstract class WorkflowScheduleTests(IJobStoreFixture fixture) : JobStore
                 Schedule = new JobSchedule { Every = "1h", CreateCommand = () => new ScriptInput(tag) },
                 ScheduleCommandType = typeof(WorkflowScheduleCommand<ScheduledFlow>)
             });
-            if (operations) {
-                JobOperationsTests.ComposeModule(services, _trail);
-                JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
-            }
+            if (operations) WorkflowOperationsTests.ComposeModules(services, _trail);
         });
     }
 

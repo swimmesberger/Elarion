@@ -77,7 +77,9 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
   `[Operation]` and is not asked who may call; a run has no
   user, so a handler with a [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call) refuses it.
 - **A step whose handler is a `[Job]` runs as that job,** with its queue, key, limits and retries. The run waits,
-  holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.ParentId` names the run.
+  holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.Parent` names the run.
+  Once the run has recorded that the job failed, the job cannot be retried on its own, since the run would not learn of the
+  new answer: [repair the run](/docs/capabilities/operating-workflows).
 - **A step is found by its name.** A name is used once per run; in a loop, build it from the loop's variable
   (`$"charge:{item.Id}"`). Names start with a letter or digit, have at most 128 characters, and never start with `@`,
   which marks the records of waits, delays and undos.
@@ -160,7 +162,9 @@ reason names the steps or what does not read, it holds nothing, counts no failur
   A node of the old build in a rolling deploy leaves the run alone. A change only in a helper library none of those
   types live in is not a new build.
 - **An operator can accept the change** (`workflows.runs.acceptChange`): the run goes on from its first record that no
-  longer fits, and the recorded steps after it run again. It does not help a run whose input does not read.
+  longer fits, and the recorded steps after it run again. A preview names them first, and `acceptChangeMany` does it for every run a
+  deployment stalled; see [operating workflows](/docs/capabilities/operating-workflows#letting-a-run-go-on). It does not help a run
+  whose input does not read.
 - **`workflows check` says so before the deployment.** It replays every open run of the database against the build,
   writes nothing, sends no step, and exits with 1 when a run would stall or fail, or a run of a workflow the build no
   longer knows is open:
@@ -205,25 +209,9 @@ that needs a value is refused at build (ELWF014).
 
 ## Operating runs
 
-With the [Jobs module](/docs/capabilities/operating-jobs) composed, its operations cover runs as well:
-
-| Operation | What it does |
-|---|---|
-| `workflows.runs.list` | the runs, newest first, by workflow, state (stalled included) and key |
-| `workflows.runs.get` | a run's steps in order, what it waits for and until when, its stall reason, from stored rows |
-| `workflows.runs.cancel` | cancels a run, with or without its undos |
-| `workflows.runs.retryFrom` | deletes the records from a step on and lets a failed, cancelled or open run go on |
-| `workflows.runs.acceptChange` | lets a stalled run go on from its first record that no longer fits |
-| `workflows.runs.signal` | sends a signal to a run, its value checked against the signal's type |
-
-Each has a permission of its own; the module's permission sets `jobs:read` (list, get) and `jobs:operate` (all six)
-hold them. The changing operations are recorded in the [audit trail](/docs/concepts/auditing) of a host that has one,
-without a signal's value. `retryFrom` and `acceptChange` refuse a run whose advance is running, and a step whose job
-has not ended.
-
-A page follows a run through the client event `workflows.changed`, per tenant, with the permission
-`workflows.runs:get`: it names the run, the step, its position and state, never the key, input, request or answer. A
-step's end is sent after its record commits.
+The operations to look at runs, cancel, signal and repair them are the module `Workflows`, which a host names in
+`[assembly: OptInModules("Workflows")]` and grants with `ElarionPermissionSets.Workflows`. A page follows a run through the client
+event `workflows.changed`. See [Operating workflows](/docs/capabilities/operating-workflows).
 
 ## Telemetry
 

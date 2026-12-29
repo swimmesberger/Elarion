@@ -566,7 +566,8 @@ public sealed class ValidationResolverGeneratorTests {
         result.Diagnostics.Should().ContainSingle().Which.Should().Match<Diagnostic>(diagnostic =>
             diagnostic.Id == "ELVAL004"
             && diagnostic.Severity == DiagnosticSeverity.Error
-            && diagnostic.GetMessage(null).Contains("global::Sample.Shared.ImportRow"));
+            && diagnostic.GetMessage(null).Contains("global::Sample.Shared.ImportRow")
+            && diagnostic.GetMessage(null).Contains("move the type into"));
         result.GeneratedTrees.Should().BeEmpty();
     }
 
@@ -594,6 +595,57 @@ public sealed class ValidationResolverGeneratorTests {
             && diagnostic.Severity == DiagnosticSeverity.Error
             && diagnostic.GetMessage(null).Contains("global::Sample.App.ImportRow"));
         result.GeneratedTrees.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARecordThatIsASetting_IsARootOfTheModuleThatDeclaresTheSetting() {
+        var source = SettingOfARecord("Sample.App");
+
+        var result = Run(source);
+        var generated = GetGenerated(result, "AppValidatableInfoResolver.g.cs");
+
+        generated.Should().Contain("if (type == typeof(global::Sample.App.Smtp))")
+            .And.Contain("RangeAttribute(1, 65535)").And.NotContain("Sample.App.Free");
+        result.Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Sample.Shared", false, "ELVAL004")]
+    [InlineData("Sample.App", true, "ELVAL002")]
+    public void ARecordThatIsASetting_WhoseLimitsNothingWouldCheck_IsAnError(string ns, bool withoutElarionValidation, string id) {
+        var result = Run(SettingOfARecord(ns), withoutElarionValidation);
+
+        result.Diagnostics.Should().ContainSingle().Which.Should().Match<Diagnostic>(diagnostic =>
+            diagnostic.Id == id && diagnostic.Severity == DiagnosticSeverity.Error
+            && diagnostic.GetMessage(null).Contains($"global::{ns}.Smtp")
+            && (id != "ELVAL004" || diagnostic.GetMessage(null).Contains("move the setting container 'AppSettings' into")));
+    }
+
+    // The definitions as the settings generator completes them; this driver runs the validation generator alone.
+    private static string SettingOfARecord(string ns) {
+        return Preamble + $$"""
+
+                            namespace Sample.App {
+                                [AppModule("App")]
+                                public static class AppModule { }
+                            }
+
+                            namespace {{ns}} {
+                                public sealed record Smtp([property: Range(1, 65535)] int Port);
+                                public sealed record Free(string Name);
+
+                                [Elarion.Abstractions.Settings.SettingDefinitions]
+                                public static partial class AppSettings {
+                                    [Elarion.Abstractions.Settings.Setting("app:mirrors")]
+                                    public static partial Elarion.Abstractions.Settings.SettingDefinition<System.Collections.Generic.IReadOnlyList<Smtp>> Mirrors { get; }
+                                    public static partial Elarion.Abstractions.Settings.SettingDefinition<System.Collections.Generic.IReadOnlyList<Smtp>> Mirrors => null!;
+
+                                    [Elarion.Abstractions.Settings.Setting("app:free")]
+                                    public static partial Elarion.Abstractions.Settings.SettingDefinition<Free> FreeSetting { get; }
+                                    public static partial Elarion.Abstractions.Settings.SettingDefinition<Free> FreeSetting => null!;
+                                }
+                            }
+                            """;
     }
 
     [Fact]

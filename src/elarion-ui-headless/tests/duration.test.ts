@@ -4,7 +4,9 @@ import {
   durationKind,
   durationMinutes,
   durationValue,
+  createLabels,
   formatDuration,
+  formatTimeSpan,
   fromTimeSpan,
   parseDuration,
   toTimeSpan,
@@ -112,5 +114,26 @@ describe("how a member carries a duration", () => {
   it("takes whole minutes when the form has no schema or no such member", () => {
     expect(durationKind(undefined, "minutes")).toBe("minutes")
     expect(durationKind(schema, "missing")).toBe("minutes")
+  })
+})
+
+describe("a TimeSpan in the reader's language", () => {
+  const labels = createLabels({locale: "en-GB"})
+
+  it.each([
+    ["7.00:00:00", "7 days"],
+    ["90.12:30:00", "90 days 12 hours"],
+    ["1.00:05:00", "1 day"],
+    ["02:30:10", "2 hours 30 minutes"],
+    ["00:00:45", "45 seconds"],
+    ["00:00:00.5000000", "0 seconds"],
+    ["soon", "soon"],
+  ])("writes %s as %s", (text, expected) => {
+    expect(formatTimeSpan(text, labels, "long").replaceAll("\u00a0", " ")).toBe(expected)
+  })
+
+  it("is short unless asked", () => {
+    expect(formatTimeSpan("02:30:00", labels)).toBe(formatTimeSpan("02:30:00", labels, "short"))
+    expect(formatTimeSpan("02:30:00", labels)).not.toBe(formatTimeSpan("02:30:00", labels, "long"))
   })
 })

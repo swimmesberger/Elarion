@@ -4,12 +4,19 @@ description: The Jobs module gives a host operations to list, retry and cancel d
 icon: Wrench
 ---
 
-A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs, the
+A host that runs [durable jobs](/docs/capabilities/jobs) can have the **Jobs module**: operations for the jobs, the
 [queues](/docs/capabilities/jobs#queues-and-limits) and the [schedules](/docs/capabilities/schedules-and-timers) of the
 application, and for the [dead messages](#dead-messages) of its queues and event consumers. A page, a script and an agent call the
 same operations, so an application writes no handler of its own to see what failed last night or to run it again.
 
-Nobody may call them until the host grants a permission:
+The module is [opt-in](/docs/concepts/modules#opt-in-modules). The host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Jobs")]
+```
+
+Without the line jobs, schedules, `IJobs` and `ISchedules` work, and there are no operations and no permissions for them.
+With it, nobody may call an operation until the host grants a permission:
 
 ```csharp
 builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
@@ -73,6 +80,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `key` | The jobs of one key. |
 | `enqueuedFrom`, `enqueuedBefore` | The jobs that were enqueued from a time on and before a time. |
 | `endedFrom`, `endedBefore` | The jobs that ended from a time on and before a time. |
+| `traceId` | The jobs that were enqueued in one trace, by its 32 hexadecimal digits. Name `enqueuedFrom` and `enqueuedBefore` with it, at most 31 days apart. |
 
 - **The answer** holds each job as [`JobInfo`](/docs/capabilities/jobs#following-cancelling-and-retrying) describes
   it: id, name, key, queue, role, state, attempts, times, last error, postponement and latest
@@ -85,6 +93,10 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 - **A job behind another one of its [ordered key](/docs/capabilities/jobs#jobs-of-a-key-in-order)** is `Waiting` and has
   `"blocked": true`. The failed or interrupted job that stands in the way has `"holdsKey": true`: retry it, or cancel it
   to skip it.
+- **What a request enqueued** is found by its trace: an error message shows the trace id, and `traceId` lists the jobs the
+  request enqueued. A job keeps the trace it was enqueued in, not that of its attempts.
+- **The job of a [workflow](/docs/capabilities/workflows) step** has the run as its `parent`:
+  `{ "resource": "workflows.runs", "id": "…" }`.
 - **Paging** is by cursor, as in every [keyset page](/docs/capabilities/pagination): `size` is 20 by default and at
   most 100, and `after` takes the `endCursor` of the page before. The first page of a large table is as fast as that
   of a small one.
@@ -106,15 +118,17 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
 - **Each job is changed on its own.** A job that cannot be retried, such as one that a newer job of its key has
   replaced, stays as it is and does not stop the others.
 - **The answer counts by outcome:** `jobs.retryMany` answers how many jobs were `retried`, were `notRetryable`, had
-  a newer job waiting (`newerWaits`) or were gone meanwhile (`notFound`). `jobs.cancelMany` answers `cancelled`,
+  a newer job waiting (`newerWaits`), belong to a workflow run that has recorded how they ended or has ended itself (`recordedByParent`), or were
+  gone meanwhile (`notFound`). `jobs.cancelMany` answers `cancelled`,
   `stopRequested`, `alreadyEnded` and `notFound`.
 - **Only the jobs a change can act on are visited:** failed, interrupted and cancelled jobs for a retry; waiting and
   running jobs, and failed or interrupted ones that block an ordered key, for a cancel. The others of a filter are left
   out.
 - **A call looks at up to 1,000 jobs.** When more match, the answer says `more` and carries `next`. Call again with
   the same filter and `next` as `after`, so the call goes on after the jobs it has looked at.
-- **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes
-  the rest.
+- **Each job commits on its own.** When the caller goes away, the call finishes the job it is at and stops; the next call
+  changes the rest. The audit trail has the counts of what it did, with the detail `interrupted`. A node that is killed on the way
+  leaves the jobs it changed and no record.
 - **Ask first with `countOnly`.** The same call with `"countOnly": true` changes nothing and answers `matched`, the
   number of jobs the change would act on, up to the 1,000 of one call, with `more` when further jobs match. It needs
   the same permission and is recorded in the audit trail like the change.
@@ -325,8 +339,8 @@ export const labels = createLabels({
 
 | Route | Shows | Needs |
 | --- | --- | --- |
-| `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress; a postponed job says so, with the reason | `jobs.list` |
-| `/jobs/$jobId` | One job with its stored command, its saved state and its postponed time beside its limit; retry and cancel | `jobs.get` |
+| `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress; a postponed job says so, with the reason. `?trace=…&from=…&before=…` opens it with the jobs of a trace | `jobs.list` |
+| `/jobs/$jobId` | One job with its stored command, its saved state, its postponed time beside its limit, its trace and the run it is a step of; retry and cancel | `jobs.get` |
 | `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority, weight, pause and hold; pause and resume | `jobs.queues.list` |
 | `/jobs/schedules` | Each schedule with its next time and pause; pause, resume and run now | `jobs.schedules.list` |
 | `/jobs/dead-messages` | The dead messages by name and queue, newest first, with their error; show the stored body, send one again or remove it, send all of the filter again | `jobs.deadMessages.list` |
@@ -338,8 +352,8 @@ export const labels = createLabels({
   many jobs the change would act on ("more than 1,000" when one call does not reach them all) and run after the
   confirmation. The result shows the counts by outcome, and a further step goes on with the next jobs. Both are off
   while the filter is empty.
-- **A refusal is shown as what it is,** next to the control: a job that cannot be retried, a newer job that waits, or
-  a change that would hold for the whole application while the user works in one tenant.
+- **A refusal is shown as what it is,** next to the control: a job that cannot be retried, a newer job that waits, a
+  step's job whose workflow run is what has to go on, or a change that would hold for the whole application while the user works in one tenant.
 - **Every text is a label** under `jobs.*`. The page has no brand, no layout of its own and one navigation item, which
   the shell places.
 - **The page follows `jobs.changed`.** An open job shows a change of state and progress as it happens, and the list
@@ -363,24 +377,11 @@ caller, the operation and what it named: the job's or the message's id, the queu
 and for a change to many the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
 does not require a trail.
 
-## Switching the module off
+## A host without a SQL database
 
-A host that does not want the operations names the module as
-[switchable](/docs/concepts/modules#switching-a-module-off) and switches it off in its configuration:
-
-```csharp title="ElarionAssembly.cs (host)"
-[assembly: SwitchableModules("Jobs")]
-```
-
-```json title="appsettings.json"
-{ "Modules": { "Jobs": { "Enabled": false } } }
-```
-
-Jobs, schedules, `IJobs` and `ISchedules` work as before; only the operations are gone.
-
-The module needs the job store, which exists on a SQL database. A host that composes the module and names no SQL
-database is refused at start with a sentence that names the two ways out: name a SQL database, or switch the module
-off.
+The module needs the job store, which exists on a SQL database. A host that names the module and no SQL database is
+refused at start with a sentence that names the two ways out: name a SQL database, or take `"Jobs"` out of
+`[assembly: OptInModules]`.
 
 ## Related
 

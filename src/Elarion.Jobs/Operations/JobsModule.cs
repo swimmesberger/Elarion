@@ -10,9 +10,9 @@ namespace Elarion.Jobs.Operations;
 
 /// <summary>
 /// The Jobs module (spec 0082): the operations an operator, a script, a page and an agent's MCP client call to look at
-/// and operate the application's durable jobs, queues, schedules and dead messages. A host that references <c>Elarion.Jobs</c> and names a SQL
-/// database composes it; each operation requires the permission of its own name, which no role holds until the host
-/// grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>
+/// and operate the application's durable jobs, queues, schedules and dead messages. A host has it when it names it
+/// (<c>[assembly: OptInModules("Jobs")]</c>, ADR-0317) and a SQL database; each operation requires the permission of its own
+/// name, which no role holds until the host grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>
 /// (<c>ElarionPermissionSets.Jobs.Read</c>, <c>ElarionPermissionSets.Jobs.Operate</c>).
 /// </summary>
 /// <remarks>
@@ -25,15 +25,8 @@ namespace Elarion.Jobs.Operations;
 /// in no tenant. The schedules stay readable in a tenant.
 /// </para>
 /// <para>
-/// A host that references <c>Elarion.Workflows</c> as well has the operations on workflow runs (spec 0083, FR-042):
-/// <c>workflows.runs.list</c>, <c>.get</c>, <c>.cancel</c>, <c>.retryFrom</c>, <c>.acceptChange</c> and <c>.signal</c>.
-/// That package carries them as a part of this module, so they are switched with it, and the sets <c>jobs:read</c> and
-/// <c>jobs:operate</c> hold their permissions.
-/// </para>
-/// <para>
-/// A host switches the module off as one unit by naming it switchable (<c>[assembly: SwitchableModules("Jobs")]</c>) and
-/// setting <c>Modules:Jobs:Enabled</c> to <see langword="false"/>: the operations are gone, and jobs, schedules,
-/// <see cref="IJobs"/> and <see cref="ISchedules"/> work as before. In a host with an audit trail every operation that
+/// Without the module there are no operations, no permissions and no client event, and jobs, schedules,
+/// <see cref="IJobs"/> and <see cref="ISchedules"/> work. In a host with an audit trail every operation that
 /// changes something is recorded with the caller, the operation and the job, the queue, the schedule or the filter it
 /// named; a
 /// host without one is not refused for it.
@@ -41,40 +34,31 @@ namespace Elarion.Jobs.Operations;
 /// </remarks>
 /// <example>
 /// <code>
+/// [assembly: OptInModules("Jobs")]
+///
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Jobs.Read)
 ///     .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
 /// </code>
 /// </example>
-[AppModule("Jobs")]
-// The operations on workflow runs (spec 0083, FR-042) are a part of this module that Elarion.Workflows carries: a host
-// that references both packages has them, switched with the module. The module's sets hold their permissions, so one
-// grant covers jobs and runs; the part's handlers require them, and the module declares them here, where its sets are.
-[DeclarePermission("workflows.runs", "list")]
-[DeclarePermission("workflows.runs", "get")]
-[DeclarePermission("workflows.runs", "cancel")]
-[DeclarePermission("workflows.runs", "retryFrom")]
-[DeclarePermission("workflows.runs", "acceptChange")]
-[DeclarePermission("workflows.runs", "signal")]
+[AppModule("Jobs", OptIn = true)]
 [PermissionSet("read", "Look at jobs",
-    Description = "List the jobs, the queues, the schedules, the dead messages and the workflow runs, read one job with its "
-                  + "stored command, one dead message with its body, and one run with its steps. Changes nothing.",
+    Description = "List the jobs, the queues, the schedules and the dead messages, read one job with its stored "
+                  + "command and one dead message with its body. Changes nothing.",
     Permissions = [
         JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListDeadMessages,
-        JobsModule.GetDeadMessage, JobsModule.ListRuns, JobsModule.GetRun
+        JobsModule.GetDeadMessage
     ])]
 [PermissionSet("operate", "Operate jobs",
-    Description = "Look at the jobs, the queues, the schedules, the dead messages and the workflow runs, retry and cancel "
-                  + "jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, send dead "
-                  + "messages again or remove them, and cancel, signal and repair workflow runs.",
+    Description = "Look at the jobs, the queues, the schedules and the dead messages, retry and cancel jobs one at a "
+                  + "time or by a filter, pause and resume queues, pause, resume and run schedules, and send dead messages "
+                  + "again or remove them.",
     Permissions = [
         JobsModule.List, JobsModule.Get, JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany,
         JobsModule.CancelMany, JobsModule.ListQueues, JobsModule.PauseQueue, JobsModule.ResumeQueue,
         JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
         JobsModule.ListDeadMessages, JobsModule.GetDeadMessage, JobsModule.RetryDeadMessage, JobsModule.RemoveDeadMessage,
-        JobsModule.RetryManyDeadMessages,
-        JobsModule.ListRuns, JobsModule.GetRun, JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange,
-        JobsModule.SignalRun
+        JobsModule.RetryManyDeadMessages
     ])]
 public static partial class JobsModule {
     /// <summary>
@@ -87,6 +71,12 @@ public static partial class JobsModule {
 
     /// <summary>The largest page <c>jobs.list</c> answers: 100 jobs. A larger <see cref="ListJobs.Size"/> is clamped to it.</summary>
     public const int MaxPageSize = 100;
+
+    /// <summary>
+    /// The longest time a filter by <see cref="JobFilter.TraceId"/> names: 31 days. The store has no index of the traces, so
+    /// such a filter reads the jobs of the time.
+    /// </summary>
+    public const int MaxTraceDays = 31;
 
     /// <summary>The operation <c>jobs.list</c>, and its permission.</summary>
     public const string List = "jobs.list";
@@ -145,31 +135,6 @@ public static partial class JobsModule {
     /// <summary>The operation <c>jobs.deadMessages.retryMany</c>, and its permission.</summary>
     public const string RetryManyDeadMessages = "jobs.deadMessages.retryMany";
 
-    /// <summary>
-    /// The operation <c>workflows.runs.list</c> and its permission: the workflow runs, a page at a time (spec 0083,
-    /// FR-042). The operations on runs exist on a host that references <c>Elarion.Workflows</c>, which carries them as a
-    /// part of this module; their permissions are declared here, so the module's sets hold them.
-    /// </summary>
-    public const string ListRuns = "workflows.runs.list";
-
-    /// <summary>The operation <c>workflows.runs.get</c>, and its permission: one workflow run with its steps.</summary>
-    public const string GetRun = "workflows.runs.get";
-
-    /// <summary>The operation <c>workflows.runs.cancel</c>, and its permission: cancel a workflow run, with or without undo.</summary>
-    public const string CancelRun = "workflows.runs.cancel";
-
-    /// <summary>The operation <c>workflows.runs.retryFrom</c>, and its permission: run a workflow run again from a step.</summary>
-    public const string RetryRunFrom = "workflows.runs.retryFrom";
-
-    /// <summary>
-    /// The operation <c>workflows.runs.acceptChange</c>, and its permission: let a stalled workflow run go on with the new
-    /// code from its first step that does not fit.
-    /// </summary>
-    public const string AcceptRunChange = "workflows.runs.acceptChange";
-
-    /// <summary>The operation <c>workflows.runs.signal</c>, and its permission: send a signal to a workflow run.</summary>
-    public const string SignalRun = "workflows.runs.signal";
-
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
     internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
 
@@ -195,7 +160,10 @@ public static class JobsErrors {
     /// <summary>No composed job of the name has a schedule.</summary>
     public const string ScheduleNotFound = "jobs.schedule_not_found";
 
-    /// <summary>A schedule's or a queue's name that is empty or too long, or a pause note that is too long.</summary>
+    /// <summary>
+    /// A schedule's or a queue's name that is empty or too long, a pause note that is too long, or a filter by trace that is
+    /// no trace id or names no time of at most <see cref="JobsModule.MaxTraceDays"/> days.
+    /// </summary>
     public const string InvalidRequest = "jobs.invalid_request";
 
     /// <summary>
@@ -244,9 +212,31 @@ public sealed record JobFilter {
     [Description("The jobs that ended before this time.")]
     public DateTimeOffset? EndedBefore { get; init; }
 
+    /// <summary>
+    /// The jobs enqueued in one trace, by its 32 hexadecimal digits: the reference an error message shows. Name
+    /// <see cref="EnqueuedFrom"/> and <see cref="EnqueuedBefore"/> with it, at most <see cref="JobsModule.MaxTraceDays"/>
+    /// days apart.
+    /// </summary>
+    [Description("The jobs enqueued in one trace, by its id of 32 hexadecimal digits; needs enqueuedFrom and enqueuedBefore, at most 31 days apart.")]
+    public string? TraceId { get; init; }
+
     /// <summary>Whether no part is set: a filter that takes every job.</summary>
     internal bool IsEmpty => Name is null && Queue is null && State is null && Key is null && EnqueuedFrom is null
-                             && EnqueuedBefore is null && EndedFrom is null && EndedBefore is null;
+                             && EnqueuedBefore is null && EndedFrom is null && EndedBefore is null && TraceId is null;
+
+    // A trace is looked for in a time (spec 0165, FR-016).
+    internal AppError? Refusal() {
+        if (TraceId is null) return null;
+        if (JobTraces.Parse(TraceId) is null)
+            return AppError.Validation("A trace id has 32 hexadecimal digits.", JobsErrors.InvalidRequest);
+
+        return EnqueuedFrom is { } from && EnqueuedBefore is { } before && from < before
+               && before - from <= TimeSpan.FromDays(JobsModule.MaxTraceDays)
+            ? null
+            : AppError.Validation(
+                "A filter by trace names the time in which the jobs were enqueued: set enqueuedFrom and enqueuedBefore, at most "
+                + $"{JobsModule.MaxTraceDays} days apart.", JobsErrors.InvalidRequest);
+    }
 
     // The parts a change by filter names, for its audit record (FR-006).
     internal void AddTo(IAuditScope audit) {
@@ -260,6 +250,7 @@ public sealed record JobFilter {
         if (EnqueuedBefore is { } enqueuedBefore) audit.AddDetail("filter.enqueuedBefore", Time(enqueuedBefore));
         if (EndedFrom is { } endedFrom) audit.AddDetail("filter.endedFrom", Time(endedFrom));
         if (EndedBefore is { } endedBefore) audit.AddDetail("filter.endedBefore", Time(endedBefore));
+        if (TraceId is not null) audit.AddDetail("filter.traceId", TraceId);
     }
 
     private static string Time(DateTimeOffset time) {

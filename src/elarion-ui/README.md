@@ -21,7 +21,8 @@ Elarion owns the behaviour and the structure, the application owns the look.
     states;
   - `GatedButton`, which stays in its place when the caller may not use it and says what is missing;
   - `CommandForm` and its fields over a `useCommandForm` handle: client validation against the request schema,
-    required marks, server field errors, `SecretField` among them; `Field` is the same labelled field without a form;
+    required marks, server field errors, `SecretField` among them, and `ValueFormField` for a value the server
+    describes; `Field` is the same labelled field without a form;
   - `ConfirmDialog` and `useConfirmDialog`, which stay open while the action runs and show its error; `DecisionDialog`,
     `PreviewDialog`;
   - `useToaster`, the shell's `notify` and the notifications it shows;
@@ -48,7 +49,8 @@ npm install @swimmesberger/elarion-ui @swimmesberger/elarion-ui-headless @swimme
 }
 ```
 
-An application already themed for shadcn/ui keeps its stylesheet. Dark mode is the `.dark` class on an ancestor.
+An application already themed for shadcn/ui keeps its stylesheet. Dark mode is the `.dark` class on an
+ancestor, best the root element; `theme.css` sets `color-scheme` with it, so date fields and scroll bars are dark too.
 
 ## A list page
 

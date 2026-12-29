@@ -12,7 +12,8 @@
  *   :root { --primary: oklch(0.55 0.18 250); --radius: 0.375rem; --spacing: 0.225rem; }
  *
  * The defaults sit in the base layer, so an application's own values win wherever they are written. Density
- * follows Tailwind's `--spacing`, from which every spacing utility derives. Dark values apply under `.dark`.
+ * follows Tailwind's `--spacing`, from which every spacing utility derives. Dark values apply under `.dark`, and
+ * `color-scheme` with them: it is what the browser draws its own parts by, such as the icon of a date field.
  */
 
 /* The components' class names, so the application's stylesheet holds every class they use. */
@@ -22,6 +23,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --radius: 0.625rem;
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -60,6 +62,7 @@
   }
 
   .dark {
+    color-scheme: dark;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);

@@ -5,6 +5,7 @@
 // validation error land on the same field.
 import type {Labels} from "./labels.js"
 import {isWordedSchema, wordedIssues} from "./validation.js"
+import type {LabelledSchema} from "./value-field.js"
 
 /** The part of the Standard Schema interface this package reads. */
 export interface StandardSchemaLike {
@@ -61,9 +62,14 @@ export function issuesToFieldErrors(issues: readonly StandardIssue[]): FieldErro
  * under `elarion.validation.`; without, and for a schema of another library, they are the schema's own.
  */
 export async function validateWithSchema(schema: StandardSchemaLike, value: unknown, labels?: Labels): Promise<FieldErrors> {
+  if (labels !== undefined && isLabelledSchema(schema)) return schema.validateWith(value, labels)
   if (labels !== undefined && isWordedSchema(schema)) return issuesToFieldErrors(await wordedIssues(schema, value, labels))
   const result = await schema["~standard"].validate(value)
   return result.issues === undefined ? {} : issuesToFieldErrors(result.issues)
+}
+
+function isLabelledSchema(schema: StandardSchemaLike): schema is LabelledSchema {
+  return typeof (schema as Partial<LabelledSchema>).validateWith === "function"
 }
 
 // What requiredness reads of a schema: Zod (3 and 4) objects expose their members as `shape`, and every schema

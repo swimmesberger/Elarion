@@ -17,8 +17,11 @@ public sealed class PackageMovesTests {
         "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration",
         "Elarion.AppPasswords in elarion_app_passwords_schema_history: 1 AppPasswordsTableMigration, 2 AppPasswordsExpiryMigration, "
         + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration",
-        "Elarion.Auditing in elarion_audit_schema_history: 1 AuditLogTableMigration",
+        "Elarion.Auditing in elarion_audit_schema_history: 1 AuditLogTableMigration, 2 AuditLogTenantMigration, "
+        + "3 AuditLogTenantIndexMigration",
+        "Elarion.Auditing.Catalog in elarion_catalog_audit_schema_history: 1 AuditCatalogLogTableMigration",
         "Elarion.Auditing.Sealing in elarion_audit_seal_schema_history: 1 AuditSealTableMigration",
+        "Elarion.Auditing.Sealing.Catalog in elarion_catalog_audit_seal_schema_history: 1 AuditSealCatalogTableMigration",
         "Elarion.Blobs in elarion_blobs_schema_history: 1 BlobTablesMigration, 2 BlobContentRowsMigration",
         "Elarion.Blobs.StagedUploads in elarion_staged_uploads_schema_history: 1 StagedUploadTableMigration, "
         + "2 StagedUploadContentRowsMigration, 3 StagedUploadPlaceMigration",
@@ -33,8 +36,8 @@ public sealed class PackageMovesTests {
         "Elarion.DurableObjects in elarion_durable_objects_schema_history: 1 DurableObjectsTableMigration",
         "Elarion.Idempotency in elarion_idempotency_schema_history: 1 IdempotencyKeysTableMigration",
         "Elarion.Identity in elarion_identity_schema_history: 1 IdentityTablesMigration",
-        "Elarion.Jobs in elarion_jobs_schema_history: 1 JobTablesMigration",
-        "Elarion.Jobs.Catalog in elarion_catalog_jobs_schema_history: 1 JobsCatalogTablesMigration",
+        "Elarion.Jobs in elarion_jobs_schema_history: 1 JobTablesMigration, 2 JobParentAndTraceMigration",
+        "Elarion.Jobs.Catalog in elarion_catalog_jobs_schema_history: 1 JobsCatalogTablesMigration, 2 JobsCatalogParentAndTraceMigration",
         "Elarion.Journals in elarion_journals_schema_history: 1 JournalTablesMigration",
         "Elarion.Journals.Catalog in elarion_catalog_journals_schema_history: 1 JournalCatalogTablesMigration",
         "Elarion.Mail in elarion_mail_schema_history: 1 MailTablesMigration",

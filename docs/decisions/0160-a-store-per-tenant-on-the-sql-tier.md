@@ -71,6 +71,15 @@ with `TenantStoreUnavailableException` and a `TenantStoreRefusal`, a scope with 
 There is no fallback database. A scope that used one tenant's store and then enters another tenant is refused with
 `TenantScopeViolationException`: a scope is one tenant's.
 
+*Note (2026-12-28):* every command begins a unit of work, and it asked for the database first, so a command in no tenant was
+refused even where it works on the catalog alone: an operator without a tenant could not block a device or cancel a job of the
+application. Such a unit of work now begins without a transaction (`ISqlDatabase.HasDataSource`). The session refuses every
+statement as before, also in a tenant the command enters after it began, because the statement would not be part of a
+transaction the handler believes in; and a preview is refused (`IUnitOfWorkScope.RollsBack`), because nothing would be rolled
+back. Rejected: `[NoTransaction]` on the operations of the packages, which would take the audit record out of the change's
+transaction on a host with one database; and a unit of work on the catalog, which is the fallback database this decision rules
+out.
+
 **Two sessions the compiler tells apart.** The statement surface moves to `ISqlStatementSession`; `ISqlSession` (the
 tenant's store, the unit of work) and `ISqlCatalogSession` (the catalog) both derive from it, and neither converts to
 the other. A statement extension takes `ISqlStatementSession`, so the same generated statements run on both; a

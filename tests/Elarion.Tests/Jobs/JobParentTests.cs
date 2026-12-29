@@ -10,20 +10,20 @@ using Xunit;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>The jobs of a package built on the job store, on SQLite.</summary>
-public sealed class SqliteJobEndObserverTests(SqliteJobStoreFixture fixture)
-    : JobEndObserverTests(fixture), IClassFixture<SqliteJobStoreFixture>;
+public sealed class SqliteJobParentTests(SqliteJobStoreFixture fixture)
+    : JobParentTests(fixture), IClassFixture<SqliteJobStoreFixture>;
 
 /// <summary>The jobs of a package built on the job store, on PostgreSQL. Skips when Docker is unavailable.</summary>
 [Trait("Category", "Integration")]
-public sealed class PostgreSqlJobEndObserverTests(PostgreSqlJobStoreFixture fixture)
-    : JobEndObserverTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
+public sealed class PostgreSqlJobParentTests(PostgreSqlJobStoreFixture fixture)
+    : JobParentTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
 
 /// <summary>
 /// What a package built on jobs gets from the job store (ADR-0275): it enqueues a job with an id and a parent of its own
-/// (<see cref="IJobStore"/>), and is told of the end once, in the transaction that ends the job
-/// (<see cref="IJobEndObserver"/>), whichever way the job ended.
+/// (<see cref="IJobStore"/>), is told of the end once, in the transaction that ends the job, whichever way it ended, and says
+/// whether the job may still be run again (<see cref="IJobParentObserver"/>).
 /// </summary>
-public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
+public abstract class JobParentTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     private readonly Observer _observer = new();
 
     [Fact]
@@ -35,7 +35,7 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
 
         enqueued.Should().Be(new EnqueuedJob { Id = id, Outcome = EnqueueOutcome.Created });
         var job = await host.GetAsync(id);
-        job.ParentId.Should().Be(parent);
+        job.Parent.Should().Be(new JobParent(Observer.Orders, parent));
         job.State.Should().Be(JobState.Waiting);
         await using var scope = host.CreateScope();
         scope.Get<IJobStore>().Find(typeof(PlainJob))!.Name.Should().Be(job.Name);
@@ -147,6 +147,40 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     [Fact]
+    public async Task Spec0165_FR021_AJobWhoseEndItsParentRecorded_IsNotRunAgain_AndChangesNothing() {
+        var host = await ObservedHostAsync();
+        var (recorded, other, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await EnqueueAsync(host, new PlainJob(Tag()), recorded, parent);
+        await EnqueueAsync(host, new PlainJob(Tag()), other, parent);
+        await using var scope = host.CreateScope();
+        var jobs = scope.Get<IJobs>();
+        await jobs.CancelAsync(recorded, Ct);
+        await jobs.CancelAsync(other, Ct);
+        _observer.Recorded[recorded] = parent;
+        var before = await host.GetAsync(recorded);
+
+        (await jobs.RetryAsync(recorded, Ct)).Should().Be(JobRetryOutcome.RecordedByParent);
+        (await jobs.RetryAsync(other, Ct)).Should().Be(JobRetryOutcome.Waiting, "its parent has not recorded its end");
+
+        (await host.GetAsync(recorded)).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Spec0165_AJobOfAResourceNobodyAnswersFor_EndsAndIsRetriedAsOneWithoutAParent() {
+        var host = await ObservedHostAsync();
+        var (id, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await EnqueueAsync(host, new PlainJob(Tag()), id, parent, "shipments");
+        await using var scope = host.CreateScope();
+
+        (await scope.Get<IJobs>().CancelAsync(id, Ct)).Should().Be(JobCancelOutcome.Cancelled);
+        _observer.Recorded[id] = parent;
+
+        (await scope.Get<IJobs>().RetryAsync(id, Ct)).Should().Be(JobRetryOutcome.Waiting);
+        _observer.All.Should().BeEmpty();
+        (await host.GetAsync(id)).Parent.Should().Be(new JobParent("shipments", parent));
+    }
+
+    [Fact]
     public async Task Adr0275_DeleteEnded_LeavesTheOpenJobs() {
         var host = await ObservedHostAsync();
         var (ended, open, parent) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
@@ -162,16 +196,23 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
     }
 
     private Task<JobTestHost> ObservedHostAsync() {
-        return HostAsync(configure: services => services.AddSingleton<IJobEndObserver>(_observer));
+        return HostAsync(configure: services => services.AddSingleton<IJobParentObserver>(_observer));
     }
 
-    private static async Task<EnqueuedJob> EnqueueAsync(JobTestHost host, ITestJob command, Guid id, Guid parent) {
+    private static async Task<EnqueuedJob> EnqueueAsync(JobTestHost host, ITestJob command, Guid id, Guid parent,
+        string resource = Observer.Orders) {
         await using var scope = host.CreateScope();
-        return await scope.Get<IJobStore>().EnqueueAsync(command, id, parent, Ct);
+        return await scope.Get<IJobStore>().EnqueueAsync(command, id, new JobParent(resource, parent), Ct);
     }
 
-    private sealed class Observer : IJobEndObserver {
+    private sealed class Observer : IJobParentObserver {
+        public const string Orders = "orders";
         private int _failures;
+
+        public string Resource => Orders;
+
+        /// <summary>The jobs whose end the parent has recorded.</summary>
+        public ConcurrentDictionary<Guid, Guid> Recorded { get; } = new();
 
         public ConcurrentQueue<JobEnd> All { get; } = new();
 
@@ -179,6 +220,10 @@ public abstract class JobEndObserverTests(IJobStoreFixture fixture) : JobStoreTe
         public int Failures { set => _failures = value; }
 
         public List<JobEnd> Of(Guid parent) => [.. All.Where(end => end.ParentId == parent)];
+
+        public ValueTask<bool> HasRecordedAsync(IServiceProvider services, Guid parentId, Guid jobId, CancellationToken ct) {
+            return ValueTask.FromResult(Recorded.TryGetValue(jobId, out var parent) && parent == parentId);
+        }
 
         public async ValueTask EndedAsync(IServiceProvider services, JobEnd end, CancellationToken ct) {
             All.Enqueue(end);

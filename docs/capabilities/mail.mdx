@@ -31,8 +31,8 @@ If the handler fails, no mail is sent. If it commits, the mail is sent once, als
 
 ## Setting it up
 
-Reference `Elarion.Mail`. A host composed with `builder.AddElarion(…)` on PostgreSQL or SQLite then has `IMailer`, because the module
-`Mail` of the package or a type that injects it [uses it](/docs/capabilities/hosting#what-a-reference-does-and-what-a-use-does), and any other calls `services.AddElarionMail(configuration)`. The [migration plan](/docs/capabilities/migrations) creates the
+Reference `Elarion.Mail`. A host composed with `builder.AddElarion(…)` on PostgreSQL or SQLite then has `IMailer`, because a type
+that injects it, or the host's name of the [module](#looking-at-the-mails-and-helping), [uses it](/docs/capabilities/hosting#what-a-reference-does-and-what-a-use-does), and any other calls `services.AddElarionMail(configuration)`. The [migration plan](/docs/capabilities/migrations) creates the
 tables. The rest is configuration:
 
 ```json
@@ -203,8 +203,15 @@ replace the key:
 
 ## Looking at the mails, and helping
 
-A host with the package has the module `Mail`: operations for a page, a script or an agent of the people who run the application.
-Nobody may call them until the host grants a permission:
+The package has the module `Mail`: operations for a page, a script or an agent of the people who run the application. It is
+[opt-in](/docs/concepts/modules#opt-in-modules). The host names it:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: OptInModules("Mail")]
+```
+
+Without the line mails are sent and followed, and there are no operations and no permissions for them. With it, nobody may call an
+operation until the host grants a permission:
 
 ```csharp
 builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
@@ -230,8 +237,6 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 - `mail.get` answers the HTML part as text. Show it in an `<iframe sandbox>` without scripts, for it is not yours.
 
 A caller in a tenant sees that tenant's mails. What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one.
-To have none of these operations, name the module [switchable](/docs/concepts/modules#switching-a-module-off) and set
-`Modules:Mail:Enabled` to `false`; the mails are sent as before.
 
 ## Confidential mails
 
