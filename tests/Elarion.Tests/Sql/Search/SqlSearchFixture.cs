@@ -4,8 +4,6 @@ using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping.Search;
@@ -15,8 +13,7 @@ namespace Elarion.Tests.SqlMapping.Search;
 /// <c>pg_trgm</c> and its index, both migrated by a host as an application's are.
 /// </summary>
 public sealed class SqlSearchFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
-    private int _databases;
+    private PostgreSqlTestDatabases? _databases;
 
     public bool IsAvailable { get; private set; }
 
@@ -30,8 +27,7 @@ public sealed class SqlSearchFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            _container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
         }
         catch (Exception ex) {
             SkipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
@@ -48,7 +44,7 @@ public sealed class SqlSearchFixture : IAsyncLifetime {
     public async ValueTask DisposeAsync() {
         if (Plain is not null) await Plain.DisposeAsync();
         if (Trigrams is not null) await Trigrams.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     /// <summary>A host with the search registered, on a new database that it migrated.</summary>
@@ -60,17 +56,9 @@ public sealed class SqlSearchFixture : IAsyncLifetime {
 
     /// <summary>A host on a new, empty database.</summary>
     public async Task<ServiceProvider> HostAsync(Action<IServiceCollection> configure, bool search = true) {
-        var name = $"search_test_{Interlocked.Increment(ref _databases)}";
-        var server = _container!.GetConnectionString();
-        await using (var connection = new NpgsqlConnection(server)) {
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection) { CommandTimeout = 120 };
-            await command.ExecuteNonQueryAsync();
-        }
-
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddElarionPostgreSql(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
+        services.AddElarionPostgreSql(await _databases!.CreateAsync());
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlResourceGrants();
         if (search) services.AddElarionPostgreSqlSearch();
