@@ -277,6 +277,11 @@ EF Core stamps and checks a row when it is saved: call `SaveChangesAsync` before
 it. A call such as `IJobs.RetryAsync` enters the tenant of what it works on by itself. Made in the system scope, it
 writes what the context has not saved first, when you opened a unit of work; without one, save before the call.
 
+The other way round, a call in a tenant can write for no tenant: enqueueing a
+[job across tenants](/docs/capabilities/jobs#jobs-across-tenants), or changing a schedule on a host where all tenants share one
+database. In a unit of work the call writes your unsaved rows first, in your tenant, and commits with it. Without one it
+commits on its own and leaves them unsaved, so call `SaveChangesAsync` yourself.
+
 ## Resolving the tenant
 
 `ITenantResolver` produces the id. The shipped `ClaimsTenantResolver` reads a claim (`"tenant"` by

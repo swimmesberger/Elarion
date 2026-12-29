@@ -572,7 +572,7 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         // A paused schedule keeps the time of its first pause, when its runs stopped, and takes the new note.
-        await using var store = Open();
+        await using var store = await OpenToWriteAsync(ct).ConfigureAwait(false);
         await ChangeAsync(store, job, row => store.Session.ExecuteAsync(
             $"""
              UPDATE {store.Tables.Schedules} SET paused_on_utc = coalesce(paused_on_utc, {now}), pause_note = {note}
@@ -588,7 +588,7 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         // The times that passed while it was paused are handled: a resume runs the next time, not one of the past (FR-019).
-        await using var store = Open();
+        await using var store = await OpenToWriteAsync(ct).ConfigureAwait(false);
         await ChangeAsync(store, job, row => store.Session.ExecuteAsync(
             $"""
              UPDATE {store.Tables.Schedules}
@@ -605,7 +605,7 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         EnqueuedJob? enqueued = null;
-        await using var store = Open();
+        await using var store = await OpenToWriteAsync(ct).ConfigureAwait(false);
         await ChangeAsync(store, job, async row => {
             var jobs = store.Services.GetRequiredService<SqlJobs>();
             var command = job.Schedule!.CreateCommand();
@@ -642,6 +642,10 @@ internal sealed class SqlSchedules(
     // The store the scope's calls work on: its own, or the application's own in a scope without a label.
     private JobStoreCall Open() {
         return JobStores.Open(services, JobStores.ReadsOwnStore(services), noTenant: true);
+    }
+
+    private ValueTask<JobStoreCall> OpenToWriteAsync(CancellationToken ct) {
+        return JobStores.OpenToWriteAsync(services, JobStores.ReadsOwnStore(services), ct, noTenant: true);
     }
 
     private ScheduleInfo Info(JobDescriptor job, IReadOnlyDictionary<string, ScheduleRead> rows, DateTimeOffset now) {
