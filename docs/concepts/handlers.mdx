@@ -299,7 +299,7 @@ entity configuration. The context lives in the application's shared persistence 
 </DataAccessTabs>
 
 The database is application logic, accessed directly — not an abstraction to hide behind. You abstract
-intent-only dependencies (sending email → `IEmailSender`); you do **not** abstract the database, because
+intent-only dependencies (another company's API → a port such as `ICollectionsAgency`; mails have [`IMailer`](/docs/capabilities/mail)); you do **not** abstract the database, because
 you depend on its specifics: constraints, indexes, raw SQL. So there is no repository, and no interface of your
 own in front of the session or the context.
 

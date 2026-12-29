@@ -14,8 +14,9 @@ internal sealed class QueueCatalog {
     /// <param name="Name">Its name.</param>
     /// <param name="BatchSize">The most messages one call gets.</param>
     /// <param name="ExclusiveKeys">Whether the claim has to look at the keys that run.</param>
+    /// <param name="HasKeys">Whether its messages have keys at all, so the claim has to look at those that are held.</param>
     /// <param name="OwnPlaces">Its places beside the shared ones, or <see langword="null"/>.</param>
-    public sealed record Consumed(string Name, int BatchSize, bool ExclusiveKeys, int? OwnPlaces);
+    public sealed record Consumed(string Name, int BatchSize, bool ExclusiveKeys, bool HasKeys, int? OwnPlaces);
 
     public QueueCatalog(IEnumerable<QueueHandlerDescriptor> descriptors, IEnumerable<IQueueHandlerSource> sources) {
         foreach (var descriptor in descriptors.Concat(sources.SelectMany(static source => source.Handlers))) {
@@ -65,6 +66,20 @@ internal sealed class QueueCatalog {
     /// <summary>Whether the consumer of the queue is outside the application.</summary>
     public bool IsOutside(string queue) {
         return _outside.ContainsKey(queue);
+    }
+
+    /// <summary>Whether the messages of a consumer have keys. A layer that gives its messages keys says so by one of these.</summary>
+    public static bool HasKeys(QueueHandlerDescriptor consumer) {
+        return consumer.KeyOf is not null || consumer.ExclusiveKeys || consumer.InOrder;
+    }
+
+    /// <summary>
+    /// Whether a key of the queue can be held. One this host has no consumer of may have keys: another node knows it.
+    /// </summary>
+    public bool MayHaveKeys(string queue) {
+        if (_byQueue.TryGetValue(queue, out var consumed)) return consumed.HasKeys;
+
+        return !_outside.TryGetValue(queue, out var outside) || HasKeys(outside);
     }
 
     public QueueHandlerDescriptor? Find(string name) {
@@ -124,7 +139,7 @@ internal sealed class QueueCatalog {
         }
 
         if (!_byQueue.TryGetValue(queue, out var known)) {
-            _byQueue.Add(queue, new Consumed(queue, descriptor.BatchSize, descriptor.ExclusiveKeys, descriptor.OwnPlaces));
+            _byQueue.Add(queue, new Consumed(queue, descriptor.BatchSize, descriptor.ExclusiveKeys, HasKeys(descriptor), descriptor.OwnPlaces));
             return;
         }
 
@@ -135,6 +150,7 @@ internal sealed class QueueCatalog {
 
         _byQueue[queue] = known with {
             ExclusiveKeys = known.ExclusiveKeys || descriptor.ExclusiveKeys,
+            HasKeys = known.HasKeys || HasKeys(descriptor),
             OwnPlaces = known.OwnPlaces ?? descriptor.OwnPlaces
         };
     }

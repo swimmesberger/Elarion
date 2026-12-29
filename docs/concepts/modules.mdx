@@ -418,7 +418,7 @@ Both a foundation module and the *platform* (the host/runtime) are "always there
 The difference is **domain-awareness**:
 
 - The **platform** provides domain-**blind** *mechanisms* — the DI container, the transports, the database
-  *connection*, and the adapters behind intent-only ports (SMTP for `IEmailSender`). It never knows your
+  *connection*, and the adapters behind intent-only ports (the client of a collections agency's API). It never knows your
   domain, and the same platform serves any application. It is the ground your application stands on.
 - A **foundation module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
   foundation. It *consumes* platform capabilities (audit injects `ICurrentUser`); application always builds on the

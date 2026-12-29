@@ -66,7 +66,7 @@ public sealed partial class OverdueReminderJob(
     // Locks the invoices it flags. The job's name is its key, so two of its runs never overlap; the lock still keeps an
     // invoice that another command changes meanwhile, such as a payment, from being flagged, and announced, twice.
     [SqlQuery("""
-        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id
         FROM invoices WHERE status = @status AND due_date < @today FOR UPDATE
         """)]
     private static partial SqlQuery<List<Invoice>> LockDue(InvoiceStatus status, DateOnly today);

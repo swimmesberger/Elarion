@@ -3,11 +3,10 @@ using System.ComponentModel.DataAnnotations;
 using Billing.Application.Domain;
 using Billing.Application.Modules.Core.Contracts;
 using Billing.Application.Modules.Invoicing.Events;
-using Billing.Application.Modules.Invoicing.Jobs;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
@@ -15,11 +14,11 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-/// <summary>Persists a <c>Draft</c> invoice and enqueues the job that sends it; the caller follows the send through
+/// <summary>Issues an invoice and mails it to the client; the caller follows the mail through
 /// <see cref="GetSendStatus"/> with the invoice id. Requires the <c>invoices.create</c> permission and invalidates the
 /// cache of <c>invoices</c>, both by default (ADR-0141).
-/// The <see cref="InvoiceCreated"/> integration event and the <see cref="SendInvoiceEmail"/> job are written in the same
-/// unit of work: they commit with the invoice, or not at all. The result names its declared errors (ADR-0170): the
+/// The <see cref="InvoiceCreated"/> integration event and the mail are written in the same unit of work: they commit with
+/// the invoice, or not at all. The result names its declared errors (ADR-0170): the
 /// unknown client, and the credit-limit refusal that Core's account-standing contract returns.
 /// The invoice number is the count of the owner's invoices plus one: a read, then a write. <c>[Exclusive]</c> runs
 /// invoice creations one after another (ADR-0156), so two at once cannot read the same count and the second never
@@ -28,11 +27,11 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 [Operation("invoices.create")]
 [Exclusive("invoices.numbering")]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
-[Description("Creates a draft invoice and sends it to the client in the background.")]
+[Description("Creates an invoice and mails it to the client in the background.")]
 public sealed class CreateInvoice(
     ISqlSession db,
     ICurrentUser user,
-    IJobs jobs,
+    IMailer mailer,
     IIntegrationEventBus integrationEvents,
     IAccountStanding accountStanding,
     IAuditScope audit,
@@ -78,25 +77,30 @@ public sealed class CreateInvoice(
 
         var count = await db.QueryValueAsync<long>(
             $"SELECT count(*) FROM {Invoice.Table} WHERE owner_id = {user.UserId}", ct);
-        var invoice = await db.InsertAsync(new Invoice {
+        var now = clock.GetUtcNow();
+        var invoice = new Invoice {
             Id = Guid.CreateVersion7(),
             OwnerId = user.UserId,
             ClientId = command.ClientId,
             Number = $"INV-{count + 1:D6}",
             AmountCents = command.AmountCents,
             Currency = command.Currency,
-            Status = InvoiceStatus.Draft,
+            Status = InvoiceStatus.Sent,
             DueDate = command.DueDate,
-            CreatedAt = clock.GetUtcNow()
-        }, ct);
+            CreatedAt = now,
+            SentAt = now
+        };
+
+        // The mail, the event and the invoice are written in the same unit of work: they commit together, or not at all. The
+        // mailer sends the mail, tries again while the mail service is away, and knows what became of it.
+        var mail = await mailer.EnqueueAsync(InvoiceMails.Issued(invoice, client.Email), InvoiceMails.OnceFor(invoice), ct);
+        if (!mail.IsSuccess) return mail.Error;
+        await db.InsertAsync(invoice with { MailId = mail.Value.Id }, ct);
+        await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
 
         // The client's unbilled time is billed by this invoice, in the same unit of work: a second invoice does not bill
         // it again, and a failed one bills nothing.
         await db.RunAsync(BookedTime.Bill(invoice.Id, command.ClientId), ct);
-
-        // The event and the email job are written in the same unit of work: they commit with the invoice, or not at all.
-        await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
-        await jobs.EnqueueAsync(new SendInvoiceEmail.Command(invoice.Id), ct);
 
         // The record already names the operation's resource, invoices; this pins which invoice.
         audit.SetResourceId(invoice.Id.ToString());
