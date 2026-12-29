@@ -8,9 +8,6 @@ icon: Mail
 the rest: it calls the mail service, tries again while that is away, and follows the mail until it is known whether it
 arrived.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 public sealed class SendInvoice(ISqlSession db, IMailer mailer) : IHandler<SendInvoice.Command, Guid> {
     public sealed record Command(Guid InvoiceId) : ICommand;
@@ -29,32 +26,6 @@ public sealed class SendInvoice(ISqlSession db, IMailer mailer) : IHandler<SendI
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-public sealed class SendInvoice(BillingDbContext db, IMailer mailer) : IHandler<SendInvoice.Command, Guid> {
-    public sealed record Command(Guid InvoiceId) : ICommand;
-
-    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
-        if (await db.Invoices.FindAsync([command.InvoiceId], ct) is not { } invoice) return AppError.NotFound("No such invoice.");
-
-        var mail = await mailer.EnqueueAsync(new OutgoingMail {
-            To = invoice.CustomerEmail, Subject = $"Invoice {invoice.Number}", Text = InvoiceText.For(invoice),
-            Attachments = [invoice.ToPdf()]
-        }, new MailSendOptions { OnceKey = $"invoice/{invoice.Id}" }, ct);
-        if (!mail.IsSuccess) return mail.Error;          // no valid address, or too large
-
-        invoice.MailId = mail.Value.Id;
-        await db.SaveChangesAsync(ct);
-        return mail.Value.Id;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 If the handler fails, no mail is sent. If it commits, the mail is sent once, also when the process stops the next moment.
 

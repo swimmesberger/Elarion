@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 using AwesomeAssertions;
-using Elarion.Expressions;
+using Elarion.EntityFrameworkCore.Expressions;
 using Xunit;
 
 namespace Elarion.Tests.Expressions;

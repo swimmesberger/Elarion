@@ -465,7 +465,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
-    public async Task AnEventAndAnActorStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
+    public async Task AnEventAndADurableObjectsStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
         var diagnostics = await AnalyzeAsync(Usings +
             """
             namespace Sample {
@@ -478,7 +478,8 @@ public sealed class JsonContextCoverageAnalyzerTests {
                     [JsonExtensionData] public Dictionary<string, object>? Rest { get; set; }
                 }
 
-                public sealed class StandingActor(Elarion.Actors.IActorState<Standing> state);
+                [Elarion.Abstractions.DurableObjects.DurableObject("standing")]
+                public sealed class CustomerStanding(Elarion.Abstractions.DurableObjects.IDurableObjectContext<string, Standing> self);
             }
             """);
 
@@ -488,7 +489,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
             d.GetMessage().Contains("'ClientMoved' has the event type 'ClientMoved'")
             && d.GetMessage().Contains("'ClientMoved' is a struct"));
         reported.Should().Contain(d =>
-            d.GetMessage().Contains("'StandingActor' has the actor state type 'Standing'")
+            d.GetMessage().Contains("'CustomerStanding' has the durable object state type 'Standing'")
             && d.GetMessage().Contains("[JsonExtensionData]"));
     }
 

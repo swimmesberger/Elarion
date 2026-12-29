@@ -43,6 +43,13 @@ Three questions: where the check runs, what it compares, and what it does with a
    that the database lacks. A unique key the database has beyond the model refuses nothing the model writes and is not
    reported. Views are not compared as EF Core maps them; a model table that is a view in the snapshot is compared for
    columns and types only, as the drift check treats views.
+
+   *Amended 2026-12-28:* of a table the model excludes from its migrations, only the columns the model maps are compared.
+   [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) lets an entity that refers to a user map the
+   accounts' table itself, and the accounts are the stores' table: a context maps the key and perhaps a name, and `db status`
+   failed with a line for each other column. The exclusion is how EF Core says that somebody else keeps the table. A column
+   that is mapped and missing, or of another type, is still a difference. Rejected: map every column of such a table, which a
+   new column of the framework's own stream would then break.
 3. **Names by their real spelling** (ADR-0185): exactly, then the one name that differs only in case. On PostgreSQL such
    a match is itself a difference, because EF Core quotes every name and so reads a table or column that does not exist;
    SQLite compares names without case, quoted or not. A model's table without a schema resolves against the model's

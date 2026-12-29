@@ -24,10 +24,9 @@ where a row *some* users may see is a per-feature decision written at the query.
 unconditional, so Elarion makes it **ambient**: a property of the scope rather than something each
 query and each `Add` has to remember.
 
-This page is the **rows per tenant** level: shared tables with a tenant column, on Elarion.Sql, the
-[SQL tier](#rows-per-tenant-on-the-sql-tier), and on EF Core. For one instance with many tenants the framework
-recommends [a store per tenant](/docs/capabilities/tenant-stores) on the SQL tier, a database or a file per tenant with
-no tenant column at all; the tenant context and its resolver below serve both.
+This page is the **rows per tenant** level: shared tables with a tenant column. For one instance with many tenants the
+framework recommends [a store per tenant](/docs/capabilities/tenant-stores), a database or a file per tenant with no
+tenant column at all; the tenant context and its resolver below serve both.
 A host names it as its database, and registers the tenant context with it:
 
 ```csharp
@@ -41,12 +40,7 @@ builder.AddElarion(elarion => elarion
   decides *which tenant's rows exist at all*; `[ResourceFilter]` decides *which of them this user may see* within that tenant.
 </Callout>
 
-## 1. Mark the entity
-
-One marker, on the record or the entity.
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+## 1. Mark the record
 
 ```csharp
 [SqlRecord("contacts")]
@@ -60,31 +54,12 @@ public sealed partial record Contact {
 
 Leave the tenant property without `required`, so that a handler need not name it.
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-public sealed class Contact : ITenantScoped<Guid> {
-    public Guid Id { get; init; } = Guid.CreateVersion7();
-    public Guid TenantId { get; set; }          // stamped on insert, filtered on read
-    public required string Name { get; set; }
-}
-```
-
-One interface, no attribute, and nothing to declare per query. The property must be settable: the framework stamps it.
-
-</Tab>
-</DataAccessTabs>
-
 The key may be `Guid`, `string`, `int`, or `long` — the same key types `[ResourceFilter]`'s tenant
 rule accepts. A hand-set value is *verified* rather than trusted.
 
 ## 2. Wire it up
 
-How a tenant is *resolved* is transport-neutral and lives in `Elarion`; how it reaches the database is the data tier's.
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
+How a tenant is *resolved* is transport-neutral and lives in `Elarion`; the SQL session brings it to the database.
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
@@ -94,48 +69,9 @@ builder.Services.AddElarionTenantScoping();     // ITenantContext + claim resolv
 The SQL session reads `ITenantContext` itself, so there is nothing else to register. `EnforceTenantRows()` on the same
 builder adds [row-level security](#row-level-security) as a second guard.
 
-</Tab>
-<Tab value="EF Core">
-
-Two registrations and one attribute:
-
-```csharp
-[GenerateDbSets]
-[GenerateElarionTenantScoping]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-```
-
-```csharp
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
-builder.Services.AddElarionTenantScoping();                                   // ITenantContext + claim resolver
-builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // filter value + write stamp
-```
-
-The two registrations may come before `builder.AddElarion(…)` or after it: the context's options are built per
-scope, from every configuration registered by the time the host is built.
-
-<Callout type="warn">
-  Use `UseDbContext` (or `AddDbContext`), **not** `AddDbContextPool`. A pooled context builds its options once, so every
-  scope would serve the *first* scope's tenant — a silent cross-tenant leak. The registration fails
-  fast rather than degrading quietly.
-</Callout>
-
-A host that writes its own `OnModelCreating` can skip the attribute and call
-`modelBuilder.ApplyElarionTenantScoping(this)` as the last statement instead.
-
-</Tab>
-</DataAccessTabs>
-
 ## 3. Write handlers that say nothing about tenancy
 
 That is the point. Neither of these names a tenant, and both are correct:
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 ```csharp
 [Operation("crm.contacts.list")]
@@ -161,75 +97,10 @@ public sealed class CreateContact(ISqlSession db) : IHandler<CreateContact.Comma
 The generated statements add the tenant themselves. A statement written by hand names it, through `TenantRows` or
 `db.TenantId<Guid>()`, and the build warns with `ELSQL068` when a fixed-text one does not.
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation("crm.contacts.list")]
-public sealed class ListContacts(AppDbContext db) : IHandler<ListContacts.Query, Result<Page<ContactDto>>> {
-    public async ValueTask<Result<Page<ContactDto>>> HandleAsync(Query request, CancellationToken ct) =>
-        await db.Contacts                                    // already scoped to the caller's tenant
-            .Where(c => c.Name.Contains(request.Search))
-            .ToKeysetPageAsync(request, RecentContacts.Definition, c => new ContactDto(c.Id, c.Name),
-                cancellationToken: ct);
-}
-
-[Operation("crm.contacts.create")]
-public sealed class CreateContact(AppDbContext db) : IHandler<CreateContact.Command, Result<Guid>> {
-    public async ValueTask<Result<Guid>> HandleAsync(Command request, CancellationToken ct) {
-        var contact = new Contact { Name = request.Name };   // TenantId stamped on save
-        db.Contacts.Add(contact);
-        await db.SaveChangesAsync(ct);
-        return contact.Id;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
-
 ## How it holds
 
-The first two sections below are the EF Core path; [Rows per tenant on the SQL tier](#rows-per-tenant-on-the-sql-tier)
-says what each statement of Elarion.Sql does. [Cached reads](#cached-reads--keyed-by-tenant) hold on both.
-
-### Reads — a named model-level filter
-
-`ApplyElarionTenantScoping` attaches a named EF Core query filter to every tenant-scoped root entity:
-
-```
-e => IsSystemScope(ctx) || e.TenantId == AsGuid(CurrentTenantId(ctx))
-```
-
-It is the one place this repository uses a global query filter, and the
-[archive/restore recipe](/docs/capabilities/archive-restore#why-not-a-global-hasqueryfilter) — which
-argues at length against them — names this exact exception: *a global filter earns its keep when the
-predicate is a security boundary that must hold even when a developer forgets.*
-
-Two properties matter:
-
-- **It fails closed.** The comparison is against a *nullable* key, so an unresolved tenant compares
-  against SQL `NULL` and matches nothing. Comparing against `Guid.Empty` instead would expose every
-  row that happens to carry it.
-- **It is named**, so your own filters on the same entity survive, and a query can drop only this one:
-  `db.Contacts.IgnoreQueryFilters([ElarionTenantScoping.QueryFilterKey])`. Prefer a
-  [system scope](#work-that-spans-every-tenant) — it says so once for a whole unit of work and covers
-  writes too.
-
-### Writes — a stamp and a guard
-
-A `SaveChanges` interceptor closes the other half:
-
-| Change | Behavior |
-|---|---|
-| Insert, tenant unset | Stamped with the tenant in scope |
-| Insert, tenant set by hand | Verified; a different tenant throws |
-| Insert with no tenant resolved | Throws — a row stamped with nothing fails the read filter forever |
-| Update or delete of another tenant's row | Throws, even for an entity attached without being loaded |
-| Changing an existing row's tenant | Throws — a row belongs to one tenant for its whole life |
-
-Violations raise `TenantScopeViolationException`. It is a fault, not an `AppError`: it means the
-isolation was bypassed, which no caller should handle and no client should see explained.
+[Rows per tenant](#rows-per-tenant-on-the-sql-session) says what each statement does with the tenant. An application that still has
+entities on an EF Core context scopes them [there](/docs/capabilities/entity-framework#tenant-scoping), with the same tenant context.
 
 ### Cached reads — keyed by tenant
 
@@ -249,9 +120,9 @@ scope alike.
 [Caching → Tenant isolation](/docs/capabilities/caching#tenant-isolation) explains why there is no
 cache without a tenant, and what this means for cached data that is not tenant-scoped.
 
-## Rows per tenant on the SQL tier
+## Rows per tenant on the SQL session
 
-On the [SQL tier](/docs/capabilities/sql-mapping) `[SqlTenantScoped]` maps the tenant column of a record,
+On the [SQL session](/docs/capabilities/sql-mapping) `[SqlTenantScoped]` maps the tenant column of a record,
 `tenant_id` unless `Column` names another (`[SqlTenantScoped(Column = "workspace")]`). The column is a non-nullable
 `Guid`, `string`, `int` or `long` (`ELSQL066` otherwise); some tables of a module are scoped, others are not.
 
@@ -344,7 +215,7 @@ login runs on purpose. `elarion.tenant` is a setting any login sets for itself, 
 `SET elarion.tenant = '*'`, or another tenant's id, sees those rows; the same holds for SQL injected into a statement,
 which runs as that login. That is the line the [module boundary](/docs/concepts/modules) draws too: the framework stops
 accidental reach, not code that goes around it on purpose, and anything the login can switch, an injected statement
-can switch as well. Against injection, the defense is parameterised SQL: the SQL tier binds every interpolated value as
+can switch as well. Against injection, the defense is parameterised SQL: the session binds every interpolated value as
 a parameter, has no statement built from a string, and warns with `ELSQL042` on text spliced with `Verbatim`. Tenants
 that must stay apart even from the application's own login need a [store per tenant](/docs/capabilities/tenant-stores)
 or a login per tenant.
@@ -353,9 +224,6 @@ or a login per tenant.
 
 Declare it. A background job crossing tenants is legitimate; *silently omitting a filter* is not, and
 the two must not look alike.
-
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
 
 ```csharp
 [Job("sessions.purgeExpired")]
@@ -377,26 +245,6 @@ public sealed partial class PurgeExpiredSessions(ISqlSession db, ITenantContext 
 
 The system scope opens the policy of `EnforceTenantRows()` for the statement, and the suppression says at the statement
 that it names no tenant on purpose.
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Job("sessions.purgeExpired")]
-[Schedule(Cron = "0 3 * * *")]
-public sealed class PurgeExpiredSessions(AppDbContext db, ITenantContext tenant) : IHandler<PurgeExpiredSessions.Command> {
-    public sealed record Command : ICommand;
-
-    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        using var _ = tenant.SystemScope();            // deliberately every tenant — greppable
-        await db.Sessions.Where(s => s.ExpiresAt < DateTimeOffset.UtcNow).ExecuteDeleteAsync(ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 To act as one tenant at a time instead — the usual shape for a per-tenant worker — enter each one (on a store per
 tenant a schedule already runs once in each tenant, see
@@ -445,8 +293,7 @@ on claim ordering.
 
 ### When the tenant is not a claim
 
-Resolution is **synchronous**, because both tiers read the tenant while they build a statement (EF Core's query
-filter during query translation), where nothing can await. If your tenant comes from a membership table, resolve it
+Resolution is **synchronous**, because the tenant is read while a statement is built, where nothing can await. If your tenant comes from a membership table, resolve it
 where awaiting is legal and enter the scope with the result — do not synthesize a claim:
 
 ```csharp
@@ -465,12 +312,11 @@ claim-based default out.
 
 An HTTP operation runs in the request scope, which the application's own middleware shares
 ([Hosting › The request pipeline](/docs/capabilities/hosting#the-request-pipeline)). A middleware ahead of
-`UseElarion()` that touches tenant-scoped state, a user provisioned through an EF Core `SaveChangesAsync` for
-instance, reads the tenant before the principal is seeded, or before the tenant claim exists. That read finds no
+`UseElarion()` that touches tenant-scoped state, one that provisions a user for instance, reads the tenant before the principal is seeded, or before the tenant claim exists. That read finds no
 tenant, and the scope's tenant context keeps no answer from it:
 
-- **A tenant found is kept** for the scope: every later read in the request, the filter's, the stamp's, the
-  handler's, gets the same value without asking the resolver again.
+- **A tenant found is kept** for the scope: every later read in the request, a statement's or the handler's, gets the
+  same value without asking the resolver again.
 - **No tenant found is not kept.** The next read asks the resolver again, so the operation that runs after
   `UseElarion()` sees the tenant of its caller. A resolver must therefore answer "none" cheaply; the claim resolver
   does, by looking at `ICurrentUser.IsAuthenticated` first.
@@ -482,27 +328,16 @@ tenant, and the scope's tenant context keeps no answer from it:
 
 ## What this does not cover
 
-On the Entity Framework Core path, these bypass both legs, exactly as they bypass
-[`[ResourceFilter]`](/docs/concepts/resource-authorization):
-
-- **Raw SQL** (`FromSql`, `SqlQuery`) — scope your own statements.
-- **The [SQL tier](/docs/capabilities/sql-mapping)** scopes its own statements, as
-  [above](#rows-per-tenant-on-the-sql-tier); with `EnforceTenantRows()` the database scopes the EF Core queries too.
-- **The bulk verbs** ([bulk operations](/docs/capabilities/bulk-operations)) — set the tenant on each entity
-  yourself; with `EnforceTenantRows()` the policy checks every row they write.
-- **`ExecuteUpdate`/`ExecuteDelete`** run against the *filtered* query, so they cannot reach another
-  tenant's rows, but they are not stamped or guarded because they never reach `SaveChanges`.
-
-Tenant scoping is application-level isolation unless `EnforceTenantRows()` adds row-level security on the SQL tier's
-tables. Neither is a defence in a threat model where the application itself is untrusted — which is
-the same posture [ADR-0013](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0013-resource-and-data-level-authorization.md) takes for resource
-authorization.
+- **A statement written by hand** that names no tenant reads every tenant's rows. The build warns (`ELSQL068`), and
+  `EnforceTenantRows()` lets the database refuse them.
+- **An untrusted application.** Tenant scoping is isolation in the application unless `EnforceTenantRows()` adds row-level security,
+  and neither defends against code that is not yours. [Resource authorization takes the same
+  position](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0013-resource-and-data-level-authorization.md).
 
 ## Related
 
-- [A store per tenant](/docs/capabilities/tenant-stores) — a database or a file per tenant on the SQL tier
+- [A store per tenant](/docs/capabilities/tenant-stores) — a database or a file per tenant
 - [Resource authorization](/docs/concepts/resource-authorization) — sharing *within* a tenant
-- [Archive & restore](/docs/capabilities/archive-restore) — why global query filters are otherwise rejected
-- [Entity Framework Core](/docs/capabilities/entity-framework) — the generated context and model seams
+- [Entity Framework Core](/docs/capabilities/entity-framework#tenant-scoping) — the entities of a context, per tenant
 - [ADR-0190: The SQL tier scopes rows per tenant](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md) — the predicate, the stamp, row-level security
 - [ADR-0075: Ambient tenant scoping](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0075-ambient-tenant-scoping.md) — the design, the trade-offs, and the alternatives rejected

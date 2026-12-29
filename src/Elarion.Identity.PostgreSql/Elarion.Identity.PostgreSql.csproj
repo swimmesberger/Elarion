@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core Identity on the SQL session, without EF Core (ADR-0288): the user and role stores UserManager, RoleManager and SignInManager need (claims, logins, tokens, two-factor, lockout, passkeys) over PostgreSQL, for an application's own user and role types with their extra columns, with the people directory and the principal directory over the same tables, shipped as a migration stream of its own. The tables are the ones the EF Core Identity model of Elarion creates, so a database that has them is adopted without copying a row. Web-framework-free.</Description>
+    <Description>ASP.NET Core Identity on the SQL session, without EF Core (ADR-0288): the user and role stores UserManager, RoleManager and SignInManager need (claims, logins, tokens, two-factor, lockout, passkeys) over PostgreSQL, for an application's own user and role types with their extra columns, with the people directory and the principal directory over the same tables, shipped as a migration stream of its own. A database whose tables Elarion's earlier EF Core model created, or a stock IdentityDbContext, is taken over without copying a row. Web-framework-free.</Description>
     <PackageTags>elarion;identity;aspnetcore;authentication;postgresql;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

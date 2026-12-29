@@ -75,8 +75,6 @@ public sealed class SyncOrder : IHandler<SyncOrder.Command> { … }           //
 - Given two nodes of which one holds the role, then only that one runs the role's jobs.
 - Given a job of a role that was claimed, when the process loses the role before the job starts, then the job waits
   again, and no attempt was used up.
-- Given a consumer that is an actor with one home or in virtual shards, when an event is published for it, then its
-  delivery runs in the process that holds the actor's role.
 - Given jobs of a role nobody holds, then the jobs without a role behind them start as if those were not there.
 
 ### The jobs of a key run in the order they were enqueued (P1)
@@ -110,8 +108,9 @@ public sealed class SyncOrder : IHandler<SyncOrder.Command> { … }           //
 
 ### Events
 
-[Spec 0127](0127-integration-events-on-the-journal.md) replaces FR-001 to FR-009 and FR-013: an event is kept in a journal
-and delivered through a queue, no longer as jobs.
+[Spec 0127](0127-integration-events-on-the-journal.md) replaces FR-001 to FR-009: an event is kept in a journal and delivered
+through a queue, no longer as jobs. [Spec 0157](0157-actors-in-one-process.md) removed FR-013 and its scenario: a consumer names
+no role, and sends a job or a message to one instead.
 
 - **FR-001**: Publishing an integration event MUST write one job per consumer of the event in the caller's unit of work,
   and nothing when the event has no consumer.
@@ -140,8 +139,6 @@ and delivered through a queue, no longer as jobs.
   holds that role, and MUST look at the role again right before the job runs.
 - **FR-011**: A job whose process lost the role before it ran MUST wait again, due at once, with no attempt used up.
 - **FR-012**: A job of a role nobody holds MUST NOT keep another job from starting.
-- **FR-013**: The delivery to a consumer that names a role MUST be bound to the role resolved when the event is
-  published.
 - **FR-014**: Reading a job MUST tell its role, and the operator page MUST show it.
 
 ### Order

@@ -1,5 +1,5 @@
 using System.Linq.Expressions;
-using Elarion.Abstractions.Authorization;
+using Elarion.EntityFrameworkCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 

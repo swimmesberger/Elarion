@@ -3,7 +3,7 @@ namespace Elarion.Actors;
 /// <summary>
 /// Resolves typed actor facades. Keyed actors are virtual: <c>Get</c> never activates anything —
 /// the activation is created lazily by the first call and passivated after its idle timeout — so a
-/// facade is a cheap, always-valid address, not a live handle.
+/// facade is a cheap, always-valid address, not a live handle. It reaches the actor of this process.
 /// </summary>
 /// <remarks>
 /// The common key types have dedicated overloads so call sites read

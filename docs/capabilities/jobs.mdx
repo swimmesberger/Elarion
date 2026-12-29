@@ -545,7 +545,8 @@ await jobs.EnqueueAsync(new PushFirmware.Command { DeviceId = id }, new JobOptio
 - **Only the holder starts it.** While no process holds the role, the job waits. It uses up no attempt and holds up no
   other job.
 - **The role is checked again right before the job starts.** When it moved to another node meanwhile, the job waits for
-  the new holder. A role that is lost while the job runs does not stop it.
+  the new holder. A role that is lost while the job runs does not stop it. A handler that must stop then asks the lease for its
+  token [`HoldEnded`](/docs/capabilities/coordination#gate-every-cycle); the attempt counts as failed, and the next one, if any is left, waits for the new holder.
 - **The job keeps its role** through a retry and a takeover after a crash, and `JobInfo.Role` tells it. Under
   `WhenWaiting.Replace` and `Merge` the waiting job takes the role of the new enqueue, under `Keep` it keeps its own.
 - **The process needs the role's lease** ([`AddElarionPostgreSqlRoleLease`](/docs/capabilities/coordination)). A role that nobody

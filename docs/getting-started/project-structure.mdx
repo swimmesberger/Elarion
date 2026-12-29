@@ -43,10 +43,8 @@ the host compilation too, so `Program`, the modules, and the trigger can share o
 </Callout>
 
 <Callout type="info">
-  **With EF Core instead.** An application that keeps an EF Core model holds its `[EntityConfiguration]`
-  configurations and the `[GenerateDbSets]` concrete `DbContext` in the application project, which references
-  `Elarion.EntityFrameworkCore`; the host registers the context with `UseDbContext<TContext>(…)`. See
-  [Entity Framework Core](/docs/capabilities/entity-framework).
+  An application that already has an EF Core model puts its context on the same session and moves table by table:
+  [Moving from EF Core](/docs/capabilities/moving-from-ef-core).
 </Callout>
 
 ## Module layout

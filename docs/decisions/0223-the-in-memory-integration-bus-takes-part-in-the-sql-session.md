@@ -9,6 +9,7 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-17)
 - Date: 2026-12-17
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (the registrations with a context and their interceptor are removed)
 - Related: [ADR-0001](0001-event-transaction-phase.md) (integration events are delivered after commit),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (the session is the unit of work on both tiers, and its
   participants), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (part 2, item 3: what

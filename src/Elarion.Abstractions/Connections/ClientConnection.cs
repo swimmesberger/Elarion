@@ -21,9 +21,8 @@ namespace Elarion.Abstractions.Connections;
 /// promotion. Terminating the connection on credential expiry remains adapter policy.
 /// </para>
 /// <para>
-/// A connection is <b>node-local state</b>: the record describes a link this instance holds. Cross-node
-/// addressing composes from single-homed actors and the role-holder proxy, never from replicating these
-/// records.
+/// A connection is <b>node-local state</b>: the record describes a link this instance holds, and no other instance has a
+/// copy. <see cref="IClientCalls"/> reaches a client on whichever node it is.
 /// </para>
 /// </remarks>
 public sealed record ClientConnection {

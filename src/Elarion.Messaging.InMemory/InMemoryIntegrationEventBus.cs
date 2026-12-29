@@ -10,8 +10,7 @@ namespace Elarion.Messaging.InMemory;
 /// buffer for after-commit delivery rather than delivering them inline.
 /// </summary>
 /// <remarks>
-/// Inside a transaction (the SQL session's, or one an EF Core context runs itself) the event waits for the commit;
-/// outside one it goes to the delivery pump at once (see <see cref="EventDispatchScope"/>).
+/// Inside a transaction of the SQL session the event waits for the commit; outside one it goes to the delivery pump at once (see <see cref="EventDispatchScope"/>).
 /// <para>
 /// The publisher's tenant, when its scope has one, travels with the event, and the consumers run in a scope inside that
 /// tenant (ADR-0166). A system scope is not carried: a consumer of an event published across every tenant runs without

@@ -18,6 +18,9 @@ internal sealed class MutableRoleLease : IRoleLease {
         set => _held = () => value;
     }
 
+    // Says how it is at the moment it is asked for; it does not fire later.
+    public CancellationToken HoldEnded => new(!IsHeld);
+
     public string? CurrentHolder => null;
 
     /// <summary>Whether the lease is held is asked at every look.</summary>

@@ -4,26 +4,6 @@ using Elarion.Actors.Runtime;
 
 namespace Elarion.Actors;
 
-/// <summary>How a turn ended, as observed by the cell (the caller's completion is handled inside the item).</summary>
-internal enum ActorTurnOutcome {
-    /// <summary>The turn completed (result, error, or cancellation delivered to the caller).</summary>
-    Completed,
-
-    /// <summary>
-    /// The turn failed with <see cref="ActorSnapshotConcurrencyException"/> and the caller has NOT
-    /// been completed: the cell passivates this stale activation and re-enqueues the item, so the
-    /// turn re-runs once against a fresh activation that loaded the winning snapshot (ADR-0047).
-    /// </summary>
-    SnapshotConflictRetry,
-
-    /// <summary>
-    /// The item reached an activation that an earlier turn had already marked snapshot-conflicted, so
-    /// it did not run there: its state may hold that turn's failed write and its ETag is stale. The cell
-    /// re-enqueues it with the retries, and it runs for the first time on the fresh activation.
-    /// </summary>
-    NotRunOnStaleActivation
-}
-
 /// <summary>
 /// A single queued actor call. Generated facade implementations subclass the result-typed
 /// <see cref="ActorWorkItem{TActor, TResult}"/> per method; application code never touches work
@@ -53,8 +33,7 @@ public abstract class ActorWorkItem<TActor> where TActor : class {
     /// </summary>
     internal abstract CancellationToken InvocationToken { get; }
 
-    internal abstract ValueTask<ActorTurnOutcome> RunAsync(
-        TActor actor, IActorActivation? activation, ActorStateTracker? states, CancellationToken stopping);
+    internal abstract ValueTask RunAsync(TActor actor, IActorActivation? activation, CancellationToken stopping);
 
     internal abstract void TryFail(Exception exception);
 
@@ -105,10 +84,6 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
 
     private CancellationTokenRegistration _stoppingRegistration;
 
-    // Set when a snapshot conflict already consumed this item's one transparent retry. Reset in
-    // Initialize (pooled reuse), NOT between the two attempts of one call.
-    private bool _snapshotRetryAttempted;
-
     // Set for the duration of RunAsync (the cell); null outside a turn. Turn-scoped on purpose: the
     // retention IDisposable it hands out outlives the turn, this reference must not (pooled reuse).
     private IActorActivation? _activation;
@@ -126,7 +101,7 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
     /// Generated stream work items call this inside <see cref="InvokeAsync"/> (race-free: a turn is in
     /// flight, so the cell cannot passivate concurrently) and tie the handle to the enumeration via
     /// <c>ActorStreams.RetainWhileEnumerating</c>. Returns <see langword="null"/> outside a turn.
-    /// Correctness passivations (snapshot conflict) and shutdown ignore retention by design.
+    /// Shutdown ignores retention by design.
     /// </summary>
     protected IDisposable? RetainActivation() {
         return _activation?.Retain();
@@ -144,7 +119,6 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
         _completion = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _invocationCts = null;
         _timeoutArmed = false;
-        _snapshotRetryAttempted = false;
         _actorName = actorName;
         _key = key;
         _timeProvider = timeProvider;
@@ -179,19 +153,18 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
             }, this);
     }
 
-    internal override async ValueTask<ActorTurnOutcome> RunAsync(
-        TActor actor, IActorActivation? activation, ActorStateTracker? states, CancellationToken stopping) {
+    internal override async ValueTask RunAsync(TActor actor, IActorActivation? activation, CancellationToken stopping) {
         _activation = activation;
         // Canceled or timed out while queued: skip execution entirely.
         if (_completion.Task.IsCompleted) {
             Cleanup();
-            return ActorTurnOutcome.Completed;
+            return;
         }
 
         if (stopping.IsCancellationRequested) {
             _completion.TrySetCanceled(stopping);
             Cleanup();
-            return ActorTurnOutcome.Completed;
+            return;
         }
 
         ActorTelemetry.RecordQueueWait(
@@ -199,7 +172,6 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
         using var activity = ActorTelemetry.StartProcess(_actorName, MethodName, _key, _callerContext);
         var startTimestamp = _timeProvider.GetTimestamp();
         var outcome = "ok";
-        var turnOutcome = ActorTurnOutcome.Completed;
         try {
             CancellationToken token;
             if (_invocationCts is null) {
@@ -207,9 +179,6 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
             }
             else {
                 _stoppingToken = stopping;
-                // A retried turn runs on a NEW activation with a new stopping token: drop the
-                // previous attempt's registration before wiring the current one (no-op first time).
-                _stoppingRegistration.Dispose();
                 if (stopping.CanBeCanceled)
                     _stoppingRegistration = stopping.UnsafeRegister(static state =>
                         ((ActorWorkItem<TActor, TResult>)state!)._invocationCts?.Cancel(), this);
@@ -243,36 +212,8 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
                 activity.AddException(ex);
             }
 
-            // The transparent retry only applies to THIS activation's own conflict (provenance =
-            // this scope's state tracker). A conflict re-thrown out of a nested actor call is a
-            // foreign fault: re-running this turn would double-apply its already-committed writes.
-            if (ex is ActorSnapshotConcurrencyException conflict
-                && states is not null && ReferenceEquals(conflict.Origin, states)) {
-                ActorTelemetry.RecordSnapshotConflict(_actorName);
-                // Mark the activation stale BEFORE the caller can observe this turn's outcome: once a
-                // caller has seen the conflict, its next call must reach a fresh activation, never this
-                // one, whose memory still holds the failed write.
-                activation?.MarkSnapshotConflicted();
-                if (!_snapshotRetryAttempted && !_completion.Task.IsCompleted) {
-                    // Greenfield conflict semantics (ADR-0047): the caller is NOT completed. The
-                    // cell passivates this stale activation and re-enqueues the item, so the turn
-                    // re-runs once against a fresh activation that loaded the winning snapshot.
-                    // The call timeout stays armed across both attempts, bounding the whole call.
-                    _snapshotRetryAttempted = true;
-                    outcome = "snapshot_conflict";
-                    turnOutcome = ActorTurnOutcome.SnapshotConflictRetry;
-                }
-                else {
-                    // Second consecutive conflict: live contention or sustained double-hosting —
-                    // now the caller sees it.
-                    outcome = "error";
-                    _completion.TrySetException(ex);
-                }
-            }
-            else {
-                outcome = "error";
-                _completion.TrySetException(ex);
-            }
+            outcome = "error";
+            _completion.TrySetException(ex);
         }
         finally {
             // Record telemetry off this item's fields BEFORE Cleanup, because Cleanup recycles the
@@ -280,15 +221,8 @@ public abstract class ActorWorkItem<TActor, TResult> : ActorWorkItem<TActor> whe
             // _timeProvider). Cleanup must be the last touch of this instance on every path.
             ActorTelemetry.RecordMessage(
                 _actorName, MethodName, outcome, _timeProvider.GetElapsedTime(startTimestamp));
-            if (turnOutcome == ActorTurnOutcome.SnapshotConflictRetry)
-                // The item lives on into its retry: no Cleanup/Recycle, and the queue-wait clock
-                // restarts so the second attempt measures its own re-queue time.
-                _enqueuedTimestamp = _timeProvider.GetTimestamp();
-            else
-                Cleanup();
+            Cleanup();
         }
-
-        return turnOutcome;
     }
 
     internal override void TryFail(Exception exception) {

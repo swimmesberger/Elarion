@@ -24,11 +24,9 @@ public sealed partial class HandlerRegistrationGenerator {
         int BatchSize,
         int MaxAttempts,
         int StartValue,
-        LocationInfo Location,
-        // The role of an entry read as `request`, from `services`; null for a consumer that runs on any node.
-        string? RoleExpression = null);
+        LocationInfo Location);
 
-    internal static readonly DiagnosticDescriptor ConsumeJournalDescriptor = new(
+    private static readonly DiagnosticDescriptor ConsumeJournalDescriptor = new(
         "ELJRN003",
         "[ConsumeJournal] cannot be used",
         "'{0}' cannot consume a journal: {1}",
@@ -67,7 +65,7 @@ public sealed partial class HandlerRegistrationGenerator {
             return Problem($"it takes '{Short(entry)}', an entry of the journal '{Short(journal!)}', and has no [ConsumeJournal], so nothing would "
                            + "ever call it; add [ConsumeJournal(\"name\")]");
         if (consumesEvent)
-            return Problem(ConsumesTwice);
+            return Problem("it has [ConsumeEvent] too, so it would get every event twice; [ConsumeJournal] reads in order, [ConsumeEvent] one by one");
 
         var consumer = ReadJournalConsumer(consume, requestType, location, out var problem);
         return problem is null ? consumer : Problem(problem);
@@ -82,17 +80,8 @@ public sealed partial class HandlerRegistrationGenerator {
         }
     }
 
-    internal const string ConsumesTwice =
-        "it has [ConsumeEvent] too, so it would get every event twice; [ConsumeJournal] reads in order, [ConsumeEvent] one by one";
-
-    /// <summary>
-    /// Reads a <c>[ConsumeJournal]</c> for what takes <paramref name="requestType"/>: a handler, or a method of an actor.
-    /// </summary>
-    /// <returns>
-    /// The consumer, or <see langword="null"/> with the problem of the declaration, which is <see langword="null"/> too when
-    /// the journal has one that is reported already (<c>ELJRN001</c>).
-    /// </returns>
-    internal static JournalInfo? ReadJournalConsumer(AttributeData consume, ITypeSymbol requestType, Location location, out string? problem) {
+    // Null with the problem of the declaration, which is null too when the journal has one that is reported already (ELJRN001).
+    private static JournalInfo? ReadJournalConsumer(AttributeData consume, ITypeSymbol requestType, Location location, out string? problem) {
         problem = null;
         var entry = Unwrap(requestType, BatchDisplay);
         var journal = JournalRegistrationGenerator.JournalOf(entry);
@@ -175,7 +164,6 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"        Start = ({journals}.JournalStart){journal.StartValue.ToString(CultureInfo.InvariantCulture)},");
         sb.AppendLine($"        BatchSize = {journal.BatchSize.ToString(CultureInfo.InvariantCulture)},");
         sb.AppendLine($"        MaxAttempts = {journal.MaxAttempts.ToString(CultureInfo.InvariantCulture)},");
-        if (journal.RoleExpression is not null) sb.AppendLine("        RoleOf = __JournalRoleOf,");
         sb.AppendLine("        OpenAsync = __JournalOpenAsync,");
         sb.AppendLine("        DispatchAsync = __JournalDispatchAsync,");
         sb.AppendLine("    };");
@@ -200,14 +188,6 @@ public sealed partial class HandlerRegistrationGenerator {
 
         sb.AppendLine("    }");
         sb.AppendLine();
-        if (journal.RoleExpression is not null) {
-            sb.AppendLine($"    private static string? __JournalRoleOf(global::System.IServiceProvider services, {journals}.StoredEntry stored)");
-            sb.AppendLine("    {");
-            sb.AppendLine($"        {journal.RoleExpression}");
-            sb.AppendLine("    }");
-            sb.AppendLine();
-        }
-
         AppendDispatchMember(sb, handler, "__JournalDispatchAsync");
     }
 }

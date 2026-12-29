@@ -250,6 +250,12 @@ internal sealed class SqlSession(
         return new RootScope(this, transaction);
     }
 
+    /// <summary>The first unwritten work a participant holds, by name; <see langword="null"/> when none does.</summary>
+    internal string? PendingChanges() {
+        return _participants?.Select(static participant => participant.PendingChanges)
+            .FirstOrDefault(static pending => pending is not null);
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// The session holds no state of its own beyond the transaction, which has rolled back; each participant discards

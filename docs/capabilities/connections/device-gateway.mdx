@@ -105,7 +105,8 @@ var named = await invoker.InvokeNamedAsync(dispatcher, name, decodedRequest, ct)
 
 **User → device.** A UI action arrives as a normal `[Operation]` (over HTTP or the operation wire — `[RequirePermission]`,
 ownership check, `[Auditable]`) and calls the twin facade; the twin talks to the device through its
-captured sink, serialized with everything else in its mailbox:
+captured sink, serialized with everything else in its mailbox. The twin with the connection lives on the node the device is
+connected to, and `Get` answers the twin of the node that asks, so this is the way of an application on one node:
 
 ```csharp
 [Operation("robots.start")]
@@ -121,10 +122,14 @@ var ack = await _channel.InvokeAsync<StartCommand, StartAck>(
     "start", new StartCommand(), new ClientInvokeOptions { Timeout = TimeSpan.FromSeconds(5) }, ct);
 ```
 
-**Live state → every UI.** The twin publishes client events from its hot state (the ephemeral tier), or
-projects committed facts via a method-form `[ConsumeEvent]`; SSE browsers and connection-carried
-subscribers receive identically through the bridge. Durable facts flow as integration events — which can
-come back *into* actors via `[ConsumeEvent]` on actor methods.
+**From another node.** The operation cannot reach the twin there. It asks the device with a
+[client call](/docs/capabilities/connections#on-several-nodes), which finds the connection on whichever node it is, or it
+writes what is to be done as a row. The twin puts what the other nodes must know, such as the last reading, into rows too.
+
+**Live state → every UI.** The twin publishes client events from its hot state (the ephemeral tier); SSE browsers and
+connection-carried subscribers receive identically through the bridge. A durable fact is an integration event the twin
+publishes in a transaction, and handlers consume it. An actor consumes none (`ELACT014`): a delivery reaches one node, which
+need not be the one with the device. The handler writes a row or calls the device.
 
 The hand-written glue per app is the observer (~10 lines) and the codec's routing decision; the
 handshake, registry, lifecycle, per-message scopes, mailbox, and fan-out are all framework. For the
