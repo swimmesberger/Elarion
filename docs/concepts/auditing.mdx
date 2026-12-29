@@ -135,8 +135,8 @@ The trail writes one row of `elarion_audit_log` per audited invocation on the re
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
 EF-free host gets the same trail. Its table is not part of your EF Core model: it is made by the migration stream
 `Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
-with its records. The trail never reads the table (only [verification](#verifying) of a sealed trail does); your audit
-screens read it with a statement or a record of your own.
+with its records. Recording never reads the table. People who operate the application read it with the module `AuditTrail`, and a
+history of your own with `IAuditTrailReader` ([Reading the audit trail](/docs/capabilities/reading-the-audit-trail)).
 
 Attachment is **soft**: without a registered `IAuditTrail` the decorators never attach and the pipeline is
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
