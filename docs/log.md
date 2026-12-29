@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Update**: [ADR-0294](decisions/0294-the-innermost-tenant-scope-wins.md) covers a call in a tenant that writes for no tenant: it saved the caller's unsaved rows under none; [multi-tenancy](capabilities/multi-tenancy.mdx) and [jobs](capabilities/jobs.mdx) say what happens to them
 * **Update**: [receiving webhooks](capabilities/receiving-webhooks.mdx) after a review of the endpoint: a scheme makes the expected signature once per secret, a rename keeps the memory of the ids, and a secret needs 24 bytes. [Spec 0160](../specs/0160-incoming-webhooks.md) has the three rules
 * **Update**: [mail](capabilities/mail.mdx) takes the webhooks of Resend: how to set them up, the event MailComplained, and what a poll cannot see. The plans of [spec 0158](../specs/0158-mail.md) and [spec 0160](../specs/0160-incoming-webhooks.md) say what is stored of a webhook and in which order the handler looks
 * **Creation**: the page [Receiving webhooks](capabilities/receiving-webhooks.mdx): incoming webhooks are built, and [ADR-0313](decisions/0313-a-received-webhook-is-verified-kept-once-and-handled-from-a-queue.md) is no longer marked as not built. The [plan](../specs/0160-incoming-webhooks.plan.md) has what the code does differently, such as an unknown account that is checked like a wrong signature
