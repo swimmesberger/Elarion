@@ -211,9 +211,12 @@ Step 2 depends on nothing. A merge that puts a table into a package that did not
 The channel for hints between nodes (ADR-0300, slice 1) goes before the merges, because it changes files that they move. No step
 blocks a release. Steps 1 to 4 belong into one release if they can, so that an application adapts once.
 
-**Built**: steps 1 to 5, with merges 1 to 11. Merges 12 to 16 belong to the designs they name. ADR-0309 is built and took `Elarion.Actors.PostgreSql` away
-(merge 16). ADR-0300 and ADR-0301 are built: the cache is in `Elarion`, and the four packages of merges 14 and 15 are gone. ADR-0303 is built and took the four EF Core packages away that go; of merge 12, `UnitOfWork`, `Migrations` and `Authorization` still have to
-go into `Elarion.EntityFrameworkCore`, and merge 13 has nothing in its way any more.
+**Built**: every step and every merge; the map above is what `src/` holds, 66 packages with the four of the table. Merges 1 to 11 came with steps 1 to 5.
+The designs behind the others took their packages away: ADR-0309 `Elarion.Actors.PostgreSql` (merge 16), ADR-0300 and ADR-0301 the four packages of
+merges 14 and 15, with the cache now in `Elarion`, and ADR-0303 the four EF Core packages that go. The rest of merge 12 (`UnitOfWork`, `Migrations` and
+`Authorization` into `Elarion.EntityFrameworkCore`) and merge 13 (the in-memory bus into `Elarion`) came last. Merge 12 has one effect beside the
+references: the default that compares a context's model with the schema snapshot in `db status` now comes with every reference to the adapter. It holds
+no table, worker or connection, so ADR-0306 lets it register by reference.
 
 ## Step 3: what blocks a merge
 
@@ -251,8 +254,7 @@ package page and the changelog. Namespaces stay.
 | 15 | gone | ClientEvents.PostgreSql, Settings.PostgreSql | with ADR-0300 |
 | 16 | gone | Actors.PostgreSql | with ADR-0309 |
 
-Merges 1 to 10 take away 21 packages and depend on no other design. 12 to 16 take away 13; whoever builds the design they name removes
-the package. Until then its packages keep their names.
+Merges 1 to 10 take away 21 packages and depend on no other design. 12 to 16 take away 13 and waited for the designs they name.
 
 Merges 1 and 3 were tried on a copy of the repository, with the audit trail in merge 3. `Elarion.Sql.PostgreSql` compiled with no error once the shared source was
 not included twice. The other merges were not compiled. A script that merges the project graph, with the edges of step 3 gone, finds no cycle, and

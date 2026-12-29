@@ -1318,7 +1318,7 @@ the upgrade. The second step comes before every other: put each context on the s
   `Microsoft.Extensions.Hosting`), an install test over HTTP, and a requirements test that writes the list into its
   README between `<!-- elarion:host-requirements -->` markers. A module made from an earlier template keeps working;
   to adopt the change, take the template's `ReferenceHost.cs`, `RequirementsTests.cs` and README block.
-- **A module's EF Core context takes its provider from the host** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+- **A module's EF Core context takes its provider from the host** (`Elarion.EntityFrameworkCore`,
   ADR-0203, spec 0052). A packaged module registered its context with
   `AddElarionDbContext<T>((options, connection) => options.UseNpgsql(connection))`, so it chose the database's EF Core
   provider, referenced its package, and could not be composed by a host on SQLite. The host now names the provider
@@ -1415,7 +1415,7 @@ the upgrade. The second step comes before every other: put each context on the s
   form `setIssue` and `schema`. No new runtime dependency. See
   [Pickers](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#pickers).
 - **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Sql`,
-  `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
+  `Elarion.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
   SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the
   EF model, and nothing compared them. The drift check now compares each registered context's design-time model with
   the snapshot, for every table both describe: a column one side lacks or spells otherwise (on PostgreSQL a name that
@@ -1458,14 +1458,14 @@ the upgrade. The second step comes before every other: put each context on the s
   parameter is not reported. Give the member an initializer or make it nullable to make it optional, or mark it
   `required` so a call without it is refused. See
   [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elrpc--operation-generation).
-- **From `EnsureCreated` to a migration stream** (`Elarion.Sql`, `Elarion.Migrations.EntityFrameworkCore`,
+- **From `EnsureCreated` to a migration stream** (`Elarion.Sql`, `Elarion.EntityFrameworkCore`,
   ADR-0188). An EF Core application whose schema came from `Database.EnsureCreated()` had no way onto the migration
   plan but a throwaway program. `dotnet run -- migration add create_schema --from-dbcontext AppDbContext` now writes
   the context's create script (what `Database.GenerateCreateScript()` writes) as `Migrations/V{timestamp}__create_schema.sql`
   of the application's stream, or of a module's with `--stream`, without opening a connection; it refuses to write it
   twice or onto a stream that has versioned steps, where `--kind B` writes it as a baseline script instead.
   `dotnet run -- db baseline <version> [--stream <name>]` marks a database whose tables exist as being at that version
-  (`BaselineAsync`), so the script never runs there. The option needs `Elarion.Migrations.EntityFrameworkCore`, which
+  (`BaselineAsync`), so the script never runs there. The option needs `Elarion.EntityFrameworkCore`, which
   registers the generator through `builder.AddElarion(…)` (or `services.AddEntityFrameworkCreateScripts()`); the seam is
   the new `IModelScriptGenerator` of `Elarion.Sql`. The Billing sample now creates its schema from such a script
   instead of a hosted `EnsureCreated`. See
@@ -1587,7 +1587,7 @@ the upgrade. The second step comes before every other: put each context on the s
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
 - **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
-  `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Testing`, ADR-0172, ADR-0248, spec 0089).
+  `Elarion.EntityFrameworkCore`, `Elarion.Testing`, ADR-0172, ADR-0248, spec 0089).
   `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
   `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
@@ -1690,7 +1690,7 @@ the upgrade. The second step comes before every other: put each context on the s
   `DropStoresAsync`, and `ITenantStoreProvider` gains `CreateTools`. `db status` on a store per tenant now checks every
   active tenant's store as well as the catalog. See
   [Commands on a store per tenant](https://elarion.wimmesberger.dev/docs/reference/commands#on-a-store-per-tenant).
-- **The in-memory integration bus carries the publisher's tenant** (`Elarion.Messaging.InMemory`, ADR-0166, spec
+- **The in-memory integration bus carries the publisher's tenant** (`Elarion`, ADR-0166, spec
   0037). An integration event published in a scope inside a tenant is delivered to consumers in a scope inside the same
   tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,
   it ran without a tenant and was refused there. A system scope is not carried. See
@@ -2046,7 +2046,7 @@ the upgrade. The second step comes before every other: put each context on the s
 - **SQLite and EF Core classify their concurrency failures**: `AddElarionSqlite` answers a busy or locked SQLite
   database as `concurrency.locked`, on the SQL tier and for an EF Core context on SQLite, and `AddElarionDbContext`
   classifies `DbUpdateConcurrencyException` as a stale row.
-- **One unit of work per request scope: the SQL session** (`Elarion.Sql`, `Elarion.EntityFrameworkCore.UnitOfWork`,
+- **One unit of work per request scope: the SQL session** (`Elarion.Sql`, `Elarion.EntityFrameworkCore`,
   ADR-0142, spec 0015). Registering the database (`AddElarionPostgreSql`, `AddElarionSqlite`,
   `AddElarionSqlDatabase`) registers the scoped session as `ISqlSession`, as the `IUnitOfWork` and as the new
   `ISqlSessionEnlistment`. `AddElarionDbContext<TContext>((options, connection) => …)` registers an EF Core context on
@@ -2272,7 +2272,7 @@ the upgrade. The second step comes before every other: put each context on the s
   `workflow.input_unreadable`, and goes on when a node of a build that reads it starts. **Breaking**: let an alert on failed runs watch
   stalled ones too. See
   [Deploying while runs are in flight](https://elarion.wimmesberger.dev/docs/capabilities/workflows#deploying-while-runs-are-in-flight).
-- **Fewer packages: one per feature, its store included** (spec 0154, ADR-0305) **[BREAKING]**. 21 packages went into the one they serve, and two
+- **Fewer packages: one per feature, its store included** (spec 0154, ADR-0305) **[BREAKING]**. 25 packages went into the one they serve, and two
   have a new name. Namespaces, types, registration methods, migration streams, tables and configuration keys stay as they are, so code
   compiles once the references are replaced, and an existing database has nothing to migrate.
 
@@ -2288,6 +2288,8 @@ the upgrade. The second step comes before every other: put each context on the s
   | `Elarion.DataProtection.PostgreSql` | `Elarion.DataProtection` |
   | `Elarion.Connections.PostgreSql`, `Elarion.Connections.Tcp` | `Elarion.Connections` |
   | `Elarion.Blobs.Tus` | `Elarion.Blobs.AspNetCore` |
+  | `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Migrations.EntityFrameworkCore`, `Elarion.Authorization.EntityFrameworkCore` | `Elarion.EntityFrameworkCore` |
+  | `Elarion.Messaging.InMemory` | `Elarion` |
   | `Elarion.Testing.Sql`, `Elarion.Connections.Simulation` | `Elarion.Testing` |
   | `Elarion.Connections.AspNetCore.Simulation` | `Elarion.Testing.AspNetCore` |
   | `Elarion.Auditing.PostgreSql` (new name) | `Elarion.Auditing` |
@@ -2295,6 +2297,13 @@ the upgrade. The second step comes before every other: put each context on the s
 
   Remove an old reference also where the new package is there already: the old one stays on nuget.org at its last version and brings
   the same types a second time. `Elarion.AppPasswords` and `Elarion.WebDav` now bring `Npgsql`. See [Packages](https://elarion.wimmesberger.dev/docs/reference/packages).
+
+  Two of the moves show beyond the references:
+  - **`db status` compares the model of every EF Core context the host registers** with the schema snapshot, and fails on a difference. Until now it
+    did so only with `Elarion.Migrations.EntityFrameworkCore` referenced. Correct the model or the script it names; see
+    [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
+  - **The in-memory event bus no longer brings `Elarion.Sql`.** A project that used the SQL session and had it only through
+    `Elarion.Messaging.InMemory` references `Elarion.Sql` itself. The host still names the bus with `AddElarionInMemoryEventBus()`.
 - **A store is registered because it is used, not because its package is referenced** (spec 0155, ADR-0306) **[BREAKING]**. An attribute
   (`[Idempotent]`, `[Auditable]`, `[Job]`, `[Queue]`, a declared setting, a filter with `Shared = true`) or a constructor parameter
   (`IJobs`, `IQueue<T>`, `ISettingsManager`, `IAppPasswords`, `IDevices`, …) on a type of a composed module, a kernel service or a class
@@ -2408,7 +2417,7 @@ the upgrade. The second step comes before every other: put each context on the s
 
   `[ResourceFilter<T>]`, `[RequireResource]`, `[SqlTenantScoped]`, `SqlSortMap<T>` and `ISqlPrincipalDirectory<TKey>` did not move. An
   application on the SQL session changes nothing.
-- **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152,
+- **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore`, spec 0152,
   ADR-0303) **[BREAKING]** for a context registered with `UseDbContext` or `AddElarionDbContext`. `db.Database.BeginTransactionAsync()`
   throws and names `IUnitOfWork.BeginAsync`: the session, the framework's stores and the other contexts were never in such a transaction.
   Begin the unit of work, or let the command's own transaction do it. `Database.EnsureCreated()` and `Database.Migrate()` throw as well;
@@ -2479,7 +2488,7 @@ the upgrade. The second step comes before every other: put each context on the s
   null, in place of a `bool`; `RemoveHeldAsync` returns one owner for each deleted one, in place of their number; the new `FindManyAsync`
   reads the app passwords with the given ids in one statement, each as `FindByHashAsync` does. `IAppPasswords` stays as it is.
   `Elarion.AppPasswords` now depends on `Elarion`.
-- **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before
+- **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before the namespace
   `Elarion.EntityFrameworkCore.UnitOfWork`), because the unit of work's `RunEachInTransactionAsync` answers with it too.
   Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing.
 - **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0275) **[BREAKING]** for an
@@ -2500,7 +2509,7 @@ the upgrade. The second step comes before every other: put each context on the s
   - **Attempts:** a postponed start does not count in `JobInfo.Attempts` and `IJobContext.Attempt`, and
     `IJobContext.Attempt` starts at 1 again after an operator's retry.
 - **Integration events are kept in a journal and delivered to each consumer on its own** (`Elarion.Messaging.Journals`,
-  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion.Messaging.InMemory`, `Elarion.Testing`, spec 0127,
+  new; `Elarion.Abstractions`, `Elarion.Generators`, `Elarion`, `Elarion.Testing`, spec 0127,
   ADR-0275) **[BREAKING]**. A host that references the package and has a SQL database has a durable `IIntegrationEventBus`
   without registering one. A publish appends one entry in the caller's transaction, whoever listens; each `[ConsumeEvent]`
   consumer reads it from a position of its own and gets it as a message of the queue `events`. No publisher and no consumer
@@ -2704,7 +2713,7 @@ the upgrade. The second step comes before every other: put each context on the s
     bounded by the limit.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
-  `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
+  `Elarion.EntityFrameworkCore`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
   module boundaries of ADR-0172. The SQL session, the one-shot sessions and transactions and an EF Core context no
   longer switch the connection's role to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`), and
   nothing records which module's code runs: a module contract resolves to the implementation its module registered, a
@@ -3008,7 +3017,7 @@ the upgrade. The second step comes before every other: put each context on the s
   `OffsetPage<T>` itself sets both. `OffsetPage<T>.Empty` is gone, since it could not know a size: build the empty
   page with the request's page and size, or let the paging call answer it.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
-  (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
+  (`Elarion`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a
   unit of work (a command, by default) to deliver an event with its writes or not at all. New
   `AddElarionInMemoryEventBus()` overloads register both planes without naming a context.
@@ -3305,12 +3314,12 @@ the upgrade. The second step comes before every other: put each context on the s
   repository adds the member; a custom `IMigrationRunner` may implement `RunRepeatableStepsAsync`, whose default
   throws `NotSupportedException`.
 - **BREAKING: `RowLockMode` moves to `Elarion.Abstractions.Coordination`, and the mode of a row lock is always
-  written** (`Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0151, spec 0024). Import
+  written** (`Elarion.EntityFrameworkCore`, ADR-0151, spec 0024). Import
   `Elarion.Abstractions.Coordination` where code names `RowLockMode`. `LockRowAsync<T>(id, ct)` without a mode, a
   `RowLockOptions` without `Mode`, and `LockRowsAsync` without a mode or options no longer build: write
   `RowLockMode.NoKeyUpdate` for a row that is changed next, `RowLockMode.Update` (the former default) for one that is
   deleted or whose key changes. `LockRowsAsync(ids, mode, ct)` is new.
-- **The EF Core lock helpers accept SQLite** (`Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0151). Inside an EF Core
+- **The EF Core lock helpers accept SQLite** (`Elarion.EntityFrameworkCore`, ADR-0151). Inside an EF Core
   transaction on SQLite they hold through the transaction's write lock: `LockRowAsync` still answers whether a visible
   row has the key, the advisory locks return and `TryAdvisoryLockAsync` answers `true`. Outside a transaction they are
   refused, and every provider other than PostgreSQL and SQLite still is.
@@ -3407,7 +3416,7 @@ the upgrade. The second step comes before every other: put each context on the s
   `EfCoreDeviceKeyStore<TDbContext>`, `EfCoreDevicePairingCodeStore<TDbContext>`, `DeviceKeyEntity`,
   `DevicePairingCodeEntity`, `DeviceIdentityEntitySql` and `ELDEV001`. The stores keep their tables on PostgreSQL.
 - **BREAKING: the resource-grants store and point check move to `Elarion.Sql.PostgreSql`, written once
-  against the SQL session** (ADR-0145, spec 0018). `Elarion.Authorization.EntityFrameworkCore` keeps the filter check
+  against the SQL session** (ADR-0145, spec 0018). `Elarion.EntityFrameworkCore` keeps the filter check
   (`AddElarionResourceFilterCheck`) and the read side of the `[ResourceFilter] Shared` rule (`IResourceGrantSource`,
   `ResourceGrantEntity`). Removed, without an alias: `AddElarionResourceAuthorization<TDbContext>()`,
   `EfCoreResourceGrantStore<TDbContext>`, `[GenerateElarionResourceGrants]` with its bundled generator
@@ -3588,7 +3597,7 @@ the upgrade. The second step comes before every other: put each context on the s
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
-- **`RunEachInTransactionAsync` and the advisory locks of a `DbContext`** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152, ADR-0303)
+- **`RunEachInTransactionAsync` and the advisory locks of a `DbContext`** (`Elarion.EntityFrameworkCore`, spec 0152, ADR-0303)
   **[BREAKING]**. Put the context on the session first, with `UseDbContext<T>` in place of `AddDbContext<T>`. Without that the replacement
   below reports its items as committed and the rows of the context are not written. Then:
 
@@ -3630,7 +3639,7 @@ the upgrade. The second step comes before every other: put each context on the s
   method read as an empty array, so run `UPDATE … SET tags = '[]' WHERE tags = ''` once. On PostgreSQL EF Core's own mapping is
   `text[]`, another column type: keep the column with a value converter and comparer of your own, or change its type in a script. On the
   SQL session a `[SqlJson] string[]` property reads the old column.
-- **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion.Messaging.InMemory`, spec 0152,
+- **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion`, spec 0152,
   ADR-0303) **[BREAKING]** for a host that named a context. Put that context on the session first, with `UseDbContext<T>` in place of
   `AddDbContext<T>`: an event published in a transaction of a context off the session is now delivered at once, also when that transaction
   rolls back. Then `AddElarionInMemoryEventBus<TContext>()` becomes `AddElarionInMemoryEventBus()`, and
@@ -3887,7 +3896,7 @@ the upgrade. The second step comes before every other: put each context on the s
   reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
   had could read every message that ran. Each now reads that one row. Nothing to change in an application.
 - **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
-  (`Elarion.Sql`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
+  (`Elarion.Sql`, `Elarion.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor and a durable object get a service by its key** (`Elarion.Generators`, ADR-0323). `[FromKeyedServices("printer")] IRoleLease` in
@@ -3950,7 +3959,7 @@ the upgrade. The second step comes before every other: put each context on the s
   now written in the caller's tenant. Outside one the call commits on its own and leaves them unsaved; call `SaveChangesAsync`.
   To find rows stored that way, look for an empty tenant column (`00000000-…` for a `Guid`). See
   [Work that spans every tenant](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#work-that-spans-every-tenant).
-- **The tenant of `EnforceTenantRows()` stays set after a failed save or a refused retry** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+- **The tenant of `EnforceTenantRows()` stays set after a failed save or a refused retry** (`Elarion.EntityFrameworkCore`,
   `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
   back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
   tenant entered before.
@@ -4064,7 +4073,7 @@ the upgrade. The second step comes before every other: put each context on the s
   and the connection is free within milliseconds. Inside the session's transaction or an ambient `TransactionScope` it
   still reads the rest, because PostgreSQL aborts the transaction a cancelled statement ran in. See
   [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
-- **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+- **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore`,
   ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
   enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran
   with no `elarion.tenant` and saw no row; one on a connection the session had opened ran in the tenant of the session's
@@ -4082,7 +4091,7 @@ the upgrade. The second step comes before every other: put each context on the s
   rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
   always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
   unchanged.
-- **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
+- **The in-memory integration bus delivers on a host without EF Core** (`Elarion`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed
   in this scope". The buffer now takes part in the session's transaction: a commit delivers, a rollback drops, and a
@@ -4090,12 +4099,12 @@ the upgrade. The second step comes before every other: put each context on the s
   A context enlisted in the session still delivers each event once. Without a database (`UseInMemory()`) an event is
   delivered at once. The package now references `Elarion.Sql`.
 - **A cancellation right after a commit no longer loses the in-memory integration events of that commit**
-  (`Elarion.Messaging.InMemory`, ADR-0223). The hand-over to the delivery pump took the caller's token, on the EF Core
+  (`Elarion`, ADR-0223). The hand-over to the delivery pump took the caller's token, on the EF Core
   path as well. A client that disconnected the moment its transaction committed therefore made the commit throw
   `TaskCanceledException`, with the rows committed and the event never delivered. The hand-over after a commit now
   ignores the caller's token. A publish outside a transaction still honours it.
 - **A consumer that publishes into a full delivery channel no longer stops in-memory delivery**
-  (`Elarion.Messaging.InMemory`, ADR-0223). The pump is the channel's only reader and awaits each consumer, so a
+  (`Elarion`, ADR-0223). The pump is the channel's only reader and awaits each consumer, so a
   consumer that waited for room waited for itself. Every later event stalled until a restart, and stopping the host
   waited for its shutdown timeout. Such an event now goes to an overflow the pump drains, so nothing a consumer
   commits is lost.
@@ -4142,7 +4151,7 @@ the upgrade. The second step comes before every other: put each context on the s
   compared).`, like the database's own line; it is not a `model` line and does not fail `db status`. See
   [db status](https://elarion.wimmesberger.dev/docs/reference/commands#db-status).
 - **`migration add --from-dbcontext` refuses a create script that lacks tables the snapshot records** (`Elarion.Sql`,
-  `Elarion.Migrations.EntityFrameworkCore`, ADR-0188, spec 0023, FR-027). After some tables moved to the SQL tier, the
+  `Elarion.EntityFrameworkCore`, ADR-0188, spec 0023, FR-027). After some tables moved to the SQL tier, the
   context no longer mapped them, and `--kind B` silently wrote a baseline script without them: a new database built
   from it lacked tables the schema snapshot describes. When a snapshot records the stream, the command now compares the
   tables the script creates with the tables and views the snapshot records for that stream and, when the script lacks
@@ -4228,7 +4237,7 @@ the upgrade. The second step comes before every other: put each context on the s
 - **A host without `Elarion.JsonRpc` compiles** (`Elarion`): the bootstrapper writes the MCP tool table only when the
   host references `Elarion.JsonRpc`, whose types describe it. A host with no transport package, such as a worker or a
   module's test host, failed to compile with `CS0234` on `Elarion.JsonRpc`.
-- **EF Core migrations on the SQL session are discovered** (`Elarion.Migrations.EntityFrameworkCore`): the plan
+- **EF Core migrations on the SQL session are discovered** (`Elarion.EntityFrameworkCore`): the plan
   disposes the scope it discovers a context's migrations in asynchronously, so a context registered with
   `AddElarionDbContext`, which lives on the SQL session, no longer fails discovery.
 - **The Web Push VAPID key pair lives in the tenant catalog** (`Elarion.WebPush`, ADR-0160): it is one pair for

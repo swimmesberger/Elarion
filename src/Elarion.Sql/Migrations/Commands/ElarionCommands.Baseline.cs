@@ -43,7 +43,7 @@ internal static partial class ElarionCommands {
         if (generators.Count == 0)
             throw new CommandException(
                 "migration add --from-dbcontext needs the generator of EF Core create scripts: reference "
-                + "Elarion.Migrations.EntityFrameworkCore, which builder.AddElarion(…) then registers (or call "
+                + "Elarion.EntityFrameworkCore, which builder.AddElarion(…) then registers (or call "
                 + "services.AddEntityFrameworkCreateScripts()).",
                 Failure);
 

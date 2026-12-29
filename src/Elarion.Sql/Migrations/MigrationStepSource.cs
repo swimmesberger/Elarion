@@ -3,7 +3,7 @@ namespace Elarion.Migrations;
 /// <summary>
 /// Contributes steps to the migration plan (ADR-0081). The plan merges the steps of every source into one
 /// version-ordered sequence; built-in sources are embedded SQL scripts (<see cref="MigrationOptions.AddScripts"/>)
-/// and <see cref="ICodeMigration"/> implementations, and <c>Elarion.Migrations.EntityFrameworkCore</c> adds
+/// and <see cref="ICodeMigration"/> implementations, and <c>Elarion.EntityFrameworkCore</c> adds
 /// EF Core migrations. A source is discovered on every run and must be side-effect free.
 /// </summary>
 public interface IMigrationStepSource {

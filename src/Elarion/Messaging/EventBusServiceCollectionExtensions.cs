@@ -15,9 +15,9 @@ public static class EventBusServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Domain events are dispatched inline within the caller's DI scope, so this tier is EF-agnostic. The integration
-    /// (Plane B) tier is registered separately: the durable bus of
-    /// <c>Elarion.Messaging.Journals</c> or the in-memory integration bus in <c>Elarion.Messaging.InMemory</c>. Generated event consumer
-    /// descriptor registration must still be called separately.
+    /// (Plane B) tier is registered separately: the durable bus of <c>Elarion.Messaging.Journals</c>, or the in-memory
+    /// integration bus with <c>AddElarionInMemoryEventBus()</c>. Generated event consumer descriptor registration must
+    /// still be called separately.
     /// </remarks>
     public static IServiceCollection AddElarionDomainEventBus(this IServiceCollection services) {
         services.TryAddSingleton<EventSubscriptionRegistry>();

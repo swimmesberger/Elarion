@@ -4,7 +4,7 @@ namespace Elarion.Migrations;
 /// The drift check of a model (ADR-0192): an EF Core context that still maps tables the plan's scripts create, compared
 /// with the schema snapshot, which is the truth about the database. <c>db status</c> and <c>db snapshot</c> run it for every
 /// context the application registers; a test calls <c>EntityFrameworkSchemaDrift.Compare</c> of
-/// <c>Elarion.Migrations.EntityFrameworkCore</c>, or <see cref="CompareModel(SchemaSnapshot, SchemaSnapshot, string)"/> with a
+/// <c>Elarion.EntityFrameworkCore</c>, or <see cref="CompareModel(SchemaSnapshot, SchemaSnapshot, string)"/> with a
 /// model a describer wrote.
 /// </summary>
 public static partial class SchemaDrift {

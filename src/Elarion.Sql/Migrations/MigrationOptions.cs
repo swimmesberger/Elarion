@@ -129,7 +129,7 @@ public class MigrationOptions {
 
     /// <summary>
     /// Adds a step source whose steps join the plan next to the embedded scripts — the extension point
-    /// <c>Elarion.Migrations.EntityFrameworkCore</c> uses to contribute EF Core migrations.
+    /// <c>Elarion.EntityFrameworkCore</c> uses to contribute EF Core migrations.
     /// </summary>
     /// <param name="source">The step source.</param>
     /// <returns>The same options instance for chaining.</returns>

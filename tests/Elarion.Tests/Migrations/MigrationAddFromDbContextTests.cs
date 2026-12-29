@@ -233,7 +233,7 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         var (exitCode, output) = await RunAsync(withoutGenerator, At(9, 15, 0),
             "migration", "add", "x", "--from-dbcontext", nameof(ShopDbContext));
         exitCode.Should().Be(1, output);
-        output.Should().Contain("Elarion.Migrations.EntityFrameworkCore");
+        output.Should().Contain("Elarion.EntityFrameworkCore");
         Directory.Exists(_contentRoot).Should().BeFalse();
     }
 

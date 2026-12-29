@@ -13,7 +13,7 @@ A plan is made of typed **steps** contributed by step **sources**:
 | --- | --- | --- |
 | `sql` | Embedded scripts | `V{version}__{description}.sql` (once, ordered), `R__{description}.sql` (repeatable) and `B{version}__{description}.sql` (a baseline script, new databases only) |
 | `code` | `ICodeMigration` implementations | A C# class with a `Version`, discovered at compile time |
-| `ef` | EF Core migrations (`Elarion.Migrations.EntityFrameworkCore`) | The `20260713093000_AddDevices` migrations of a `DbContext` |
+| `ef` | EF Core migrations (`Elarion.EntityFrameworkCore`) | The `20260713093000_AddDevices` migrations of a `DbContext` |
 
 The runner merges **every** step of **every** source into **one version-ordered sequence**, runs it under
 **one lock** and records it in **one history table**. That is what makes an *expand → backfill → contract*
@@ -48,7 +48,7 @@ Pick the packages that match your app:
 | Your app | Packages | Steps |
 | --- | --- | --- |
 | On the SQL session | `Elarion.Sql` + a provider (`Elarion.Sql.PostgreSql` / `Elarion.Sql.Sqlite`) | SQL scripts + code steps |
-| Has EF Core migrations | The same, plus `Elarion.Migrations.EntityFrameworkCore` | EF migrations + SQL scripts + code steps |
+| Has EF Core migrations | The same, plus `Elarion.EntityFrameworkCore` | EF migrations + SQL scripts + code steps |
 | Either, with real deploy infrastructure | Bundles / `migrations script --idempotent` / Flyway in CI | Replace the tool, don't grow the default |
 
 An application with EF Core migrations does **not** call `Database.MigrateAsync()` — it runs the one runner, with its
@@ -253,7 +253,7 @@ Notes:
 - **EF migrations are transactional steps.** An operation EF marks `suppressTransaction` (for example
   `CREATE INDEX CONCURRENTLY`) cannot run in the plan's transaction; put it in a
   `-- elarion: no-transaction` SQL script with a version between the surrounding steps.
-- The step source needs `Elarion.Migrations.EntityFrameworkCore` (which brings
+- The step source is in `Elarion.EntityFrameworkCore` (which brings
   `Microsoft.EntityFrameworkCore.Relational`) and supports providers whose migration script is a plain
   statement batch — PostgreSQL and SQLite. An application without EF Core never references it.
 - Do not also call `Database.Migrate()`/`MigrateAsync()` at startup — two runners over one set of
@@ -926,8 +926,8 @@ The snapshot is the truth; the model is what follows it.
   on a difference (`model` lines), so the pipeline that runs it catches a script the model did not follow, or a model
   changed without a script. A context without a difference gets one line instead,
   `AppDbContext matches the schema snapshot (9 table(s) compared).`, so the output shows that it was compared.
-  `db snapshot` prints the same lines against the snapshot it wrote, without failing. It
-  needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` registers; no database is asked.
+  `db snapshot` prints the same lines against the snapshot it wrote, without failing. A
+  host that references `Elarion.EntityFrameworkCore` has it through `builder.AddElarion(…)`; no database is asked.
 - **What.** For each table the model and the snapshot both describe: a column one side lacks (a renamed column is
   two lines), a table or column the model spells otherwise, the type, the nullability, the primary key, and a unique
   key the model declares that the database lacks. Names are matched by their real spelling; on PostgreSQL a name that
@@ -1057,7 +1057,7 @@ An EF Core application that never used EF Core's migrations builds its schema wi
 changes it with code of its own. It moves onto the plan without touching a deployed database
 ([ADR-0188](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md)):
 
-1. **Write the create script.** Reference `Elarion.Migrations.EntityFrameworkCore` in the host (with
+1. **Write the create script.** Reference `Elarion.EntityFrameworkCore` in the host (with
    `builder.AddElarion(…)` that is all; a host without it calls `services.AddEntityFrameworkCreateScripts()`), then:
 
    ```bash

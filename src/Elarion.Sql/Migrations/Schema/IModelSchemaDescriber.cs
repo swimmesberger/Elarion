@@ -4,7 +4,7 @@ namespace Elarion.Migrations;
 /// Describes the tables a model the application registers maps, for the drift check of a model against the schema
 /// snapshot (ADR-0192): after some tables moved to the SQL tier, an EF Core <c>DbContext</c> and the snapshot describe the
 /// same tables, and <c>db status</c> and <c>db snapshot</c> compare the two. The migration plan knows no model;
-/// <c>Elarion.Migrations.EntityFrameworkCore</c> registers the describer for EF Core's <c>DbContext</c>.
+/// <c>Elarion.EntityFrameworkCore</c> registers the describer for EF Core's <c>DbContext</c>.
 /// </summary>
 /// <remarks>
 /// The commands look for models among the service types of the application's registrations, resolve each from a scope of
