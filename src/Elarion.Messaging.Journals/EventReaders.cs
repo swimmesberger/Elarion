@@ -26,33 +26,36 @@ internal sealed class EventReaders(EventCatalog events, IElarionJsonSerializatio
             Journal = consumer.Event.Journal,
             EntryNames = [consumer.Event.Name, .. consumer.Event.Aliases],
             BatchSize = BatchSize,
-            OpenAsync = static (_, entries, _) => new ValueTask<object>(entries),
+            // Only a consumer that names a role by the event reads it here; one this build cannot read then waits, as its delivery
+            // would.
+            OpenAsync = (_, entries, _) => new ValueTask<object>(entries.Select(entry => new EventEntry(entry,
+                consumer.Subscription.ResolveDeliveryRole is null ? null : consumer.Event.Read(entry.Body, json.Options))).ToArray()),
             DispatchAsync = async (services, entries, ct) => {
-                await SendAsync(services, consumer, (IReadOnlyList<StoredEntry>)entries, json, ct).ConfigureAwait(false);
+                await SendAsync(services, consumer, (EventEntry[])entries, ct).ConfigureAwait(false);
                 return null;
             }
         })
     ];
 
-    private static async ValueTask SendAsync(IServiceProvider services, EventConsumer consumer, IReadOnlyList<StoredEntry> entries,
-        IElarionJsonSerialization json, CancellationToken ct) {
+    private static async ValueTask SendAsync(IServiceProvider services, EventConsumer consumer, EventEntry[] entries,
+        CancellationToken ct) {
         await using var unit = await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         // First, so one whose entries another node has by now writes nothing.
         await services.GetRequiredService<IMessageContext>().CompleteAsync(ct).ConfigureAwait(false);
         var name = EventDeliveries.NameOf(consumer.Subscription.Name);
         await services.GetRequiredService<IQueueStore>().EnqueueManyAsync([
-            .. entries.Select(entry => new StoredMessage {
-                Id = entry.MessageId, Name = name, Queue = EventDeliveries.Queue, Body = EventDelivery.Write(entry.Id, entry.Body),
-                Role = RoleOf(services, consumer, entry, json), TraceParent = entry.TraceParent
+            .. entries.Select(read => new StoredMessage {
+                Id = read.Entry.MessageId, Name = name, Queue = EventDeliveries.Queue, Body = EventDelivery.Write(read.Entry.Id, read.Entry.Body),
+                Role = RoleOf(services, consumer, read.Event), TraceParent = read.Entry.TraceParent
             })
         ], ct).ConfigureAwait(false);
         await unit.CommitAsync(ct).ConfigureAwait(false);
     }
 
-    private static string? RoleOf(IServiceProvider services, EventConsumer consumer, StoredEntry entry, IElarionJsonSerialization json) {
-        if (consumer.Subscription.ResolveDeliveryRole is not { } resolve) return null;
+    private static string? RoleOf(IServiceProvider services, EventConsumer consumer, object? read) {
+        if (read is null || consumer.Subscription.ResolveDeliveryRole is not { } resolve) return null;
 
-        var role = resolve(services, consumer.Event.Deserialize(entry.Body, json.Options));
+        var role = resolve(services, read);
         if (role is not null && (string.IsNullOrWhiteSpace(role) || role.Length > MaxRoleLength))
             throw new InvalidOperationException(
                 $"The consumer '{consumer.Subscription.Name}' names a role that cannot be one: a role is the name of a role lease, not blank "
@@ -60,4 +63,9 @@ internal sealed class EventReaders(EventCatalog events, IElarionJsonSerializatio
 
         return role;
     }
+
+    /// <summary>An entry of the journal.</summary>
+    /// <param name="Entry">The entry.</param>
+    /// <param name="Event">Its event, when the consumer names a role by it.</param>
+    private readonly record struct EventEntry(StoredEntry Entry, object? Event);
 }

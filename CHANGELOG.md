@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Stored work a build cannot read waits for one that can** (`Elarion.Queues`, `Elarion.Jobs`, `Elarion.Journals`,
+  `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, spec 0161, ADR-0315). After a deployment that changed a type, or one that was
+  taken back, a build may meet a message, a job, an integration event or a journal entry with a value or a type it does not know. It used
+  to fail there: a job at once, a message after its attempts. Now it waits, no attempt is used up, and the rest of its batch goes on. After
+  an hour it is dead with `queue.unreadable`, and an operator can send it again. `MessageInfo.UnreadableSince` says since when it waits. The
+  alarm of a durable object whose state cannot be read waits the same way. The migration stream `Elarion.Queues` has a step more. See
+  [A message this build cannot read](https://elarion.wimmesberger.dev/docs/capabilities/queues#a-message-this-build-cannot-read).
+- **`UnreadablePayloadException`** (`Elarion.Abstractions`, namespace `Elarion.Abstractions.Serialization`, ADR-0315) says of a stored payload
+  that cannot be read which type and which member it was, and has nothing of the payload.
 - **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
   transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
   of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
@@ -2064,6 +2073,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A job whose stored command cannot be read ends as `job.unreadable` after an hour**, not at the first try (`Elarion.Jobs`, ADR-0315).
+  **Breaking** for a layer of your own over the queue or a journal: a `QueueHandlerDescriptor.OpenAsync` or
+  `JournalConsumerDescriptor.OpenAsync` that throws now says that the message cannot be read, so move what may fail for another reason to
+  `DispatchAsync`.
+- **A workflow run whose input a build cannot read stalls** (`Elarion.Workflows`, ADR-0315) instead of ending as failed with
+  `workflow.input_unreadable`, and goes on when a node of a build that reads it starts. **Breaking**: let an alert on failed runs watch
+  stalled ones too. See
+  [Deploying while runs are in flight](https://elarion.wimmesberger.dev/docs/capabilities/workflows#deploying-while-runs-are-in-flight).
 - **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
   `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
   spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is
@@ -3316,6 +3333,9 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
+  `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
+  serializer, in which a converter or a constructor may quote the value.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

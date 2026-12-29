@@ -936,7 +936,9 @@ the Vite dev server and proxy the operations to the host.
   transaction; nothing to register (`Elarion.Queues`, on the host's SQL database). The message ends with the handler's
   transaction and is deleted. `Key = nameof(…)` runs one message per key at a time, `InOrder = true` in the order of the
   commits, `OneWaiting = OneWaiting.Replace` keeps one waiting per key. An error that is no internal one makes the message
-  dead at once; a handler of `DeadMessage<T>` learns of it, and of a message that did not begin before its `Expires = "15m"`. A `[NoTransaction]` handler calls the other system with
+  dead at once; a handler of `DeadMessage<T>` learns of it, and of a message that did not begin before its `Expires = "15m"`. A message, job, event or journal
+  entry a build cannot read (a new enum value after a rollback) waits up to an hour for a build that can: add optional members and
+  values, never a required member. A `[NoTransaction]` handler calls the other system with
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.

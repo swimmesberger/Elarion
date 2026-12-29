@@ -143,8 +143,8 @@ cancelled. An advance that reaches its own end before it sees the cancel keeps t
 ## Deploying while runs are in flight
 
 A deployment changes the method that every open run replays. When the method asks for a step that has no record while
-a recorded step was not asked for, or a recorded answer no longer reads, the run becomes **stalled**: its reason names
-the steps, it holds nothing, counts no failure and runs no undo.
+a recorded step was not asked for, or a recorded answer or the run's input no longer reads, the run becomes **stalled**: its
+reason names the steps or what does not read, it holds nothing, counts no failure and runs no undo.
 
 | Change | Runs in flight |
 |---|---|
@@ -152,7 +152,7 @@ the steps, it holds nothing, counts no failure and runs no undo.
 | Add a step after everything a run has done | continue |
 | Add or rename a step before something a run has done | stall |
 | Remove a step that a run has done, with no new step after it | continue |
-| Change a step's answer so the stored one does not read | stall |
+| Change a step's answer or the input so the stored one does not read | stall |
 | Rewrite the flow | new workflow name; keep the old class until its runs have ended |
 
 - **A stalled run goes on by itself** when a node starts whose build fits its record. A build is told apart by the
@@ -160,7 +160,7 @@ the steps, it holds nothing, counts no failure and runs no undo.
   A node of the old build in a rolling deploy leaves the run alone. A change only in a helper library none of those
   types live in is not a new build.
 - **An operator can accept the change** (`workflows.runs.acceptChange`): the run goes on from its first record that no
-  longer fits, and the recorded steps after it run again.
+  longer fits, and the recorded steps after it run again. It does not help a run whose input does not read.
 - **`workflows check` says so before the deployment.** It replays every open run of the database against the build,
   writes nothing, sends no step, and exits with 1 when a run would stall or fail, or a run of a workflow the build no
   longer knows is open:

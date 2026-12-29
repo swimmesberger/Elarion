@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.WorkerStores;
@@ -55,7 +56,7 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         var failed = slice.FailedKeys = slice.HasFailed
             ? await store.FailedKeysAsync(slice, entries, stopping).ConfigureAwait(false)
             : new HashSet<string>(StringComparer.Ordinal);
-        var elsewhere = await ElsewhereAsync(store, consumer.Descriptor, entries, failed).ConfigureAwait(false);
+        var passedOn = await ElsewhereAsync(store, consumer.Descriptor, entries, failed).ConfigureAwait(false);
         // Where the calls of a batch that failed end, the nearest on top.
         var ends = new Stack<int>();
         for (var from = 0; from < entries.Count;) {
@@ -65,13 +66,14 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
 
             var alone = slice.Careful > 0 || consumer.FailedInARow >= LoneFailuresBeforeWaiting;
             var size = alone ? 1 : consumer.Descriptor.BatchSize;
-            var to = ends.TryPop(out var nearest) ? nearest : EndOf(entries, from, size, consumer.Descriptor, failed, elsewhere);
+            var to = ends.TryPop(out var nearest) ? nearest : EndOf(entries, from, size, consumer.Descriptor, failed, passedOn);
             var all = entries.Skip(from).Take(to - from).ToArray();
-            var call = new EntryCall([.. all.Where(entry => !IsPassedOn(consumer.Descriptor, entry, failed, elsewhere))], all,
+            var call = new EntryCall([.. HandledOf(all, consumer.Descriptor, failed, passedOn)], all,
                 to == entries.Count ? page.UpTo : all[^1].Number);
             if (call.Handled.Count == 0) {
                 await store.EndAsync(lease, slice, call, null, 1).ConfigureAwait(false);
                 JournalStoreWorker.Moved(slice, call, null);
+                AddPassedOn(consumer.Descriptor, call, failed);
                 from = to;
                 continue;
             }
@@ -86,10 +88,11 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
                 continue;
             }
 
-            var (error, failures) = await CallAsync(store, lease, slice, call).ConfigureAwait(false);
+            var (error, failures, unreadable) = await CallAsync(store, lease, slice, call).ConfigureAwait(false);
             if (error is null) {
                 foreach (var index in failures?.Keys ?? [])
                     if (JournalPrivateQueues.KeyOf(consumer.Descriptor, call.Handled[index], failed) is { } key) failed.Add(key);
+                AddPassedOn(consumer.Descriptor, call, failed);
                 from = to;
                 if (failures is null || failures.Count < call.Handled.Count) consumer.Succeeded();
                 else if (await WaitAfterFailureAsync(store, lease, slice, failures[0]).ConfigureAwait(false)) return;
@@ -98,6 +101,14 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
 
             // Another node has them, or will.
             if (lease.Lost.IsCancellationRequested) return;
+
+            // No handler ran. The private queue gets those this build cannot read, where they wait for a node that can, with the
+            // later ones of their keys; the same call goes on without them.
+            if (unreadable is not null) {
+                foreach (var entry in unreadable) passedOn.Add(entry.Number);
+                ends.Push(to);
+                continue;
+            }
 
             // What the handler answered counts also when the host stopped meanwhile.
             if (AppError.TryGetRetryAfter(error, out var delay)) {
@@ -127,15 +138,16 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
 
     // The entries of one tenant from an index on, until the handler would get more than its size.
     private static int EndOf(IReadOnlyList<EntryRow> entries, int from, int size, JournalConsumerDescriptor consumer, HashSet<string> failed,
-        HashSet<long> elsewhere) {
+        HashSet<long> passedOn) {
         var tenant = entries[from].TenantId;
-        var handled = 0;
-        for (var at = from; at < entries.Count; at++) {
-            if (entries[at].TenantId != tenant) return at;
-            if (!IsPassedOn(consumer, entries[at], failed, elsewhere) && ++handled > size) return at;
-        }
+        var end = from;
+        while (end < entries.Count && entries[end].TenantId == tenant) end++;
+        var next = HandledOf(entries.Skip(from).Take(end - from), consumer, failed, passedOn).ElementAtOrDefault(size);
+        if (next is null) return end;
 
-        return entries.Count;
+        var at = from;
+        while (!ReferenceEquals(entries[at], next)) at++;
+        return at;
     }
 
     // The numbers of the entries for a role that another node holds; their keys count as failed. Decided once for the page, so
@@ -157,11 +169,26 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         return found;
     }
 
-    // Whether the private queue gets the entry in place of the handler.
-    private static bool IsPassedOn(JournalConsumerDescriptor consumer, EntryRow entry, HashSet<string> failed, HashSet<long> elsewhere) {
-        if (elsewhere.Contains(entry.Number)) return true;
+    // The entries the handler gets. The private queue gets the others: those that are passed on, and the later ones of a key that
+    // failed or of which one is passed on. An earlier one of such a key is still the handler's.
+    private static IEnumerable<EntryRow> HandledOf(IEnumerable<EntryRow> entries, JournalConsumerDescriptor consumer, HashSet<string> failed,
+        HashSet<long> passedOn) {
+        HashSet<string>? behind = null;
+        foreach (var entry in entries) {
+            var key = failed.Count > 0 || passedOn.Count > 0 ? JournalPrivateQueues.KeyOf(consumer, entry, failed) : null;
+            if (passedOn.Contains(entry.Number)) {
+                if (key is not null) (behind ??= new HashSet<string>(StringComparer.Ordinal)).Add(key);
+            }
+            else if (key is null || !failed.Contains(key) && behind?.Contains(key) != true) yield return entry;
+        }
+    }
 
-        return failed.Count > 0 && JournalPrivateQueues.KeyOf(consumer, entry, failed) is { } key && failed.Contains(key);
+    // The position is behind the call, so what comes now of the keys it passed on stands behind them.
+    private static void AddPassedOn(JournalConsumerDescriptor consumer, EntryCall call, HashSet<string> failed) {
+        if (call.All.Count == call.Handled.Count) return;
+
+        foreach (var entry in call.All.Except(call.Handled, ReferenceEqualityComparer.Instance).Cast<EntryRow>())
+            if (JournalPrivateQueues.KeyOf(consumer, entry, failed) is { } key) failed.Add(key);
     }
 
     // The entry goes to the private queue, which tries it again or keeps it as dead.
@@ -171,6 +198,7 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         await store.EndAsync(lease, slice, call, failures, attempts).ConfigureAwait(false);
         JournalStoreWorker.Moved(slice, call, failures);
         if (JournalPrivateQueues.KeyOf(slice.Consumer.Descriptor, call.Handled[0], failed) is { } key) failed.Add(key);
+        AddPassedOn(slice.Consumer.Descriptor, call, failed);
     }
 
     // Whether the consumer waits now.
@@ -188,8 +216,7 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         return true;
     }
 
-    private async Task<(AppError? Error, IReadOnlyDictionary<int, AppError>? Failures)> CallAsync(JournalStoreWorker store, WorkerLease lease,
-        WatchedSlice slice, EntryCall call) {
+    private async Task<Answer> CallAsync(JournalStoreWorker store, WorkerLease lease, WatchedSlice slice, EntryCall call) {
         if (slice.Careful == 0) return await TracedAsync(store, lease, slice, call, 1).ConfigureAwait(false);
 
         var suspect = slice.Trying == call.Handled[0].Number && slice.Losses >= JournalStoreWorker.LossesBeforeDead - 1;
@@ -203,23 +230,22 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         }
     }
 
-    private async Task<(AppError? Error, IReadOnlyDictionary<int, AppError>? Failures)> TracedAsync(JournalStoreWorker store, WorkerLease lease,
-        WatchedSlice slice, EntryCall call, int attempt) {
+    private async Task<Answer> TracedAsync(JournalStoreWorker store, WorkerLease lease, WatchedSlice slice, EntryCall call, int attempt) {
         var consumer = slice.Consumer.Descriptor;
         var started = Stopwatch.GetTimestamp();
         using var activity = JournalTelemetry.StartCall(consumer.Name, consumer.Journal, call.Handled);
-        var (request, error) = await TryAsync(store, lease, slice, call, attempt).ConfigureAwait(false);
+        var (request, error, unreadable) = await TryAsync(store, lease, slice, call, attempt).ConfigureAwait(false);
         var failures = error is null ? (request as IMessageBatch)?.Failures : null;
         if (failures is { Count: 0 }) failures = null;
         if (error is null) JournalStoreWorker.Moved(slice, call, failures);
         report?.Invoke(new JournalCallReport(consumer.Name, [.. call.Handled.Select(entry => JournalHash.MessageId(consumer.Name, entry.Id))], request, attempt, error, false));
         JournalTelemetry.EndCall(activity, consumer.Name, Stopwatch.GetElapsedTime(started), error?.Message);
-        return (error, failures);
+        return new Answer(error, failures, unreadable);
     }
 
     // No error when the position moved: the entries are done, or failed one by one as the batch said.
-    private async Task<(object? Request, AppError? Error)> TryAsync(JournalStoreWorker store, WorkerLease lease, WatchedSlice slice, EntryCall call,
-        int attempt) {
+    private async Task<(object? Request, AppError? Error, List<EntryRow>? Unreadable)> TryAsync(JournalStoreWorker store, WorkerLease lease,
+        WatchedSlice slice, EntryCall call, int attempt) {
         var consumer = slice.Consumer.Descriptor;
         object? request = null;
         try {
@@ -228,15 +254,25 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
             using var tenant = TenantLabel.Enter(services, call.All[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
             var stored = call.Handled.Select(entry => entry.ToStored(consumer.Name)).ToArray();
-            request = await consumer.OpenAsync(services, stored, stop.Token).ConfigureAwait(false);
+            try {
+                request = await consumer.OpenAsync(services, stored, stop.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested) {
+                if (await UnreadableOfAsync(consumer, services, call.Handled, stored, ex, stop.Token).ConfigureAwait(false) is { } unreadable)
+                    return (null, AppError.Internal(
+                        $"This build cannot read {unreadable.Count} of {stored.Length} entries: {UnreadablePayloadException.Of(ex, null, null).Message}",
+                        QueueErrors.Unreadable), unreadable);
+                throw;
+            }
+
             var batch = request as IMessageBatch;
             var run = services.GetRequiredService<MessageRun>();
             run.Begin(request, consumer.BatchSize == 1 ? stored[0].MessageId : null, attempt,
                 token => store.EndAsync(services, lease, slice, call, batch?.Failures, 1, token), token => store.HoldAsync(services, lease, slice, token));
             run.IsTestDrain = report is not null;
-            if (await consumer.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error);
+            if (await consumer.DispatchAsync(services, request, stop.Token).ConfigureAwait(false) is { } error) return (request, error, null);
             if (run.CompletedInTransaction
-                || run.CompletedByHandler && await store.IsMovedAsync(lease, slice, call).ConfigureAwait(false)) return (request, null);
+                || run.CompletedByHandler && await store.IsMovedAsync(lease, slice, call).ConfigureAwait(false)) return (request, null, null);
         }
         catch (SliceTakenOverException) {
             throw;
@@ -244,11 +280,42 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         catch (Exception ex) {
             if (!lease.Lost.IsCancellationRequested && !stopping.IsCancellationRequested)
                 logger.LogWarning(ex, "A call of the journal consumer '{Consumer}' with {Count} entries failed.", consumer.Name, call.Handled.Count);
-            return (request, AppError.Internal($"{ex.GetType().FullName}: {ex.Message}", QueueErrors.Exception));
+            return (request, AppError.Internal($"{ex.GetType().FullName}: {ex.Message}", QueueErrors.Exception), null);
         }
 
         // No transaction of the handler's own moved it, as with [NoTransaction].
         await store.EndAsync(lease, slice, call, (request as IMessageBatch)?.Failures, 1).ConfigureAwait(false);
-        return (request, null);
+        return (request, null, null);
     }
+
+    // Which of the entries cannot be read, by opening each alone; null when each of them can, so something else is wrong.
+    private async Task<List<EntryRow>?> UnreadableOfAsync(JournalConsumerDescriptor consumer, IServiceProvider services,
+        IReadOnlyList<EntryRow> entries, StoredEntry[] stored, Exception why, CancellationToken ct) {
+        List<EntryRow> unreadable = [];
+        for (var i = 0; i < stored.Length; i++) {
+            var cause = why;
+            if (stored.Length > 1)
+                try {
+                    await consumer.OpenAsync(services, [stored[i]], ct).ConfigureAwait(false);
+                    continue;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested) {
+                    cause = ex;
+                }
+
+            var safe = UnreadablePayloadException.Of(cause, null, null);
+            logger.LogWarning(safe,
+                "This build cannot read the entry {Number} ('{Entry}') of the journal '{Journal}', so it waits in the private queue of the consumer "
+                + "'{Consumer}': {Reason}", entries[i].Number, entries[i].Name, consumer.Journal, consumer.Name, safe.Message);
+            unreadable.Add(entries[i]);
+        }
+
+        return unreadable.Count > 0 ? unreadable : null;
+    }
+
+    /// <summary>What became of a call.</summary>
+    /// <param name="Error">Why the position did not move.</param>
+    /// <param name="Failures">The entries that failed one by one, by their place in the call.</param>
+    /// <param name="Unreadable">The entries this build cannot read, when that is why.</param>
+    private readonly record struct Answer(AppError? Error, IReadOnlyDictionary<int, AppError>? Failures, List<EntryRow>? Unreadable);
 }

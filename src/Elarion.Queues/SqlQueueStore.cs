@@ -240,7 +240,7 @@ internal sealed partial class SqlQueueStore(
                                     + "WHEN excluded.expires_on_utc > m.expires_on_utc THEN excluded.expires_on_utc ELSE m.expires_on_utc END")
             : SqlStatement.Verbatim(
                 "due_on_utc = excluded.due_on_utc, body = excluded.body, attempt = 0, losses = 0, error = NULL, "
-                + "postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, queue = excluded.queue, "
+                + "postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, unreadable_since_utc = NULL, queue = excluded.queue, "
                 + "role = excluded.role, trace_parent = excluded.trace_parent, expires_on_utc = excluded.expires_on_utc");
         var outcomes = new EnqueuedMessage[messages.Length];
         for (var i = 0; i < messages.Length; i++) {
@@ -292,7 +292,7 @@ internal sealed partial class SqlQueueStore(
                          UPDATE {store.Tables.M}
                          SET body = {merge(waiting.Body)}, due_on_utc = {due}, queue = {catalog.QueueOf(message.Name, message.Queue)},
                              role = {message.Role}, attempt = 0, losses = 0, error = NULL, trace_parent = {message.TraceParent ?? Trace()},
-                             expires_on_utc = {message.ExpiresAt}, postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL
+                             expires_on_utc = {message.ExpiresAt}, postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, unreadable_since_utc = NULL
                          WHERE id = {waiting.Id} AND state = 'waiting'
                          RETURNING id
                          """, ct)
@@ -520,7 +520,7 @@ internal sealed partial class SqlQueueStore(
         var unique = await TryUniqueAsync(store.Session, async token => retried = await store.Session.QueryAsync<MessageRow>(
                     $"""
                      UPDATE {store.Tables.M} SET state = 'waiting', due_on_utc = {time.GetUtcNow()}, attempt = 0, losses = 0, expires_on_utc = NULL,
-                         postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL,
+                         postponed_count = NULL, postponed_ms = NULL, postponed_reason = NULL, unreadable_since_utc = NULL,
                          order_no = CASE WHEN order_no < 0 THEN {MessageOrder.AskForPlace} ELSE order_no END
                      WHERE id = {id} AND state = 'dead'{TenantLabel.Matches(store.Tenant)} RETURNING *
                      """, token)

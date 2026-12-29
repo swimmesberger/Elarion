@@ -68,6 +68,7 @@ public sealed class PostgreSqlDeviceMigrationStreamTests(PostgreSqlMigrationsFix
                 ("Elarion.Devices.Work", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "1", MigrationOutcome.Applied),
                 ("Elarion.Queues", "2", MigrationOutcome.Applied),
+                ("Elarion.Queues", "3", MigrationOutcome.Applied),
                 ("Elarion.Queues", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
