@@ -71,7 +71,7 @@ public sealed class ClientCommandGeneratorTests {
     [InlineData("a", ", RunsFor = \"31d\"", "public sealed record", "IClientCommand", "between five seconds and 30 days")]
     [InlineData("a", "", "public abstract record", "IClientCommand", "can be created")]
     [InlineData("a", "", "public sealed record", "IDisposable", "does not implement IClientCommand")]
-    [InlineData("a", "", "public sealed record", "IClientCommand<Reading>, IClientCommand<int>", "more than once")]
+    [InlineData("a", "", "public sealed record", "IClientCommand<Reading>, IClientCommand<int>", "more than one type of result")]
     public void ADeclarationThatCannotBeUsed_IsReported(string name, string more, string type, string contract, string reason) {
         var body = contract == "IDisposable" ? " { public void Dispose() { } }" : ";";
         var result = Run(Preamble + $$"""

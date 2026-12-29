@@ -662,6 +662,38 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 
 See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends](/docs/capabilities/events/backends).
 
+### `[WebhookEvent]`
+
+- **Package:** `Elarion.Abstractions` (Webhooks) · **Applies to:** class or record that implements `IWebhookEvent` (single, not inherited)
+- **Triggers:** registers the record as an event for the servers of other companies, which an endpoint chooses by its name and `IWebhookPublisher` sends ([Webhooks](/docs/capabilities/webhooks)). `[RequirePermission]`, `[RequireRole]`, `[RequireClaim]` and `[RequirePolicy]` on the record say who may let an endpoint get it.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The name of the event type, parts of letters, digits and `_` separated by dots: `invoice.paid`. It never changes. |
+| `Description` | `string?` | `null` | What happened, for the person who chooses the events of an endpoint. |
+
+```csharp
+[WebhookEvent("invoice.paid", Description = "An invoice was paid in full.")]
+[RequirePermission("invoices", "list")]
+public sealed record InvoicePaidWebhook : IWebhookEvent { /* … */ }
+```
+
+### `[WebhookReceiver]`
+
+- **Package:** `Elarion.Abstractions` (Webhooks) · **Applies to:** record that derives from `ReceivedWebhook` (single, not inherited)
+- **Triggers:** takes the webhooks of one sender at `POST /webhooks/{name}` and hands them to the `IHandler<T>` of the record from the queue `webhooks.{name}` ([Receiving webhooks](/docs/capabilities/receiving-webhooks)). `[ConsumeQueue]` and `[NoTransaction]` on the handler work as for any queue.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The part of the URL and the name of the queue: up to 50 lower-case letters, digits and `-`, starting with a letter. |
+| `Aliases` | `string[]` (init) | empty | The names the receiver had before. Their URLs still work, and what waits in their queues is handled. |
+| `Scheme` | `Type?` (init) | Standard Webhooks | A class that implements `IWebhookScheme` and has a constructor without parameters, for a sender that signs in its own way. |
+
+```csharp
+[WebhookReceiver("payments")]
+public sealed record PaymentWebhook : ReceivedWebhook;
+```
+
 ## Devices
 
 ### `[DeviceKind]`
@@ -675,16 +707,7 @@ See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends
 
 The class can also implement `IConfiguredBy<TSource>`: its devices then have a [configuration](/docs/capabilities/devices#configuration), which `TSource`, an `IDeviceConfigurationSource<TConfiguration>` the generator registers as a scoped service, answers.
 
-### `[DeviceCommand]`
-
-- **Package:** `Elarion.Devices` · **Applies to:** record or class that implements `IDeviceCommand<TKind>` or `IDeviceCommand<TKind, TResult>`
-- **Triggers:** declares a [command](/docs/capabilities/devices#commands) that `IDeviceCommands.SendAsync` sends to devices of the kind. The record is its arguments; its JSON metadata and that of `TResult` are generated. Constructor arg `name`, of the form of a kind's name, unique for the kind (`ELDEV002`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `Expires` | `string?` (init) | two minutes | How long after it is sent the command may still start: `"30s"`, `"7d"`, from five seconds to 30 days. The call can set another time. |
-| `RunsFor` | `string?` (init) | ten minutes | How long the device may take once it said the command is running. |
-| `Replace` | `bool` (init) | `false` | Sending one cancels the device's waiting commands of the same name. |
+A [command to a device](/docs/capabilities/devices#commands) is declared with [`[ClientCommand]`](#clientcommand).
 
 ## Client calls
 
@@ -701,14 +724,14 @@ The class can also implement `IConfiguredBy<TSource>`: its devices then have a [
 
 ### `[ClientCommand]`
 
-- **Package:** `Elarion.Abstractions` (kept by `Elarion.ClientCommands`) · **Applies to:** record or class that implements `IClientCommand`, or `IClientCommand<TResult>` once
-- **Triggers:** declares a [client command](/docs/capabilities/connections/client-commands), something one client is to do once, also later. The record is its arguments; its JSON metadata and that of `TResult` are generated. Constructor arg `name`: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a letter, unique in the host (`ELCMD001`).
+- **Package:** `Elarion.Abstractions` (kept by `Elarion.ClientCommands`) · **Applies to:** record or class that implements `IClientCommand`, or `IClientCommand<TResult>` once; for a command to a device `IDeviceCommand<TKind>` or `IDeviceCommand<TKind, TResult>` of `Elarion.Devices`
+- **Triggers:** declares a [client command](/docs/capabilities/connections/client-commands), something one client is to do once, also later, or a [command to a device](/docs/capabilities/devices#commands). The record is its arguments; its JSON metadata and that of `TResult` are generated. Constructor arg `name`: 1 to 64 lowercase letters, digits, `-` and `.`, starting with a letter, unique in the host, or for the kind of device (`ELCMD001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Expires` | `string?` (init) | two minutes | How long after it is sent the command may still start: `"30s"`, `"7d"`, from five seconds to 30 days. The call can set another time. |
 | `RunsFor` | `string?` (init) | ten minutes | How long the client may take once it said the command is running. |
-| `Replace` | `bool` (init) | `false` | Sending one cancels the principal's waiting commands of the same name. |
+| `Replace` | `bool` (init) | `false` | Sending one cancels the waiting commands of the same name to that principal or device. |
 
 ## Actors
 

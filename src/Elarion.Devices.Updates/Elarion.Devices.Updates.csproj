@@ -36,6 +36,8 @@
   <ItemGroup>
     <!-- What a build signs; the device client reads it with the same code. -->
     <Compile Include="..\Shared\DeviceReleases\**\*.cs" LinkBase="DeviceReleases"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>
 
   <!-- The operator's page (spec 0131, FR-022): the module's UI package, built (web/dist), travels in this NuGet package

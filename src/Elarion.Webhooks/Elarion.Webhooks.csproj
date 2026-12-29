@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Outgoing webhooks for Elarion (spec 0159, ADR-0312): a module declares events for the outside and publishes them in its own transaction, users register endpoints and choose events, and each endpoint gets every event it chose, signed after Standard Webhooks, with retries, a replay and an end for endpoints that are gone. A connection is made only to an address that was checked, so a URL a user enters is no way into the network of the host. Messages of Elarion.Queues and three tables on the PostgreSQL database the application already runs, with a migration stream of its own.</Description>
+    <PackageTags>elarion;webhooks;standard-webhooks;events;queue;ssrf;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- A delivery is a message of the queue, which tries it again and lets an endpoint rest (ADR-0312, ADR-0314). -->
+    <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
+    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. The event types of an endpoint are a
+         text[] column, whose mapper names Npgsql. -->
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+    <!-- Their tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <!-- The package declares the Webhooks module (its operations, FR-033), so the Elarion generator runs on it, as on any module assembly. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\CommitNotice\**\*.cs" LinkBase="CommitNotice"/>
+    <!-- The signature that Elarion.WebhookReceivers.AspNetCore checks. -->
+    <Compile Include="..\Shared\WebhookSignatures\**\*.cs" LinkBase="WebhookSignatures"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

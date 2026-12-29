@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 
 namespace Elarion.Devices;
 
@@ -141,7 +142,7 @@ internal static class DeviceErrors {
         "The device's kind does not know this command.", DeviceErrorCodes.CommandUnsupported);
 
     public static AppError CommandsFull => AppError.Conflict(
-        $"The device has {DeviceCommandLimits.MaxOpen} open commands already.", DeviceErrorCodes.CommandsFull);
+        $"The device has {ClientCommandLimits.MaxOpen} open commands already.", DeviceErrorCodes.CommandsFull);
 
     public static AppError CommandNotFound => AppError.NotFound(
         "The command does not exist.", DeviceErrorCodes.CommandNotFound);
@@ -152,7 +153,7 @@ internal static class DeviceErrors {
     public static AppError CommandOpen => AppError.Conflict(
         "The command has not ended.", DeviceErrorCodes.CommandOpen);
 
-    public static AppError CommandUnsuccessful(DeviceCommandState state, string? error) {
+    public static AppError CommandUnsuccessful(ClientCommandState state, string? error) {
         return AppError.Conflict(error is null ? $"The command has no result: it is {state}." : $"The command failed: {error}",
             DeviceErrorCodes.CommandUnsuccessful);
     }

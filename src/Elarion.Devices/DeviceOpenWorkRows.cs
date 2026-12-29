@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Elarion.ClientCommands;
 
 namespace Elarion.Devices;
 
@@ -45,77 +45,13 @@ internal sealed record DeviceConfigurationEntry {
     }
 }
 
-/// <summary>A command as a store keeps it: the row of <c>elarion_device_commands</c>.</summary>
-internal sealed record DeviceCommandEntry {
-    /// <summary>What a command that was sent gets on top of its time, for an outcome that is under way.</summary>
-    public static readonly TimeSpan Grace = TimeSpan.FromSeconds(10);
-
-    public required Guid Id { get; init; }
-
-    /// <summary>The order of the commands of a device; the store sets it.</summary>
-    public long Seq { get; init; }
-
-    public required string DeviceId { get; init; }
-
-    public string? TenantId { get; init; }
-
-    public required string Kind { get; init; }
-
-    public required string Name { get; init; }
-
-    /// <summary>JSON.</summary>
-    public required string Arguments { get; init; }
-
-    public required DeviceCommandState State { get; init; }
-
-    public required TimeSpan RunsFor { get; init; }
-
-    public required DateTimeOffset CreatedAt { get; init; }
-
-    public required DateTimeOffset ExpiresAt { get; init; }
-
-    public DateTimeOffset? SentAt { get; init; }
-
-    public DateTimeOffset? EndedAt { get; init; }
-
-    /// <summary>JSON.</summary>
-    public string? Result { get; init; }
-
-    public string? Error { get; init; }
-
-    public bool IsOpen => State is DeviceCommandState.Waiting or DeviceCommandState.Sent or DeviceCommandState.Running;
-
-    /// <summary>Until when a waiting one may be sent: a device is told in whole seconds how long it may still start it.</summary>
-    public DateTimeOffset SendableUntil => ExpiresAt - TimeSpan.FromSeconds(1);
-
-    /// <summary>When it ends as expired once it was sent, unless the device ends it before.</summary>
-    public DateTimeOffset OverdueAt => ExpiresAt + Grace;
-
-    public SentDeviceCommand ToCommand() {
-        return new SentDeviceCommand {
-            Id = Id, DeviceId = DeviceId, Name = Name, State = State, Arguments = JsonElement.Parse(Arguments),
-            CreatedAt = CreatedAt, ExpiresAt = ExpiresAt, SentAt = SentAt, EndedAt = EndedAt,
-            Result = Result is null ? null : JsonElement.Parse(Result), Error = Error
-        };
-    }
-
-    public DeviceCommandEnded ToEvent() {
-        return new DeviceCommandEnded {
-            CommandId = Id, DeviceId = DeviceId, Kind = Kind, Name = Name, State = State,
-            Result = Result is null ? null : JsonElement.Parse(Result), Error = Error, EndedAt = EndedAt!.Value
-        };
-    }
-}
+/// <summary>What is open for one device: its versions, and its command, or when to look for one again.</summary>
+internal sealed record DeviceOpenWorkEntry(DeviceConfigurationEntry Configuration, NextCommand Command);
 
 /// <summary>
-/// What is open for one device: its versions, and the command that was sent or runs. <paramref name="ComesSoon"/> when there is
-/// none yet, but one waits that will be the next without another change.
-/// </summary>
-internal sealed record DeviceOpenWorkEntry(DeviceConfigurationEntry Configuration, DeviceCommandEntry? Next, bool ComesSoon = false);
-
-/// <summary>
-/// The versions and commands of devices, in the caller's unit of work and in the store of the device's tenant. After the
-/// commit of a change it wakes the device's link, on whichever node, and tells <c>devices.changed</c>.
+/// The versions of devices, and what is open for one, in the caller's unit of work and in the store of the device's tenant. After
+/// the commit of a change it wakes the device's link, on whichever node, and tells <c>devices.changed</c>. The commands are in
+/// the ledger of <see cref="DeviceCommandLayer"/>.
 /// </summary>
 internal interface IDeviceOpenWorkStore {
     /// <summary>
@@ -134,35 +70,10 @@ internal interface IDeviceOpenWorkStore {
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads the versions, and answers the command the device has or else sends it the next one, after it ended what is over.
-    /// Whoever asks at the same moment gets the same command.
+    /// Reads the versions, and answers the command the device has or else gives it the next one, as the ledger does. The versions
+    /// are never older than what was committed before the command (FR-027).
     /// </summary>
-    ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Adds a command, after it cancelled the waiting ones of its name if <paramref name="replace"/>; false when
-    /// <see cref="DeviceCommandLimits.MaxOpen"/> are open.
-    /// </summary>
-    ValueTask<bool> AddCommandAsync(DeviceCommandEntry command, bool replace, CancellationToken cancellationToken);
-
-    ValueTask<DeviceCommandEntry?> FindCommandAsync(Guid id, CancellationToken cancellationToken);
-
-    /// <summary>Reads commands of a device, the newest first.</summary>
-    ValueTask<IReadOnlyList<DeviceCommandEntry>> ListCommandsAsync(string deviceId, long? before, int limit,
-        CancellationToken cancellationToken);
-
-    /// <summary>Cancels a command that waits; answers null, and changes nothing, when it does not.</summary>
-    ValueTask<DeviceCommandEntry?> CancelCommandAsync(Guid id, CancellationToken cancellationToken);
-
-    /// <summary>Notes that a command runs, once; from now on it has the time it may run.</summary>
-    ValueTask MarkRunningAsync(Guid id, string deviceId, DateTimeOffset now, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Ends an open command of the device with the outcome it reported, and publishes <see cref="DeviceCommandEnded"/>. Of a
-    /// command that is not open, or of another device, it changes nothing.
-    /// </summary>
-    ValueTask EndCommandAsync(Guid id, string deviceId, DeviceCommandState state, string? result, string? error,
-        DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(CommandPrincipal device, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>A device with a link on this node, and what the node knows of it.</summary>

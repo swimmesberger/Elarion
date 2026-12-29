@@ -4,6 +4,7 @@ using Elarion.AspNetCore.Identity;
 using Elarion.Authorization;
 using Elarion.Identity;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
@@ -21,7 +22,7 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// Registers ASP.NET Core Identity for <typeparamref name="TUser"/> and <typeparamref name="TRole"/> without stores, maps
     /// <see cref="Elarion.Abstractions.Identity.ICurrentUser"/> to the Identity claim types, and registers the Elarion
     /// authorizer, so that a handler's <c>[Require*]</c> attributes are enforced against the signed-in principal. Registers
-    /// <see cref="AddElarionIdentitySignInCheck{TUser, TRole}"/> as well.
+    /// <see cref="AddElarionIdentitySignInCheck{TUser, TRole}"/> and <see cref="AddElarionIdentityMails"/> as well.
     /// </summary>
     /// <remarks>
     /// The stores are added to the builder it returns: <c>AddElarionPostgreSqlStores</c> of <c>Elarion.Identity.PostgreSql</c>
@@ -31,7 +32,7 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
     /// ASP.NET Core marks <c>AddIdentity</c>, which this calls, as unsupported when trimmed, so a host published with Native AOT
     /// registers the parts instead: <c>AddIdentityCore</c> with <c>AddRoles</c>, <c>AddSignInManager</c> and
     /// <c>AddDefaultTokenProviders</c>, <c>AddIdentityCookies</c>, <c>AddElarionClaimsCurrentUser</c>,
-    /// <c>AddElarionAuthorization</c> and <c>AddElarionIdentitySignInCheck</c>.
+    /// <c>AddElarionAuthorization</c>, <c>AddElarionIdentitySignInCheck</c> and <c>AddElarionIdentityMails</c>.
     /// </para>
     /// </remarks>
     /// <param name="services">The service collection.</param>
@@ -81,7 +82,31 @@ public static class ElarionAspNetIdentityServiceCollectionExtensions {
         });
 
         services.AddElarionIdentitySignInCheck<TUser, TRole>();
+        services.AddElarionIdentityMails();
         return identityBuilder;
+    }
+
+    /// <summary>
+    /// Sends the mails of ASP.NET Core Identity, such as the link that confirms an address or resets a password, through
+    /// <see cref="Elarion.Abstractions.Mail.IMailer"/> as confidential mails. <c>AddElarionIdentity</c> calls it, so a host calls it when it
+    /// sets up Identity itself.
+    /// </summary>
+    /// <remarks>
+    /// The words are Identity's until the application registers an <see cref="IEmailSender{TUser}"/>, which can use <c>IMailer</c> itself. An
+    /// <see cref="IEmailSender"/> of the application is left as it is. In a host without <c>Elarion.Mail</c> no mail is sent, as without this
+    /// call, and the log says so.
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionIdentityMails(this IServiceCollection services) {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddHttpContextAccessor();
+        // AddApiEndpoints registers the sender that does nothing, and the host may have called it before.
+        foreach (var nothing in services.Where(static service => service.ServiceType == typeof(IEmailSender)
+                     && service is { IsKeyedService: false } && service.ImplementationType == typeof(NoOpEmailSender)).ToList())
+            services.Remove(nothing);
+        services.TryAddSingleton(MailerEmailSender.Create);
+        return services;
     }
 
     /// <summary>

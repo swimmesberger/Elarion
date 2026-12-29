@@ -131,9 +131,9 @@ return await labels.CompleteAsync(messageId, printer, ct);                      
 - **FR-023**: A command MUST be a message of the queue `devices.command` with the command's id and the device as its key. Order, one at a
   time, expiry and the end of a command that was not reported MUST come from the queue. `Elarion.Devices` MUST keep the record of a
   command, which says its state, arguments, outcome and times, and MUST write it in the transaction in which the message changes.
-- **FR-024**: `IDeviceCommands`, `[DeviceCommand]` with `Expires`, `RunsFor` and `Replace`, the states, the limits, the errors,
+- **FR-024**: `IDeviceCommands`, `Expires`, `RunsFor` and `Replace` of a command, the states, the limits, the errors,
   `DeviceCommandEnded`, the operations of the Devices module and the device protocol MUST stay as they are
-  ([spec 0121](0121-device-protocol.md)), except for FR-026. A command may cost two statements more than before (SC-002 of
+  ([spec 0121](0121-device-protocol.md)), except for FR-026. The names of [spec 0144](0144-client-commands.md) came after. A command may cost two statements more than before (SC-002 of
   spec 0121).
 - **FR-025**: `AddElarionPostgreSqlDevices()` MUST bring what it needs of the queue. A host that has queues already MUST NOT have to
   change anything.

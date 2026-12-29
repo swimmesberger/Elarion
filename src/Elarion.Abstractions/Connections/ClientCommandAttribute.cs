@@ -6,6 +6,8 @@ namespace Elarion.Abstractions.Connections;
 /// its properties are the arguments, and <see cref="IClientCommands.SendAsync"/> sends it.
 /// </summary>
 /// <remarks>
+/// A command to a device of <c>Elarion.Devices</c> implements <c>IDeviceCommand&lt;TKind&gt;</c> instead and is sent with
+/// <c>IDeviceCommands</c>; its name is unique for the kind.
 /// A client gets its commands one at a time and may get one twice when a connection breaks, always with the same id. Arguments
 /// and result are stored in the clear and sent as JSON, so neither is a place for a secret.
 /// </remarks>
@@ -35,6 +37,6 @@ public sealed class ClientCommandAttribute(string name) : Attribute {
     /// </summary>
     public string? RunsFor { get; init; }
 
-    /// <summary>Whether sending it cancels the principal's waiting commands of the same name.</summary>
+    /// <summary>Whether sending it cancels the waiting commands of the same name to that principal or device.</summary>
     public bool Replace { get; init; }
 }

@@ -31,8 +31,8 @@ The second targets the branch of the first. Both go into one release.
 
 ## Generator
 
-`ClientCommandGenerator` takes over from `DeviceCommandGenerator`. A record that implements `IDeviceCommand<TKind>` is registered for each of
-its kinds as today, any other as a client command; one that implements both interfaces, or neither, is refused by `ELCMD001`. Names of
+`ClientCommandGenerator` takes over from `DeviceCommandGenerator`. A record that implements `IDeviceCommand<TKind>` is registered for its
+kind as today, any other as a client command; one that implements both interfaces, neither, or two kinds, is refused by `ELCMD001`. Names of
 device commands are unique per kind, as today, and names of client commands in the assembly. `ELDEV002` goes; it was in no release.
 
 Places that know the old attribute: `JsonMetadataPlanner` (roots for arguments and results, with the number of type arguments written in),

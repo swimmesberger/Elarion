@@ -10,7 +10,8 @@ namespace Elarion.DataProtection;
 
 /// <summary>
 /// The default registration of <c>Elarion.DataProtection</c> (ADR-0152, spec 0056): the Data Protection column protector,
-/// registered when a composed module uses protected columns, and the start check that refuses a host outside
+/// registered when a composed module uses protected columns or sends mails, whose confidential ones are such columns
+/// (spec 0158), and the start check that refuses a host outside
 /// Development whose key ring is not persisted, or is persisted off the file system without being encrypted at rest
 /// (ADR-0227).
 /// </summary>
@@ -34,7 +35,8 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Uses(ElarionCapability.ProtectedColumns))
+        if (elarion.Uses(ElarionCapability.ProtectedColumns) || elarion.Uses(ElarionCapability.Mail)
+            || elarion.Uses(ElarionCapability.Webhooks))
             elarion.Services.AddElarionColumnProtection();
 
         // Also for a protector the host registered itself with AddElarionColumnProtection: the check reads what was built.

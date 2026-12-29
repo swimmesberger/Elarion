@@ -232,7 +232,6 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
  ELDEV001   | Elarion.Generators                 | Error    | [DeviceKind] cannot be used
- ELDEV002   | Elarion.Generators                 | Error    | [DeviceCommand] cannot be used
  ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
  ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
  ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters
@@ -265,3 +264,11 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELJRN005   | Elarion.Generators                 | Error    | A type that derives from a journal is no entry of it
  ELCALL001  | Elarion.Generators                 | Error    | [ClientCall] cannot be used
  ELCMD001   | Elarion.Generators                 | Error    | [ClientCommand] cannot be used
+ ELWHK001   | Elarion.Abstractions.Webhooks      | Error    | Webhook event cannot be used
+ ELWHK002   | Elarion.Abstractions.Webhooks      | Error    | Two webhook events share a name
+ ELWHK003   | Elarion.Abstractions.Webhooks      | Warning  | Webhook event is not in any module
+ ELWHK004   | Elarion.Abstractions.Webhooks      | Error    | A webhook event is a type of its own
+ ELWHK010   | Elarion.Abstractions.Webhooks      | Error    | The name of a webhook receiver cannot be used
+ ELWHK011   | Elarion.Abstractions.Webhooks      | Error    | Webhook receiver cannot be used
+ ELWHK012   | Elarion.Abstractions.Webhooks      | Error    | The scheme of a webhook receiver cannot be used
+ ELWHK013   | Elarion.Abstractions.Webhooks      | Warning  | Webhook receiver takes nothing

@@ -27,7 +27,7 @@ public sealed class ValveConfigurationSource(ISqlSession db) : IDeviceConfigurat
     public ValueTask<Result<ValveConfiguration>> GetAsync(DeviceIdentity device, CancellationToken ct) { … }
 }
 
-[DeviceCommand("valve.open", Expires = "2m")]
+[ClientCommand("valve.open", Expires = "2m")]
 public sealed record OpenValve(int Seconds) : IDeviceCommand<Valve, ValveOpened>;
 
 // A handler, in its unit of work.
@@ -107,9 +107,9 @@ Configuration:
 
 Commands:
 
-- FR-010: `[DeviceCommand(name)]` on a record that implements `IDeviceCommand<TKind>` or `IDeviceCommand<TKind, TResult>` MUST
+- FR-010: `[ClientCommand(name)]` ([spec 0144](0144-client-commands.md)) on a record that implements `IDeviceCommand<TKind>` or `IDeviceCommand<TKind, TResult>` MUST
   declare a command; the build MUST refuse a name that is not of the form of a kind, a duration it cannot use, and two
-  declarations of one name for one kind in one assembly (`ELDEV002`).
+  declarations of one name for one kind in one assembly (`ELCMD001`).
 - FR-011: `IDeviceCommands.SendAsync` MUST store the command in the caller's unit of work and answer its id. It MUST fail with
   `device.not_found`, with `device.state` for a device that is not `Active`, with `device.command_unsupported` for a device of
   another kind, and with `device.commands_full` when 100 commands of the device are open.

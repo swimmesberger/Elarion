@@ -80,6 +80,44 @@ minor releases may include breaking changes.
   with HTTP endpoints `use<Module>HttpClient()`; `transport.httpUrl` of the shell says where they are when that is not beside `/rpc`.
   `useList` takes `requeryOnFocus: false`, and `wallTimeToInstant` and `instantToWallTime` serve a `datetime-local` input. See
   [Links from record to record](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#links-from-record-to-record).
+- **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
+  transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
+  of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
+  each mail until it is known what became of it. A mail that did not arrive publishes `MailUndelivered`; one that may have been sent is
+  `Uncertain` and is never sent again. With `Elarion:Mail:Receipts` set to `Webhook` and `Elarion.WebhookReceivers.AspNetCore`, Resend tells
+  what became of a mail at `POST /webhooks/resend`, and a mail that its recipient marked as spam publishes `MailComplained`.
+  `Confidential` stores a link or a code encrypted and deletes it once the mail was sent.
+  `MailSendOptions.OnceKey` makes a command repeatable. A host composed with `AddElarion` on PostgreSQL or SQLite has it by referencing the
+  package and setting `Elarion:Mail:Service`, `ApiKey` and `From`; without a service it captures its mails in Development and does not
+  start anywhere else. The module `Mail` has the operations `mail.list`, `mail.get`, `mail.sendAgain`, `mail.settle` and `mail.cancel`, which
+  nobody may call before the host grants `ElarionPermissionSets.Mail.Read` or `.Operate`. `ElarionTestFixture.Mail` lists the mails of a
+  test host. The migration creates `elarion_mails` and `elarion_mail_attachments`. See [Mail](https://elarion.wimmesberger.dev/docs/capabilities/mail).
+- **The mails of ASP.NET Core Identity go through `IMailer`** (`Elarion.AspNetCore`, spec 0158). In a host with `Elarion.Mail`,
+  `AddElarionIdentity` sends the links that confirm an address and reset a password as confidential mails, also those of `MapIdentityApi`. An
+  `IEmailSender` of the application stays. A host that sets up Identity itself calls `AddElarionIdentityMails()`. See
+  [The mails of Identity](https://elarion.wimmesberger.dev/docs/capabilities/identity#the-mails-of-identity).
+- **Outgoing webhooks** (new package `Elarion.Webhooks`, spec 0159, ADR-0312). `[WebhookEvent("invoice.paid")]` on a record that implements
+  `IWebhookEvent` declares an event for the servers of other companies, and `IWebhookPublisher.PublishAsync` sends it from the caller's
+  transaction to every endpoint that chose it: signed after Standard Webhooks, ten attempts within about three days, one request at a time for
+  each endpoint. A server that is away rests, one that is gone is switched off and publishes `WebhookEndpointDisabled`. The package calls public
+  addresses only, unless `Elarion:Webhooks:AllowedNetworks` names a network. The module `Webhooks` has the operations
+  `webhooks.eventTypes.list`, `webhooks.endpoints.*` and `webhooks.deliveries.*`, which nobody may call before the host grants
+  `ElarionPermissionSets.Webhooks.Read` or `.Operate`; an endpoint gets only events whose own requirements the caller meets.
+  `ElarionTestFixture.Webhooks` lists the published events of a test host. A host composed with `AddElarion` on PostgreSQL has it by referencing
+  the package and `Elarion.DataProtection`; SQLite is refused at the start. The migration creates `elarion_webhook_endpoints`,
+  `elarion_webhook_events` and `elarion_webhook_deliveries`. See [Sending webhooks](https://elarion.wimmesberger.dev/docs/capabilities/webhooks).
+- **Incoming webhooks** (new package `Elarion.WebhookReceivers.AspNetCore`, spec 0160, ADR-0313). `[WebhookReceiver("payments")]` on a record
+  that derives from `ReceivedWebhook` takes the webhooks of one sender at `POST /webhooks/payments`, and the `IHandler<T>` of the record works on
+  them from the queue `webhooks.payments`. The package checks the signature over the raw body, stores each webhook once and answers before the
+  handler runs. It knows Standard Webhooks; an `IWebhookScheme` checks another format, and an `IWebhookSources` knows several accounts or tenants.
+  A host composed with `AddElarion` on PostgreSQL has it by referencing the package and setting `Elarion:WebhookReceivers:{name}:Secrets`; it does
+  not start without a secret, without a handler or on SQLite. `SendWebhookAsync<T>` of `Elarion.Testing.AspNetCore` sends a signed one in a test.
+  See [Receiving webhooks](https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks).
+- **Hold one key of a queue** (`Elarion.Queues`, ADR-0314). `IQueueControl.HoldKeyAsync(queue, key, until, reason)` lets the messages of one
+  key wait until a time, because the system that key stands for is away, while all others go on. The messages that wait use up no attempt.
+  `ResumeKeyAsync` ends the hold, `FindHeldKeysAsync` answers which keys are held, and `QueueInfo.HeldKeys` counts them. The migration adds
+  the table `elarion_queue_keys`. See
+  [Queues](https://elarion.wimmesberger.dev/docs/capabilities/queues#when-one-customers-system-is-away).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -373,17 +411,18 @@ minor releases may include breaking changes.
 - **A device is told its configuration and its commands** (`Elarion.Devices`, spec 0121, ADR-0280). A kind that implements
   `IConfiguredBy<TSource>` has a configuration, whose content the application answers and Elarion does not store;
   `IDeviceConfigurations.ChangedAsync` raises the version wanted in the caller's unit of work, and the state says what the device
-  applied or why it could not. `[DeviceCommand("water")]` declares a command with typed arguments and result.
+  applied or why it could not. `[ClientCommand("water")]` on a record that implements
+  `IDeviceCommand<TKind, TResult>` declares a command with typed arguments and result.
   `IDeviceCommands.SendAsync` stores one in the caller's unit of work, a device gets them one at a time and in order, each expires,
   and `DeviceCommandEnded` is published once. A device that polls asks with `IDevices.TakeOpenWorkAsync`; one that is connected is
   told through `IDeviceLinks` on whichever node, and has one link in the whole application. New operations `devices.commands.list`
   and `devices.commands.cancel`, both in the permission set `devices:operate` and the first in `devices:read`; `devices.get` shows
-  the state of the configuration. On PostgreSQL a command is a message of the queue `devices.command` beside its record (spec
-  0142, ADR-0291), so `IQueueControl` can pause them, at least one node has to run the queue's worker, and one unit of work
-  sends to 5,000 devices; `Elarion.Devices` brings `Elarion.Queues` along. In a database of an unreleased version, commands
-  that are open when the migration runs end as `Cancelled`: stop the old nodes first, and send them again. `State` and
+  the state of the configuration. A command follows the rules of a client command and is kept by `Elarion.ClientCommands` (spec 0144,
+  ADR-0293), which `Elarion.Devices` brings along; on PostgreSQL it is a message of the queue `devices.command` beside its record
+  (spec 0142, ADR-0291), so `IQueueControl` can pause them, at least one node has to run the queue's worker, and one unit of work
+  sends to 5,000 devices. `State` and
   `Presence` of the client event `devices.changed` are absent when only the configuration or a command changed. The tables
-  come with the migration stream `Elarion.Devices.Work` and version 5 of `Elarion.Devices`. New diagnostic `ELDEV002`.
+  come with the migration streams `Elarion.Devices.Work` and `Elarion.ClientCommands` and version 5 of `Elarion.Devices`.
 - **Devices connect without a protocol of yours** (`Elarion.Devices.AspNetCore`, spec 0121, ADR-0280).
   `app.MapElarionDeviceProtocol("/device")` serves the published device protocol, JSON-RPC 2.0 over a WebSocket with the
   subprotocol `elarion.device.v1` and by `POST` for devices that sleep: pairing, reports, configurations, commands, token

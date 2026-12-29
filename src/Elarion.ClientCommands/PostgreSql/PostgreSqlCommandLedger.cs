@@ -28,6 +28,9 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     // What the client said of the command whose message this scope is ending.
     private Reported? _reported;
 
+    // The command this scope ended last: whoever ends a message through the queue gets its record from here.
+    private LedgerCommand? _ended;
+
     /// <summary>The consumer every node knows. The record keeps the outcome, so nothing of a message stays.</summary>
     public static QueueHandlerDescriptor Consumer(string queueName) {
         return new QueueHandlerDescriptor {
@@ -102,15 +105,28 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     /// <inheritdoc />
     public async ValueTask<LedgerCommand?> CancelAsync(Guid id, CancellationToken cancellationToken) {
         // The queue knows the message by its id alone, whoever's it is.
-        return await FindAsync(id, cancellationToken).ConfigureAwait(false) is { State: ClientCommandState.Waiting }
-               && await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) == MessageChange.Made
-            ? await FindAsync(id, cancellationToken).ConfigureAwait(false)
-            : null;
+        if (await FindAsync(id, cancellationToken).ConfigureAwait(false) is not { State: ClientCommandState.Waiting }) return null;
+
+        _ended = null;
+        return await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) == MessageChange.Made ? _ended : null;
     }
 
     /// <inheritdoc />
     public async ValueTask<NextCommand> TakeAsync(CommandPrincipal principal, DateTimeOffset now,
         CancellationToken cancellationToken) {
+        return (await TakeAsync(principal, now, null, cancellationToken).ConfigureAwait(false)).Next;
+    }
+
+    /// <summary>
+    /// The same, with a statement of the layer in the round trip that looks. It runs after the look at the commands, so that it
+    /// sees whatever was committed before the command the look saw.
+    /// </summary>
+    /// <returns>
+    /// What is next, and whether the look saw that command. If it did not, the command can be newer than what
+    /// <paramref name="alongside"/> read.
+    /// </returns>
+    public async ValueTask<(NextCommand Next, bool WasSeen)> TakeAsync(CommandPrincipal principal, DateTimeOffset now,
+        Action<SqlBatch>? alongside, CancellationToken cancellationToken) {
         await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
         // Two statements, so that the second one sees what whoever had the turn before did.
         var look = session.CreateBatch();
@@ -119,13 +135,14 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
             $"""
              {ClientCommandRow.Select} WHERE {IsOf(principal)} AND state < 3 ORDER BY state = 0, seq LIMIT 1
              """);
+        alongside?.Invoke(look);
         await look.RunAsync(cancellationToken).ConfigureAwait(false);
         // Where nothing is open the queue is not asked, since a send that commits now wakes whoever watches after this.
         var next = open.Value?.ToCommand() is { } has
             ? await NextAsync(principal, has, now, cancellationToken).ConfigureAwait(false)
             : default;
         if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return next;
+        return (next, next.Command is null || next.Command.Id == open.Value?.Id);
     }
 
     private async ValueTask<NextCommand> NextAsync(CommandPrincipal principal, LedgerCommand open, DateTimeOffset now,
@@ -148,10 +165,10 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     // In the turn of the principal. How long a command has is in its record alone, and the caller knows it of the one it expects.
     private async ValueTask<LedgerCommand?> TakeNextAsync(CommandPrincipal principal, DateTimeOffset now,
         (Guid Id, DateTimeOffset OverdueAt) expected, CancellationToken cancellationToken) {
-        var key = layer.KeyOf(principal);
+        var (key, taker) = (layer.KeyOf(principal), layer.TakerOf(principal));
         var left = expected.OverdueAt - now;
         var options = new TakeOptions { Key = key, For = left > LedgerCommand.Grace ? left : LedgerCommand.Grace };
-        while (await queue.TakeAsync(layer.Queue, key, options, cancellationToken).ConfigureAwait(false) is [var message]) {
+        while (await queue.TakeAsync(layer.Queue, taker, options, cancellationToken).ConfigureAwait(false) is [var message]) {
             var sent = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                     $"""
                      UPDATE {ClientCommandRow.Table} SET state = 1, sent_at = {now}
@@ -161,18 +178,18 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
                 .ConfigureAwait(false);
             if (sent is null) {
                 // Its record is gone, so there is nothing to send.
-                await queue.EndTakenAsync(message.Id, key, ct: cancellationToken).ConfigureAwait(false);
+                await queue.EndTakenAsync(message.Id, taker, ct: cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
             var command = sent.ToCommand();
             if (command.Id != expected.Id)
-                await queue.ExtendAsync(command.Id, key, command.OverdueAt - now, cancellationToken).ConfigureAwait(false);
+                await queue.ExtendAsync(command.Id, taker, command.OverdueAt - now, cancellationToken).ConfigureAwait(false);
             layer.Changed(services, session, command, wakesNext: false);
             return command;
         }
 
-        var taken = await queue.ListTakenAsync(layer.Queue, key, key, cancellationToken).ConfigureAwait(false);
+        var taken = await queue.ListTakenAsync(layer.Queue, taker, key, cancellationToken).ConfigureAwait(false);
         return taken is [var one, ..] ? await FindAsync(one.Id, cancellationToken).ConfigureAwait(false) : null;
     }
 
@@ -199,7 +216,7 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
         }
 
         var has = command.RunsFor + LedgerCommand.Grace;
-        if (!(await queue.ExtendAsync(id, layer.KeyOf(principal), has, cancellationToken).ConfigureAwait(false)).IsSuccess) return null;
+        if (!(await queue.ExtendAsync(id, layer.TakerOf(principal), has, cancellationToken).ConfigureAwait(false)).IsSuccess) return null;
 
         var row = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                 $"""
@@ -218,18 +235,19 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     /// <inheritdoc />
     public async ValueTask<LedgerCommand?> EndAsync(Guid id, CommandPrincipal principal, ClientCommandState state, string? result,
         string? error, DateTimeOffset now, CancellationToken cancellationToken) {
-        var reported = _reported = new Reported(id, state, result, error, now);
+        _reported = new Reported(id, state, result, error, now);
+        _ended = null;
         try {
             var failure = state == ClientCommandState.Failed ? ClientCommandErrors.Unsuccessful(state, error) : null;
             for (var attempt = 0; attempt < Attempts; attempt++) {
-                if ((await queue.EndTakenAsync(id, layer.KeyOf(principal), failure, cancellationToken).ConfigureAwait(false)).IsSuccess)
-                    return reported.Ended;
+                if ((await queue.EndTakenAsync(id, layer.TakerOf(principal), failure, cancellationToken).ConfigureAwait(false)).IsSuccess)
+                    return _ended;
 
                 // What sent it was rolled back, and the client did it all the same: the message goes, the outcome counts.
                 var command = await FindAsync(id, cancellationToken).ConfigureAwait(false);
                 if (command is not { State: ClientCommandState.Waiting } || command.Principal != principal) return null;
                 if (await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) != MessageChange.Running)
-                    return reported.Ended;
+                    return _ended;
             }
 
             return null;
@@ -243,8 +261,9 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     /// Writes to the record how the message of a command ended, in the transaction that ends it, and tells who wants to know.
     /// </summary>
     public async ValueTask EndedAsync(MessageEnd end, CancellationToken cancellationToken) {
-        var reported = _reported is { } said && said.Id == end.Id ? said : null;
-        var outcome = reported ?? new Reported(end.Id, StateOf(end.Outcome), null, null, CommandTimes.Now(time));
+        var outcome = _reported is { } reported && reported.Id == end.Id
+            ? reported
+            : new Reported(end.Id, StateOf(end.Outcome), null, null, CommandTimes.Now(time));
         var row = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                 $"""
                  UPDATE {ClientCommandRow.Table}
@@ -255,9 +274,9 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
             .ConfigureAwait(false);
         if (row is null) return;
 
-        outcome.Ended = row.ToCommand();
-        await layer.EndedAsync(services, outcome.Ended, cancellationToken).ConfigureAwait(false);
-        layer.Changed(services, session, outcome.Ended, wakesNext: true);
+        var ended = _ended = row.ToCommand();
+        await layer.EndedAsync(services, ended, cancellationToken).ConfigureAwait(false);
+        layer.Changed(services, session, ended, wakesNext: true);
     }
 
     /// <inheritdoc />
@@ -325,14 +344,5 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
             : null;
     }
 
-    private sealed class Reported(Guid id, ClientCommandState state, string? result, string? error, DateTimeOffset at) {
-        public Guid Id => id;
-        public ClientCommandState State => state;
-        public string? Result => result;
-        public string? Error => error;
-        public DateTimeOffset At => at;
-
-        /// <summary>The command, once its record says so.</summary>
-        public LedgerCommand? Ended { get; set; }
-    }
+    private sealed record Reported(Guid Id, ClientCommandState State, string? Result, string? Error, DateTimeOffset At);
 }

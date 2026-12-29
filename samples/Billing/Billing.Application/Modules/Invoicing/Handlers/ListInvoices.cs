@@ -34,7 +34,7 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     }
 
     [SqlQuery("""
-        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id
         FROM invoices WHERE owner_id = @ownerId ORDER BY created_at DESC
         """)]
     private static partial SqlQuery<List<Invoice>> OfOwner(string ownerId);

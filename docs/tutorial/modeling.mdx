@@ -49,6 +49,7 @@ CREATE TABLE invoices
   due_date     date        NOT NULL,
   created_at   timestamptz NOT NULL,
   sent_at      timestamptz,
+  mail_id      uuid,
   CONSTRAINT ux_invoices_owner_number UNIQUE (owner_id, number)
 );
 
@@ -117,9 +118,10 @@ public sealed partial record Invoice {
     public required DateOnly DueDate { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? SentAt { get; init; }
+    public Guid? MailId { get; init; }                    // the mail it went out with
 }
 
-public enum InvoiceStatus { Draft, Sent, Paid, Overdue, Cancelled }
+public enum InvoiceStatus { Draft, Sent, Paid, Overdue, Cancelled, InCollections }
 ```
 
 For each record the generator emits, among others:
@@ -140,7 +142,7 @@ Everything else is SQL you write, with interpolated values that become parameter
 
 Handlers inject the scoped `ISqlSession` directly — the database *is* application logic, accessed on its own terms, so
 there is [no repository layer](/docs/concepts/handlers#accessing-data). You abstract intent-only dependencies
-(sending email behind an `IInvoiceEmailSender`); you do not abstract the database, because you depend on its specifics —
+(a collections agency behind an `ICollectionsAgency`); you do not abstract the database, because you depend on its specifics —
 constraints, indexes, the SQL you write. The schema and the records live in the application project; only the
 provider registration (`UsePostgreSql` and the connection string) is the host's job.
 

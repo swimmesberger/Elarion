@@ -240,7 +240,7 @@ public sealed class DeviceProtocolTests {
         var (device, bearer) = await host.PairAsync();
         await using var caller = new DeviceCaller(host.Services);
         caller.Contents.Set(device.Id, new string('x', DeviceConfigurationLimits.MaxBytes - 100));
-        var command = await caller.SendAsync(device.Id, new OpenValve { Note = new string('y', DeviceCommandLimits.MaxBytes - 100) });
+        var command = await caller.SendAsync(device.Id, new OpenValve { Note = new string('y', ClientCommandLimits.MaxBytes - 100) });
 
         var hello = await host.CallAsync("""{"jsonrpc":"2.0","id":1,"method":"devices.hello","params":{}}""", bearer);
         hello.ToJsonString().Length.Should().BeLessThanOrEqualTo(hello["result"]!["maxMessageBytes"]!.GetValue<int>());

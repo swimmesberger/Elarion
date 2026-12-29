@@ -7,11 +7,12 @@ using Xunit;
 
 namespace Elarion.Tests.Generators;
 
-/// <summary><c>[DeviceCommand]</c> (spec 0121, FR-010): a command is registered with its module, or is <c>ELDEV002</c>.</summary>
+/// <summary><c>[ClientCommand]</c> on a command to a device (spec 0121, FR-010; spec 0144, FR-024): a command is registered with its module, or is <c>ELCMD001</c>.</summary>
 public sealed class DeviceCommandGeneratorTests {
     private const string Preamble =
         """
         using System;
+        using Elarion.Abstractions.Connections;
         using Elarion.Abstractions.Modules;
         using Elarion.Devices;
 
@@ -37,15 +38,15 @@ public sealed class DeviceCommandGeneratorTests {
     [Fact]
     public void ACommand_IsRegisteredWithItsModule() {
         var result = Run(Preamble + """
-                [DeviceCommand("open", Expires = "30s", RunsFor = "1h", Replace = true)]
+                [ClientCommand("open", Expires = "30s", RunsFor = "1h", Replace = true)]
                 public sealed record OpenValve(int Percent) : IDeviceCommand<Valve, Opened>;
 
-                [DeviceCommand("open")]
+                [ClientCommand("open")]
                 internal sealed record OpenMeter : IDeviceCommand<Meter>;
             }
             """);
 
-        var registration = File(result, "GreenhouseDeviceCommandExtensions.g.cs");
+        var registration = File(result, "GreenhouseClientCommandExtensions.g.cs");
         registration.Should().Contain("Name = \"open\",")
             .And.Contain("Kind = \"greenhouse.valve\",")
             .And.Contain("Type = typeof(global::Sample.Greenhouse.OpenValve),")
@@ -56,8 +57,8 @@ public sealed class DeviceCommandGeneratorTests {
             .And.Contain("RunsFor = new global::System.TimeSpan(6000000000L),");
         registration.Split("Replace = true").Should().HaveCount(2);
         Generated(result).Should()
-            .Contain("global::Sample.Greenhouse.GreenhouseDeviceCommandExtensions.AddGreenhouseDeviceCommands(services);")
-            .And.Contain("        AddDeviceCommands(services);")
+            .Contain("global::Sample.Greenhouse.GreenhouseClientCommandExtensions.AddGreenhouseClientCommands(services);")
+            .And.Contain("        AddClientCommands(services);")
             .And.Contain("JsonTypeInfo<global::Sample.Greenhouse.OpenValve>")
             .And.Contain("JsonTypeInfo<global::Sample.Greenhouse.Opened>");
     }
@@ -68,31 +69,49 @@ public sealed class DeviceCommandGeneratorTests {
     [InlineData("a", ", Expires = \"31d\"", "sealed record", "IDeviceCommand<Valve>", "between five seconds and 30 days")]
     [InlineData("a", ", RunsFor = \"100ms\"", "sealed record", "IDeviceCommand<Valve>", "RunsFor")]
     [InlineData("a", "", "abstract record", "IDeviceCommand<Valve>", "can be created")]
-    [InlineData("a", "", "sealed record", "IDeviceCommand", "does not implement IDeviceCommand<TKind>")]
+    [InlineData("a", "", "sealed record", "IDeviceCommand", "nor, for a command to a device, IDeviceCommand<TKind>")]
     [InlineData("a", "", "sealed record", "IDeviceCommand<NoKind>", "NoKind is not marked [DeviceKind]")]
     [InlineData("a", "", "sealed record", "IDeviceCommand<Valve>, IDeviceCommand<Meter>", "more than one kind")]
+    [InlineData("a", "", "sealed record", "IDeviceCommand<Valve, Opened>, IDeviceCommand<Valve, ValveStatus>", "more than one type of result")]
+    [InlineData("a", "", "sealed record", "IDeviceCommand<Valve>, IClientCommand", "implements both")]
+    [InlineData("a", "", "sealed record", "IDeviceCommand, IClientCommand<Opened>", "implements both")]
     public void ADeclarationThatCannotBeUsed_IsReported(string name, string more, string type, string contract, string reason) {
         var result = Run(Preamble + $$"""
-                [DeviceCommand("{{name}}"{{more}})]
+                [ClientCommand("{{name}}"{{more}})]
                 public {{type}} Open : {{contract}};
             }
             """, expectErrors: true);
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be("ELDEV002");
+        diagnostic.Id.Should().Be("ELCMD001");
         diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain(reason);
-        result.GeneratedTrees.Should().NotContain(static tree => tree.FilePath.EndsWith("DeviceCommandExtensions.g.cs"));
+        result.GeneratedTrees.Should().NotContain(static tree => tree.FilePath.EndsWith("ClientCommandExtensions.g.cs"));
+    }
+
+    // The registry says what a host without devices lacks, and a name belongs to a kind.
+    [Fact]
+    public void ACommandToAnotherClient_CanHaveTheSameName_AndAloneNeedsAProviderOfClientCommands() {
+        var result = Run(Preamble + """
+                [ClientCommand("open")] public sealed record OpenValve : IDeviceCommand<Valve>;
+                [ClientCommand("open")] public sealed record OpenPage : IClientCommand;
+            }
+            """);
+
+        File(result, "GreenhouseClientCommandExtensions.g.cs").Should()
+            .Contain("new global::Elarion.Devices.DeviceCommandDescriptor")
+            .And.Contain("new global::Elarion.Abstractions.Connections.ClientCommandDescriptor")
+            .And.Contain("Handler = \"OpenPage\"").And.NotContain("Handler = \"OpenValve\"");
     }
 
     [Fact]
     public void TwoDeclarationsOfOneNameForOneKind_AreBothReported() {
         var result = Run(Preamble + """
-                [DeviceCommand("a")] public sealed record One : IDeviceCommand<Valve>;
-                [DeviceCommand("a")] public sealed record Two : IDeviceCommand<Valve>;
+                [ClientCommand("a")] public sealed record One : IDeviceCommand<Valve>;
+                [ClientCommand("a")] public sealed record Two : IDeviceCommand<Valve>;
             }
             """, expectErrors: true);
 
-        result.Diagnostics.Should().HaveCount(2).And.OnlyContain(static diagnostic => diagnostic.Id == "ELDEV002");
+        result.Diagnostics.Should().HaveCount(2).And.OnlyContain(static diagnostic => diagnostic.Id == "ELCMD001");
         result.Diagnostics[0].GetMessage(CultureInfo.InvariantCulture).Should().Contain("Sample.Greenhouse.One, Sample.Greenhouse.Two");
     }
 
@@ -101,7 +120,7 @@ public sealed class DeviceCommandGeneratorTests {
         var result = Run(Preamble + """
             }
             namespace Elsewhere {
-                [DeviceCommand("a")] public sealed record One : IDeviceCommand<Sample.Greenhouse.Valve>;
+                [ClientCommand("a")] public sealed record One : IDeviceCommand<Sample.Greenhouse.Valve>;
             }
             """, expectErrors: true);
 
@@ -111,9 +130,9 @@ public sealed class DeviceCommandGeneratorTests {
 
     [Fact]
     public void AnIrrelevantEdit_ReusesTheOutputs() {
-        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new DeviceCommandGenerator(),
-            Preamble + "[DeviceCommand(\"a\", Expires = \"3m\")] public sealed record Open : IDeviceCommand<Valve>;\n}",
-            "DeviceCommands", "DeviceCommandsCombined");
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new ClientCommandGenerator(),
+            Preamble + "[ClientCommand(\"a\", Expires = \"3m\")] public sealed record Open : IDeviceCommand<Valve>;\n}",
+            "ClientCommands", "ClientCommandsCombined");
     }
 
     private static GeneratorDriverRunResult Run(string source, bool expectErrors = false) {
@@ -129,7 +148,7 @@ public sealed class DeviceCommandGeneratorTests {
         compilation.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new DeviceKindGenerator().AsSourceGenerator(), new DeviceCommandGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
+            [new DeviceKindGenerator().AsSourceGenerator(), new ClientCommandGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
             parseOptions: parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
         var result = driver.GetRunResult();

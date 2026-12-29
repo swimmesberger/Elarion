@@ -19,7 +19,7 @@ internal static partial class DunningSettings {
 
     /// <summary>What a payment reminder says beside the invoice.</summary>
     [Setting("dunning:reminder", DefaultFactory = nameof(DefaultReminder),
-        Description = "Who sends a payment reminder, and how it ends.")]
+        Description = "How a payment reminder ends, and where an answer goes.")]
     public static partial SettingDefinition<ReminderMail> Reminder { get; }
 
     private static ReminderMail DefaultReminder() {
@@ -30,7 +30,7 @@ internal static partial class DunningSettings {
 /// <summary>The value of the setting <c>dunning:reminder</c>.</summary>
 public sealed record ReminderMail {
     [Required, StringLength(80)]
-    [Description("The name the client sees as the sender.")]
+    [Description("The name below the text.")]
     public required string SenderName { get; init; }
 
     [EmailAddress, StringLength(200)]

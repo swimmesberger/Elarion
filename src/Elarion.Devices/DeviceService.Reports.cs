@@ -1,8 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
+using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices;
@@ -124,15 +126,16 @@ internal sealed partial class DeviceService {
         };
     }
 
-    private async ValueTask ReportCommandAsync(DeviceEntry device, DeviceCommandReport? report, DateTimeOffset now,
+    private async ValueTask ReportCommandAsync(DeviceEntry device, ClientCommandReport? report, DateTimeOffset now,
         CancellationToken cancellationToken) {
         if (report is null || !openWork.Serves(device.TenantId)) return;
-        if (report.State == DeviceCommandState.Running)
-            await openWork.MarkRunningAsync(report.Id, device.Id, now, cancellationToken).ConfigureAwait(false);
+        var principal = new CommandPrincipal(device.Id, device.TenantId);
+        if (report.State == ClientCommandState.Running)
+            await commands.RunAsync(report.Id, principal, now, cancellationToken).ConfigureAwait(false);
         else
-            await openWork.EndCommandAsync(report.Id, device.Id, report.State,
-                report.State == DeviceCommandState.Succeeded ? report.Result?.GetRawText() : null,
-                report.State == DeviceCommandState.Failed ? report.Error : null, now, cancellationToken)
+            await commands.EndAsync(report.Id, principal, report.State,
+                report.State == ClientCommandState.Succeeded ? report.Result?.GetRawText() : null,
+                report.State == ClientCommandState.Failed ? report.Error : null, now, cancellationToken)
                 .ConfigureAwait(false);
     }
 
@@ -253,12 +256,12 @@ internal sealed partial class DeviceService {
                 "A configuration version is not negative and at most 2^53 - 1, one that failed is at least 1, and its error at "
                 + "most 500 characters.");
         if (report.Command is { } command) {
-            if (command.State is not (DeviceCommandState.Running or DeviceCommandState.Succeeded or DeviceCommandState.Failed))
+            if (command.State is not (ClientCommandState.Running or ClientCommandState.Succeeded or ClientCommandState.Failed))
                 return DeviceErrors.ReportInvalid("A device reports a command as Running, Succeeded or Failed.");
-            if (!Fits(command.Error, DeviceCommandLimits.MaxErrorLength))
+            if (!Fits(command.Error, ClientCommandLimits.MaxErrorLength))
                 return DeviceErrors.ReportInvalid("The error of a command is at most 500 characters.");
             if (command.Result is { } result && (result.ValueKind == JsonValueKind.Undefined
-                                                 || Encoding.UTF8.GetByteCount(result.GetRawText()) > DeviceCommandLimits.MaxBytes))
+                                                 || Encoding.UTF8.GetByteCount(result.GetRawText()) > ClientCommandLimits.MaxBytes))
                 return DeviceErrors.ReportInvalid("The result of a command is JSON of at most 16 KB.");
         }
 

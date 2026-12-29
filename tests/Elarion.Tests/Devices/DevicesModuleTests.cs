@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
@@ -172,7 +173,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         var page = await OkAsync<ListDeviceCommands, DeviceCommandPage>(host, new ListDeviceCommands { Id = device.Id, Limit = 0 });
         page.Items.Should().ContainSingle().Which.Arguments.GetProperty("percent").GetInt32().Should().Be(7);
         (await OkAsync<CancelDeviceCommand, SentDeviceCommand>(host, new CancelDeviceCommand { CommandId = command })).State
-            .Should().Be(DeviceCommandState.Cancelled);
+            .Should().Be(ClientCommandState.Cancelled);
         // The command is what was changed, and its device the parent: a device's entries hold what was done to its commands.
         var entry = _trail.Records.Should().ContainSingle(static record => record.Outcome == AuditOutcome.Succeeded).Subject;
         (entry.ResourceType, entry.ResourceId).Should().Be(("devices.commands", command.ToString()));

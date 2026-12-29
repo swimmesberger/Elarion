@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Elarion.Abstractions.Connections;
 
 namespace Elarion.Devices;
 
@@ -50,7 +51,7 @@ public sealed record DeviceReport {
     /// What became of a command. One about a command that has ended, or that is not the device's, changes nothing and does not
     /// fail the report.
     /// </summary>
-    public DeviceCommandReport? Command { get; init; }
+    public ClientCommandReport? Command { get; init; }
 
     /// <summary>
     /// The number of the link it arrived over (<see cref="IDeviceLink.Number"/>). The report is refused with

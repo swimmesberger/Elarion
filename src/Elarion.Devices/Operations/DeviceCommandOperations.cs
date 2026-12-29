@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Connections;
 
 namespace Elarion.Devices.Operations;
 
@@ -36,7 +37,7 @@ internal sealed class ListDeviceCommandsHandler(IDevices devices, IDeviceCommand
         if (await RequestedDevice.FindAsync(devices, query.Id, ct).ConfigureAwait(false) is not { } device)
             return DeviceErrors.NotFound;
 
-        return await commands.ListAsync(device.Id, new DeviceCommandQuery {
+        return await commands.ListAsync(device.Id, new ClientCommandQuery {
             Before = query.Before, Limit = Math.Clamp(query.Limit, 1, ListDeviceCommands.MaxLimit)
         }, ct).ConfigureAwait(false);
     }

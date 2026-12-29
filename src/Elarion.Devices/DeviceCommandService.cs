@@ -2,8 +2,10 @@ using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Serialization;
 using Elarion.AmbientTenant;
+using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices;
@@ -36,7 +38,7 @@ internal sealed class DeviceCommandCatalog {
 
     public DeviceCommandDescriptor Get(Type type) {
         return _byType.GetValueOrDefault(type) ?? throw new InvalidOperationException(
-            $"{type} is no declared device command of this host. Mark it [DeviceCommand] in the namespace of a module that is "
+            $"{type} is no declared device command of this host. Mark it [ClientCommand] in the namespace of a module that is "
             + "switched on.");
     }
 }
@@ -45,6 +47,7 @@ internal sealed class DeviceCommandCatalog {
 internal sealed class DeviceCommandService(
     IDeviceStore devices,
     IDeviceOpenWorkStore store,
+    ICommandLedger<DeviceCommandLayer> ledger,
     DeviceCommandCatalog catalog,
     TimeProvider time,
     IServiceProvider services) : IDeviceCommands {
@@ -57,12 +60,12 @@ internal sealed class DeviceCommandService(
         ArgumentNullException.ThrowIfNull(command);
         var declared = catalog.Get(command.GetType());
         var expires = options?.Expires ?? declared.Expires;
-        ArgumentOutOfRangeException.ThrowIfLessThan(expires, DeviceCommandLimits.ShortestExpiry, nameof(options));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(expires, DeviceCommandLimits.LongestExpiry, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfLessThan(expires, ClientCommandLimits.ShortestExpiry, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(expires, ClientCommandLimits.LongestExpiry, nameof(options));
         var arguments = JsonSerializer.Serialize(command, Json.GetTypeInfo(declared.Type));
-        if (Encoding.UTF8.GetByteCount(arguments) > DeviceCommandLimits.MaxBytes)
+        if (Encoding.UTF8.GetByteCount(arguments) > ClientCommandLimits.MaxBytes)
             throw new ArgumentException(
-                $"The arguments of the device command '{declared.Name}' are larger than {DeviceCommandLimits.MaxBytes} bytes of "
+                $"The arguments of the device command '{declared.Name}' are larger than {ClientCommandLimits.MaxBytes} bytes of "
                 + "JSON.", nameof(command));
 
         var device = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
@@ -71,21 +74,21 @@ internal sealed class DeviceCommandService(
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
         var now = DeviceTimes.Now(time);
-        var entry = new DeviceCommandEntry {
-            Id = Guid.CreateVersion7(), DeviceId = deviceId, TenantId = device.TenantId, Kind = device.Kind,
-            Name = declared.Name, Arguments = arguments, State = DeviceCommandState.Waiting, RunsFor = declared.RunsFor,
+        var entry = new LedgerCommand {
+            Id = Guid.CreateVersion7(), Principal = new CommandPrincipal(deviceId, device.TenantId), Label = device.Kind,
+            Name = declared.Name, Arguments = arguments, State = ClientCommandState.Waiting, RunsFor = declared.RunsFor,
             CreatedAt = now, ExpiresAt = now + expires
         };
         await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
-        return await store.AddCommandAsync(entry, declared.Replace, cancellationToken).ConfigureAwait(false)
+        return await ledger.AddAsync(entry, declared.Replace, cancellationToken).ConfigureAwait(false)
             ? entry.Id
             : DeviceErrors.CommandsFull;
     }
 
     /// <inheritdoc />
     public async ValueTask<SentDeviceCommand?> FindAsync(Guid commandId, CancellationToken cancellationToken = default) {
-        return (await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false))?.ToCommand();
+        return (await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false))?.ToDeviceCommand();
     }
 
     /// <inheritdoc />
@@ -94,7 +97,7 @@ internal sealed class DeviceCommandService(
         var command = await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false);
         if (command is null) return DeviceErrors.CommandNotFound;
         if (command.IsOpen) return DeviceErrors.CommandOpen;
-        if (command.State != DeviceCommandState.Succeeded)
+        if (command.State != ClientCommandState.Succeeded)
             return DeviceErrors.CommandUnsuccessful(command.State, command.Error);
 
         return JsonSerializer.Deserialize(command.Result ?? "null", Json.GetTypeInfo<TResult>())
@@ -102,21 +105,21 @@ internal sealed class DeviceCommandService(
     }
 
     /// <inheritdoc />
-    public async ValueTask<DeviceCommandPage> ListAsync(string deviceId, DeviceCommandQuery? query = null,
+    public async ValueTask<DeviceCommandPage> ListAsync(string deviceId, ClientCommandQuery? query = null,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
-        query ??= new DeviceCommandQuery();
+        query ??= new ClientCommandQuery();
         ArgumentOutOfRangeException.ThrowIfLessThan(query.Limit, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(query.Limit, DeviceCommandQuery.MaxLimit);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(query.Limit, ClientCommandQuery.MaxLimit);
         var device = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
         if (device is null || !IsCallers(device.TenantId) || !store.Serves(device.TenantId))
             return new DeviceCommandPage { Items = [] };
 
         using var inTenant = TenantLabel.Enter(services, device.TenantId);
-        var entries = await store.ListCommandsAsync(deviceId, query.Before, query.Limit + 1, cancellationToken)
+        var entries = await ledger.ListAsync(deviceId, device.TenantId, query.Before, query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
         return new DeviceCommandPage {
-            Items = entries.Take(query.Limit).Select(static entry => entry.ToCommand()).ToArray(),
+            Items = entries.Take(query.Limit).Select(static entry => entry.ToDeviceCommand()).ToArray(),
             Next = entries.Count > query.Limit ? entries[query.Limit - 1].Seq : null
         };
     }
@@ -128,14 +131,14 @@ internal sealed class DeviceCommandService(
         if (command is null) return DeviceErrors.CommandNotFound;
 
         await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, command.TenantId);
-        var cancelled = await store.CancelCommandAsync(commandId, cancellationToken).ConfigureAwait(false);
-        return cancelled is null ? DeviceErrors.CommandSent : cancelled.ToCommand();
+        using var inTenant = TenantLabel.Enter(services, command.Principal.TenantId);
+        var cancelled = await ledger.CancelAsync(commandId, cancellationToken).ConfigureAwait(false);
+        return cancelled is null ? DeviceErrors.CommandSent : cancelled.ToDeviceCommand();
     }
 
-    private async ValueTask<DeviceCommandEntry?> FindEntryAsync(Guid commandId, CancellationToken cancellationToken) {
-        var command = await store.FindCommandAsync(commandId, cancellationToken).ConfigureAwait(false);
-        return command is not null && IsCallers(command.TenantId) ? command : null;
+    private async ValueTask<LedgerCommand?> FindEntryAsync(Guid commandId, CancellationToken cancellationToken) {
+        var command = await ledger.FindAsync(commandId, cancellationToken).ConfigureAwait(false);
+        return command is not null && IsCallers(command.Principal.TenantId) ? command : null;
     }
 
     private bool IsCallers(string? tenantId) {

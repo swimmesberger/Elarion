@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Protection;
 
 /// <summary>
@@ -17,6 +19,7 @@ namespace Elarion.Abstractions.Protection;
 /// when none is registered: there is no unprotected fallback.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.ProtectedColumns)]
 public interface IColumnProtector {
     /// <summary>Protects <paramref name="plaintext"/> for <paramref name="purpose"/>.</summary>
     /// <param name="purpose">What the value is: the column and the row's key.</param>

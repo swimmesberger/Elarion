@@ -38,7 +38,7 @@ public sealed partial class DeviceClientTests {
         valve.Settings.Should().Equal("on");
         var opened = await caller.SendAsync(created.Id, new OpenValve { Percent = 40 });
         var stuck = await caller.SendAsync(created.Id, new OpenValve { Percent = 100 });
-        await Eventually(async () => await caller.StateAsync(stuck) == DeviceCommandState.Failed);
+        await Eventually(async () => await caller.StateAsync(stuck) == ClientCommandState.Failed);
         (await caller.Commands.GetResultAsync<ValveOpened>(opened, Ct)).Value.Percent.Should().Be(39);
         (await caller.Commands.FindAsync(stuck, Ct))!.Error.Should().Be("stuck");
         caller.Contents.Set(created.Id, "broken");
@@ -71,8 +71,8 @@ public sealed partial class DeviceClientTests {
         (await client.PollAsync(Ct)).IsSuccess.Should().BeTrue();
 
         (await caller.Configurations.FindAsync(id, Ct))!.Applied.Should().Be(1);
-        (await caller.StateAsync(commands[0])).Should().Be(DeviceCommandState.Succeeded);
-        (await caller.StateAsync(commands[1])).Should().Be(DeviceCommandState.Failed);
+        (await caller.StateAsync(commands[0])).Should().Be(ClientCommandState.Succeeded);
+        (await caller.StateAsync(commands[1])).Should().Be(ClientCommandState.Failed);
         valve.Opened.Should().Equal(1, 100);
         client.ReportInterval.Should().Be(TimeSpan.FromMinutes(5));
         await client.PollAsync(Ct);
@@ -81,9 +81,9 @@ public sealed partial class DeviceClientTests {
 
     // FR-045: whether the outcome is known decides, not whether the command came before.
     [Theory]
-    [InlineData(true, DeviceCommandState.Succeeded)]
-    [InlineData(null, DeviceCommandState.Failed)]
-    public async Task ACommandThatWasRunBefore_IsAnsweredFromMemory(bool? succeeded, DeviceCommandState state) {
+    [InlineData(true, ClientCommandState.Succeeded)]
+    [InlineData(null, ClientCommandState.Failed)]
+    public async Task ACommandThatWasRunBefore_IsAnsweredFromMemory(bool? succeeded, ClientCommandState state) {
         await using var host = await DeviceProtocolHost.StartAsync();
         await using var caller = new DeviceCaller(host.Services);
         var valve = new Valve();
@@ -122,7 +122,7 @@ public sealed partial class DeviceClientTests {
         var poll = client.PollAsync(Ct);
         await Eventually(async () => {
             time.Advance(TimeSpan.FromMilliseconds(100));
-            return await caller.StateAsync(command) == DeviceCommandState.Running;
+            return await caller.StateAsync(command) == ClientCommandState.Running;
         });
         poll.IsCompleted.Should().BeFalse();
         time.Advance(TimeSpan.FromMinutes(10));
@@ -146,7 +146,7 @@ public sealed partial class DeviceClientTests {
         valve.Sockets.Single().Abort();
         await Eventually(() => valve.Sockets.Count == 2 && client.IsLinked);
         var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Succeeded);
 
         await using var twin = new DeviceClient(valve.On(host));
         await using var other = Running.Start(twin);
@@ -184,7 +184,7 @@ public sealed partial class DeviceClientTests {
 
         run.End.IsCompleted.Should().BeFalse();
         var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Succeeded);
     }
 
     [Fact]
@@ -314,7 +314,7 @@ public sealed partial class DeviceClientTests {
         await Eventually(async () => (await caller.Configurations.FindAsync(id, Ct))!.Applied == 2);
         var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
         await ReturnsAfterTwoProblemsAsync();
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Succeeded);
 
         valve.Sockets.Should().ContainSingle();
 
@@ -344,7 +344,7 @@ public sealed partial class DeviceClientTests {
 
         var command = await caller.SendAsync(id, new OpenValve());
 
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Failed);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Failed);
         (await caller.Commands.FindAsync(command, Ct))!.Error.Should().Contain("The server refused the result");
     }
 
@@ -359,7 +359,7 @@ public sealed partial class DeviceClientTests {
         await using var run = Running.Start(client);
         await Eventually(async () => (await caller.Configurations.FindAsync(id, Ct))!.Applied == 1);
         var command = await caller.SendAsync(id, new OpenValve { Percent = 3 });
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Succeeded);
         await run.DisposeAsync();
 
         await caller.Devices.BlockAsync(id, Ct);
@@ -388,7 +388,7 @@ public sealed partial class DeviceClientTests {
         await using var run = Running.Start(client);
         await Eventually(() => client.IsLinked);
         var command = await caller.SendAsync(id, new OpenValve());
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Running);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Running);
 
         (await CallAsync(new ReadValve(3))).Value.Percent.Should().Be(40);
         var broken = await CallAsync(new ReadValve(100));
@@ -396,7 +396,7 @@ public sealed partial class DeviceClientTests {
         broken.Error.Message.Should().Be("The sensor is broken.");
         (await CallAsync(new BlinkLamp())).Error.Code.Should().Be(ClientCallErrorCodes.CallUnsupported);
         finish.SetResult();
-        await Eventually(async () => await caller.StateAsync(command) == DeviceCommandState.Succeeded);
+        await Eventually(async () => await caller.StateAsync(command) == ClientCommandState.Succeeded);
 
         async Task<Result<TResult>> CallAsync<TResult>(IClientCall<TResult> call) {
             return await caller.Services.GetRequiredService<IDeviceCalls>().CallAsync(id, call, cancellationToken: Ct);

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
+using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -36,17 +37,12 @@ internal sealed class DeviceOpenWorkReader(
         if (!store.Serves(device.TenantId)) return (new DeviceOpenWork(), null);
 
         var now = DeviceTimes.Now(time);
-        var (entry, next, comesSoon) = await store.TakeOpenAsync(device.Id, now, cancellationToken).ConfigureAwait(false);
-        var lookAgainAt = next?.OverdueAt;
+        var (entry, (next, comesAt)) = await store.TakeOpenAsync(device.ToPrincipal(), now, cancellationToken).ConfigureAwait(false);
+        var lookAgainAt = next?.OverdueAt ?? comesAt;
         // Whoever sends to the device in this moment keeps its overdue command from ending.
-        if (comesSoon || lookAgainAt <= now) lookAgainAt = now + Soon;
+        if (lookAgainAt <= now) lookAgainAt = now + Soon;
         // In its last seconds only an outcome is waited for (FR-012).
-        var command = next is null || next.Id == sent || now >= next.ExpiresAt
-            ? null
-            : new DeviceCommandToRun {
-                Id = next.Id, Name = next.Name, Arguments = JsonElement.Parse(next.Arguments), ExpiresAt = next.ExpiresAt,
-                RunsFor = next.RunsFor
-            };
+        var command = next is null || next.Id == sent || now >= next.ExpiresAt ? null : next.ToRun();
         DeviceConfigurationContent? configuration = null;
         var wanted = entry.Wanted;
         if (kinds.Find(device.Kind)?.Configuration is { } source
@@ -104,7 +100,6 @@ internal sealed class DeviceOpenWorkReader(
 internal static class DeviceTimes {
     /// <summary>Whole microseconds, as PostgreSQL stores it, so that what a call answers is what a later one reads.</summary>
     public static DateTimeOffset Now(TimeProvider time) {
-        var now = time.GetUtcNow();
-        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        return CommandTimes.Now(time);
     }
 }

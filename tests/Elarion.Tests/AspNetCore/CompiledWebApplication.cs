@@ -72,12 +72,15 @@ internal static class CompiledWebApplication {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         // Every package the tests reference, as a host that has them: the operator modules of the batteries are not composed
-        // unless the preamble names them (spec 0165, FR-001). Without Elarion.DurableObjects, which brings the job store, and
-        // without the tests' fixture modules, whose durable objects refuse a host without PostgreSQL (spec 0074, FR-028).
+        // unless the preamble names them (spec 0165, FR-001). Without Elarion.DurableObjects, which brings the job store, without
+        // Elarion.Mail and Elarion.Webhooks, whose modules every host with the package composes and which refuse one without a SQL
+        // database (specs 0158 and 0159),
+        // and without the tests' fixture modules, whose durable objects refuse it too (spec 0074, FR-028).
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Distinct(StringComparer.Ordinal)
-            .Where(static path => Path.GetFileName(path) is not ("Elarion.DurableObjects.dll" or "Elarion.Tests.Fixtures.dll"))
+            .Where(static path => Path.GetFileName(path) is not ("Elarion.DurableObjects.dll" or "Elarion.Mail.dll" or "Elarion.Webhooks.dll"
+                or "Elarion.Tests.Fixtures.dll"))
             .Select(static path => (MetadataReference)SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             name,
