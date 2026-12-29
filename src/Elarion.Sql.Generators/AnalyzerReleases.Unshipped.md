@@ -66,3 +66,4 @@
  ELSQL078 | Elarion.Sql | Error    | A declared query's array parameter stands in an IN list, which takes one value per item
  ELSQL079 | Elarion.Sql | Warning  | A statement batch is created, or a declared query called, and neither run, returned nor passed on
  ELSQL080 | Elarion.Sql | Error    | [ResourceFilter] over a SQL record names a property, a method or a package the generator cannot use, or declares no rule
+ ELSQL081 | Elarion.Sql | Error    | [SqlColumn(TypeName)] names vector or halfvec on a property that is no float[]

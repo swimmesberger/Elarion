@@ -253,6 +253,9 @@ internal sealed class TenantStores(
             var runner = factory.Create(database, MigrationStore.Tenant,
                 new TenantScopedServices(services, tenantId, location));
             var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            // A code step may have opened the connections that serve the tenant before a later step created a type they
+            // need (ADR-0319): the next scope gets new ones.
+            if (location is not null) dataSources?.Evict(location);
             var row = await catalog.RecordPositionAsync(tenantId, MigrationPosition.Of(runner.DescribePlan()),
                 cancellationToken).ConfigureAwait(false);
             Remember(row);

@@ -56,6 +56,15 @@ public sealed class SqlSchemaSnapshotGeneratorTests {
                 Columns = [new SchemaColumn { Name = "name", Type = "text", Nullable = true, NullabilityUnknown = true }]
             },
             new SchemaTable {
+                Schema = "public", Name = "notes",
+                Columns = [
+                    new SchemaColumn { Name = "id", Type = "uuid" },
+                    new SchemaColumn { Name = "embedding", Type = "vector", Nullable = true },
+                    new SchemaColumn { Name = "half", Type = "halfvec" }
+                ],
+                PrimaryKey = ["id"]
+            },
+            new SchemaTable {
                 Schema = "public", Name = "settings",
                 Columns = [new SchemaColumn { Name = "payload", Type = "jsonb" }, new SchemaColumn { Name = "key", Type = "text" }],
                 PrimaryKey = ["key"]
@@ -395,6 +404,31 @@ public sealed class SqlSchemaSnapshotGeneratorTests {
         unmapped.Id.Should().Be("ELSQL029");
         unmapped.GetMessage().Should().Contain("'payload' has the type 'jsonb'");
         json.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith("Setting.SqlMapper.g.cs", StringComparison.Ordinal));
+    }
+
+    // Spec 0166, FR-023.
+    [Fact]
+    public void ARecordFromTheSchema_ReadsAVectorColumnAsAFloatArray_AndWritesItAsAVector() {
+        const string record = """[SqlRecord("notes", FromSchema = true)] public sealed partial record Note;""";
+
+        var result = Generate(Record(record), NpgsqlAssemblyAttribute);
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result, "Sample_Domain_Note.SqlSchema.g.cs").Should()
+            .Contain("public float[]? Embedding { get; init; }").And.Contain("public required float[] Half { get; init; }");
+        Generated(result, "Sample_Domain_Note.SqlMapper.g.cs").Should()
+            .MatchRegex(@"DataTypeName = ""vector"";").And.MatchRegex(@"DataTypeName = ""halfvec"";");
+        CompileErrors(Record(record), "", NpgsqlAssemblyAttribute).Should().BeEmpty();
+
+        // A declared property that names the type matches the column, one without the name does not.
+        Generate(Record("""
+            [SqlRecord("notes")]
+            public sealed partial record Note {
+                [SqlKey] public System.Guid Id { get; init; }
+                [SqlColumn(TypeName = "vector")] public float[]? Embedding { get; init; }
+                public float[] Half { get; init; } = [];
+            }
+            """), NpgsqlAssemblyAttribute).Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("halfvec");
     }
 
     [Fact]

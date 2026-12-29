@@ -362,6 +362,32 @@ public sealed class SqlMappedTypesGeneratorTests {
         diagnostic.GetMessage().Should().Contain(reason);
     }
 
+    // Spec 0166, FR-023: pgvector's types are read and written as float[] and as nothing else.
+    [Theory]
+    [InlineData("[SqlColumn(TypeName = \"vector\")] public string Embedding { get; init; } = \"\";", "string")]
+    [InlineData("[SqlColumn(TypeName = \"halfvec\")] public System.Collections.Generic.List<float>? Embedding { get; init; }", "List<float>")]
+    [InlineData("[SqlColumn(TypeName = \"vector\")] public double[]? Embedding { get; init; }", "double[]")]
+    [InlineData("[SqlColumn(TypeName = \"extensions.vector\")] public float?[]? Embedding { get; init; }", "float?[]")]
+    public void AVectorOnAnotherTypeThanFloatArray_ReportsElsql081(string member, string type) {
+        var diagnostic = SingleError(Row(member), NpgsqlAssemblyAttribute);
+
+        diagnostic.Id.Should().Be("ELSQL081");
+        diagnostic.GetMessage().Should().Contain(type).And.Contain("float[]");
+    }
+
+    [Fact]
+    public void AVector_BindsItsDataTypeName_InStatementsAndTheCopy() {
+        var mapper = GetGenerated(Generate(Row(
+            "[SqlColumn(TypeName = \"vector\")] public float[]? Embedding { get; init; }"
+            + " [SqlColumn(TypeName = \"halfvec\")] public float[] Half { get; init; } = [];"), NpgsqlAssemblyAttribute),
+            "Sample_Domain_Row.SqlMapper.g.cs");
+
+        mapper.Should().MatchRegex(@"(npgsql\d+)\.DataTypeName = ""vector"";");
+        mapper.Should().MatchRegex(@"(npgsql\d+)\.DataTypeName = ""halfvec"";");
+        mapper.Should().Contain("Half = reader.GetFieldValue<float[]>(ordinals.Half)");
+        mapper.Should().Contain("await importer.WriteAsync(row.Half, \"halfvec\", cancellationToken)");
+    }
+
     [Theory]
     [InlineData("[SqlEnum(SqlEnumStorage.Text)] public int Count { get; init; }", "not an enum")]
     [InlineData("[SqlEnum(SqlEnumStorage.Text)] public Marks Marks { get; init; }", "[Flags]")]

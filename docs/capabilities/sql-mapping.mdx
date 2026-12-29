@@ -285,12 +285,15 @@ Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; elsewhere each
 | `IPAddress`, `NpgsqlInet` / `IPNetwork`, `NpgsqlCidr` / `PhysicalAddress` | `inet` / `cidr` / `macaddr` |
 | `NpgsqlRange<T>` of `int`, `long`, `decimal`, `DateTime`, `DateOnly`, `DateTimeOffset` | the matching range type: `int4range`, `int8range`, `numrange`, `daterange`, `tstzrange`, … |
 | `[SqlColumn(TypeName = "citext")] string`, `[SqlColumn(TypeName = "mood")] Mood` | `citext`, a PostgreSQL enum type: the generated statements send their parameters as that type |
+| `[SqlColumn(TypeName = "vector")] float[]`, `[SqlColumn(TypeName = "halfvec")] float[]` | pgvector's `vector` and `halfvec`, for search by meaning; another property type is `ELSQL081` |
 
 An array element is not nullable, not `byte`, `char`, `uint` or `byte[]`, and not another collection (`ELSQL001`);
 an array is not a key (`ELSQL013`). `UsePostgreSql(connectionString)` enables arrays, ranges and network types
 on its data source; a host that builds its own `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()`,
-`EnableRanges()` and `EnableNetworkTypes()` itself. A data type name applies to the generated statements only: a
-hand-written statement casts, `WHERE email = {email}::citext`. The Npgsql settings of a parameter apply only to an
+`EnableRanges()`, `EnableNetworkTypes()` and, for pgvector's types, `EnableVectors()` itself. A data type name applies to the generated
+statements only: a hand-written statement casts, `WHERE email = {email}::citext`. An embedding is one array parameter there,
+`ORDER BY embedding <=> {SqlArray.Of(embedding)}::vector`, because a bare collection becomes an `IN` list; a
+[declared query](#arrays-in-a-declared-query) takes the `float[]` itself. The Npgsql settings of a parameter apply only to an
 Npgsql parameter, so an assembly under that provider still runs its other records on SQLite.
 
 ### Values in hand-written statements

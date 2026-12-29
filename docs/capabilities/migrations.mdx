@@ -304,6 +304,17 @@ no repair command because there is nothing to repair — and no undo either (a d
 un-dropped; roll forward). This invariant is identical on both providers (SQLite has full transactional DDL)
 and for every step kind.
 
+### Types a migration creates
+
+`CREATE EXTENSION citext`, `CREATE EXTENSION vector` and `CREATE TYPE … AS ENUM` add types that the host's data source reads once, when it
+connects first. After the migrations at start the data source reads them again, whether this host ran a step or waited for another that did,
+so its records can use the types without a restart. The data source of a [store per tenant](/docs/capabilities/tenant-stores) does so
+after that tenant's migration.
+
+Two cases remain. A later step of the same run that sends a parameter of the new type on its own connection calls
+`ReloadTypesAsync()` on that connection first; SQL text needs nothing. And a host that does not migrate, because a deployment step does,
+reads the types when it starts: start it after the migration.
+
 ### The history table
 
 One table per stream, `elarion_schema_history`, one row per step. The application's stream keeps it where the

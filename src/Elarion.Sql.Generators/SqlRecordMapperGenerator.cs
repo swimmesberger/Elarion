@@ -145,6 +145,15 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor VectorNeedsFloatArray = new(
+        "ELSQL081",
+        "A vector column is a float[]",
+        "Property '{0}.{1}' of the type '{2}' names the database type '{3}'; a vector column is read and written as float[], "
+        + "or as float[]? when it can be NULL",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
     private static readonly DiagnosticDescriptor PostgreSqlOnly = new(
         "ELSQL017",
         "Column needs the PostgreSQL provider",

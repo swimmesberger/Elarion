@@ -565,7 +565,8 @@ public sealed partial class SqlRecordMapperGenerator {
                 false, generated, version) {
                 Location = model.Location,
                 IsDeclaredNullable = nullable,
-                NpgsqlDbType = read == "uint" ? "Xid" : null
+                NpgsqlDbType = read == "uint" ? "Xid" : null,
+                DataTypeName = VectorTypeOf(schema, column.Type)
             };
             columns.Add(element is null
                 ? baseColumn
@@ -775,6 +776,9 @@ public sealed partial class SqlRecordMapperGenerator {
                     : (element.Value.Read + "[]", false, element.Value.Read);
             }
 
+            // pgvector's types, whose numbers Elarion.Sql.PostgreSql reads into an array (ADR-0319).
+            if (IsVectorType(type)) return provider == SqlProviderKind.Npgsql ? ("float[]", false, "float") : null;
+
             return PostgreSqlScalar(type) is { } scalar ? (scalar.Read, scalar.IsValueType, null) : null;
         }
 
@@ -796,6 +800,14 @@ public sealed partial class SqlRecordMapperGenerator {
             _ => null
         };
         return sqlite is { } value ? (value.Item1, value.Item2, null) : null;
+    }
+
+    /// <summary>
+    /// The type name a generated property carries as if it declared <c>[SqlColumn(TypeName)]</c>: a vector column's, whose
+    /// <c>float[]</c> would otherwise be written as a <c>real[]</c>.
+    /// </summary>
+    private static string? VectorTypeOf(SchemaModel schema, string type) {
+        return schema.IsPostgreSql && IsVectorType(type) ? type : null;
     }
 
     private static (string Read, bool IsValueType)? PostgreSqlScalar(string type) {

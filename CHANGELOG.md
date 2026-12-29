@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Vector columns in SQL records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0166, ADR-0319). `[SqlColumn(TypeName = "vector")]` or
+  `"halfvec"` on a `float[]` property maps a column of pgvector in every generated statement, the copy included, and a record from the schema
+  gets the property by itself. No package and no setting is needed; a data source you build yourself calls `EnableVectors()`. Another property
+  type is the new error `ELSQL081`. See
+  [Types only PostgreSQL has](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#types-only-postgresql-has).
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the
@@ -3289,6 +3294,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A type that a migration creates can be used without a restart** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
+  `Elarion.Sql.Tenancy`, spec 0166, ADR-0319). A host that had connected before its migration ran `CREATE EXTENSION citext`, `CREATE EXTENSION
+  vector` or `CREATE TYPE … AS ENUM` could not write a parameter of that type until it started again. The data source now reads the
+  database's types again after the migrations, also on a host that waited for another one, and so does the data source of a tenant's store. An
+  own `IMigrationDatabase` can do the same in the new `RefreshAsync`, which does nothing by default. See
+  [Types a migration creates](https://elarion.wimmesberger.dev/docs/capabilities/migrations#types-a-migration-creates).
 - **Creating and dropping a database has no command timeout** (`Elarion.Sql.PostgreSql`). Provisioning, resetting and erasing a
   tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
   `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that

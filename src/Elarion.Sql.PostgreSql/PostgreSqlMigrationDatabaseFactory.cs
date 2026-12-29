@@ -32,7 +32,7 @@ internal sealed class PostgreSqlMigrationDatabaseFactory(
             return new PostgreSqlMigrationDatabase(
                 login?.ConnectionString
                 ?? throw new InvalidOperationException(RunAsModuleRole.HandedDataSource(module)),
-                options, advisoryLockKey, logger, moduleRoles, modulesWithoutSchema, tenantRows);
+                options, advisoryLockKey, logger, moduleRoles, modulesWithoutSchema, tenantRows, dataSource);
 
         return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger, moduleRoles,
             modulesWithoutSchema, tenantRows);

@@ -18,6 +18,17 @@ public interface IMigrationDatabase {
     /// <see langword="false"/>. Disposing the session releases the lock and closes the connection.
     /// </summary>
     Task<IMigrationSession> ConnectAsync(bool exclusive, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A run of <see cref="IMigrationRunner.MigrateAsync"/> succeeded, whether or not it applied a step, and its session is
+    /// closed. A provider whose connections remember something of the database, such as its types, reads that again here for
+    /// the connections the application uses: this run may have changed it, or the one it waited for (ADR-0319). The default
+    /// does nothing.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the reading.</param>
+    Task RefreshAsync(CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>
