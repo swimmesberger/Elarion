@@ -49,10 +49,17 @@ public interface ITenantStoreProvider {
     string Locate(string tenantId);
 
     /// <summary>
-    /// A data source for the store at <paramref name="location"/>, with a small pool that opens on first use and closes
-    /// its connections when they are idle. The caller disposes it.
+    /// A data source for serving the tenant of the store at <paramref name="location"/>, with a small pool that opens on
+    /// first use and closes its connections when they are idle. It may lead through a pooler that shares sessions. The
+    /// caller disposes it.
     /// </summary>
     DbDataSource CreateDataSource(string location);
+
+    /// <summary>
+    /// A data source whose connections are sessions on the store at <paramref name="location"/> itself, for the migration
+    /// plan and the database tools. The caller disposes it.
+    /// </summary>
+    DbDataSource CreateDirectDataSource(string location);
 
     /// <summary>Creates the store at <paramref name="location"/>, empty, unless it exists.</summary>
     Task CreateAsync(string location, CancellationToken cancellationToken);
@@ -63,12 +70,16 @@ public interface ITenantStoreProvider {
     /// <summary>Writes the whole store at <paramref name="location"/> to <paramref name="destination"/>.</summary>
     Task ExportAsync(string? location, Stream destination, CancellationToken cancellationToken);
 
-    /// <summary>The migration plan's database over <paramref name="dataSource"/>, with the plan's options.</summary>
+    /// <summary>
+    /// The migration plan's database over <paramref name="dataSource"/>, one of <see cref="CreateDirectDataSource"/>, with
+    /// the plan's options.
+    /// </summary>
     IMigrationDatabase CreateMigrationDatabase(DbDataSource dataSource, MigrationOptions options, ILogger? logger);
 
     /// <summary>
-    /// The database tools on the store at <paramref name="location"/>, over <paramref name="dataSource"/>, a data source
-    /// of that store (ADR-0166): the database commands check its drift, the test fixture empties its tables.
+    /// The database tools on the store at <paramref name="location"/>, over <paramref name="dataSource"/>, one of
+    /// <see cref="CreateDirectDataSource"/> (ADR-0166): the database commands check its drift, the test fixture empties its
+    /// tables.
     /// </summary>
     IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource);
 }

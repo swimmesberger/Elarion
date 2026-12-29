@@ -17,6 +17,17 @@ minor releases may include breaking changes.
   days. A command nobody did in time expires. A host composed with `AddElarion` on PostgreSQL has it by referencing the package;
   `AddElarionInMemoryClientCommands()` is for tests. The build reports `ELCMD001`, and a host that declares one and cannot keep it does not
   start. See [Client commands](https://elarion.wimmesberger.dev/docs/capabilities/connections/client-commands).
+- **A pooler for tenant stores on PostgreSQL** (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`, ADR-0320, spec 0033).
+  `PostgreSqlTenantStoreOptions.PoolerConnectionString`, such as `Host=pgbouncer;Port=6432`, names a pooler in transaction mode
+  for the connections that serve a tenant. The catalog, migrations, the database commands and creating, exporting and erasing a
+  store connect to the server that the catalog's connection string names, so one process serves through the pooler, migrates at
+  start and provisions tenants. Nothing is prepared through the pooler unless its string gives `Max Auto Prepare`. The
+  documentation used to put the pooler in front of the whole server: if you did, nodes can miss client events, settings changes
+  and the hints that wake the workers, without an error, and a migration can leave its lock behind on a connection of the
+  pooler. Point the catalog's connection string at the server and name the pooler here. A host that also uses `RunAs` or
+  `EnforceTenantRows()` refuses to start. **Breaking** for your own `ITenantStoreProvider`: add `CreateDirectDataSource`, which
+  returns what `CreateDataSource` does when no pooler is involved. See [A pooler in front of the tenants'
+  databases](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#a-pooler-in-front-of-the-tenants-databases).
 - **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Authorization.PostgreSql`, `Elarion.Generators`, ADR-0287,
   spec 0138). `[ResourceFilter<Contact>]`, until now for EF Core entities, declares which rows of a `[SqlRecord]` a caller may
   access: owner, tenant claim, shares, a bypass permission or role, and further grants (`Allow`) and scopes (`Require`) as

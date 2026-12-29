@@ -71,6 +71,20 @@ Added after the composition entry (FR-013 to FR-016,
 The workers take the loop as an optional constructor parameter, which the container leaves `null` when nothing registers
 it: a host with one database pays a null check per cycle.
 
+## The pooler
+
+Added on 2026-12-28 (FR-017 to FR-019,
+[ADR-0320](../docs/decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md)).
+
+| Project | Change |
+|---|---|
+| `src/Elarion.Sql.Tenancy` | `ITenantStoreProvider.CreateDirectDataSource(location)`; `TenantStores` opens it for a store's migration and for the target of the database commands. `TenantDataSources` keeps `CreateDataSource` |
+| `src/Elarion.Sql.PostgreSql` | `PostgreSqlTenantStoreOptions.PoolerConnectionString`, applied over the catalog's string in `CreateDataSource` only; `CreateDirectDataSource` builds from the catalog's string as the login, so `CreateMigrationDatabase` always borrows the data source it is given and the case for `RunAs` is gone; `PoolerGap` is a start check of `UsePostgreSqlTenantStores` |
+| `src/Elarion.Sql.Sqlite` | `CreateDirectDataSource` is `CreateDataSource` |
+
+A host that calls `AddElarionPostgreSqlTenantStores` without the composition entry has no start checks, so FR-018 holds
+for the composition entry only, as every start check does.
+
 ## Tests
 
 | Spec scenario | Test |
@@ -85,5 +99,6 @@ it: a host with one database pays a null check per cycle.
 | FR-008, FR-009 | `TenantStoreUnitTests` |
 | Run the framework's background work in every store (FR-013 to FR-016) | `TenantBackgroundWorkTests`: `TheLoopAcrossStoresVisitsEveryTenantThisNodeServesWithScopesInsideIt`, `TheOutboxDeliversEachTenantsMessagesInsideThatTenant`, `ATenantWhoseOutboxFailsDoesNotStopTheOthers`, `TheAuditRetentionPurgeRunsInEveryTenantsStore`, `TheIdempotencyPurgeTheHostRegistersRunsInEveryTenantsStore`, `AHostWithOneDatabaseHasNoLoopAndRunsItsWorkOnceOnItsOwnScopes`, `AnInstanceForOneTenantHasNoLoop`; the existing outbox worker tests (`OutboxDeliveryServiceTests`) for the host with one database. The outbox's own store claims with PostgreSQL's `FOR UPDATE SKIP LOCKED`, so the SQLite tests run the worker over an outbox of the test's own on the session |
 | Compose the host with a store per tenant (FR-012) | `TenantStoreCompositionTests`: `UseSqliteTenantStores_ComposesAHost_…`, `UsePostgreSqlTenantStores_ComposesAHost_…`, `ThePackageDefaults_PutEachStoreOnTheDatabaseItBelongsTo`, and the refusals without the catalog, the directory or the migration plan |
+| Serve many tenants through a pooler (FR-017 to FR-019) | `PostgreSqlTenantPoolerTests`: `WithAPooler_OnlyTheConnectionsThatServeATenantGoThroughIt`, `ThePoolersConnectionString_DecidesEverySettingButTheDatabase`, `WithoutAPooler_EveryConnectionGoesToTheServer`, `ConfigureDataSource_RunsForEveryDataSource_AfterThePoolerIsNamed`, `APoolerWithoutAHost_IsRefusedAtRegistration`, `APoolerBesideAHostThatRunsAsAModule_StopsTheHost`, `APoolerBesideEnforcedTenantRows_StopsTheHost`; on a server, `PostgreSqlTenantPoolerIntegrationTests.ATenantIsServedThroughThePooler_AndProvisionedMigratedActivatedAndErasedPastIt` |
 
 The PostgreSQL tests run on the shared Testcontainers server and export with the `pg_dump` on the machine's path.

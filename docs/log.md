@@ -2,10 +2,14 @@
 
 ## 2026-12-29
 
+* **Decision**: accepted [ADR-0320](decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md); it is built
 * **Update**: approved [spec 0166](../specs/0166-search-over-an-application-s-records.md) and accepted [ADR-0319](decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)
 
 ## 2026-12-28
 
+* **Update**: [Multi-tenancy](capabilities/multi-tenancy.mdx) says that a host with `EnforceTenantRows()` connects to the server itself, not to a pooler in transaction mode, and [Tenant stores](capabilities/tenant-stores.mdx) that creating, exporting and erasing a store do not use `ConfigureDataSource`
+* **Update**: the proposed [ADR-0320](decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md) was checked with PgBouncer 1.26.2. Where the pooler does not keep prepared statements, a connection got the rows of another one's statement without an error, so nothing is prepared through a pooler unless its string asks for it
+* **Decision**: proposed [ADR-0320](decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md), which amends [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the page on [tenant stores](capabilities/tenant-stores.mdx) recommended a pooler in transaction mode in front of the whole server, where `LISTEN` and the migration lock do not work. Only the connections that serve a tenant go through it now; [spec 0033](../specs/0033-sql-store-per-tenant.md) gains FR-017 to FR-019
 * **Creation**: the draft [spec 0166](../specs/0166-search-over-an-application-s-records.md) with its [plan](../specs/0166-search-over-an-application-s-records.plan.md) and the proposed [ADR-0319](decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md): search over an application's own records as a call of the SQL session, because no published page says how; measured on 100,000 rows, a folded text column finds what people type and full-text search does not. The ADR compares `pg_trgm` with `pg_search`, PGroonga and `pg_textsearch`, and takes vector columns over from an earlier draft that was never merged. The [glossary](../GLOSSARY.md) gains *search column*, *similar hit* and *vector column*
 * **Update**: device commands are kept by the block of client commands, the second step of [spec 0144](../specs/0144-client-commands.md): [devices](capabilities/devices.mdx) declare them with `[ClientCommand]`, and the glossary, [spec 0121](../specs/0121-device-protocol.md) and [spec 0142](../specs/0142-queue-consumers-outside-the-application.md) have the names of today
 * **Creation**: the published page [Client commands](capabilities/connections/client-commands.mdx), with links from connections and queues, for what [spec 0144](../specs/0144-client-commands.md) added first; device commands follow in a second step

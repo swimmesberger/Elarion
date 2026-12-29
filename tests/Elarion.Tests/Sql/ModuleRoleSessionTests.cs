@@ -200,15 +200,15 @@ public sealed class ModuleRoleSessionTests {
             PostgreSqlMigrationRunner.DefaultAdvisoryLockKey);
 
         using var dataSource = (NpgsqlDataSource)stores.CreateDataSource("shop_acme");
-        var migration = (PostgreSqlMigrationDatabase)stores.CreateMigrationDatabase(dataSource, new MigrationOptions(), null);
+        using var direct = (NpgsqlDataSource)stores.CreateDirectDataSource("shop_acme");
+        var migration = (PostgreSqlMigrationDatabase)stores.CreateMigrationDatabase(direct, new MigrationOptions(), null);
 
         new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should().Be("-c role=shop_login_shipping");
-        migration.OpensItsOwnConnection.Should().BeTrue("a connection of the store's data source starts with the role");
-        var login = new NpgsqlConnectionStringBuilder(
-            PostgreSqlTenantStoreProvider.StoreConnectionString(catalog, dataSource));
-        login.Options.Should().BeNullOrEmpty();
+        var login = new NpgsqlConnectionStringBuilder(direct.ConnectionString);
+        login.Options.Should().BeNullOrEmpty("a connection with the role cannot open before the migration creates it");
         login.Database.Should().Be("shop_acme");
-        login.Password.Should().Be("secret", "the migration opens a connection of its own, which needs the password");
+        login.Username.Should().Be("shop_login");
+        migration.OpensItsOwnConnection.Should().BeFalse("it borrows the data source it was given, which is the login's");
     }
 
     // Spec 0089, FR-014: db migrate and db drop-stream connect as the login, by the connection string without the

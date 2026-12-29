@@ -90,6 +90,10 @@ public sealed class TenantStoreUnitTests {
             return new CountedDataSource(this);
         }
 
+        public DbDataSource CreateDirectDataSource(string location) {
+            throw new NotSupportedException();
+        }
+
         public Task CreateAsync(string location, CancellationToken cancellationToken) {
             return Task.CompletedTask;
         }

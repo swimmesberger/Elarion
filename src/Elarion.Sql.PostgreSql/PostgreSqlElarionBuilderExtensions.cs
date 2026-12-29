@@ -93,6 +93,7 @@ public static class PostgreSqlElarionBuilderExtensions {
         // Built, never connected, without the connection string: the start check names it before anything resolves the
         // catalog.
         elarion.Services.AddTenantStores(named, configure, configurePostgreSql, advisoryLockKey);
+        elarion.CheckAtStart(PostgreSqlTenantStoreServiceCollectionExtensions.PoolerGap);
         return elarion;
     }
 
