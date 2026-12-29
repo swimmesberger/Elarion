@@ -750,16 +750,7 @@
     },
     "clients.list": {
       "params": {
-        "type": "object",
-        "properties": {
-          "search": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "default": null
-          }
-        }
+        "type": "object"
       },
       "result": {
         "type": "object",
@@ -812,6 +803,159 @@
         ]
       },
       "readOnly": true
+    },
+    "clients.search": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "name",
+                "email",
+                "position"
+              ]
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          },
+          "similar": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total",
+          "hasNext",
+          "hasPrevious",
+          "similar"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "paging.sort_key_unknown": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.list"
+        ]
+      },
+      "readOnly": true,
+      "sortKeys": [
+        {
+          "key": "relevance",
+          "direction": "ascending",
+          "default": true
+        },
+        {
+          "key": "number",
+          "direction": "ascending"
+        },
+        {
+          "key": "name",
+          "direction": "ascending"
+        }
+      ],
+      "maxSortLevels": 3
     },
     "clients.setTier": {
       "params": {

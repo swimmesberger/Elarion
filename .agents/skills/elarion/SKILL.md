@@ -1086,6 +1086,7 @@ High-value pages (`<path>` in the URLs above):
 | REST / operations / MCP / OpenAPI | `capabilities/transports/` (the operation wire: `capabilities/transports/operations`) |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | Data: records, statements, rows by key, inserting and upserting many rows, the drift check, records from the schema | `capabilities/sql-mapping` |
+| A search field, search by meaning, vectors (`SearchPageAsync`; not full-text search, not a search engine) | `capabilities/search` |
 | Transactions, pagination | `concepts/persistence-and-transactions`, `capabilities/pagination` |
 | An application on EF Core: the adapter, the way off it, row rules, business rules in queries, bulk verbs | `capabilities/entity-framework`, `capabilities/moving-from-ef-core`, `capabilities/row-rules-on-ef-core`, `concepts/rules`, `capabilities/bulk-operations` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |

@@ -289,6 +289,13 @@ public sealed partial class SqlRecordMapperGenerator {
         var hints = ProviderHints(attributes, rules, recordFqn, memberLabel, location, diagnostics, out var hintFailed);
         if (hintFailed) return null;
 
+        // pgvector's types have one CLR type, which Elarion.Sql.PostgreSql reads and writes (ADR-0319).
+        if (hints is not null && IsVectorType(SplitName(hints).Name) && !IsFloatArray(effective)) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                VectorNeedsFloatArray, location, recordFqn, memberLabel, declaredType.ToDisplayString(), hints));
+            return null;
+        }
+
         var column = new ColumnModel(
             propertyName, name, columnName, ColumnKind.Scalar, "", effective.ToDisplayString(Fqn),
             isNullable, effective.IsValueType, -1, "", false, false, false) {
@@ -384,6 +391,15 @@ public sealed partial class SqlRecordMapperGenerator {
             PostgreSqlOnly, location, recordFqn, memberLabel, "names the database type '" + attributes.TypeName + "'"));
         failed = true;
         return null;
+    }
+
+    /// <summary>Whether <paramref name="type"/> is one of the two types of pgvector that are read as <c>float[]</c>.</summary>
+    private static bool IsVectorType(string type) {
+        return type is "vector" or "halfvec";
+    }
+
+    private static bool IsFloatArray(ITypeSymbol type) {
+        return type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Single };
     }
 
     private sealed record ResolvedValue(ColumnKind Kind, string ReadTypeFqn) {

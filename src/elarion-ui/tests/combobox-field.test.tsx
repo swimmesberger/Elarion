@@ -60,6 +60,19 @@ describe("A combobox finds a record among many", () => {
     expect(await screen.findByText("More match. Keep typing to narrow them.")).toBeTruthy()
   })
 
+  // Spec 0166, FR-036.
+  it("says that the options only resemble the text when the page holds similar hits", async () => {
+    renderPicker({list: async (params) => ({
+      items: CLIENTS.slice(0, 1), total: 1, hasNext: false, hasPrevious: false, similar: params.query !== undefined,
+    })})
+    await userEvent.click(screen.getByRole("button", {name: /Client/}))
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1))
+    expect(screen.queryByText(/Similar/)).toBeNull()
+    await userEvent.type(screen.getByRole("combobox", {name: "Search…"}), "acne")
+    expect(await screen.findByText("Nothing found for “acne”. Similar:")).toBeTruthy()
+    expect(screen.getAllByRole("option")).toHaveLength(1)
+  })
+
   it("shows the empty text when nothing matches", async () => {
     renderPicker()
     await userEvent.click(screen.getByRole("button", {name: /Client/}))

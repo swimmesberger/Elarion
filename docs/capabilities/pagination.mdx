@@ -35,7 +35,8 @@ keyset page, and `offsetPage.ToPage()` converts an offset page for an endpoint w
 envelope has no page number or size.
 
 Keyset (seek) pagination is the default for feeds and large lists; offset pagination is available
-where a UI needs page numbers and a total count.
+where a UI needs page numbers and a total count. A search field over records answers a `SearchPage<T>`, an offset page that also
+says when its hits only resemble what was typed: see [Search](/docs/capabilities/search).
 
 <Callout type="info">
   The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
@@ -91,7 +92,7 @@ public sealed class ListClients(ISqlSession db, ICurrentUser user)
         public string? After { get; init; }
         public string? Before { get; init; }
         public int Size { get; init; } = 20;
-        public string? Search { get; init; }
+        public DateTime? CreatedFrom { get; init; }
     }
 
     public sealed record Item(Guid Id, string Name, DateTime CreatedAt);
@@ -99,8 +100,8 @@ public sealed class ListClients(ISqlSession db, ICurrentUser user)
     public async ValueTask<Result<Page<Item>>> HandleAsync(Query query, CancellationToken ct) {
         var where = new SqlWhere();
         where.And($"owner_id = {user.UserId}");
-        if (!string.IsNullOrEmpty(query.Search)) {
-            where.And($"strpos(name, {query.Search}) > 0");
+        if (query.CreatedFrom is { } from) {
+            where.And($"created_at >= {from}");
         }
 
         var page = await db.QueryKeysetPageAsync<Client>(

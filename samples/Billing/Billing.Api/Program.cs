@@ -20,6 +20,8 @@ builder.WebHost.UseKestrelHttpsConfiguration();
 // the job worker: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     o => o.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
+// The function the clients' search column is computed with, in a stream that runs before the application's scripts.
+builder.Services.AddElarionPostgreSqlSearch();
 
 // The composition entry (ADR-0152). The database is named once: PostgreSQL, whose scoped SQL session is the unit of work
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool

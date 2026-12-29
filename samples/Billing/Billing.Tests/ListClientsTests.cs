@@ -8,9 +8,9 @@ using Xunit;
 namespace Billing.Tests;
 
 /// <summary>
-/// The search text of <c>clients.list</c>, which the invoice form's client picker sends as the person types: a prefix of
-/// the name or the number, case ignored, the text's own wildcards matched as text. Docker-free: the handler's statements
-/// run on an in-memory SQLite database through the connection bridge of the SQL session.
+/// <c>clients.list</c>, which a link to a client reads the client's name from: every client of the account and nobody
+/// else's. Docker-free: the handler's statement runs on an in-memory SQLite database through the connection bridge of the
+/// SQL session.
 /// </summary>
 public sealed class ListClientsTests : IAsyncLifetime {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -34,35 +34,13 @@ public sealed class ListClientsTests : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
 
-    private async Task<IReadOnlyList<string>> NamesAsync(string? search) {
+    [Fact]
+    public async Task It_lists_every_client_of_the_account() {
         var handler = new ListClients(_connection.AsSqlSession(), new User("me"));
-        var result = await handler.HandleAsync(new ListClients.Query(search), Ct);
-        result.IsSuccess.Should().BeTrue();
-        return result.Value.Clients.Select(c => c.Name).ToList();
-    }
 
-    [Fact]
-    public async Task Without_a_search_it_lists_every_client_of_the_account() {
-        (await NamesAsync(null)).Should().Equal("Acme Corporation", "Acorn Bakery", "100% Organic");
-        (await NamesAsync("  ")).Should().Equal("Acme Corporation", "Acorn Bakery", "100% Organic");
-    }
+        var result = await handler.HandleAsync(new ListClients.Query(), Ct);
 
-    [Fact]
-    public async Task It_matches_the_start_of_the_name_ignoring_case() {
-        (await NamesAsync("ac")).Should().Equal("Acme Corporation", "Acorn Bakery");
-        (await NamesAsync("ACME")).Should().Equal("Acme Corporation");
-        (await NamesAsync("corp")).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task It_matches_the_start_of_the_number() =>
-        (await NamesAsync("c-000002")).Should().Equal("Acorn Bakery");
-
-    [Fact]
-    public async Task A_wildcard_in_the_search_matches_itself() {
-        (await NamesAsync("100%")).Should().Equal("100% Organic");
-        (await NamesAsync("%")).Should().BeEmpty();
-        (await NamesAsync("_")).Should().BeEmpty();
+        result.Value.Clients.Select(c => c.Name).Should().Equal("Acme Corporation", "Acorn Bakery", "100% Organic");
     }
 
     private sealed class User(string id) : ICurrentUser {

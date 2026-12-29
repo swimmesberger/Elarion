@@ -159,9 +159,7 @@ export interface RpcMethods {
     }
   }
   "clients.list": {
-    params: {
-    search?: string | null | undefined
-  }
+    params: unknown
     result: {
     clients: {
       id: string
@@ -173,6 +171,38 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "clients.search": {
+    params: {
+    search?: string | null | undefined
+    page?: number
+    size?: number
+    sort?: string | null | undefined
+  }
+    result: {
+    items: {
+      id: string
+      number: string
+      name: string
+      email: string
+      position: number
+    }[]
+    page: number
+    size: number
+    total: number
+    hasNext: boolean
+    hasPrevious: boolean
+    similar: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "paging.sort_key_unknown": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+      "validation": { kind: "validation"; data: {
+        errors: string[]
+        fieldErrors?: unknown
+      } }
     }
   }
   "clients.setTier": {

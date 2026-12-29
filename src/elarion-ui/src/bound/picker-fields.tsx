@@ -87,9 +87,12 @@ function ListCombobox<Row>({list, search, option, delayMs, selected, placeholder
         : searchHandle.hasMore
           ? <ComboboxMessage>{labels.t("elarion.combobox.more")}</ComboboxMessage>
           : null
+  // The options only resemble the text then (a method that answers a SearchPage), and the person must know it to pick.
+  const similar = list.page.similar && list.error === undefined && !searchHandle.isSearching
   return (
     <ComboboxFieldView
       {...field}
+      header={similar ? <ComboboxMessage>{labels.t("elarion.combobox.similar", {search: searchHandle.text.trim()})}</ComboboxMessage> : null}
       items={list.error === undefined ? items : []}
       text={searchHandle.text}
       onTextChange={searchHandle.setText}
@@ -115,7 +118,8 @@ function StaticCombobox({options, selected, placeholder, ...field}: FieldProps &
   return <ComboboxFieldView {...field} items={items} text={text} onTextChange={setText} footer={footer} selected={selected} placeholder={placeholder}/>
 }
 
-function ComboboxFieldView({items, text, onTextChange, footer, selected, placeholder, ...props}: FieldProps & {
+function ComboboxFieldView({header, items, text, onTextChange, footer, selected, placeholder, ...props}: FieldProps & {
+  readonly header?: ReactNode
   readonly items: readonly SelectOption[]
   readonly text: string
   readonly onTextChange: (text: string) => void
@@ -165,6 +169,7 @@ function ComboboxFieldView({items, text, onTextChange, footer, selected, placeho
                   value={text}
                   onChange={(event) => onTextChange(event.target.value)}
                 />
+                {header}
                 <ComboboxList aria-label={labels.t(props.label)}>
                   {items.map((item) => (
                     <ComboboxItem key={item.value} value={item.value}>

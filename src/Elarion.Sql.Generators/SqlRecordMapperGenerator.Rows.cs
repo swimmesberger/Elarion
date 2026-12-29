@@ -261,7 +261,8 @@ public sealed partial class SqlRecordMapperGenerator {
                 false, false, false) {
                 Location = model.Location,
                 IsDeclaredNullable = nullable,
-                NpgsqlDbType = read == "uint" ? "Xid" : null
+                NpgsqlDbType = read == "uint" ? "Xid" : null,
+                DataTypeName = VectorTypeOf(schema!, result.Type)
             };
             columns.Add(element is null
                 ? column

@@ -67,6 +67,11 @@ for when each would graduate to its own assembly.
   database commands run against the configured database. An application that has an EF Core context registers it
   with `UseDbContext<TContext>(…)` on the same session and moves its tables one by one; see
   [Moving from EF Core](../../docs/capabilities/moving-from-ef-core.mdx).
+- **A search field over records** ([ADR-0319](../../docs/decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)) —
+  `clients.search` finds clients by parts of their number, name and email address (`mueller` for Müller, `00017`), and answers the
+  ones that resemble a mistyped name, marked as similar. It is one generated column, one index and one call,
+  `SearchPageAsync`, whose statement holds the account's rule. The clients page marks what was found, and the invoice form's client field
+  searches with the same operation. See [Search](../../docs/capabilities/search.mdx).
 - **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **A packaged module, adopted** — see [The packaged module](#the-packaged-module).
@@ -119,8 +124,8 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
   its handlers, its migration stream (schema `time_tracking`) and its operations. `TimeTracking` joins the switchable
   modules in `ElarionAssembly.cs`.
 - **The port, in the module that owns the targets** — Clients implements `IBookingTargets`
-  (`Modules/Clients/Services/ClientBookingTargets.cs`): a target is one of the caller's clients, searched with the same
-  declared query `clients.list` uses. Without it the host refuses to start.
+  (`Modules/Clients/Services/ClientBookingTargets.cs`): a target is one of the caller's clients, searched with the
+  statement of `clients.search`. Without it the host refuses to start.
 - **Its event, consumed by the module that cares** — every booking publishes `TimeBooked`, and the durable bus delivers it after the commit.
   Invoicing consumes it (`Modules/Invoicing/Events/BookedTimeConsumer.cs`) into its own `booked_time` table, and
   `invoices.unbilledTime` answers a client's unbilled minutes, which the invoice form shows. Creating an invoice bills
@@ -169,7 +174,7 @@ Billing.Web/src/
 ```
 
 - **A module's UI calls only its own module's operations.** The Invoicing form picks a client with the Clients
-  package's `ClientField`, which calls `clients.list` through the Clients client; the invoice table links each
+  package's `ClientField`, which calls `clients.search` through the Clients client; the invoice table links each
   invoice's client with `ClientLink`, which resolves the Clients page wherever the application mounted it. Neither
   imports the other's client, and Invoicing never spells a Clients URL. The web app keeps a client of the whole host
   only for the shell's capability snapshot.

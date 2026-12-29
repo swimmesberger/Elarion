@@ -3,6 +3,7 @@ using Billing.Application.Domain;
 using Billing.Application.Modules.Clients.Handlers;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Paging;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Services;
@@ -18,18 +19,16 @@ namespace Billing.Application.Modules.Clients.Services;
 internal sealed class ClientBookingTargets(ISqlSession db, ICurrentUser user) : IBookingTargets {
     public async ValueTask<IReadOnlyList<BookingTarget>> SearchAsync(string? text, int limit,
         CancellationToken cancellationToken) {
-        // The clients list's own search: the name or number starts with the text, ignoring case.
-        var prefix = text is null ? null : ListClients.Prefix(text);
-        var clients = await db.RunAsync(ListClients.OfOwner(user.UserId, prefix), cancellationToken);
-        return [.. clients.Take(limit).Select(Target)];
+        // The clients' own search, without similar words: the port has no way to say that a target only resembles the text.
+        var clients = await SearchClients.PageAsync(db, user.UserId, text, new OffsetPageRequest { Size = limit },
+            similarWords: false, cancellationToken);
+        return [.. clients.Items.Select(static hit => new BookingTarget(hit.Id.ToString(), hit.Name))];
     }
 
     public async ValueTask<BookingTarget?> FindAsync(string id, CancellationToken cancellationToken) {
         if (!Guid.TryParse(id, out var clientId)) return null;
 
         var client = await db.FindAsync(Client.ByKey(clientId), cancellationToken);
-        return client is null || client.OwnerId != user.UserId ? null : Target(client);
+        return client is null || client.OwnerId != user.UserId ? null : new BookingTarget(client.Id.ToString(), client.Name);
     }
-
-    private static BookingTarget Target(Client client) => new(client.Id.ToString(), client.Name);
 }

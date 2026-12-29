@@ -22,6 +22,7 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
 
     private readonly string? _connectionString;
     private readonly NpgsqlDataSource? _dataSource;
+    private readonly NpgsqlDataSource? _served;
     private readonly MigrationOptions _options;
     private readonly string? _schema;
     private readonly long _advisoryLockKey;
@@ -30,11 +31,14 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private readonly IReadOnlyList<string> _modulesWithoutSchema;
     private readonly bool _tenantRows;
 
+    // served: the data source the application itself uses, when there is one beside the connection string.
     public PostgreSqlMigrationDatabase(string connectionString, MigrationOptions options,
         long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleRoleOptions? moduleRoles = null,
-        IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null)
+        IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null,
+        NpgsqlDataSource? served = null)
         : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        _served = served;
         _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(connectionString).SearchPath);
         _connectionString = connectionString;
@@ -49,6 +53,7 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
         _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath);
         _dataSource = dataSource;
+        _served = dataSource;
         _rolePrefix = moduleRoles?.ResolvePrefix(dataSource.ConnectionString);
     }
 
@@ -102,6 +107,14 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             _options.HistoryTableName,
             _modulesWithoutSchema,
             _tenantRows);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Npgsql keeps the types a data source found when it first connected, which for this one was before its migrations ran.
+    /// </remarks>
+    public Task RefreshAsync(CancellationToken cancellationToken) {
+        return _served is null ? Task.CompletedTask : _served.ReloadTypesAsync(cancellationToken);
     }
 
     /// <summary>

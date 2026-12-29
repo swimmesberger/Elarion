@@ -233,6 +233,11 @@ export interface PageView<Row> {
   readonly total: number | undefined
   /** The number of pages of an offset list that counts. */
   readonly pageCount: number | undefined
+  /**
+   * Whether the rows only resemble what was searched, because nothing held it: a method that answers a `SearchPage<T>`
+   * says so. False for every other page.
+   */
+  readonly similar: boolean
   readonly hasNext: boolean
   readonly hasPrevious: boolean
   readonly startCursor: string | undefined
@@ -278,6 +283,7 @@ function pageOf<Row>(
     rows,
     total: total ?? (paged ? undefined : rows.length),
     pageCount: config.paging === "offset" && total !== undefined ? Math.max(1, Math.ceil(total / size)) : undefined,
+    similar: envelope?.similar === true,
     hasNext: paged && envelope?.hasNext === true,
     hasPrevious: paged && (envelope?.hasPrevious === true || (config.paging === "offset" && state.page > 1)),
     startCursor: typeof envelope?.startCursor === "string" ? envelope.startCursor : undefined,

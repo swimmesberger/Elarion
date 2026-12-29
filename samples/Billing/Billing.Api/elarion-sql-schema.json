@@ -4,6 +4,17 @@
   "defaultSchema": "public",
   "streams": [
     {
+      "name": "Elarion.Search",
+      "history": "elarion_search_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "SearchTextFunctionMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Auditing",
       "history": "elarion_audit_schema_history",
       "steps": [
@@ -218,6 +229,18 @@
           "version": "20261228100000",
           "name": "V20261228100000__invoice_mails.sql",
           "checksum": "32b466d78bdc9428ff9dcd36392d33ca3d596359b24579f1ca16d91b0e0059f5"
+        },
+        {
+          "kind": "sql",
+          "version": "20261229090000",
+          "name": "V20261229090000__client_search.sql",
+          "checksum": "d52e89d3d9cdad39bc21a40499a34c10b1666388f1edd7c56968fe4dd636c58f"
+        },
+        {
+          "kind": "sql",
+          "version": "20261229090100",
+          "name": "V20261229090100__similar_clients.sql",
+          "checksum": "886a9d4e6c515d69036298f750e99f6701b1dd4ab1d7c499e324cce38555b6c6"
         }
       ]
     }
@@ -305,6 +328,12 @@
           "type": "text",
           "nullable": false,
           "default": "'Free'::text"
+        },
+        {
+          "name": "search",
+          "type": "text",
+          "nullable": false,
+          "generated": true
         }
       ],
       "primaryKey": [
@@ -3374,65 +3403,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, number, name, email, created_at, tier FROM clients\nWHERE owner_id = @p0\n  AND ((lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p1 ESCAPE '\\'))\nORDER BY number",
-      "parameters": [
-        "text",
-        "text"
-      ],
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "id"
-        },
-        {
-          "name": "owner_id",
-          "type": "text",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "owner_id"
-        },
-        {
-          "name": "number",
-          "type": "text",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "number"
-        },
-        {
-          "name": "name",
-          "type": "varchar",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "name"
-        },
-        {
-          "name": "email",
-          "type": "varchar",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "email"
-        },
-        {
-          "name": "created_at",
-          "type": "timestamptz",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "created_at"
-        },
-        {
-          "name": "tier",
-          "type": "text",
-          "nullable": false,
-          "table": "public.clients",
-          "column": "tier"
-        }
-      ]
-    },
-    {
-      "text": "SELECT id, owner_id, number, name, email, created_at, tier FROM clients\nWHERE owner_id = @p0\n  AND (TRUE)\nORDER BY number",
+      "text": "SELECT id, owner_id, number, name, email, created_at, tier FROM clients\nWHERE owner_id = @p0\nORDER BY number",
       "parameters": [
         "text"
       ],

@@ -42,6 +42,7 @@
     "sql-mapping",
     "migrations",
     "pagination",
+    "search",
     "multi-tenancy",
     "tenant-stores",
     "archive-restore",

@@ -75,6 +75,12 @@ public class MigrationRunner : IMigrationRunner {
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<MigrationStepResult>> MigrateAsync(CancellationToken cancellationToken = default) {
+        var applied = await ApplyPendingAsync(cancellationToken);
+        await _database.RefreshAsync(cancellationToken);
+        return applied;
+    }
+
+    private async Task<IReadOnlyList<MigrationStepResult>> ApplyPendingAsync(CancellationToken cancellationToken) {
         var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);

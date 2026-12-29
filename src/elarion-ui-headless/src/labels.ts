@@ -79,6 +79,7 @@ export const defaultLabels: Readonly<Record<string, string>> = {
   "elarion.combobox.search": "Search…",
   "elarion.combobox.empty": "No matches.",
   "elarion.combobox.more": "More match. Keep typing to narrow them.",
+  "elarion.combobox.similar": "Nothing found for “{search}”. Similar:",
   "elarion.combobox.clear": "Clear",
   "elarion.combobox.placeholder": "Choose…",
   "elarion.date.pick": "Pick a date",

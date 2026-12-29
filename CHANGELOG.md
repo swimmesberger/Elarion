@@ -16,6 +16,23 @@ the upgrade. The second step comes before every other: put each context on the s
 `AddDbContext` compiles with the new calls and loses rows and events without an error.
 
 ### Added
+- **Search over an application's records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Abstractions`, spec 0166, ADR-0319).
+  `db.SearchPageAsync` finds records by parts of what a person typed: `mueller` finds "Müller Straßenbau GmbH", and so do `strassenb` and
+  the end of its number. It runs the statement you write, with its joins, its permission rule and its tenant, over a stored text column of the
+  record's table, and answers a `SearchPage<T>`, a page with its total. `AddElarionPostgreSqlSearch()` registers the function
+  `elarion_search_text` that a migration of yours uses for the column. It needs no extension. With `pg_trgm` a larger table gets an index, and
+  `SqlSearchOptions.SimilarWords` answers records that resemble a mistyped word and says so in `Similar`. PostgreSQL only. The new page also has
+  a recipe for search in texts, by words and by meaning. See [Search](https://elarion.wimmesberger.dev/docs/capabilities/search).
+- **A search field's hits in the browser** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0166).
+  `matchedParts(text, typed)` answers which parts of a text a search matched, as text and never as markup. `list.page.similar` tells whether
+  a page holds similar hits only, and `ComboboxField` says so above its options. A `PageView` you build yourself needs the member `similar`.
+- **Vector columns in SQL records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0166, ADR-0319). `[SqlColumn(TypeName = "vector")]` or
+  `"halfvec"` on a `float[]` property maps a column of pgvector in every generated statement, the copy included, and a record from the schema
+  gets the property by itself. No package and no setting is needed; a data source you build yourself calls `EnableVectors()`. Another property
+  type is the new error `ELSQL081`. See
+  [Types only PostgreSQL has](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#types-only-postgresql-has).
+- **A migration stream that runs before every other one** (`Elarion.Sql`, ADR-0319): `MigrationStream.RunsFirst`, for what the
+  migrations of any module may use.
 - **A page follows a client event with one hook** (`@swimmesberger/elarion-ui-headless`, spec 0165). `useFollow(topic, …)` reads again
   what a page shows when an event says that it changed, once for the events of half a second, and at once after a reconnect. The pages of
   the Jobs and Devices modules use it; an open job is read up to half a second later than before. See
@@ -3773,6 +3790,12 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A type that a migration creates can be used without a restart** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  spec 0166, ADR-0319). A host that had connected before its migration ran `CREATE EXTENSION citext`, `CREATE EXTENSION
+  vector` or `CREATE TYPE … AS ENUM` could not write a parameter of that type until it started again. The data source now reads the
+  database's types again after the migrations, also on a host that waited for another one, and so does the data source of a tenant's store. An
+  own `IMigrationDatabase` can do the same in the new `RefreshAsync`, which does nothing by default. See
+  [Types a migration creates](https://elarion.wimmesberger.dev/docs/capabilities/migrations#types-a-migration-creates).
 - **The browser's own parts follow the dark theme** (`@swimmesberger/elarion-ui`). `theme.css` sets `color-scheme`, light by default and dark
   under `.dark`. The icon of a date field was black on a dark page, and scroll bars and the lists of native selects stayed light. An
   application that wants another scheme sets `color-scheme` in its own stylesheet, which wins.

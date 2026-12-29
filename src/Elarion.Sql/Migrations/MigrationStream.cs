@@ -11,9 +11,9 @@ namespace Elarion.Migrations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// All streams run on the plan's one connection under its one lock: the streams in dependency order
-/// (<see cref="DependsOn"/>, ties by ordinal name), the application's stream last, each stream's steps in its own
-/// version order. Versions are compared only within a stream, so two streams may use the same version.
+/// All streams run on the plan's one connection under its one lock: those with <see cref="RunsFirst"/>, then the others in
+/// dependency order (<see cref="DependsOn"/>, ties by ordinal name), the application's stream last, each stream's steps in
+/// its own version order. Versions are compared only within a stream, so two streams may use the same version.
 /// </para>
 /// <para>
 /// A step belongs to the stream whose <see cref="Scopes"/> contain where it comes from: a SQL script by its assembly
@@ -45,6 +45,13 @@ public sealed record MigrationStream {
     /// generators derived them (ADR-0140). A name no stream of the plan carries is ignored.
     /// </summary>
     public IReadOnlyList<string> DependsOn { get; init; } = [];
+
+    /// <summary>
+    /// Whether the stream runs before every stream that does not say so: for one that creates what the steps of any module
+    /// may use, such as a function, so that no module has to name it in <see cref="DependsOn"/>. Several of them run in
+    /// dependency order among themselves. The default is <see langword="false"/>.
+    /// </summary>
+    public bool RunsFirst { get; init; }
 
     /// <summary>
     /// The relations of the stream's schema that the module publishes as its read surface (ADR-0171), each

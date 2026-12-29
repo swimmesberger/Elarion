@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "declaration": false,
+    "resolveJsonModule": true,
     "rootDir": "."
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx"]

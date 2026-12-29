@@ -38,6 +38,15 @@ public sealed class MigrationStreamSetTests {
         set.Ordered.Select(s => s.Name).Should().Equal("A", "B", "C", null);
     }
 
+    // ADR-0319: what they create is there for every other stream, whatever it is called and whatever it declares.
+    [Fact]
+    public void AStreamThatRunsFirst_ComesBeforeEveryOther_InDependencyOrderAmongThemselves() {
+        var set = Create(Stream("Audit"), Stream("Search", "Folding") with { RunsFirst = true },
+            Stream("Folding", "Audit") with { RunsFirst = true }, Stream("Billing", "Search"));
+
+        set.Ordered.Select(s => s.Name).Should().Equal("Folding", "Search", "Audit", "Billing", null);
+    }
+
     [Fact]
     public void AModuleStream_KeepsItsHistoryInItsSchema_TheApplicationsWhereTheConnectionPoints() {
         var set = Create(Stream("Contacts"), new MigrationStream { Name = "Store", HistoryTableName = "store_history" });

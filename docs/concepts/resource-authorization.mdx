@@ -103,6 +103,8 @@ nothing.
   otherwise a condition in parentheses. Combine it with `AND` and `OR` as you like. Every value is a parameter.
 - **Columns carry the table's name** (`contacts.owner_id`). A statement with an alias passes it:
   `ContactAccess.Allows(user, ResourceOperation.Read, "c")`.
+- **A search field** takes the same predicate in its statement, so the hits and their total follow the rule:
+  [Search](/docs/capabilities/search#permissions-and-tenants).
 - **The operation is always stated.** A share for reading does not allow an update.
 - **The columns** are `Guid`, `string`, `int` or `long`, or a type whose [converter](/docs/capabilities/sql-mapping#converters-strongly-typed-ids-and-value-objects-of-one-value)
   stores one of these. They may be nullable; a row without an owner is nobody's.

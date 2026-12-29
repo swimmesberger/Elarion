@@ -7,7 +7,7 @@ import type {RpcMethods} from "./generated/rpc-types.js"
 import {defineExtensionPoint} from "./kit.js"
 
 /** One row of the clients table, as the generated client returns it. */
-export type ClientRow = RpcMethods["clients.list"]["result"]["clients"][number]
+export type ClientRow = RpcMethods["clients.search"]["result"]["items"][number]
 
 /** What the slot supplies to an invoked action: the row's client plus a close callback. */
 export interface ClientRowActionProps {

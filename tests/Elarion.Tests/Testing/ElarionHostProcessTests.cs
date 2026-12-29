@@ -19,6 +19,9 @@ namespace Elarion.Tests.Testing;
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class ElarionHostProcessTests : IDisposable {
+    // The host has a vector column, and the default image has no pgvector. The smoke test of the host runs on this one too.
+    private static readonly PostgreSqlTestServer Server = new(new PostgreSqlTestServerOptions { Image = "timescale/timescaledb:latest-pg17" });
+
     private readonly TestIdentityProxy _proxy = new();
     private readonly DeviceBuild _build = new();
     private readonly string _masterKey = MasterKey.Generate();
@@ -197,7 +200,7 @@ public sealed class ElarionHostProcessTests : IDisposable {
 
     private static async Task<TestDatabaseLease> DatabaseAsync() {
         try {
-            var lease = await PostgreSqlTestServer.Default.LeaseAsync("host-process", Ct);
+            var lease = await Server.LeaseAsync("host-process", Ct);
             lease.Discard();
             return lease;
         }
