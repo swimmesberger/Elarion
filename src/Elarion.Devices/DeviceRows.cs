@@ -38,14 +38,15 @@ internal sealed record DeviceEntry {
     /// <summary>What is known of its contacts and reports; a store reads it and does not write it with the device.</summary>
     public DeviceStatusEntry? Status { get; init; }
 
-    public Device ToDevice(DeviceKinds kinds) {
+    public Device ToDevice(DeviceKinds kinds, DateTimeOffset? heard = null) {
         return new Device {
             Id = Id, Kind = Kind, Name = Name, State = State, HardwareId = HardwareId, TenantId = TenantId,
             NeedsKind = !KindAssigned, CreatedAt = CreatedAt, PairedAt = PairedAt,
             Refusal = RefusedAt is { } at && RefusedFor is { } known
                 ? new DeviceRefusal { At = at, KnownDeviceId = known }
                 : null,
-            Presence = kinds.PresenceOf(this), LastSeenAt = Status?.LastSeenAt, SoftwareVersion = Status?.SoftwareVersion,
+            Presence = kinds.PresenceOf(this), LastSeenAt = heard > Status?.LastSeenAt ? heard : Status?.LastSeenAt ?? heard,
+            SoftwareVersion = Status?.SoftwareVersion,
             HardwareModel = Status?.HardwareModel, ProtocolVersion = Status?.ProtocolVersion, StartedAt = Status?.StartedAt,
             RestartReason = Status?.RestartReason
         };
@@ -268,9 +269,26 @@ internal interface IDevicePresenceStore {
         CancellationToken cancellationToken);
 
     /// <summary>Marks every device that was silent for longer than its kind allows, with its history entry and event.</summary>
+    /// <param name="limits">The kinds, and how long a device of each may be silent.</param>
+    /// <param name="now">The time to judge at.</param>
+    /// <param name="confirm">
+    /// Answers which of the devices that look silent may be marked, or <see langword="null"/> for all of them. It may write a later
+    /// contact of one: what is written then decides.
+    /// </param>
+    /// <param name="cancellationToken">Cancels it.</param>
     ValueTask MarkSilentAsync(IReadOnlyCollection<DeviceSilenceLimit> limits, DateTimeOffset now,
-        CancellationToken cancellationToken);
+        Func<IReadOnlyList<SilentDevice>, CancellationToken, ValueTask<IReadOnlySet<string>>>? confirm, CancellationToken cancellationToken);
 
     /// <summary>Deletes the history entries noted before a time.</summary>
     ValueTask DeleteHistoryAsync(DateTimeOffset before, CancellationToken cancellationToken);
+}
+
+/// <summary>A device that is silent for too long by what is written of it.</summary>
+/// <param name="DeviceId">The device.</param>
+/// <param name="Kind">Its kind.</param>
+/// <param name="LastSeenAt">The last contact that is written.</param>
+/// <param name="WatchedFrom">When it was paired or unblocked, if its silence counts from there.</param>
+internal sealed record SilentDevice(string DeviceId, string Kind, DateTimeOffset LastSeenAt, DateTimeOffset? WatchedFrom) {
+    /// <summary>Since when it is silent.</summary>
+    public DateTimeOffset Since => WatchedFrom > LastSeenAt ? WatchedFrom.Value : LastSeenAt;
 }

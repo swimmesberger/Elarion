@@ -22,6 +22,9 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     // Another reader may send a command between two looks at it.
     private const int Attempts = 10;
 
+    // How soon a command follows that waits in a paused queue, once that goes on.
+    private static readonly TimeSpan WhilePaused = TimeSpan.FromSeconds(30);
+
     // What one statement deletes, so that none holds its locks for long.
     private const int PurgeBatch = 5000;
 
@@ -152,12 +155,12 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
         if (await TakeNextAsync(principal, now, (open.Id, open.OverdueAt), cancellationToken).ConfigureAwait(false) is { } next)
             return new NextCommand(next);
 
-        // No hint tells anybody of these two. A send in a transaction above read committed cannot see that nothing is before its
+        // No hint tells anybody of these. A send in a transaction above read committed cannot see that nothing is before its
         // command, which is blocked until the queue finds it; and what a node sent whose clock is ahead is not due on this one yet.
-        // Any other that waits is in a queue that is paused.
+        // Any other that waits is in a queue that is paused, or held until a time.
         return await queue.PeekAsync(layer.Queue, [layer.KeyOf(principal)], cancellationToken).ConfigureAwait(false) switch {
             [{ State: MessageState.Blocked }] => new NextCommand(null, now),
-            [{ State: MessageState.Waiting } waiting] when waiting.DueAt > now => new NextCommand(null, waiting.DueAt),
+            [{ State: MessageState.Waiting } waiting] => new NextCommand(null, waiting.DueAt > now ? waiting.DueAt : now + WhilePaused),
             _ => default
         };
     }

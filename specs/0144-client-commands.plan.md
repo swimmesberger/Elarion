@@ -66,7 +66,9 @@ References `Elarion.Queues`, `Elarion.Sql` and `Elarion.Migrations`. Its migrati
 - **`WatchAsync`** holds a waiter that hints wake. Each look is `TakeAsync` in a scope and a unit of work of its own, in the tenant the
   caller had. It looks again after a second when the next command is blocked (`ComesSoon` of today), after a failure with a growing
   pause of up to 30 seconds, and in a round every 30 seconds, which asks for all watched keys in one statement per store and does not
-  run while nobody watches. Hints and rounds are read before the first look, so none is lost between the two.
+  run while nobody watches. Hints and rounds are read before the first look, so none is lost between the two. The only node of a host
+  makes its round every 5 minutes, and what waits behind a paused queue makes its watcher look every 30 seconds by itself
+  ([ADR-0322](../docs/decisions/0322-what-only-several-nodes-need-rests-on-one.md)).
 - **Deleting ended commands** once an hour and per layer, in each store.
 - **Registration.** The package default registers client commands when the host names PostgreSQL and has no other implementation. A host with
   devices references the package through them, and gets the consumer of a queue that stays empty: no statement more, because the worker

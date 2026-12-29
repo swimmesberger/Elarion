@@ -670,7 +670,8 @@ public abstract class DeviceContractTests {
         imported.HardwareId.Should().Be(import.HardwareId);
         (await caller.SignsInAsync(import.Id, token)).Should().BeTrue();
         caller.Time.Advance(TimeSpan.FromMinutes(1));
-        (await caller.Devices.ImportAsync(import, Ct)).Value.Should().Be(imported);
+        // The only node of a host tells the contact of that sign-in at once.
+        ((await caller.Devices.ImportAsync(import, Ct)).Value with { LastSeenAt = null }).Should().Be(imported);
 
         // Whatever happened since, a second run of the import is no change.
         await caller.Devices.RenameAsync(import.Id, "Renamed", Ct);

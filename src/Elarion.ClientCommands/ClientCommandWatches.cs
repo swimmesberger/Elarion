@@ -13,11 +13,15 @@ namespace Elarion.ClientCommands;
 
 /// <summary>
 /// Who watches for commands on this node (spec 0144, FR-016). A hint wakes a watcher when a change commits; every 30 seconds all
-/// of them are compared with the queue, because a hint can be lost. Commands that ended long ago are deleted here too.
+/// of them are compared with the queue, because a hint can be lost between nodes. The only node loses none and compares every few
+/// minutes (ADR-0322). Commands that ended long ago are deleted here too.
 /// </summary>
 internal sealed class ClientCommandWatches : BackgroundService, INodeHintListener {
-    /// <summary>How often the watchers are compared with the queue.</summary>
+    /// <summary>How often the watchers are compared with the queue where another node may have changed it.</summary>
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    /// <summary>The same on the only node.</summary>
+    internal static readonly TimeSpan OnlyNodeInterval = TimeSpan.FromMinutes(5);
 
     private static readonly TimeSpan PurgeInterval = TimeSpan.FromHours(1);
 
@@ -98,7 +102,8 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        var timer = _time.CreateTimer(static state => ((ClientCommandWatches)state!).Listening(), this, TimeSpan.Zero, Interval);
+        var timer = _time.CreateTimer(static state => ((ClientCommandWatches)state!).Listening(), this, TimeSpan.Zero,
+            _hints.ReachesOtherNodes ? Interval : OnlyNodeInterval);
         try {
             await foreach (var _ in _rounds.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
                 await RunOnceAsync(stoppingToken).ConfigureAwait(false);
