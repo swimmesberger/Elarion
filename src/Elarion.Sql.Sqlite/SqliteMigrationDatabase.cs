@@ -27,7 +27,6 @@ internal sealed class SqliteMigrationDatabase : IMigrationDatabase {
     public SqliteMigrationDatabase(string connectionString, MigrationOptions options) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(options);
-        MigrationTableName.Validate(options.HistoryTableName);
         _options = options;
         // Pooling must be off: a pooled connection returned to the pool keeps the native handle alive, so
         // an exclusive lock or session state could outlive the session. Disposing an unpooled connection

@@ -37,8 +37,34 @@ public sealed class PostgreSqlTenantStoreOptions {
     /// </summary>
     public IReadOnlyList<string> DumpTool { get; set; } = ["pg_dump"];
 
-    /// <summary>Configures every tenant's data source, as <c>AddElarionPostgreSql</c>'s <c>configure</c> the catalog's.</summary>
+    /// <summary>
+    /// The pooler in transaction mode, such as PgBouncer, that the connections serving a tenant go through:
+    /// <c>Host=pgbouncer;Port=6432</c>. Every setting this string gives replaces the catalog's connection string's for
+    /// those connections (<c>SSL Mode</c>, <c>Username</c>), except the database, which is the tenant's; what it leaves out
+    /// stays, but for two: <c>No Reset On Close</c> is then <c>true</c> and <c>Max Auto Prepare</c> is <c>0</c>.
+    /// <see langword="null"/> or blank, the default, serves the tenants from the server itself.
+    /// </summary>
+    /// <remarks>
+    /// The catalog's connection string names the server itself. What needs a session of its own always goes there: the
+    /// catalog, on which a node listens for the others, a tenant's migrations with their lock (at start, by <c>db
+    /// migrate</c>, in <see cref="ITenantStores"/>), the database commands, and creating, exporting and dropping a store.
+    /// An instance for one tenant serves from the catalog's connections, so this has no effect there.
+    /// <para>
+    /// Give <c>Max Auto Prepare=64</c> to prepare the statements a connection runs often, as on the server itself, once the
+    /// pooler keeps prepared statements (PgBouncer 1.21 or later with <c>max_prepared_statements</c> above 0). A pooler that
+    /// does not can run the statement another connection prepared, and answer with its rows without an error.
+    /// </para>
+    /// </remarks>
+    public string? PoolerConnectionString { get; set; }
+
+    /// <summary>
+    /// Configures every data source the host opens: the catalog's, and each tenant's that serves it or migrates it. It runs
+    /// after <see cref="PoolerConnectionString"/> is applied.
+    /// </summary>
     public Action<NpgsqlSlimDataSourceBuilder>? ConfigureDataSource { get; set; }
+
+    /// <summary>Whether the connections that serve a tenant go through a pooler.</summary>
+    internal bool HasPooler => !string.IsNullOrWhiteSpace(PoolerConnectionString);
 }
 
 /// <summary>
@@ -72,14 +98,32 @@ internal sealed class PostgreSqlTenantStoreProvider(
     }
 
     public DbDataSource CreateDataSource(string location) {
-        var builder = new NpgsqlConnectionStringBuilder(catalogConnectionString) {
-            Database = location,
-            MinPoolSize = 0,
-            MaxPoolSize = options.MaxPoolSize,
-            ConnectionIdleLifetime = (int)Math.Max(1, options.ConnectionIdleLifetime.TotalSeconds)
-        };
-        return SqlPostgreSqlServiceCollectionExtensions.BuildDataSource(services, builder.ConnectionString,
-            options.ConfigureDataSource);
+        var connection = new NpgsqlConnectionStringBuilder(catalogConnectionString);
+        if (options.HasPooler) {
+            connection.NoResetOnClose = true;
+            // Off unless the pooler's string asks for it: where a pooler does not keep prepared statements, the name one
+            // connection prepared runs the statement of another.
+            connection.MaxAutoPrepare = 0;
+            foreach (var (keyword, value) in new NpgsqlConnectionStringBuilder(options.PoolerConnectionString))
+                connection[keyword] = value;
+        }
+
+        return Build(connection, location, false);
+    }
+
+    // As the login: on a host that runs as a module (spec 0089, FR-014) the store's migration creates the role that a
+    // connection serving the tenant starts with.
+    public DbDataSource CreateDirectDataSource(string location) {
+        return Build(new NpgsqlConnectionStringBuilder(catalogConnectionString), location, true);
+    }
+
+    private NpgsqlDataSource Build(NpgsqlConnectionStringBuilder connection, string location, bool asLogin) {
+        connection.Database = location;
+        connection.MinPoolSize = 0;
+        connection.MaxPoolSize = options.MaxPoolSize;
+        connection.ConnectionIdleLifetime = (int)Math.Max(1, options.ConnectionIdleLifetime.TotalSeconds);
+        return SqlPostgreSqlServiceCollectionExtensions.BuildDataSource(services, connection.ConnectionString,
+            options.ConfigureDataSource, asLogin);
     }
 
     public async Task CreateAsync(string location, CancellationToken cancellationToken) {
@@ -155,28 +199,8 @@ internal sealed class PostgreSqlTenantStoreProvider(
         var moduleRoles = services.GetService<PostgreSqlModuleRoleOptions>();
         var modulesWithoutSchema = ModuleRolePlan.ModulesWithoutSchema(services);
         var tenantRows = services.GetService<SqlTenantRowsSetting>();
-        // On a host that runs as a module the store's connections start with the module's role: its migration connects
-        // as the login, by the store's connection string without that option (spec 0089, FR-014).
-        if (RunAsModuleRole.Module(services) is not null)
-            return new PostgreSqlMigrationDatabase(StoreConnectionString((NpgsqlDataSource)dataSource), migrationOptions,
-                advisoryLockKey, logger, moduleRoles, modulesWithoutSchema, tenantRows);
-
         return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger,
             moduleRoles, modulesWithoutSchema, tenantRows);
-    }
-
-    private string StoreConnectionString(NpgsqlDataSource dataSource) {
-        return StoreConnectionString(catalogConnectionString, dataSource);
-    }
-
-    /// <summary>
-    /// The database of <paramref name="dataSource"/>, a tenant's store, reached by
-    /// <paramref name="catalogConnectionString"/>, which keeps the password a data source's own string drops, and carries
-    /// no start-up role: what the store's migration connects with on a host that runs as a module.
-    /// </summary>
-    internal static string StoreConnectionString(string catalogConnectionString, NpgsqlDataSource dataSource) {
-        var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
-        return new NpgsqlConnectionStringBuilder(catalogConnectionString) { Database = database }.ConnectionString;
     }
 
     public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {
@@ -188,10 +212,12 @@ internal sealed class PostgreSqlTenantStoreProvider(
             options.ConfigureDataSource);
     }
 
-    // CREATE DATABASE and DROP DATABASE run outside a transaction, on a database other than the one they act on.
+    // CREATE DATABASE and DROP DATABASE run outside a transaction, on a database other than the one they act on. They have
+    // no command timeout: both can wait for a checkpoint of a busy server, and a drop cancelled halfway leaves a database
+    // that takes no connections. The caller's token still cancels them.
     private async Task<NpgsqlConnection> OpenMaintenanceAsync(CancellationToken cancellationToken) {
         var builder = new NpgsqlConnectionStringBuilder(catalogConnectionString) {
-            Database = MaintenanceDatabase, Pooling = false, SearchPath = null
+            Database = MaintenanceDatabase, Pooling = false, SearchPath = null, CommandTimeout = 0
         };
         var connection = new NpgsqlConnection(builder.ConnectionString);
         try {
@@ -218,8 +244,9 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
     /// <remarks>
     /// The login of the connection string needs the <c>CREATEDB</c> privilege to provision and erase. Each tenant a node
     /// serves holds up to <see cref="PostgreSqlTenantStoreOptions.MaxPoolSize"/> connections on it while in use; once a
-    /// node serves hundreds of tenants at a time, put a pooler (PgBouncer in transaction mode) between the nodes and the
-    /// server.
+    /// node serves hundreds of tenants at a time, name a pooler for the connections that serve them
+    /// (<see cref="PostgreSqlTenantStoreOptions.PoolerConnectionString"/>). <paramref name="catalogConnectionString"/>
+    /// names the server itself, never the pooler: the nodes listen and migrate on it.
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="catalogConnectionString">The catalog's database.</param>
@@ -252,10 +279,18 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
         var options = new PostgreSqlTenantStoreOptions();
         configurePostgreSql?.Invoke(options);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxPoolSize, 1, nameof(options.MaxPoolSize));
+        if (options.HasPooler && string.IsNullOrWhiteSpace(
+                new NpgsqlConnectionStringBuilder(options.PoolerConnectionString).Host))
+            throw new ArgumentException(
+                "PostgreSqlTenantStoreOptions.PoolerConnectionString names no Host: it is the pooler's address, for " +
+                "example Host=pgbouncer;Port=6432.", nameof(configurePostgreSql));
 
+        services.AddSingleton(options);
+
+        services.AddElarionTenantScoping();
         if (catalogConnectionString is null) {
             services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
-            services.AddProviderOverDataSource(advisoryLockKey);
+            services.AddProviderOverDataSource(advisoryLockKey, false);
             return services.AddElarionTenantStores(static _ => throw MissingCatalog(), configure);
         }
 
@@ -263,6 +298,27 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
             advisoryLockKey: advisoryLockKey);
         return services.AddElarionTenantStores(
             sp => new PostgreSqlTenantStoreProvider(sp, catalogConnectionString, options, advisoryLockKey), configure);
+    }
+
+    /// <summary>
+    /// What stops a host whose tenants are served through a pooler at start, in one sentence, or <see langword="null"/>: it
+    /// also gives its sessions a setting, which a pooler in transaction mode does not keep from one transaction to the next.
+    /// </summary>
+    internal static string? PoolerGap(IServiceProvider services) {
+        if (services.GetService<PostgreSqlTenantStoreOptions>() is not { HasPooler: true }
+            || services.GetService<TenantStoreOptions>()?.Tenant is not null) return null;
+
+        const string pooler = "The tenants are served through a pooler (PostgreSqlTenantStoreOptions.PoolerConnectionString), ";
+        if (RunAsModuleRole.Module(services) is { } module)
+            return pooler + $"and UseModuleRoles runs the host as module '{module}'. The module's role is a start-up option " +
+                   "of a session, which a pooler in transaction mode refuses or drops: serve the tenants without the pooler, " +
+                   "or do not run the host as a module.";
+
+        return services.GetService<SqlTenantRowsSetting>() is not null
+            ? pooler + "and EnforceTenantRows sets the tenant for a session, which a pooler in transaction mode does not keep " +
+              "for the next transaction: leave out EnforceTenantRows, since each tenant has a database of its own, or serve " +
+              "the tenants without the pooler."
+            : null;
     }
 
     private static InvalidOperationException MissingCatalog() {

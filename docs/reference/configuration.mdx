@@ -41,6 +41,24 @@ from which modules build absolute URLs.
 
 See [Hosting › The public base URL](/docs/capabilities/hosting#the-public-base-url).
 
+## Several nodes
+
+Read once, when the host starts. See [Several nodes and hints](/docs/capabilities/node-hints).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:SeveralNodes` | `false` | Whether more than one process works on the host's database. Set it on every node of such a host. Without it the node [asks the database far less often](/docs/capabilities/node-hints#what-one-node-leaves-out). |
+| `Elarion:Hints:ConnectionString` | the host's | The connection a node listens on, when the host's goes through a pooler in transaction mode. |
+| `Elarion:Hints:Scope` | the schema of the connection string | What keeps applications in one database apart. |
+
+## Caching
+
+Read once, when the host starts. See [Caching](/docs/capabilities/caching#memory).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Caching:MemoryLimitMegabytes` | `64` | How much memory the cached results of a node take at most. `0` keeps none. |
+
 ## Build properties
 
 MSBuild properties the `Elarion` package makes visible to its generator (`buildTransitive/Elarion.targets`), set in a
@@ -66,8 +84,8 @@ is read once, when the host starts.
 | --- | --- | --- |
 | `Elarion:Queues:RunWorker` | `true` | Whether this node runs messages: [jobs](/docs/capabilities/jobs), deliveries of integration events, advances of workflows and the application's own. A node with `false` still sends them. |
 | `Elarion:Queues:MaxConcurrency` | `10` | How many calls of handlers run at once on this node, across its queues. A batch is one call. The deliveries of integration events, the queue `events`, are not among them: they have places of their own. |
-| `Elarion:Queues:PollingInterval` | `00:00:01` | How often an idle node looks for due messages nobody told it of. |
-| `Elarion:Queues:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that cannot start a message at once wakes the workers of the others. |
+| `Elarion:Queues:PollingInterval` | `00:00:01` | How often an idle node looks for due messages nobody told it of. The [only node](/docs/capabilities/node-hints#what-one-node-leaves-out) on PostgreSQL knows when the next one is due: there it is how late such a message may start, and the database is asked every 30 seconds. |
+| `Elarion:Queues:WakeOtherNodes` | `true` | With [`Elarion:SeveralNodes`](#several-nodes). Whether a node that cannot start a message at once wakes the workers of the others. |
 | `Elarion:Queues:LeaseDuration` | `00:00:30` | How long the messages of a node that stopped renewing its lease stay with it. On PostgreSQL its running calls are cancelled after nine tenths of it. |
 | `Elarion:Queues:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
 | `Elarion:Queues:ByName:{queue}:PerNode` | none | How many calls of the queue one node runs at once. `0` keeps the node out of the queue. The queue `events`, in which the [deliveries of integration events](/docs/capabilities/events/backends#places-of-their-own) wait, has `10` unless set. |
@@ -88,8 +106,8 @@ host starts.
 | --- | --- | --- |
 | `Elarion:Journals:RunWorker` | `true` | Whether this node runs consumers of journals. A node with `false` still appends. |
 | `Elarion:Journals:MaxConcurrency` | `10` | How many calls of consumers run at once on this node. A batch is one call. |
-| `Elarion:Journals:PollingInterval` | `00:00:01` | How often an idle node looks for entries nobody told it of. |
-| `Elarion:Journals:WakeOtherNodes` | `true` | PostgreSQL only. Whether an append wakes the workers of the other nodes. |
+| `Elarion:Journals:PollingInterval` | `00:00:01` | How often an idle node looks for entries nobody told it of. The [only node](/docs/capabilities/node-hints#what-one-node-leaves-out) on PostgreSQL looks every 30 seconds, because its own appends tell it. |
+| `Elarion:Journals:WakeOtherNodes` | `true` | With [`Elarion:SeveralNodes`](#several-nodes). Whether an append wakes the workers of the other nodes. |
 | `Elarion:Journals:LeaseDuration` | `00:00:30` | How long the consumers of a node that stopped renewing its lease stay with it. On PostgreSQL its running calls are cancelled after nine tenths of it. |
 | `Elarion:Journals:ShutdownGrace` | `00:00:10` | How long a stopping node lets its running handlers go on before it cancels them. |
 | `Elarion:Journals:ByName:{journal}:KeepDays` | the `KeepDays` of its `[Journal]` | How many days the journal's entries are kept. |
@@ -347,10 +365,9 @@ Write options (`ContactWriteOptions`) are passed per call, not configured. See
 
 ## WebDAV
 
-`AddElarionWebDav(configuration)` (and `AddElarionPostgreSqlWebDav(configuration)`, and
-`AddElarionCalDav`, which calls it) binds `WebDavOptions` (package `Elarion.WebDav`), conventionally from the `WebDav`
-section (`WebDavOptions.SectionName`), with the configuration-binding source generator. The values are validated when
-the host starts.
+`WebDavOptions` (package `Elarion.WebDav`) are read from the `WebDav` section (`WebDavOptions.SectionName`) by whichever call
+registers WebDAV: `AddElarionCalDav()`, `AddElarionCardDav()` or `AddElarionPostgreSqlWebDav()`. What the last one sets in code
+(`options => …`) is the default the section overrides. The values are validated when the host starts.
 
 | Key | Default |
 | --- | --- |
@@ -367,8 +384,8 @@ See [CalDAV](/docs/capabilities/caldav#configuration).
 
 ## CalDAV
 
-`AddElarionCalDav(configuration)` binds `CalDavOptions` (package `Elarion.CalDav`), conventionally from the `CalDav`
-section (`CalDavOptions.SectionName`). Calendar data uses `Elarion.Calendars`' own option types, not limits of this
+`AddElarionCalDav()` reads `CalDavOptions` (package `Elarion.WebDav`) from the `CalDav` section
+(`CalDavOptions.SectionName`), which wins over what `AddElarionCalDav(options => …)` sets. Calendar data uses `Elarion.Calendars`' own option types, not limits of this
 package.
 
 | Key | Default |
@@ -386,8 +403,8 @@ See [CalDAV](/docs/capabilities/caldav#configuration).
 
 ## CardDAV
 
-`AddElarionCardDav(configuration)` binds `CardDavOptions` (package `Elarion.CardDav`), conventionally from the `CardDav`
-section (`CardDavOptions.SectionName`). Contact data uses `Elarion.Contacts`' own option type, not limits of this
+`AddElarionCardDav()` reads `CardDavOptions` (package `Elarion.WebDav`) from the `CardDav` section
+(`CardDavOptions.SectionName`), which wins over what `AddElarionCardDav(options => …)` sets. Contact data uses `Elarion.Contacts`' own option type, not limits of this
 package; the store, journal and request limits are `WebDav`'s.
 
 | Key | Default |
@@ -399,10 +416,9 @@ See [CardDAV](/docs/capabilities/carddav#configuration).
 
 ## App passwords
 
-`AddElarionAppPasswords(configuration)` (and `AddElarionPostgreSqlAppPasswords(configuration)`)
-binds `AppPasswordOptions` (package `Elarion.AppPasswords`), conventionally from the `AppPasswords` section
-(`AppPasswordOptions.SectionName`), with the configuration-binding source generator. The values are validated when the
-host starts.
+`AppPasswordOptions` (package `Elarion.AppPasswords`) are read from the `AppPasswords` section
+(`AppPasswordOptions.SectionName`), which wins over what `AddElarionPostgreSqlAppPasswords(options => …)` sets in code. The values are
+validated when the host starts.
 
 | Key | Default |
 | --- | --- |
@@ -420,11 +436,11 @@ See [App passwords](/docs/capabilities/app-passwords).
 
 ## Key ring
 
-Read by `Elarion.DataProtection.PostgreSql` at start, on top of what `AddElarionPostgreSqlKeyRing` sets in code.
+Read by `Elarion.DataProtection` at start, on top of what `AddElarionPostgreSqlKeyRing` sets in code.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Elarion:KeyRing:MasterKey` | none | The master key the key ring in the database is encrypted under, made by `key-ring new-master-key`. Required outside Development. |
+| `Elarion:KeyRing:MasterKey` | none | The master key the key ring in the database is encrypted under, made by `key-ring new-master-key`. Required outside Development, unless the host keeps its key ring elsewhere (`PersistKeysTo…`). |
 | `Elarion:KeyRing:PreviousMasterKey` | none | The master key before it, while it is being changed. |
 
 Both are secrets: set them as environment variables (`Elarion__KeyRing__MasterKey`) or through a secret store, not in
@@ -541,9 +557,9 @@ a new version serves, and before a host that runs as a module serves, because it
 
 ## Idempotency purge (options, not config)
 
-`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional
+`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Sql.PostgreSql`) takes an optional
 `Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the
-store without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the background
+store by itself; call this, before or after it, to set the options. It tunes the background
 `IdempotencyKeyPurgeService` that reclaims expired keys:
 
 | Option | Default |

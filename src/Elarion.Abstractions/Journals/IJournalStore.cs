@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Journals;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Elarion.Abstractions.Journals;
 /// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
 /// application's own.
 /// </remarks>
+[UsesCapability(ElarionCapability.Journals)]
 public interface IJournalStore {
     /// <summary>
     /// Appends entries to the journal <paramref name="journal"/>, which a registered <see cref="JournalDescriptor"/> names;

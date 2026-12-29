@@ -256,7 +256,7 @@ public sealed class CompositionDocumentTests : IDisposable {
         (await builder.RunElarionCommandAsync([], Ct)).Should().BeNull();
         (await builder.RunElarionCommandAsync(["--urls", "http://localhost:5000"], Ct)).Should().BeNull();
         (await builder.RunElarionCommandAsync(["db", "status"], Ct)).Should().BeNull(
-            "the database commands come with Elarion.Migrations, which this host does not register");
+            "the database commands come with AddElarionMigrations, which this host does not call");
     }
 
     [Fact]

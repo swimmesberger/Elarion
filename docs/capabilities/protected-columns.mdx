@@ -117,7 +117,7 @@ database that holds the protected columns, without that, leaves both in every du
 the database reads the secrets
 ([ADR-0227](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md)).
 
-- **In the application's PostgreSQL, under a master key** (`Elarion.DataProtection.PostgreSql`): the recommended place. Every
+- **In the application's PostgreSQL, under a master key** (`Elarion.DataProtection`): the recommended place. Every
   entry is encrypted, one value stays outside, and a dump and that value restore every protected column. See
   [Key Ring](/docs/capabilities/key-ring).
 - **On the file system** (`PersistKeysToFileSystem`), the key ring rests apart from the database, behind the host's

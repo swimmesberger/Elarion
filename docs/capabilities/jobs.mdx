@@ -483,21 +483,18 @@ workflows and the application's own messages.
 
 ### Limits in code
 
-The same options can be set in code. Call `AddElarionQueues` before `AddElarion`, which registers the queues with the
-configuration alone when nothing registered them:
+The same options can be set in code, before `AddElarion` or after it:
 
 ```csharp
-builder.Services.AddElarionQueues(builder.Configuration, options => {
+builder.Services.AddElarionQueues(options => {
     options.MaxConcurrency = 4;
     options.ByName["deploy"] = new QueueOptions { PerNode = 1, AcrossNodes = 2 };
 });
-
-builder.AddElarion(/* … */);
 ```
 
 The configuration is read on top, value by value: with `Elarion:Queues:ByName:deploy:PerNode` set to `0` on one node,
 that node runs no deployments, and `AcrossNodes` stays `2`. So the code holds the application's defaults, and a node
-overrides what it needs without a release. Pass the configuration: without it, the section is not read.
+overrides what it needs without a release.
 
 ### Choosing the queue at enqueue
 
@@ -658,15 +655,14 @@ one that needs shares between many tenants needs a dedicated job engine.
 ### Waking other nodes
 
 A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
-start it, the job would otherwise wait for another node's next poll, up to the polling interval. On PostgreSQL the
-node tells the others instead, and one of them starts the job within milliseconds.
+start it, the job would otherwise wait until another node looks by itself, after a polling interval or, where [no other worker is registered](/docs/capabilities/node-hints#when-the-setting-is-missing), after up to 30 seconds. A PostgreSQL host that sets
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) tells the others instead, and one of them starts the job within milliseconds.
 
 - **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not
   run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
   not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
-- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. A node
-  that runs jobs holds one connection of the host's pool to listen, also under a store per tenant, where the hint goes
-  through the catalog and names the tenant's store.
+- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. Each node listens on one
+  connection, which all features share, also under a store per tenant, where the hint goes through the catalog and names the tenant's store.
 - **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
   was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
 - **Turning it off:** set `Elarion:Queues:WakeOtherNodes` to `false`. Jobs are then found by polling only.
@@ -795,6 +791,11 @@ interrupted and runs after the restart.
 
 A worker leaves a job alone whose name its application does not know, and logs a warning once such jobs are overdue.
 During a rolling deployment the old nodes therefore do not touch the jobs of a handler that only the new nodes have.
+
+A job whose stored command the application cannot read, such as one with an enum value that only the new nodes know, waits for a node
+that can. It uses up no attempt. When no node could read it for an hour, it ends as failed with the error `job.unreadable`, and
+`IJobs.RetryAsync` runs it again once a build is there that reads it. The one exception is a job that is merged with a newer one of
+its key: the two cannot both wait, so the one that cannot be read fails at once.
 
 ## Long jobs: progress and saved state
 
@@ -935,7 +936,7 @@ The tags are the job's name (`elarion.job.name`), its queue (`elarion.job.queue`
 
 ## Testing
 
-`Elarion.Testing.Sql` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
+`Elarion.Testing` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
 worker nor waits for one. Turn the host's own worker off (`Elarion:Queues:RunWorker` set to `false`), or it would race
 the test for the jobs.
 
@@ -989,8 +990,8 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
 - **Not an event.** A job is one instruction to one handler. A fact that other modules react to is an
   [integration event](/docs/capabilities/events); see
   [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
-- **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
-  already runs, which sets the ceiling: in the
+- **Not a job engine for any volume.** The defaults target one to ten nodes on
+  [the one PostgreSQL](/docs/one-postgresql) the application already runs, which sets the ceiling: in the
   [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
   one PostgreSQL on a developer machine started about 5,500 jobs per second with ten nodes and handlers that do nothing.
   Nodes take jobs side by side, except from a queue with a limit across nodes (`AcrossNodes`), which one node at a time

@@ -1,7 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 
 namespace Elarion.Jobs;
 
@@ -42,14 +41,5 @@ public sealed class JobsOptions {
             ? parsed
             : throw new InvalidOperationException(
                 $"The configuration value '{SectionName}:{key}' must be a positive time span (\"00:00:05\").");
-    }
-}
-
-/// <summary>The reload token of the configuration section, so the options monitor reads a changed limit.</summary>
-internal sealed class JobsOptionsChangeTokenSource(IConfiguration section) : IOptionsChangeTokenSource<JobsOptions> {
-    public string Name => Options.DefaultName;
-
-    public IChangeToken GetChangeToken() {
-        return section.GetReloadToken();
     }
 }

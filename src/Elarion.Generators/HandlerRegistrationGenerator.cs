@@ -123,6 +123,16 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
         });
 
         context.RegisterSourceOutput(
+            handlerProvider
+                .Select(static (handlers, _) => CacheTagsOf(handlers))
+                .Combine(ModuleProviders.GenerationEnabled(context))
+                .Combine(ModuleProviders.RootNamespace(context))
+                .WithTrackingName("CacheTags"),
+            static (spc, source) => {
+                if (source.Left is { Left: { Length: > 0 } tags, Right: true }) EmitCacheTags(spc, source.Right, tags);
+            });
+
+        context.RegisterSourceOutput(
             handlerProvider.WithTrackingName("JobNameCheck"),
             static (spc, handlers) => ReportDuplicateJobNames(spc, handlers));
         context.RegisterSourceOutput(

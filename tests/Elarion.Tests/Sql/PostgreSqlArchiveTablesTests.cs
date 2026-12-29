@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
@@ -13,7 +12,7 @@ namespace Elarion.Tests.SqlMapping;
 /// archive as the documentation shows it (<c>LIKE</c> the live table, and the stamp).
 /// </summary>
 public sealed class PostgreSqlArchiveTablesFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -24,10 +23,9 @@ public sealed class PostgreSqlArchiveTablesFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            _dataSource = NpgsqlDataSource.Create(container.GetConnectionString());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            var connectionString = await _databases.CreateAsync();
+            _dataSource = NpgsqlDataSource.Create(connectionString);
 
             await using var command = _dataSource.CreateCommand(
                 """
@@ -71,7 +69,7 @@ public sealed class PostgreSqlArchiveTablesFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

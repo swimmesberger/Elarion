@@ -1,5 +1,7 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Agents;
 using Elarion.JsonRpc.Mcp;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,6 +68,28 @@ public sealed class AgentToolTests {
         reply.Succeeded.Should().BeTrue();
         reply.Data!.Value.GetProperty("author").GetString().Should().Be("ed");
         host.Notes.Calls.Should().ContainSingle().Which.User.Should().Be("ed");
+    }
+
+    // Spec 0150, FR-032: an agent's turn is work of the host; the model builds on the answer and does not ask again.
+    [Fact]
+    public async Task A_call_needs_a_current_answer() {
+        var asked = new AskedFreshness();
+        await using var host = AgentTestHost.Create(services: services => services.AddSingleton<IDispatchScopeInitializer>(asked));
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_list");
+
+        await invoker.InvokeAsync(tool, Json("{}"), AgentTestHost.User("ed", "editor"),
+            new AgentCall { SessionId = "s1", ToolCallId = "toolu_1", Agent = "assistant" }, TestContext.Current.CancellationToken);
+
+        asked.Last.Should().Be(CacheFreshness.Current);
+    }
+
+    private sealed class AskedFreshness : IDispatchScopeInitializer {
+        public CacheFreshness? Last { get; private set; }
+
+        public void Initialize(IServiceProvider callScope, DispatchScopeContext context) {
+            Last = context.TryGet<CacheFreshness>(out var asked) ? asked : null;
+        }
     }
 
     [Fact]

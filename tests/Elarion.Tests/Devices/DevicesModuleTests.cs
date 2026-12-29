@@ -13,6 +13,7 @@ using Elarion.Abstractions.Serialization;
 using Elarion.ClientEvents;
 using Elarion.Devices;
 using Elarion.Devices.Operations;
+using Elarion.Devices.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Modules;
 using Elarion.Tests.Authorization;
@@ -273,8 +274,8 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         Compose(builder);
         if (withStore) builder.Services.AddElarionInMemoryDevices();
 
-        using var host = builder.Build();
         var start = async () => {
+            using var host = builder.Build();
             await host.StartAsync(Ct);
             await host.StopAsync(Ct);
         };
@@ -282,14 +283,30 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         if (withStore) await start.Should().NotThrowAsync();
         else
             (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-                .Contain(DevicesPackageDefaults.MissingStore);
-        DevicesPackageDefaults.MissingStore.Should().Contain("AddElarionPostgreSqlDevices()").And.Contain("Modules:Devices:Enabled");
+                .Contain("of module Devices").And.Contain("no IDevices is registered: reference Elarion.Devices, and run the host on PostgreSQL");
+    }
+
+    // Spec 0155, FR-001, FR-005: PostgreSQL is all the module needs, switched off or not.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Spec0155_FR004_AHostOnPostgreSql_RegistersTheStoreByItself_AlsoWhileTheModuleIsOff(bool isEnabled) {
+        var builder = Builder();
+        builder.Configuration.AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Modules:Devices:Enabled"] = isEnabled ? "true" : "false" });
+        Compose(builder, static elarion => elarion.UsePostgreSql("Host=unused"));
+
+        builder.Services.Should().ContainSingle(static d => d.ServiceType == typeof(IDeviceStore))
+            .Which.ImplementationType.Should().Be(typeof(PostgreSqlDeviceStore));
+        builder.Services.Any(static d => d.ServiceType == typeof(ListDevicesHandler)).Should().Be(isEnabled);
+        builder.Build().Dispose();
     }
 
     // The operations need the configurations and commands as well.
     [Fact]
     public async Task AHostWithOnlyItsOwnDevices_DoesNotStart() {
-        var builder = Builder();
+        // In Development the container names the first operation it cannot build.
+        var builder = Builder("Production");
         Compose(builder);
         builder.Services.AddScoped<IDevices>(static _ => throw new NotSupportedException());
         using var host = builder.Build();
@@ -297,7 +314,7 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         var start = async () => await host.StartAsync(Ct);
 
         (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain(DevicesPackageDefaults.MissingStore);
+            .Contain("own IDevices, which came without IDeviceConfigurations, IDeviceCommands, IDeviceCalls: register them too");
     }
 
     [Fact]
@@ -325,16 +342,17 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
         await host.StopAsync(Ct);
     }
 
-    private static HostApplicationBuilder Builder() {
-        return Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+    private static HostApplicationBuilder Builder(string environment = "Development") {
+        return Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment });
     }
 
     // The module as a host's generated composition composes it: gated by its switch, which the host names.
-    private static void Compose(HostApplicationBuilder builder) {
-        ElarionComposition.Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+    private static void Compose(HostApplicationBuilder builder, Action<IElarionBuilder>? use = null) {
+        ElarionComposition.Compose(builder, use ?? (static elarion => elarion.UseInMemory()), static elarion => {
             ModuleSwitches.EnsureStartable(elarion.Configuration, [new ModuleSwitch { Name = "Devices", IsSwitchable = true }]);
-            if (ModuleSwitches.IsEnabled(elarion.Configuration, "Devices"))
-                DevicesModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+            var isEnabled = ModuleSwitches.IsEnabled(elarion.Configuration, "Devices");
+            DevicesModuleElarionModuleServices.RecordUses(elarion.Services, !isEnabled);
+            if (isEnabled) DevicesModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
             DevicesPackageDefaults.Register(elarion);
         }, static (services, validate) => services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));

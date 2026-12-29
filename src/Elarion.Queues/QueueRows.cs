@@ -43,6 +43,9 @@ internal sealed partial record MessageRow {
     /// <summary>What the handler said; null again once the message failed.</summary>
     public string? PostponedReason { get; init; }
 
+    /// <summary>Since when no node that tried could read it; null again once one did.</summary>
+    public DateTimeOffset? UnreadableSinceUtc { get; init; }
+
     public string? Role { get; init; }
     public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
@@ -63,8 +66,8 @@ internal sealed partial record MessageRow {
     public MessageInfo ToInfo() {
         return new MessageInfo {
             Id = Id, Name = Name, Queue = Queue, Key = Key, State = MessageStates.Parse(State), EnqueuedAt = EnqueuedOnUtc,
-            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, CancelRequested = CancelRequested,
-            ExpiresAt = ExpiresOnUtc, TakenBy = TakenBy, TakenUntil = TakenUntil
+            DueAt = DueOnUtc, Attempts = Attempt, StartedAt = StartedOnUtc, Error = StoredError.Read(Error), Postponement = Postponement, UnreadableSince = UnreadableSinceUtc,
+            CancelRequested = CancelRequested, ExpiresAt = ExpiresOnUtc, TakenBy = TakenBy, TakenUntil = TakenUntil
         };
     }
 
@@ -104,6 +107,30 @@ internal sealed partial record DueQueue {
     public required bool Fresh { get; init; }
     public required bool Suspect { get; init; }
     public required bool Alone { get; init; }
+
+    /// <summary>When a message of it is due next, or its hold ends, if nothing is due now and the look asked for it.</summary>
+    public DateTimeOffset? NextOnUtc { get; init; }
+
+    public bool HasDue => Fresh || Suspect || Alone;
+}
+
+/// <summary>What a node that may be the only one learns with the renewal of its lease.</summary>
+[SqlRecord]
+internal sealed partial record RenewalRow {
+    public required bool Renewed { get; init; }
+
+    /// <summary>Whether another worker is registered, one that died included.</summary>
+    public required bool Others { get; init; }
+
+    /// <summary>The messages this worker has in the database.</summary>
+    public required long Running { get; init; }
+}
+
+/// <summary>A message that is over, or, without an id, when the next one will be.</summary>
+[SqlRecord]
+internal sealed partial record OverRow {
+    public Guid? Id { get; init; }
+    public DateTimeOffset? NextOnUtc { get; init; }
 }
 
 /// <summary>How many messages of a queue are in a state.</summary>

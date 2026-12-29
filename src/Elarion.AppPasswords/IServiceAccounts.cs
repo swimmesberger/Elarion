@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 
 namespace Elarion.AppPasswords;
@@ -21,6 +22,7 @@ namespace Elarion.AppPasswords;
 ///     "Release workflow", AppPasswordScope.Api(ElarionPermissions.Releases.Publish), cancellationToken: ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.AppPasswords)]
 public interface IServiceAccounts {
     /// <summary>
     /// Creates a service account, enabled and without an app password. Fails with
@@ -69,6 +71,7 @@ public interface IServiceAccounts {
 /// Where service accounts are kept (ADR-0256). A store of app passwords that serves service accounts implements it beside
 /// <see cref="IAppPasswordStore"/>, because deleting an account deletes its app passwords and a verification reads both.
 /// </summary>
+[UsesCapability(ElarionCapability.AppPasswords)]
 public interface IServiceAccountStore {
     /// <summary>Adds <paramref name="account"/>.</summary>
     /// <returns><see langword="false"/> when another one has its name, ignoring case.</returns>

@@ -11,11 +11,11 @@ namespace Elarion.Tests.Hosting;
 /// </summary>
 public sealed class ElarionCapabilityTests {
     [Fact]
-    public void EachCapability_KeepsItsValue_AndTheRemovedSchedulersValueIsNotReused() {
+    public void EachCapability_KeepsItsValue_AndTheValueOfARemovedOneIsNotReused() {
         Enum.GetValues<ElarionCapability>().ToDictionary(static capability => capability, static capability => (int)capability)
             .Should().Equal(new Dictionary<ElarionCapability, int> {
                 [ElarionCapability.Validation] = 0,
-                [ElarionCapability.Caching] = 1,
+                // 1 was the handler cache's (spec 0150).
                 [ElarionCapability.Resilience] = 2,
                 [ElarionCapability.Idempotency] = 3,
                 [ElarionCapability.Auditing] = 4,
@@ -32,6 +32,14 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.Journals] = 15,
                 [ElarionCapability.RateLimiting] = 16,
                 [ElarionCapability.ClientCommands] = 17,
+                [ElarionCapability.Agents] = 18,
+                [ElarionCapability.ClientCalls] = 19,
+                [ElarionCapability.IntegrationEvents] = 20,
+                [ElarionCapability.Settings] = 21,
+                [ElarionCapability.AppPasswords] = 22,
+                [ElarionCapability.ResourceGrants] = 23,
+                [ElarionCapability.Devices] = 24,
+                [ElarionCapability.DeviceUpdates] = 25,
                 [ElarionCapability.Mail] = 26,
                 [ElarionCapability.Webhooks] = 27,
                 [ElarionCapability.WebhookReceivers] = 28

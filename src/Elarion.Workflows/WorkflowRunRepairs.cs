@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
@@ -40,6 +41,7 @@ internal sealed record WorkflowRunRepair(string From, int Position, IReadOnlyLis
 /// the latest run of its key is reopened, so a key never has two open runs (FR-006). A succeeded run is not run again.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Workflows)]
 internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOfWork, WorkflowRunStore runs,
     IQueueStore queue, IJobs jobs, IJobStore jobStore, IServiceProvider services) {
     /// <summary>Deletes the records of the run from the record <paramref name="step"/> on, and lets the run go on.</summary>
@@ -115,9 +117,8 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
             position = stalledAt;
         } else {
             return AppError.Conflict(
-                $"The stall of the run {runId} does not say where the run stopped fitting its code: it was written by a "
-                + "version before the place was kept. Let a node of the current build replay the run once, or run it again "
-                + "from a step with workflows.runs.retryFrom.", WorkflowOperationErrors.NotStalled);
+                $"The run {runId} stalled at no step of its record, so there is no change to accept: {run.StallReason} Deploy a "
+                + "version that reads it, or cancel the run.", WorkflowOperationErrors.NotStalled);
         }
 
         var deleted = records.Where(r => r.Position >= position).ToList();

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Abstractions.Workflows;
 
@@ -39,6 +40,7 @@ namespace Elarion.Abstractions.Workflows;
 /// }
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Workflows)]
 public interface IWorkflows {
     /// <summary>Starts a run of <typeparamref name="TWorkflow"/> with <paramref name="input"/>, unless a run of the key is open.</summary>
     /// <param name="input">The run's input, stored as JSON with the run.</param>
@@ -264,7 +266,7 @@ public enum WorkflowRunState {
 
     /// <summary>
     /// The run has not ended, and the code no longer fits its record (spec 0083, FR-030, FR-031): its method asked for a
-    /// step, a wait or a delay where the record has another, or a recorded answer no longer reads. It did not fail and ran
+    /// step, a wait or a delay where the record has another, or a recorded answer or the run's input does not read. It did not fail and ran
     /// no undo; it waits, holding nothing, and goes on by itself when a node of another build replays it and the code fits
     /// again (FR-032). <see cref="WorkflowRunInfo.StallReason"/> names the steps.
     /// </summary>
@@ -335,7 +337,7 @@ public sealed record WorkflowRunInfo {
 
     /// <summary>
     /// Why a <see cref="WorkflowRunState.Stalled"/> run stalled, naming the step the method asked for and the record in its
-    /// place, or the record whose answer no longer reads; <see langword="null"/> for a run in any other state.
+    /// place, or what does not read; <see langword="null"/> for a run in any other state.
     /// </summary>
     public string? StallReason { get; init; }
 

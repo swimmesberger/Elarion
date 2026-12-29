@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Queues;
 
 /// <summary>
@@ -49,6 +51,7 @@ public sealed class ConsumedOutsideAttribute : Attribute {
 /// </code>
 /// </example>
 /// <typeparam name="T">The message, a class with <see cref="QueueAttribute"/> and <see cref="ConsumedOutsideAttribute"/>.</typeparam>
+[UsesCapability(ElarionCapability.Queues)]
 public interface IOutsideConsumer<T> where T : class {
     /// <summary>
     /// Gives due messages to <paramref name="takenBy"/>, in the order in which a handler would get them. Nobody else gets one until

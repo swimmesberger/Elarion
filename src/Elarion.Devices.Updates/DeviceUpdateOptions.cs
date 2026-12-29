@@ -18,10 +18,16 @@ public sealed class DeviceUpdateOptions {
     /// </summary>
     public TimeSpan ReturnsWithin { get; set; } = TimeSpan.FromHours(1);
 
+    // What a host that offers updates lacks.
     internal string? Problem() {
-        if (PublicKeys.Count == 0)
-            return "Device updates need the public key the build's releases are checked with: "
-                   + "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem)).";
+        return PublicKeys.Count == 0
+            ? "Device updates need the public key the build's releases are checked with: "
+              + "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem))."
+            : Mistake();
+    }
+
+    // What is wrong whatever else the host sets.
+    internal string? Mistake() {
         if (PublicKeys.Select(DeviceReleaseKeys.ProblemOf).FirstOrDefault(static problem => problem is not null) is { } problem)
             return $"A key in DeviceUpdateOptions.PublicKeys cannot be used: {problem}.";
         return ReturnsWithin >= TimeSpan.FromMinutes(1) && ReturnsWithin <= TimeSpan.FromDays(30)

@@ -8,14 +8,14 @@ ASP.NET Core Data Protection encrypts an application's [secret settings](/docs/c
 [protected columns](/docs/capabilities/protected-columns), its Web Push key pair and its sign-in cookies with a **key
 ring**. By default that rests in a directory, so a backup of the database alone restores none of them.
 
-`Elarion.DataProtection.PostgreSql` keeps the key ring in the application's own database, every entry encrypted under one
+`Elarion.DataProtection` keeps the key ring in the application's own database, every entry encrypted under one
 **master key** that stays outside. The dump, the master key and the server's roles then restore the application. The dump
 alone opens no secret.
 
 ## Set it up
 
 ```bash
-dotnet add package Elarion.DataProtection.PostgreSql
+dotnet add package Elarion.DataProtection
 dotnet run -- key-ring new-master-key
 # elmk1_…
 ```
@@ -26,7 +26,9 @@ Store the master key in a password manager, apart from the database's backups, a
 Elarion__KeyRing__MasterKey=elmk1_…
 ```
 
-A host composed with `AddElarion` that names PostgreSQL needs no line of code: referencing the package moves the key ring.
+A host composed with `AddElarion` that names PostgreSQL needs no line of code: with the package referenced, the master key moves the
+key ring. A host that references the package for [protected columns](/docs/capabilities/protected-columns) and keeps its key ring
+elsewhere (`PersistKeysTo…`) sets no master key, and its key ring stays where it is.
 The host runs its [migrations](/docs/capabilities/migrations), which create the table `elarion_key_ring` in a stream of its
 own, `Elarion.DataProtection`. The command that makes a master key needs `builder.RunElarionCommandAsync(args)` in the host
 ([commands](/docs/reference/commands)), and neither a database nor a configuration.
@@ -53,7 +55,9 @@ run; a master key that lost or changed a character is called damaged, not wrong.
 
 Outside Development, the host stops before it takes a request when
 
-- the master key is missing, is none, or is damaged;
+- the master key is missing, and the host names no other place for its key ring (`PersistKeysTo…`);
+- the master key is missing, the host names another place, and the database holds a key ring: it would silently read another one;
+- the master key is none, or is damaged;
 - an entry of the key ring does not open with the master keys the host holds. The message names their **ids** and the ids
   the entries were encrypted under, never a key;
 - an entry was changed, or copied from another place;
@@ -91,7 +95,8 @@ opens. To keep it, name the old directory with `PersistKeysToFileSystem` for the
    # The one entry opens.
    ```
 
-3. Start the application, in whatever directory.
+3. Start the application, in whatever directory. Its waiting jobs and events run at once; to look at them first, see
+   [what a restored database does](/docs/one-postgresql#what-a-restored-database-does).
 
 `check` changes nothing. It exits with 0 when every entry opens, with 1 when one does not, and with 2 when it could not
 look, because the database does not answer or no master key is set. `--json` writes the same as one document.
@@ -161,7 +166,7 @@ account, is not; name its directory with `PersistKeysToFileSystem` to take it ov
 
 ## Limits
 
-- **PostgreSQL only.** On SQLite, a host outside Development that references the package refuses to start. Keep the key files
+- **PostgreSQL only.** On SQLite, a host outside Development with a master key refuses to start. Keep the key files
   beside the database file with `PersistKeysToFileSystem`, and back up both.
 - Under a [store per tenant](/docs/capabilities/tenant-stores), the key ring is in the tenant catalog. A tenant's exported
   database opens only in an installation with that catalog's key ring.

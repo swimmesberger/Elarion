@@ -60,7 +60,7 @@ public sealed class DeviceRegistrationTests {
             (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"),
             (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceConfigurationTableMigration), "1"),
             (typeof(ClientCommandTableMigration), "1"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
-            (typeof(QueueKeysMigration), "4"), (typeof(ClientCallTableMigration), "1"));
+            (typeof(QueueUnreadableMigration), "3"), (typeof(QueueKeysMigration), "4"), (typeof(ClientCallTableMigration), "1"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
         services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueHandlerDescriptor));
     }
@@ -76,8 +76,10 @@ public sealed class DeviceRegistrationTests {
         if (!queuesFirst) AddQueues();
 
         using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IOptions<QueuesOptions>>().Value.LeaseDuration.Should().Be(TimeSpan.FromSeconds(47));
-        services.Should().NotContain(static descriptor => descriptor.ServiceType == typeof(QueueWorker), "the host runs none here");
+        var options = provider.GetRequiredService<IOptions<QueuesOptions>>().Value;
+        options.LeaseDuration.Should().Be(TimeSpan.FromSeconds(47));
+        options.RunWorker.Should().BeFalse("the host runs none here");
+        services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueWorker));
 
         void AddQueues() {
             services.AddElarionQueues(configure: static options => {

@@ -44,6 +44,7 @@ public sealed class ClientEventsBuilder {
             Requirements = options.BuildRequirements(),
             AllowAnyResource = options.AllowsAnyResource,
             PerTenant = options.IsPerTenant,
+            PublishedOnEveryNode = options.IsPublishedOnEveryNode,
             ObserverType = options.ObserverType,
             InterestLinger = options.InterestLinger ?? ClientEventTopic.DefaultInterestLinger
         };

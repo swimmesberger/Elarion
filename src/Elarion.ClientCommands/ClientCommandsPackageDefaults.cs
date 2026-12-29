@@ -2,6 +2,7 @@ using System.Reflection;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Hosting;
 using Elarion.ClientCommands;
+using Elarion.Hosting.Defaults;
 using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.ClientCommands.ClientCommandsPackageDefaults")]
@@ -18,8 +19,10 @@ public sealed class ClientCommandsPackageDefaults : IElarionPackageDefaults {
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
+        if (elarion.Uses(ElarionCapability.ClientCommands)
+            && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
             && elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IClientCommands)))
-            elarion.Services.AddElarionPostgreSqlClientCommands();
+            HostRegistrations.Keep(elarion.Services, static services => services.AddElarionPostgreSqlClientCommands(),
+                typeof(IClientCommandInbox));
     }
 }

@@ -8,7 +8,7 @@ namespace Elarion.Queues;
 /// <summary><see cref="IOutsideConsumer{T}"/> on the scope's SQL session.</summary>
 internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog catalog, IElarionJsonSerialization json, IServiceProvider services,
     ILogger<SqlQueueStore> logger) : IOutsideConsumer<T> where T : class {
-    // Messages nobody can read are failed and passed over; after so many in a row the answer is empty and the next call goes on.
+    // Messages this build cannot read are set aside and passed over; after so many in a row the answer is empty and the next call goes on.
     private const int UnreadableRounds = 10;
 
     /// <inheritdoc />
@@ -18,7 +18,7 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
         if (take.Key is { } key) take = take with { Key = QueueKeys.Of(services, queue, key) };
         for (var round = 1;; round++) {
             var rows = await store.TakeRowsAsync(queue.Name, takenBy, take, ct).ConfigureAwait(false);
-            var taken = await ReadAsync(queue, takenBy, rows, ct).ConfigureAwait(false);
+            var taken = await ReadAsync(queue, takenBy, rows, true, ct).ConfigureAwait(false);
             if (taken.Count > 0 || rows.Count == 0 || round == UnreadableRounds) return taken;
         }
     }
@@ -27,7 +27,7 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
     public async ValueTask<IReadOnlyList<TakenMessage<T>>> ListTakenAsync(string takenBy, MessageKey? key = null, CancellationToken ct = default) {
         var queue = Consumer();
         var rows = await store.ListTakenRowsAsync(queue.Name, takenBy, key is { } value ? QueueKeys.Of(services, queue, value) : null, ct).ConfigureAwait(false);
-        return await ReadAsync(queue, takenBy, rows, ct).ConfigureAwait(false);
+        return await ReadAsync(queue, takenBy, rows, false, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -46,8 +46,10 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
         return store.EndTakenAsync(Consumer(), id, takenBy, error, ct);
     }
 
-    // One that cannot be read fails, as it does for a handler: thrown, it would come back with every call and hold up the queue.
-    private async ValueTask<List<TakenMessage<T>>> ReadAsync(QueueHandlerDescriptor queue, string takenBy, List<MessageRow> rows, CancellationToken ct) {
+    // One this build cannot read waits for a node that can, as it does for a handler: thrown, it would come back with every call and
+    // hold up the queue. In a list of what the consumer has, it stays the consumer's, who got it from such a node.
+    private async ValueTask<List<TakenMessage<T>>> ReadAsync(QueueHandlerDescriptor queue, string takenBy, List<MessageRow> rows, bool setAside,
+        CancellationToken ct) {
         var taken = new List<TakenMessage<T>>(rows.Count);
         foreach (var row in rows) {
             T message;
@@ -55,10 +57,9 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
                 message = (T)queue.Deserialize!(row.Body, json.Options);
             }
             catch (Exception ex) {
-                logger.LogError(ex, "The stored message {MessageId} of the queue '{Queue}' cannot be read, so its consumer did not get it.", row.Id,
-                    row.Queue);
-                await store.EndTakenAsync(queue, row.Id, takenBy,
-                    AppError.Internal($"The stored message cannot be read: {ex.Message}", QueueErrors.Exception), ct).ConfigureAwait(false);
+                var safe = UnreadablePayloadException.Of(ex, queue.MessageType, json.Options);
+                MessageEndings.LogUnreadable(logger, row, safe.Message, safe, store.Now);
+                if (setAside) await store.SetAsideTakenAsync(queue, row.Id, takenBy, MessageEndings.Unreadable(row, safe), ct).ConfigureAwait(false);
                 continue;
             }
 

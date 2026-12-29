@@ -136,7 +136,8 @@ This line is **intent-vs-specifics, not database-vs-no-database** — so infrast
 persisted state and stay infrastructure. The tables of the jobs, and of the journal and the queue your events pass through, are
 *mechanism state*: your domain code reaches them only through a port (`IJobs`, `IIntegrationEventBus`)
 and never queries them as domain. Your **domain model** is application logic; a mechanism's private
-bookkeeping is infrastructure, even when it shares the same database.
+bookkeeping is infrastructure, even when it shares the same database. What else that database can carry, and what it
+costs, is on the page [One PostgreSQL](/docs/one-postgresql).
 
 → [SQL mapping](/docs/capabilities/sql-mapping) · [Migrations](/docs/capabilities/migrations) ·
 [Handlers → Accessing data](/docs/concepts/handlers#accessing-data)

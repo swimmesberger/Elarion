@@ -19,7 +19,7 @@ public sealed class CacheableAttribute(params string[] tags) : Attribute {
     public string[] Tags { get; } = tags;
 
     /// <summary>
-    /// Entry lifetime in seconds for both distributed and local cache layers.
+    /// How long a result is answered at most, in seconds from the start of the handler.
     /// </summary>
     public int DurationSeconds { get; init; } = 60;
 

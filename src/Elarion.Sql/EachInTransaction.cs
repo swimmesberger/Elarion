@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.Logging;
 
@@ -7,7 +8,8 @@ namespace Elarion.Sql;
 /// The loop behind <c>RunEachInTransactionAsync</c>: what counts as committed, skipped and failed, what is logged and what
 /// ends the run.
 /// </summary>
-internal static class EachInTransaction {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class EachInTransaction {
     private static readonly Action<ILogger, object?, Exception?> ItemFailed = LoggerMessage.Define<object?>(
         LogLevel.Error,
         new EventId(1, "EachInTransactionItemFailed"),

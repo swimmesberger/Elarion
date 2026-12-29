@@ -62,7 +62,8 @@ be in another database. No configuration row means version 1 is wanted. Version 
   sent on this link, the content; then the command that is next, which one statement picks and marks as sent. It remembers what
   it sent, so a second signal sends nothing twice. It sleeps until the next signal or the command's expiry.
 - **Every 30 seconds** a node reads for all its links the link number (catalog) and the version wanted with the next command
-  (one statement per store), and signals those that differ.
+  (one statement per store), and signals those that differ. The only node of a host does it every 5 minutes, because its own commits
+  signal its links ([ADR-0322](../docs/decisions/0322-what-only-several-nodes-need-rests-on-one.md)).
 - **Next** is the command that was sent or runs, else the oldest that waits. An overdue one is ended first.
 - **A report** locks the device in the catalog, checks the link's number, and then writes the configuration and the command in
   the store of the caller. `DeviceReport` gets `Configuration`, `Command` and `Link` for it.

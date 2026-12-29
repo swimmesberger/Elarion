@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 
 namespace Elarion.Scheduling;
@@ -5,9 +6,10 @@ namespace Elarion.Scheduling;
 /// <summary>
 /// Reads the durations of <c>[Schedule(Every = …)]</c> and <c>[NodeTimer]</c>: invariant <see cref="TimeSpan"/> text
 /// (<c>"00:05:00"</c>), or a number with <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c> (<c>"5m"</c>, <c>"1.5s"</c>).
-/// The generators read the same format at build time.
+/// The generators read the same format at build time. For the framework's packages, whose configuration has durations too.
 /// </summary>
-internal static class Durations {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class Durations {
     /// <summary>Reads <paramref name="value"/>, whatever its sign; the caller decides which values it accepts.</summary>
     /// <exception cref="FormatException">The text is neither a time span nor a number with a unit.</exception>
     /// <exception cref="OverflowException">The duration is longer than a <see cref="TimeSpan"/> holds.</exception>

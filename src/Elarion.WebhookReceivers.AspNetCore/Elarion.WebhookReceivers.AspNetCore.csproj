@@ -17,7 +17,7 @@
     <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <!-- A webhook is a message of the queue its handler works from, and its id is remembered in the idempotency store (ADR-0313). -->
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
-    <ProjectReference Include="..\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

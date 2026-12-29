@@ -11,6 +11,13 @@ public static class QueueErrors {
     /// <summary>The handler threw.</summary>
     public const string Exception = "queue.exception";
 
+    /// <summary>
+    /// No node could read the stored message for an hour: a member it needs is missing or has another shape. Until then it waits,
+    /// and uses up no attempt, because a node of another build may read it (ADR-0315). A handler of a single message that cannot read
+    /// what the message is about answers it for the same effect, as the alarm of a durable object does.
+    /// </summary>
+    public const string Unreadable = "queue.unreadable";
+
     /// <summary>The message did not begin before its expiry (<see cref="QueueAttribute.Expires"/>).</summary>
     public const string Expired = "queue.expired";
 

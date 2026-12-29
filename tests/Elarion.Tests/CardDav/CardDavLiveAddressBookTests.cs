@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.CardDav;
 using Elarion.Contacts;
+using Elarion.Migrations;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
@@ -268,11 +269,13 @@ public sealed class CardDavLiveAddressBookTests {
             TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(207);
+        services.Should().NotContain(static descriptor => descriptor.ServiceType == typeof(IDavCollectionStore)
+                                                          || descriptor.ServiceType == typeof(MigrationStream), "nothing is published");
         (await publish.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("live");
     }
 
     [Fact]
-    public async Task PublishingWithoutAStore_SaysWhichStoreToRegister() {
+    public async Task PublishingWithoutADatabase_SaysWhatTheStoreNeeds() {
         var services = new ServiceCollection();
         services.AddElarionCardDav();
         services.AddSingleton<CardDavTestDirectory>();
@@ -287,7 +290,8 @@ public sealed class CardDavLiveAddressBookTests {
         var publish = async () => await publisher.PublishAsync(new CardDavAddress("customers", "all"), CardDavTestData.Person("c-1", "Ada", "Lovelace"),
             TestContext.Current.CancellationToken);
 
-        (await publish.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("IDavCollectionStore");
+        (await publish.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain("this host has no database").And.Contain("AddElarionInMemoryDavStore()").And.Contain("IDavCollectionStore");
     }
 
     [Fact]

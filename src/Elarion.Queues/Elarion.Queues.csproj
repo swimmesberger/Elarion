@@ -10,7 +10,6 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
@@ -24,6 +23,8 @@
     <Compile Include="..\Shared\Retries\**\*.cs" LinkBase="Retries"/>
     <Compile Include="..\Shared\StoredError\**\*.cs" LinkBase="StoredError"/>
     <Compile Include="..\Shared\WorkerStores\**\*.cs" LinkBase="WorkerStores"/>
+    <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
+    <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
   </ItemGroup>
 

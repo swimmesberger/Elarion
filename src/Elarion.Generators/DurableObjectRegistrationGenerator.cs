@@ -507,6 +507,9 @@ public sealed class DurableObjectRegistrationGenerator : IIncrementalGenerator {
             var prefix = module.Namespace.Length > 0 ? $"global::{module.Namespace}." : "global::";
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName,
                 ModuleDefaultsEmitter.AddDurableObjectsMethod, "DurableObjects", $"{prefix}{className}.{methodName}(services);");
+            // The start check names the class when no provider is registered.
+            ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName, ModuleDefaultsEmitter.RecordDurableObjectUsesMethod, "DurableObjectUses",
+                ordered.Select(info => CapabilityUseEmission.OfModule("DurableObjects", module.Name, info.ClassName)));
         }
     }
 
@@ -628,16 +631,9 @@ public sealed class DurableObjectRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine(
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {methodName}(this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         sb.AppendLine("    {");
-        foreach (var info in objects) {
+        foreach (var info in objects)
             sb.AppendLine(
                 $"        services.AddSingleton<{Abstractions}.DurableObjectDescriptor>({Qualified(info, info.HandleName)}.Descriptor);");
-            // The start check names the class when no IDurableObjects is registered (spec 0074, FR-028).
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.DurableObjects, "
-                + $"Module = {SourceLiterals.String(module.Name)}, "
-                + $"Handler = {SourceLiterals.String(info.ClassName)} }});");
-        }
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");

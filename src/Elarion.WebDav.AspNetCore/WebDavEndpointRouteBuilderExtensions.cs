@@ -43,7 +43,7 @@ public static class WebDavEndpointRouteBuilderExtensions {
     /// </remarks>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionCalDav(builder.Configuration.GetSection("CalDav"));
+    /// builder.Services.AddElarionCalDav();
     /// builder.Services.AddAuthentication().AddElarionAppPasswordAuthentication(o => o.Events.OnCreatePrincipal = ...);
     /// var app = builder.Build();
     /// app.UseAuthentication();

@@ -49,6 +49,29 @@ describe('HTTP endpoint client (ADR-0219)', () => {
     }
   })
 
+  it('spec 0150, FR-011: a query asks for a current answer after a command, whichever client sent it', async () => {
+    const key = Symbol.for('elarion.currentAnswersUntil')
+    const page = globalThis as unknown as Record<symbol, unknown>
+    delete page[key]
+    const http = await load(httpSchema())
+    const sent: (RequestCache | undefined)[] = []
+    const api = http.createHttpApi({
+      fetch: async (_url: string, init: RequestInit) => {
+        sent.push(init.cache)
+        return json(init.method === 'GET' ? {statements: []} : {id: 'r-1'})
+      },
+      validateResults: false,
+      validateParams: false,
+    }).banking
+
+    await api.findStatements({})
+    await api.attach({id: '7', payload: {}})
+    await api.findStatements({})
+    delete page[key]
+
+    expect(sent).toEqual([undefined, undefined, 'no-cache'])
+  })
+
   it('type-checks under NodeNext, with the stricter flags and with no operation at all', () => {
     const stricter = {exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, noUnusedLocals: true}
 
@@ -104,6 +127,19 @@ describe('HTTP endpoint client (ADR-0219)', () => {
     expect(JSON.parse(String(init.body))).toEqual(PDF)
     expect(file).toBeInstanceOf(File)
     expect([file.name, file.type, await file.text()]).toEqual(['Auszüge.pdf', 'application/pdf', '%PDF'])
+  })
+
+  it('spec 0162, FR-006: throws RpcResultValidationError for an answer without a known member, and passes one with a new member', async () => {
+    const http = await load()
+    const api = (answer: unknown) => http.createHttpApi({fetch: async () => json(answer)}).banking
+
+    await expect(api([{id: 'a', currency: 'EUR'}]).findStatements({})).resolves.toEqual([{id: 'a'}])
+    await expect(api([{id: 'a'}, {currency: 'EUR'}]).findStatements({})).rejects.toMatchObject({
+      name: 'RpcResultValidationError', method: 'banking.findStatements', readOnly: true, cause: {issues: [{path: [1, 'id']}]},
+    })
+    await expect(api({}).importStatement({file: new File(['x'], 'x.pdf'), accountId: 1})).rejects.toMatchObject({
+      name: 'RpcResultValidationError', readOnly: false,
+    })
   })
 
   it('spec 0065, P1 2: refuses params over a declared limit before sending, keyed like a server validation error', async () => {

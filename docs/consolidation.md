@@ -228,6 +228,11 @@ one module, so it needs three attributes and no other change. It proves little a
 
 ## 3. Fewer packages
 
+The decision that carries this section out, and is built, is [ADR-0305](decisions/0305-a-package-is-a-battery-and-keeps-its-internals.md) for the
+packages and [ADR-0306](decisions/0306-a-reference-makes-a-default-available-and-a-use-registers-it.md) for the gate. It goes
+further than the target below: 96 packages, as counted on 2026-12-28, become 62, with the row of each in the
+[plan of spec 0154](../specs/0154-fewer-packages-with-closed-internals.plan.md).
+
 ### 3.1 What exists
 
 87 NuGet packages; 74 at 0.5.2. 34 of them have at most 500 lines, 58 at most 1,000. Most of the growth is not new
@@ -244,9 +249,10 @@ PostgreSQL package although its code uses only types from `Elarion.Abstractions`
    This is [ADR-0017](decisions/0017-dependency-light-core.md), and it is right.
 2. **Someone else references it**: a contract assembly, a device, a test project, a library that must not see the rest.
 
-"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql`, `Elarion.ClientEvents.PostgreSql`,
-`Elarion.Settings.PostgreSql` and `Elarion.Caching.PostgreSql` carry a dependency. The others need `Elarion.Sql` and
-`Elarion.Migrations`, which bring no third-party package. The durable jobs branch already follows this rule:
+"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql` carries a dependency. The others need `Elarion.Sql` and
+`Elarion.Migrations`, which bring no third-party package. (Three more did until
+[ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) and [ADR-0301](decisions/0301-cached-results-leave-every-node-with-the-commit.md)
+took the cache, the settings and the client events to the one channel between the nodes, which needs none.) The durable jobs branch already follows this rule:
 `Elarion.Jobs` holds the battery and its store, for PostgreSQL and SQLite, in one package.
 
 ### 3.3 What has to change first: a reference must not switch a store on
@@ -267,7 +273,7 @@ The outbox, which stood in this table when the page was written, is gone. `Elari
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
-type that publishes or consumes integration events, the way `InjectedCapabilityGenerator` records a type that injects
+type that publishes or consumes integration events, the way `ContractUseGenerator` records a type that injects
 `IColumnProtector`. With the gate, a host without a bus is also refused at start with a sentence that names the
 handler.
 

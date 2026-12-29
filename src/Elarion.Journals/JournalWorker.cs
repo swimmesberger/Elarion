@@ -21,8 +21,9 @@ namespace Elarion.Journals;
 /// A node that runs no consumers (<see cref="JournalsOptions.RunWorker"/>) only says at its start which ones it knows, so a
 /// new one starts there and not when the first node that runs it comes.
 /// </remarks>
-internal sealed class JournalWorker : BackgroundService {
+internal sealed class JournalWorker : BackgroundService, IHostedLifecycleService {
     private static readonly TimeSpan BehindRefresh = TimeSpan.FromSeconds(15);
+    private static readonly Woken Everything = new(true, null);
 
     private readonly IServiceScopeFactory _scopes;
     private readonly JournalCatalog _catalog;
@@ -40,6 +41,7 @@ internal sealed class JournalWorker : BackgroundService {
     private readonly ConcurrentDictionary<long, Task> _running = new();
     private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
+    private Task? _ending;
     private JournalRunner _runner;
     private long _runId;
     private int _places;
@@ -71,12 +73,27 @@ internal sealed class JournalWorker : BackgroundService {
     /// <summary>How often this node looked into its stores.</summary>
     internal int Polls => _stores.Values.Sum(static store => store.Polls);
 
+    /// <summary>How often it was the turn of its stores, whether this node looked or rested, for the tests that it rests.</summary>
+    internal int Turns => _stores.Values.Sum(static store => store.Turns);
+
+    /// <summary>Whether this node rests in each of its stores (ADR-0322).</summary>
+    internal bool Rests => !_stores.IsEmpty && _stores.Values.All(static store => store.Rests);
+
+    /// <summary>How long this node waits between two rounds of upkeep when it runs no consumers.</summary>
+    internal TimeSpan UpkeepWithoutConsumers =>
+        _stores.Values.Select(static store => store.UpkeepWithoutConsumers).DefaultIfEmpty(JournalStoreWorker.UpkeepInterval).Min();
+
     /// <summary>How many slices this node has.</summary>
     internal int SliceCount => _stores.Values.Sum(static store => store.SliceCount);
 
     /// <summary>Whether no other worker lives in the store, so nobody has to be told of an append.</summary>
     internal bool IsAlone(string store) {
         return _stores.TryGetValue(store, out var worker) && worker.IsAlone;
+    }
+
+    /// <summary>The id this node is registered under in the store, or <see langword="null"/>.</summary>
+    internal Guid? WorkerId(string store) {
+        return _stores.TryGetValue(store, out var worker) && worker.IsRegistered ? worker.Lease.Id : null;
     }
 
     internal void Reassign(string store) {
@@ -92,6 +109,7 @@ internal sealed class JournalWorker : BackgroundService {
     public override Task StartAsync(CancellationToken cancellationToken) {
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
+        _ending = null;
         _runner = new JournalRunner(_options, _time, _logger, _stopping.Token);
         _stores.Clear();
         return base.StartAsync(cancellationToken);
@@ -147,7 +165,7 @@ internal sealed class JournalWorker : BackgroundService {
     // Journals that are only read as streams still let their old entries go.
     private async Task TendAsync(CancellationToken ct) {
         while (true) {
-            await Task.Delay(JournalStoreWorker.UpkeepInterval, _time, ct).ConfigureAwait(false);
+            await Task.Delay(UpkeepWithoutConsumers, _time, ct).ConfigureAwait(false);
             try {
                 await TidyAsync(ct).ConfigureAwait(false);
             }
@@ -158,16 +176,18 @@ internal sealed class JournalWorker : BackgroundService {
     }
 
     private async Task LoopAsync(CancellationToken ct) {
-        IReadOnlyCollection<string>? woken = null;
+        var woken = Everything;
         var counted = 0L;
         while (true) {
             ct.ThrowIfCancellationRequested();
             try {
                 _wasFull = false;
-                if (woken is null || woken.Any(store => !_stores.ContainsKey(store))) await EveryStoreAsync(PollAsync, ct).ConfigureAwait(false);
+                if (woken.Stores is not { } named || named.Any(store => !_stores.ContainsKey(store)))
+                    await EveryStoreAsync(async (scopes, token) => await PollAsync(await StoreAsync(scopes, token).ConfigureAwait(false), woken, token)
+                        .ConfigureAwait(false), ct).ConfigureAwait(false);
                 else
-                    foreach (var store in woken)
-                        await PollAsync(_stores[store], ct).ConfigureAwait(false);
+                    foreach (var store in named)
+                        await PollAsync(_stores[store], woken, ct).ConfigureAwait(false);
 
                 if (JournalTelemetry.BehindObserved && (counted == 0 || Stopwatch.GetElapsedTime(counted) > BehindRefresh)) {
                     counted = Stopwatch.GetTimestamp();
@@ -176,6 +196,8 @@ internal sealed class JournalWorker : BackgroundService {
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) {
                 _logger.LogError(ex, "The journals could not be read; the next poll tries again.");
+                // The round may have ended before the turn of a store that was told to look.
+                foreach (var store in _stores.Values) store.LookNext();
             }
 
             woken = await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, ct).ConfigureAwait(false);
@@ -188,13 +210,9 @@ internal sealed class JournalWorker : BackgroundService {
         if (_ownStore is not null) await work(_ownStore, ct).ConfigureAwait(false);
     }
 
-    private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
-        await PollAsync(await StoreAsync(scopes, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-    }
-
-    private async Task PollAsync(JournalStoreWorker store, CancellationToken ct) {
+    private async Task PollAsync(JournalStoreWorker store, Woken woken, CancellationToken ct) {
         try {
-            await store.PollAsync((slice, page) => Start(store, slice, page), ct).ConfigureAwait(false);
+            await store.PollAsync((slice, page) => Start(store, slice, page), woken.Tells(store.Key), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The look into the journals waited for a busy database.");
@@ -250,17 +268,29 @@ internal sealed class JournalWorker : BackgroundService {
     }
 
     /// <summary>
+    /// On SQLite the grace begins here, for every worker of the host at once. The host asks them to stop one after the other, and a handler
+    /// of one may hold the file that another waits for in its stop, so nobody would cancel it.
+    /// </summary>
+    public Task StoppingAsync(CancellationToken cancellationToken) {
+        if (_stores.Values.Any(static store => store.HasOneWriter)) _ending = EndRunsAsync(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// Starts nothing more, lets the running handlers go on for <see cref="JournalsOptions.ShutdownGrace"/>, then cancels them,
     /// and lets go of its slices.
     /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken) {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        var runs = Task.WhenAll(_running.Values);
-        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
-        if (!runs.IsCompleted)
-            await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await runs.ConfigureAwait(false);
+        await (_ending ?? EndRunsAsync(cancellationToken)).ConfigureAwait(false);
         JournalTelemetry.ForgetBehind(this);
         foreach (var store in _stores.Values)
             try {
@@ -269,6 +299,20 @@ internal sealed class JournalWorker : BackgroundService {
             catch (Exception ex) {
                 _logger.LogDebug(ex, "The journals' worker could not remove its registration; its lease ends instead.");
             }
+    }
+
+    private async Task EndRunsAsync(CancellationToken ct) {
+        var ended = EndedAsync();
+        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
+        if (!ended.IsCompleted) await Task.WhenAny(ended, Task.Delay(_options.CurrentValue.ShutdownGrace, ct)).ConfigureAwait(false);
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await ended.ConfigureAwait(false);
+
+        // The loop is part of it: on SQLite it may wait for the file that a running handler holds.
+        async Task EndedAsync() {
+            await base.StopAsync(ct).ConfigureAwait(false);
+            await Task.WhenAll(_running.Values).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

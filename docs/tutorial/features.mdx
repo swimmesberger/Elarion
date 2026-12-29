@@ -132,7 +132,7 @@ it — tag a handler `[Auditable]` and the framework [audit trail](/docs/concept
 structured record per invocation, committed **atomically** with the handler's transaction (a rolled-back
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
-The durable trail comes with the `Elarion.Auditing.PostgreSql` package you added to the host: because a handler is
+The durable trail comes with the `Elarion.Auditing` package you added to the host: because a handler is
 `[Auditable]` and the host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the same SQL session as
 the handler. A host without it refuses to start rather than run the handler unaudited. The `elarion_audit_log` table
 is not in your script: the migration plan creates it from the package's own migration stream, as it does the job store's
@@ -262,8 +262,8 @@ answers a result with the record's errors as cases: the row as stored, `ClientEm
 covers each. A duplicate email is decided by the constraint, so two concurrent creates cannot both pass a check that
 ran before either inserted; the operation wire answers it with `409` and a problem details body whose `code` is
 `clients.email_taken` and whose `data` carries the email. The violation rolls back only the insert, behind a
-savepoint, and the error result rolls back the rest. Only a **successful** result triggers the `clients` cache
-invalidation.
+savepoint, and the error result rolls back the rest. The `clients` cache is evicted with the **commit**, so a call that
+is rolled back evicts nothing.
 
 Runtime feature gating uses the same declarative shape: `[FeatureGate("client-portal")]` on a handler
 makes it return the generic not-found outcome while the flag is off — the feature's existence is never

@@ -22,6 +22,10 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
         return new SqliteDataSource(ConnectionString(location));
     }
 
+    public DbDataSource CreateDirectDataSource(string location) {
+        return CreateDataSource(location);
+    }
+
     public async Task CreateAsync(string location, CancellationToken cancellationToken) {
         Directory.CreateDirectory(Path.GetDirectoryName(location)!);
         var builder = new SqliteConnectionStringBuilder(ConnectionString(location)) {
@@ -111,6 +115,7 @@ public static class SqliteTenantStoreServiceCollectionExtensions {
         string? catalogConnectionString,
         string? directory,
         Action<TenantStoreOptions>? configure) {
+        services.AddElarionTenantScoping();
         if (catalogConnectionString is null) {
             services.TryAddSingleton<DbDataSource>(static _ => throw new InvalidOperationException(
                 "The host keeps a store per tenant on SQLite without the tenant catalog's connection string."));

@@ -7,7 +7,8 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>
 /// Checks, when a host that enforces tenant rows starts, whether its login skips row-level security (ADR-0190): a
 /// superuser and a login with <c>BYPASSRLS</c> see every tenant's rows whatever the policy says, so the database guards
-/// nothing the generated statements do not. Beside the start: it warns and never refuses the start.
+/// nothing the generated statements do not. It also says when a pooler stands between the host and the server, where the
+/// session refuses every statement (ADR-0321). Beside the start: it logs and never refuses the start.
 /// </summary>
 internal sealed class TenantRowsLoginCheck(NpgsqlDataSource dataSource, ILogger<TenantRowsLoginCheck> logger)
     : BackgroundService {
@@ -19,6 +20,9 @@ internal sealed class TenantRowsLoginCheck(NpgsqlDataSource dataSource, ILogger<
             + "login that is neither (ALTER ROLE … NOSUPERUSER NOBYPASSRLS); see "
             + "https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#row-level-security.");
 
+    private static readonly Action<ILogger, string, Exception?> LogNotOneSession = LoggerMessage.Define<string>(
+        LogLevel.Error, new EventId(3, "TenantRowsBehindPooler"), "{Refusal}");
+
     private static readonly Action<ILogger, Exception?> LogCheckFailed = LoggerMessage.Define(
         LogLevel.Debug, new EventId(2, "TenantRowsLoginCheckFailed"),
         "Could not read the database login's attributes to check that row-level security applies to it.");
@@ -26,6 +30,9 @@ internal sealed class TenantRowsLoginCheck(NpgsqlDataSource dataSource, ILogger<
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         try {
             await using var connection = await dataSource.OpenConnectionAsync(stoppingToken);
+            if (!await ServerSession.IsOwnAsync(connection, stoppingToken))
+                LogNotOneSession(logger, SqlTenantRowsSetting.NotOneSession().Message, null);
+
             await using var command = new NpgsqlCommand(
                 "SELECT rolname::text, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = session_user", connection);
             await using var reader = await command.ExecuteReaderAsync(stoppingToken);

@@ -122,6 +122,20 @@ The framework's workers keep the stores that live in each tenant's store
 - Given a host with one database, when its workers run, then there is no loop across stores and each runs its work
   once on the application's scopes, as before; likewise an instance for one tenant.
 
+### Serve many tenants through a pooler (P2)
+
+Added on 2026-12-28 ([ADR-0320](../docs/decisions/0320-only-the-connections-that-serve-a-tenant-go-through-a-pooler.md)): a
+pooler in transaction mode lets the nodes share the connections to a tenant's database, and keeps nothing that belongs to a
+session.
+
+- Given a host that names a pooler, when a tenant is provisioned, migrated, suspended, activated and erased, then no
+  connection goes through the pooler.
+- Given the same host, when a scope inside the tenant reads and writes, then its connections go through the pooler and
+  reach the tenant's database only.
+- Given a host that names a pooler, when it also runs as one module or enforces tenant rows, then it refuses to start and
+  names both settings; an instance for one tenant, which does not use the pooler, starts.
+- Given the pooler's settings without a host name, when the host is built, then it is refused.
+
 ## Requirements
 
 - **FR-001**: The SQL tier MUST keep a tenant catalog on the configured database that records each tenant's id, state
@@ -158,6 +172,11 @@ The framework's workers keep the stores that live in each tenant's store
 - **FR-015**: The outbox's delivery MUST deliver each message in a scope inside the tenant whose store holds it.
 - **FR-016**: On a host with one database, and on an instance for one tenant, the background workers MUST behave as
   before, without a loop across stores.
+- **FR-017**: On PostgreSQL a host MUST be able to name a pooler for the connections that serve a tenant, and every other
+  connection MUST go to the server: the catalog's, those of migrations and of the database commands, and those that
+  create, export and drop a store.
+- **FR-018**: A host that names a pooler MUST refuse to start when it also gives its sessions a module's role or a tenant.
+- **FR-019**: A connection through the pooler MUST NOT prepare statements by itself unless the pooler's settings ask for it.
 
 ## Success criteria
 

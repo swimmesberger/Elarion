@@ -43,7 +43,8 @@ namespace Elarion.Workflows;
 /// </para>
 /// <para>
 /// <b>Stalling (FR-030 to FR-032).</b> A method that asks for something new while a record was not asked for, or meets a
-/// recorded answer it cannot read, no longer fits its record: the run stalls. Its row keeps the reason and this node's
+/// recorded answer it cannot read, no longer fits its record: the run stalls. So does a run whose input this build cannot
+/// read (spec 0161, FR-032). Its row keeps the reason and this node's
 /// build (<see cref="WorkflowBuild"/>), without a failed attempt and without an undo. A node of another build makes it go on
 /// when it starts (<see cref="WorkflowUpkeep"/>); an advance that fits clears the stall.
 /// </para>
@@ -139,21 +140,18 @@ internal sealed class WorkflowAdvance(
         if (run.CancelMode == WorkflowCancelModes.End)
             return await EndCancelledAsync(context, undone: false, wasUndoing: false).ConfigureAwait(false);
 
-        object input;
+        var mode = run.CancelMode == WorkflowCancelModes.Undo ? WorkflowRunMode.Cancel : WorkflowRunMode.Live;
+        var live = new WorkflowRun(context, mode);
+        object input = null!;
+        WorkflowRunEnd? unreadable = null;
         try {
             input = workflow.DeserializeInput(run.Input, json.Options);
         }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or NotSupportedException) {
-            // Trying again reads the same text.
-            return await EndAsync(context, WorkflowRunStates.Failed, AppError.Internal(
-                $"The stored input of the run {runId} cannot be read as '{workflow.InputType.FullName}': {ex.Message}",
-                "workflow.input_unreadable")).ConfigureAwait(false);
+        catch (Exception ex) {
+            unreadable = WorkflowRunErrors.InputUnreadable(context, ex);
         }
 
-        var mode = run.CancelMode == WorkflowCancelModes.Undo ? WorkflowRunMode.Cancel : WorkflowRunMode.Live;
-
-        var live = new WorkflowRun(context, mode);
-        var end = await DriveAsync(workflow, input, live).ConfigureAwait(false);
+        var end = unreadable ?? await DriveAsync(workflow, input, live).ConfigureAwait(false);
         // FR-026: an error the method returns takes the steps back, last first; so does a cancel with undo (FR-028). An
         // exception (FR-029), a broken rule of workflows and a run that no longer fits its record run no undo.
         if (Undoes(mode, end)) {
@@ -341,7 +339,7 @@ internal sealed class WorkflowAdvance(
         // FR-044: where accepting the change deletes from. Records are found by name, so the record the method did not ask
         // for can come before the place where it asked for something new; the earlier of the two is the first that does
         // not fit.
-        var position = mismatch.Position;
+        int? position = mismatch.Cause == WorkflowMismatchCause.InputUnreadable ? null : mismatch.Position;
         foreach (var record in context.Records)
             if (string.Equals(record.Name, mismatch.Recorded, StringComparison.Ordinal) && record.Position < position)
                 position = record.Position;
@@ -373,7 +371,8 @@ internal sealed class WorkflowAdvance(
         _logger.LogWarning(
             "The workflow run {RunId} ({Workflow}) stalled: its code no longer fits its record. {Reason} It waits, did "
             + "not fail and ran no undo, and goes on by itself when a node of a build that fits its record starts. Deploy "
-            + "a version whose steps fit, or keep the old steps and give the new flow a new workflow name.", run.Id,
+            + "a version that reads what it stored and whose steps fit, or keep the old steps and give the new flow a new "
+            + "workflow name.", run.Id,
             context.Workflow.Name, mismatch.Reason);
         return true;
     }

@@ -134,7 +134,7 @@ public sealed class SqlResourceFilterGeneratorTests {
     }
 
     [Fact]
-    public void ATypeWithoutATable_ACompositeKey_AndMissingShares_AreElsql080() {
+    public void ATypeWithoutATable_AndACompositeKey_AreElsql080() {
         const string plain = "public sealed class Plain { public Guid OwnerId { get; set; } }";
         Reason(plain, "Plain", "OwnerProperty = \"OwnerId\"", entityFramework: false)
             .Should().Contain("is not a [SqlRecord] of this project");
@@ -144,12 +144,11 @@ public sealed class SqlResourceFilterGeneratorTests {
             public sealed partial record Member([property: SqlKey] Guid GroupId, [property: SqlKey] Guid UserId);
             """;
         Reason(composite, "Member", "OwnerProperty = \"UserId\"").Should().Contain("IdProperty");
-        Reason(Contact, "Contact", "Shared = true", shares: false).Should().Contain("Elarion.Authorization.PostgreSql");
 
-        static string Reason(string record, string name, string arguments, bool shares = true, bool entityFramework = true) {
+        static string Reason(string record, string name, string arguments, bool entityFramework = true) {
             var (_, diagnostics) = Run(
                 record + $"\n[ResourceFilter<{name}>({arguments})]\npublic sealed partial class Access;",
-                compile: false, shares: shares, entityFramework: entityFramework);
+                compile: false, entityFramework: entityFramework);
             return diagnostics.Should().ContainSingle(d => d.Id == "ELSQL080").Which.GetMessage();
         }
     }
@@ -248,11 +247,9 @@ public sealed class SqlResourceFilterGeneratorTests {
         """;
 
     private static (string Generated, IReadOnlyList<Diagnostic> Diagnostics) Run(
-        string source, SchemaSnapshot? snapshot = null, bool compile = true, bool shares = true,
-        bool entityFramework = true) {
+        string source, SchemaSnapshot? snapshot = null, bool compile = true, bool entityFramework = true) {
         var options = new CSharpParseOptions(LanguageVersion.Preview);
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Where(path => shares || Path.GetFileName(path) != "Elarion.Authorization.PostgreSql.dll")
             .Where(path => entityFramework || Path.GetFileName(path) != "Elarion.EntityFrameworkCore.dll")
             .Select(path => SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(

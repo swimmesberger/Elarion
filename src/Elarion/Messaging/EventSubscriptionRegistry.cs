@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Messaging;
 
 namespace Elarion.Messaging;
@@ -7,14 +8,16 @@ namespace Elarion.Messaging;
 /// </summary>
 /// <remarks>
 /// Built once as a singleton from the registered descriptors, then queried by the scoped buses and
-/// the delivery pump on every publish.
+/// the delivery pump on every publish. For the framework's buses.
 /// </remarks>
-internal sealed class EventSubscriptionRegistry {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class EventSubscriptionRegistry {
     private static readonly EventSubscriptionDescriptor[] None = [];
 
     private readonly Dictionary<Type, EventSubscriptionDescriptor[]> _domainSubscribers;
     private readonly Dictionary<Type, EventSubscriptionDescriptor[]> _integrationSubscribers;
 
+    /// <summary>Indexes <paramref name="descriptors"/>.</summary>
     public EventSubscriptionRegistry(IEnumerable<EventSubscriptionDescriptor> descriptors) {
         var domainSubscribers = new Dictionary<Type, List<EventSubscriptionDescriptor>>();
         var integrationSubscribers = new Dictionary<Type, List<EventSubscriptionDescriptor>>();
@@ -33,10 +36,12 @@ internal sealed class EventSubscriptionRegistry {
         _integrationSubscribers = Freeze(integrationSubscribers);
     }
 
+    /// <summary>The consumers of a domain event, in order.</summary>
     public EventSubscriptionDescriptor[] GetDomainSubscribers(Type eventType) {
         return _domainSubscribers.TryGetValue(eventType, out var list) ? list : None;
     }
 
+    /// <summary>The consumers of an integration event, in order.</summary>
     public EventSubscriptionDescriptor[] GetIntegrationSubscribers(Type eventType) {
         return _integrationSubscribers.TryGetValue(eventType, out var list) ? list : None;
     }

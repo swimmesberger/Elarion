@@ -200,7 +200,7 @@ public sealed class StepLockTimeoutTests(PostgreSqlMigrationsFixture fixture)
         var clock = new PauseClock();
         var migration = RunAsync(database, clock,
             Scripts(Script("1", "CREATE INDEX CONCURRENTLY items_idx ON items (id);\nCREATE TABLE after_index AS SELECT current_setting('lock_timeout') AS value;", noTransaction: true)));
-        await UntilAsync(database, "SELECT count(*) = 1 FROM pg_locks WHERE locktype = 'virtualxid' AND NOT granted");
+        await UntilAsync(database, "SELECT count(*) = 1 FROM pg_locks WHERE locktype = 'virtualxid' AND NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())");
 
         // Several times the limit: what is under test is that nothing happens in it.
         await Task.Delay(Limit * 4, TestToken);
@@ -338,7 +338,7 @@ public sealed class StepLockTimeoutTests(PostgreSqlMigrationsFixture fixture)
         await using var other = await HoldAsync(database,
             $"SELECT pg_advisory_xact_lock({PostgreSqlMigrationRunner.DefaultAdvisoryLockKey})");
         var migration = RunAsync(database, new PauseClock(), Scripts(Script("1", AddsColumn)));
-        await UntilAsync(database, "SELECT count(*) = 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        await UntilAsync(database, "SELECT count(*) = 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())");
 
         // Several times the limit: what is under test is that nothing happens in it.
         await Task.Delay(Limit * 4, TestToken);

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Elarion.Abstractions.Hosting;
 
 namespace Elarion.Abstractions.Jobs;
 
@@ -43,6 +44,7 @@ namespace Elarion.Abstractions.Jobs;
 /// }
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.Jobs)]
 public interface IJobs {
     /// <summary>Enqueues <paramref name="command"/> as a job that is due now.</summary>
     /// <param name="command">The command its <c>[Job]</c> handler runs; stored as JSON until the job is deleted.</param>

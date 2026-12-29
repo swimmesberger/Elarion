@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Benchmarks.WebApp.Catalog;
 
 namespace Elarion.Benchmarks.WebApp;
@@ -13,13 +14,10 @@ public static class CatalogHost {
         var builder = WebApplication.CreateBuilder(options.Args);
         BenchmarkInfrastructure.ConfigureShared(builder, options);
 
-        var database = new InMemorySqliteDatabase();
-        builder.Services.AddSingleton(database);
-
+        var folder = options.PostgreSql is null ? ".Migrations." : ".MigrationsPostgreSql.";
         builder.Services.AddElarionMigrations(migrations =>
-            migrations.AddScripts(typeof(CatalogModule).Assembly, typeof(CatalogModule).Namespace + ".Migrations."));
-        builder.AddElarion(elarion => elarion
-            .UseSqlite(database.ConnectionString)
+            migrations.AddScripts(typeof(CatalogModule).Assembly, typeof(CatalogModule).Namespace + folder));
+        builder.AddElarion(elarion => UseDatabase(elarion)
             .UseCurrentUser(user => {
                 user.UserIdClaimType = BenchmarkInfrastructure.UserIdClaimType;
                 user.RoleClaimType = BenchmarkInfrastructure.RoleClaimType;
@@ -32,5 +30,16 @@ public static class CatalogHost {
         app.UseAuthorization();
         app.MapElarion().RequireAuthorization();
         return app;
+
+        IElarionBuilder UseDatabase(IElarionBuilder elarion) {
+            if (options.PostgreSql is { } usePostgreSql) {
+                usePostgreSql(elarion);
+                return elarion;
+            }
+
+            var database = new InMemorySqliteDatabase();
+            builder.Services.AddSingleton(database);
+            return elarion.UseSqlite(database.ConnectionString);
+        }
     }
 }

@@ -106,7 +106,7 @@ public static class SqlUniqueStatements {
     /// Runs a write whose text the caller composed, answering a violation of <paramref name="constraints"/>: behind a savepoint
     /// inside a transaction on PostgreSQL. For the framework's stores, whose statements no record's generator writes.
     /// </summary>
-    internal static async ValueTask<(TValue Value, int Violated)> GuardAsync<TState, TValue>(
+    public static async ValueTask<(TValue Value, int Violated)> GuardAsync<TState, TValue>(
         ISqlStatementSession session, string[] constraints, string commandText, TState state,
         Func<ISqlStatementSession, TState, string, CancellationToken, ValueTask<TValue>> run,
         CancellationToken cancellationToken) {

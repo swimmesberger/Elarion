@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Connections.Simulation;
 using Elarion.Devices;
@@ -117,10 +118,7 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
     [Fact]
     public async Task WhenTheNoticeIsLost_TheyEndWithinAMinute() {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
-        await using var node = await Node.StartAsync(fixture, host, static services => {
-            services.RemoveAll<ISqlHints>();
-            services.AddSingleton<ISqlHints, LostHints>();
-        });
+        await using var node = await Node.StartAsync(fixture, host, static services => services.ReplaceNodeHints(new LostHints()));
         await using var caller = new DeviceCaller(host.Services);
         var device = await PairedAsync(caller);
         var connection = await node.ConnectAsync(DevicePrincipal.Create(device), device.Id);
@@ -143,10 +141,7 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
     [InlineData(Change.PairAgain)]
     public async Task AConnectionOpenedMeanwhile_DoesNotStayOpen(Change change) {
         var host = await fixture.GetHostAsync(StoreHost.Sql);
-        await using var node = await Node.StartAsync(fixture, host, static services => {
-            services.RemoveAll<ISqlHints>();
-            services.AddSingleton<ISqlHints, LostHints>();
-        });
+        await using var node = await Node.StartAsync(fixture, host, static services => services.ReplaceNodeHints(new LostHints()));
         await using var caller = new DeviceCaller(host.Services);
         var signedIn = await PairedAsync(caller);
         await ChangeAsync(caller.Devices, signedIn.Id, change);
@@ -212,16 +207,15 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
 
         public static async Task<Node> StartAsync(PostgreSqlDevicesFixture fixture, StoreTestHost host,
             Action<IServiceCollection>? configure = null) {
-            var listening = new TaskCompletionSource();
             var peer = fixture.CreatePeer(host, services => {
                 services.AddElarionConnections();
                 configure?.Invoke(services);
             });
             var signIns = peer.Services.GetRequiredService<OpenSignIns>();
-            await using var probe = peer.Services.GetRequiredService<ISqlHints>()
-                .Listen(SqlSignInRelay.Channel, new Probe(listening));
+            var listening = new ListeningProbe();
+            await using var probe = peer.Services.GetRequiredService<INodeHints>().Listen(OpenSignIns.Channel, listening);
             await signIns.StartAsync(Ct);
-            await listening.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await listening.Heard.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             return new Node(peer, signIns);
         }
 
@@ -238,33 +232,6 @@ public sealed class DeviceConnectionGuardTests(PostgreSqlDevicesFixture fixture)
         public async ValueTask DisposeAsync() {
             await signIns.StopAsync(CancellationToken.None);
             await host.DisposeAsync();
-        }
-    }
-
-    private sealed class Probe(TaskCompletionSource listening) : ISqlHintListener {
-        public void Received(string name) {
-        }
-
-        public void Listening() {
-            listening.TrySetResult();
-        }
-    }
-
-    /// <summary>Hints that never arrive.</summary>
-    private sealed class LostHints : ISqlHints {
-        public void Send(string channel, string name) {
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            // Only the test's own: a node that hears this looks at everything, which would find the change without the interval.
-            if (listener is Probe) listener.Listening();
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
         }
     }
 }

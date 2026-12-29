@@ -26,6 +26,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The decision over conditional and range requests every file of the framework is answered with (ADR-0257). -->
+    <Compile Include="..\Shared\FileRequests\**\*.cs" LinkBase="FileRequests"/>
     <Compile Include="..\Shared\WebUi\**\*.cs" LinkBase="WebUi"/>
   </ItemGroup>
 

@@ -27,6 +27,10 @@ The rules for everything under `tests/`. This file is their source; `AGENTS.md` 
   container when Docker is available and **skip**, rather than fail, when it is not. Tag integration tests
   `[Trait("Category", "Integration")]`. `Microsoft.EntityFrameworkCore.InMemory` is deliberately absent from
   `Directory.Packages.props`; do not add it.
+- A PostgreSQL fixture takes its databases from `PostgreSqlTestDatabases`, on the one server the fixtures of a run share: a
+  container per class costs seconds each, and there are over 200 such classes. A role needs a name of its own there, and a
+  query of `pg_stat_activity`, `pg_locks` or `pg_database` asks for `current_database()`. Only a test that stops or
+  configures its server, or needs another version, starts a container of its own through `TestContainerLifecycle`.
 - Hot-path changes need the relevant benchmark in `tests/Elarion.Benchmarks`; connection, actor, SQL-mapping,
   and bulk-operation claims require measured evidence, not an allocation intuition. TypeScript generator
   changes also require generating a representative schema and NodeNext type-checking emitted client files.

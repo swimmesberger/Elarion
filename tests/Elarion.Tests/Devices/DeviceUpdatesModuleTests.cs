@@ -129,52 +129,62 @@ public sealed class DeviceUpdatesModuleTests(DeviceUpdatesFixture fixture) : ICl
         }
     }
 
-    // FR-003, FR-024.
+    // Spec 0131, FR-003 and FR-024; spec 0155, FR-005: only the host knows the key of its build.
     [Theory]
-    [InlineData("nothing", false)]
-    [InlineData("in memory", false)]
-    [InlineData("complete", true)]
-    public async Task AHost_NeedsUpdates_AndDevicesOnPostgreSql(string registered, bool starts) {
+    [InlineData("complete", null)]
+    [InlineData("no key", "AddElarionDeviceUpdates(options => options.PublicKeys.Add(pem))")]
+    [InlineData("devices in memory", "another store of devices")]
+    [InlineData("switched off", null)]
+    public async Task AHost_NeedsTheKeyOfItsBuild_AndDevicesOnPostgreSql(string host, string? refusal) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
-        ElarionComposition.Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
-            DeviceUpdatesModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
-            DeviceUpdatesPackageDefaults.Register(elarion);
-        }, static (services, _) => services.BuildServiceProvider());
-        var before = builder.Services.ToArray();
-        if (registered != "nothing") {
-            if (registered == "in memory") builder.Services.AddElarionInMemoryDevices();
-            else builder.Services.AddElarionPostgreSqlDevices();
-            builder.Services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(fixture.Build.PublicKey));
-        }
+        if (host == "devices in memory") builder.Services.AddElarionInMemoryDevices();
+        Compose(builder, static elarion => elarion.UsePostgreSql("Host=unused"), host == "switched off");
+        if (host != "no key") builder.Services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(fixture.Build.PublicKey));
 
-        // The check alone: this host has no database, so nothing of the devices runs.
-        foreach (var service in builder.Services.Where(static service => service.ServiceType == typeof(IHostedService)).Except(before).ToArray())
+        // The start check alone, which is the first: this host has no database, so nothing of the devices runs.
+        foreach (var service in builder.Services.Where(static service => service.ServiceType == typeof(IHostedService)).Skip(1).ToArray())
             builder.Services.Remove(service);
-        using var host = builder.Build();
+        using var app = builder.Build();
         var start = async () => {
-            await host.StartAsync(Ct);
-            await host.StopAsync(Ct);
+            await app.StartAsync(Ct);
+            await app.StopAsync(Ct);
         };
 
-        if (starts) await start.Should().NotThrowAsync();
-        else (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("AddElarionDeviceUpdates").And.Contain("AddElarionPostgreSqlDevices()");
+        if (refusal is null) await start.Should().NotThrowAsync();
+        else (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain(refusal);
+    }
+
+    [Fact]
+    public void Spec0155_FR005_AHostWithoutPostgreSql_IsRefused() {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        Compose(builder, static elarion => elarion.UseInMemory(), false);
+
+        var build = () => builder.Build();
+
+        build.Should().Throw<InvalidOperationException>().WithMessage("*no IDeviceReleases is registered*Elarion.Devices.Updates*UsePostgreSql*");
     }
 
     // FR-003.
     [Fact]
-    public void APrivateKey_NoKey_AndAnotherCurve_AreRefusedAtOnce() {
-        Add(null).Should().Throw<InvalidOperationException>().WithMessage("*public key*");
+    public void APrivateKey_AndAnotherCurve_AreRefusedAtOnce() {
         Add(fixture.Build.PrivateKey).Should().Throw<InvalidOperationException>().WithMessage("*private key*");
         Add("no pem").Should().Throw<InvalidOperationException>();
         using var other = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP384);
         Add(other.ExportSubjectPublicKeyInfoPem()).Should().Throw<InvalidOperationException>().WithMessage("*P-256*");
         Add(fixture.Build.PublicKey).Should().NotThrow();
 
-        static Action Add(string? key) {
-            return () => new ServiceCollection().AddElarionDeviceUpdates(options => {
-                if (key is not null) options.PublicKeys.Add(key);
-            });
+        static Action Add(string key) {
+            return () => new ServiceCollection().AddElarionDeviceUpdates(options => options.PublicKeys.Add(key));
         }
+    }
+
+    private static void Compose(HostApplicationBuilder builder, Action<IElarionBuilder> database, bool isSwitchedOff) {
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, database, elarion => {
+            DeviceUpdatesModuleElarionModuleServices.RecordUses(elarion.Services, isSwitchedOff);
+            if (!isSwitchedOff) DeviceUpdatesModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+            DeviceUpdatesPackageDefaults.Register(elarion);
+        }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate }));
     }
 
     private Task<StoreTestHost> HostAsync(Action<AuthorizationOptions>? grants = null) {
