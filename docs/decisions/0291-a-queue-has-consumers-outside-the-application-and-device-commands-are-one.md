@@ -68,7 +68,8 @@ that is off most of the time. Neither is about devices: a print server, an agent
 - **Overdue commands end with the queue's upkeep.** Before, each node that held links ended them; now a node has to run the worker.
 - **One transaction can reach about 10,000 devices** on PostgreSQL's default settings, because each key is a lock until the commit. An
   application with more sends in parts.
-- A command costs one row more while it is open.
+- A command costs one row more while it is open, and a send two round trips more when it commits on its own: 5,000 sends, 16 at a time,
+  take 2.8 s instead of 1.3 s on the machine of the measurements.
 - Whoever reports late, after another consumer took the message, did the work for nothing. Longer times or extensions avoid that.
 - Commands that are open in a database of `main` when it is migrated end as cancelled.
 

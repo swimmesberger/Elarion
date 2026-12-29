@@ -9,6 +9,7 @@ using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Queues;
@@ -169,7 +170,9 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
 
     [Fact]
     public async Task AMessageThatWaitedForAnotherWriter_StartsWhenItWasClaimed_NotWhenTheClaimBeganToWait() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        // It stands still, so that the message is due only once this test is the writer, however long that takes.
+        var clock = new FakeTimeProvider(new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero));
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, services => services.AddSingleton<TimeProvider>(clock));
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Script(host).Behavior = async call => {
             await gate.Task.WaitAsync(call.Token);
@@ -182,12 +185,14 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
             Guid id;
             await using (var scope = host.CreateScope()) {
                 id = (await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("late", 1),
-                    new EnqueueOptions { DueAt = DateTimeOffset.UtcNow.AddMilliseconds(200) }, Ct)).Id;
+                    new EnqueueOptions { DueAt = clock.GetUtcNow().AddSeconds(1) }, Ct)).Id;
                 // The one writer of the file is this transaction while the message becomes due.
                 await using var unit = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
                 await scope.WriteBusinessRowAsync("writer", Ct);
+                clock.Advance(TimeSpan.FromSeconds(1));
                 await Task.Delay(600, Ct);
-                released = DateTimeOffset.UtcNow;
+                clock.Advance(TimeSpan.FromSeconds(1));
+                released = clock.GetUtcNow();
                 await unit.CommitAsync(Ct);
             }
 

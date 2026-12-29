@@ -301,8 +301,9 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
 
     [Fact]
     public async Task FR016_ACommandWhoseHintWasLost_IsFoundInTheNextRound() {
-        await using var node = await CommandNode.StartAsync(
-            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.ReplaceNodeHints(new LostHints())));
+        // No round before the node starts: one that is still running would find the second command.
+        await using var node = new CommandNode(
+            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.ReplaceNodeHints(new LostHints())), true);
         await using var caller = new CommandCaller(node.Host.Services);
         var first = await caller.SendAsync(new UpdateKiosk("4.2"));
         await using var watch = new Watch(caller);
@@ -312,9 +313,15 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         await Task.Delay(300, Ct);
         watch.Commands.Should().Equal(first);
 
-        caller.Time.Advance(ClientCommandWatches.Interval);
+        await node.Watches.StartAsync(Ct);
 
         await watch.HasAsync(first, command);
+        var third = await caller.SendAsync(new UpdateKiosk("4.4"));
+        await caller.ReportAsync(command, ClientCommandState.Succeeded);
+
+        caller.Time.Advance(ClientCommandWatches.Interval);
+
+        await watch.HasAsync(first, command, third);
     }
 
     // The queue finds such a command a moment after its commit, and nothing tells the watcher.
