@@ -70,7 +70,16 @@ public sealed record Approval(bool Granted, string? By = null);
 internal sealed partial class WorkflowTestsJsonContext : JsonSerializerContext;
 
 /// <summary>A call of a step's handler, as the handler saw it: its id is that of its message, or of the job it runs as.</summary>
-public sealed record StepCall(object Request, string Tag, int Number, Guid? Id, string? TenantId);
+public sealed record StepCall(object Request, string Tag, int Number, Guid? Id, string? TenantId) {
+    /// <summary>The token the handler got: a request to stop the run, or a shutdown, cancels it.</summary>
+    public CancellationToken Token { get; init; }
+
+    /// <summary>Waits until the handler is asked to stop.</summary>
+    public async Task StopRequestedAsync() {
+        await Task.Delay(Wait.Default, Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!Token.IsCancellationRequested) throw new TimeoutException($"Nobody asked the step {Tag} to stop.");
+    }
+}
 
 /// <summary>What the step handlers do, by tag; by default they answer their tag and number.</summary>
 public sealed class StepScript {
@@ -348,15 +357,15 @@ internal sealed class JobStepHandler<TCommand>(StepScript script, ISqlSession se
             await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
         }
 
-        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services, ct));
     }
 }
 
 internal static class StepCalls {
-    public static StepCall Of(object request, string tag, int number, IServiceProvider services) {
+    public static StepCall Of(object request, string tag, int number, IServiceProvider services, CancellationToken ct) {
         var id = services.GetRequiredService<IJobContext>().JobId ?? services.GetRequiredService<IMessageContext>().MessageId;
         return new StepCall(request, tag, number, id,
-            (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId);
+            (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId) { Token = ct };
     }
 }
 
@@ -366,7 +375,7 @@ internal sealed class WriteStepHandler(StepScript script, ISqlSession session, I
     public async ValueTask<Result<StepValue>> HandleAsync(WriteStep request, CancellationToken ct) {
         var id = Guid.NewGuid().ToString("N");
         await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
-        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services, ct));
     }
 }
 
@@ -374,14 +383,14 @@ internal sealed class WriteStepHandler(StepScript script, ISqlSession session, I
 [NoTransaction]
 internal sealed class OnceStepHandler(StepScript script, IServiceProvider services) : IHandler<OnceStep, Result<StepValue>> {
     public async ValueTask<Result<StepValue>> HandleAsync(OnceStep request, CancellationToken ct) {
-        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services, ct));
     }
 }
 
 /// <summary>A query's handler.</summary>
 internal sealed class ReadStepHandler(StepScript script, IServiceProvider services) : IHandler<ReadStep, Result<StepValue>> {
     public async ValueTask<Result<StepValue>> HandleAsync(ReadStep request, CancellationToken ct) {
-        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services, ct));
     }
 }
 
@@ -391,7 +400,7 @@ internal sealed class PlainStepHandler(StepScript script, ISqlSession session, I
     public async ValueTask<Result> HandleAsync(PlainStep request, CancellationToken ct) {
         var id = Guid.NewGuid().ToString("N");
         await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
-        var answer = await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        var answer = await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services, ct));
         return answer.IsSuccess ? Result.Success() : answer.Error;
     }
 }
