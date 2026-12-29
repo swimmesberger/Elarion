@@ -20,7 +20,7 @@ the metadata of the types the framework serializes for the module:
 
 - the request and response of each handler (`Result<T>` unwrapped), and the request and item of each stream handler;
 - every `IIntegrationEvent` and `IClientEvent` the module declares;
-- the state type behind each `IActorState<T>` an actor of the module takes;
+- the state of each [durable object](/docs/capabilities/durable-objects) of the module;
 - each `[SqlJson]` property of the module's `[SqlRecord]` types;
 - the value type of each `SettingDefinition<T>` the module's `[SettingDefinitions]` containers declare;
 
@@ -99,7 +99,7 @@ those a `TypeInfoPropertyName`, as above.
 
 A context is written by hand: a source generator cannot write it, because System.Text.Json's generator does not see
 attributes another generator emits. The build checks it instead. `ELRPC016` is an **error** on a type the framework
-serializes for a module (a handler's or stream handler's request and response, an event, an actor's state, a
+serializes for a module (a handler's or stream handler's request and response, an event, a
 `[SqlJson]` property) that the generator does not describe and no context of the module lists or reaches, before the
 first call or the schema export fails on it. The message says why the generator refused it. A type a
 [shared context](#shared-kernel-types) covers counts as covered. It checks the types the module declares, in its own assembly or its contract assembly; a framework or shared-kernel type is another context's
@@ -191,7 +191,7 @@ Which types are the roots depends on whether the assembly holds modules
 ([ADR-0187](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0187-shared-json-roots-are-what-the-modules-reach.md)):
 
 - **An assembly with modules** (modules and shared types in one project) shares what its modules exchange: the types
-  under no module that its modules' contracts reach (requests, responses, events, actor state, `[SqlJson]`), public or
+  under no module that its modules' contracts reach (requests, responses, events, `[SqlJson]`), public or
   internal, computed in the same build. An EF Core entity, its configuration class, the `DbContext` or a service under
   no module is no root unless a contract reaches it, and no shared type is described twice across the assembly's
   classes. A type under no module that only another assembly's modules reach is not shared; put such types in a library

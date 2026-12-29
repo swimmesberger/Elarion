@@ -243,8 +243,11 @@ public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command>
   [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
   transaction, is the build error `ELTEN002`.
 
-On a host with one database nothing else changes: the job is stored without a tenant, in the same tables. Under a
-[store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
+On a host with one database the job is stored without a tenant, in the same tables. Enqueued in a unit of work, it commits
+with it, as every job does. Enqueued by a tenant's request outside one, it commits on its own, and what an EF Core context has not
+saved stays unsaved.
+
+Under a [store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
 
 | | A job | A job across tenants |
 | --- | --- | --- |
@@ -542,7 +545,8 @@ await jobs.EnqueueAsync(new PushFirmware.Command { DeviceId = id }, new JobOptio
 - **Only the holder starts it.** While no process holds the role, the job waits. It uses up no attempt and holds up no
   other job.
 - **The role is checked again right before the job starts.** When it moved to another node meanwhile, the job waits for
-  the new holder. A role that is lost while the job runs does not stop it.
+  the new holder. A role that is lost while the job runs does not stop it. A handler that must stop then asks the lease for its
+  token [`HoldEnded`](/docs/capabilities/coordination#gate-every-cycle); the attempt counts as failed, and the next one, if any is left, waits for the new holder.
 - **The job keeps its role** through a retry and a takeover after a crash, and `JobInfo.Role` tells it. Under
   `WhenWaiting.Replace` and `Merge` the waiting job takes the role of the new enqueue, under `Keep` it keeps its own.
 - **The process needs the role's lease** ([`AddElarionPostgreSqlRoleLease`](/docs/capabilities/coordination)). A role that nobody
@@ -654,15 +658,14 @@ one that needs shares between many tenants needs a dedicated job engine.
 ### Waking other nodes
 
 A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
-start it, the job would otherwise wait for another node's next poll, up to the polling interval. On PostgreSQL the
-node tells the others instead, and one of them starts the job within milliseconds.
+start it, the job would otherwise wait until another node looks by itself, after a polling interval or, where [no other worker is registered](/docs/capabilities/node-hints#when-the-setting-is-missing), after up to 30 seconds. A PostgreSQL host that sets
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) tells the others instead, and one of them starts the job within milliseconds.
 
 - **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not
   run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
   not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
-- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. A node
-  that runs jobs holds one connection of the host's pool to listen, also under a store per tenant, where the hint goes
-  through the catalog and names the tenant's store.
+- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. Each node listens on one
+  connection, which all features share, also under a store per tenant, where the hint goes through the catalog and names the tenant's store.
 - **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
   was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
 - **Turning it off:** set `Elarion:Queues:WakeOtherNodes` to `false`. Jobs are then found by polling only.

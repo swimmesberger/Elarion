@@ -107,6 +107,30 @@ internal sealed partial record DueQueue {
     public required bool Fresh { get; init; }
     public required bool Suspect { get; init; }
     public required bool Alone { get; init; }
+
+    /// <summary>When a message of it is due next, or its hold ends, if nothing is due now and the look asked for it.</summary>
+    public DateTimeOffset? NextOnUtc { get; init; }
+
+    public bool HasDue => Fresh || Suspect || Alone;
+}
+
+/// <summary>What a node that may be the only one learns with the renewal of its lease.</summary>
+[SqlRecord]
+internal sealed partial record RenewalRow {
+    public required bool Renewed { get; init; }
+
+    /// <summary>Whether another worker is registered, one that died included.</summary>
+    public required bool Others { get; init; }
+
+    /// <summary>The messages this worker has in the database.</summary>
+    public required long Running { get; init; }
+}
+
+/// <summary>A message that is over, or, without an id, when the next one will be.</summary>
+[SqlRecord]
+internal sealed partial record OverRow {
+    public Guid? Id { get; init; }
+    public DateTimeOffset? NextOnUtc { get; init; }
 }
 
 /// <summary>How many messages of a queue are in a state.</summary>

@@ -29,6 +29,12 @@ All three targets are designed for PostgreSQL. What SQLite lacks is no argument 
 
 ## 1. One persistence tier, with EF Core as an adapter
 
+> Taken up since: [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (accepted) decides the list, with
+> [spec 0152](../specs/0152-ef-core-is-an-adapter.md) and its [plan](../specs/0152-ef-core-is-an-adapter.plan.md). It goes further than 1.4 in
+> four points: Identity leaves EF Core, because the session has its stores since
+> [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md); change capture is removed; the slim Designer files, which
+> 1.4 does not name, are removed; and the bulk verbs are no longer extended. The text below is the proposal of 2026-12-17.
+
 ### 1.1 What is already one
 
 The hard part is done. Both tiers share the unit of work
@@ -238,9 +244,10 @@ PostgreSQL package although its code uses only types from `Elarion.Abstractions`
    This is [ADR-0017](decisions/0017-dependency-light-core.md), and it is right.
 2. **Someone else references it**: a contract assembly, a device, a test project, a library that must not see the rest.
 
-"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql`, `Elarion.ClientEvents.PostgreSql`,
-`Elarion.Settings.PostgreSql` and `Elarion.Caching.PostgreSql` carry a dependency. The others need `Elarion.Sql` and
-`Elarion.Migrations`, which bring no third-party package. The durable jobs branch already follows this rule:
+"It is a store" is neither. Of the store packages only `Elarion.Blobs.PostgreSql` carries a dependency. The others need `Elarion.Sql` and
+`Elarion.Migrations`, which bring no third-party package. (Three more did until
+[ADR-0300](decisions/0300-the-nodes-of-a-host-share-one-channel.md) and [ADR-0301](decisions/0301-cached-results-leave-every-node-with-the-commit.md)
+took the cache, the settings and the client events to the one channel between the nodes, which needs none.) The durable jobs branch already follows this rule:
 `Elarion.Jobs` holds the battery and its store, for PostgreSQL and SQLite, in one package.
 
 ### 3.3 What has to change first: a reference must not switch a store on
@@ -253,7 +260,7 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Audit trail | a handler is `[Auditable]` and the database is PostgreSQL |
 | Jobs | the package is referenced and a SQL database is named |
 | Idempotency | the package is referenced and the database is PostgreSQL |
-| Actor snapshots, agent sessions | the same |
+| Agent sessions | the same |
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
 The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
@@ -288,8 +295,9 @@ What stays apart, and why:
 - `Elarion.Devices.PostgreSql` stayed apart at first, so that a device written in .NET did not get a database layer. It moved
   into `Elarion.Devices` when devices got a package of their own
   ([ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
-- `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
-  an application that uses actors without a database.
+- `Elarion.Actors.PostgreSql` stayed apart at first, so that actors need no database. It went with what was in it, the
+  snapshots and the home of an actor
+  ([ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md)).
 - `Elarion.EntityFrameworkCore.Identity` and `.Design`: each has a dependency of its own.
 - `Elarion.EntityFrameworkCore.BulkOperations`: it references no other Elarion package, so that any EF Core
   application can use it.

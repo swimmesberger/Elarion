@@ -30,8 +30,8 @@ public readonly record struct UnitOfWorkOptions {
 /// decorator) can wrap a handler in one atomic commit/rollback, without depending on EF Core directly.
 /// </summary>
 /// <remarks>
-/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, on both host tiers (ADR-0142): it owns the
-/// connection and the transaction, and an EF Core context registered with <c>AddElarionDbContext</c> enlists in it.
+/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, (ADR-0142): it owns the connection and
+/// the transaction, and an EF Core context registered with <c>UseDbContext</c> enlists in it.
 /// Core ships a no-op in-memory implementation for dev/test.
 /// </remarks>
 public interface IUnitOfWork {
@@ -52,6 +52,13 @@ public interface IUnitOfWork {
     /// </summary>
     /// <remarks>The default is <see langword="false"/>: an implementation without transactions has none to hold.</remarks>
     bool IsOpen => false;
+
+    /// <summary>
+    /// Whether a data-access handle of the scope holds changes it has not written yet, such as an EF Core context with changed
+    /// entities. What the scope reads then may contain them, so a cached query is not answered from the cache nor kept (ADR-0301).
+    /// </summary>
+    /// <remarks>The default is <see langword="false"/>: an implementation without such handles holds nothing back.</remarks>
+    bool HasPendingChanges => false;
 
     /// <summary>Opens a new unit-of-work scope.</summary>
     ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct);

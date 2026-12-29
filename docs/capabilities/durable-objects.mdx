@@ -37,15 +37,15 @@ All three give a key an address and run its calls one at a time. They differ in 
 | --- | --- | --- | --- |
 | What it is | a row with methods | an object in memory per key | an object in memory per key, across a cluster |
 | Between calls | nothing in memory | the activation lives until it goes idle | the activation lives until it goes idle |
-| One at a time | across all nodes, by a row lock | in one process; across nodes only with a [home node](/docs/concepts/actors/state-and-placement) | across the cluster, through its grain directory |
-| The state | read on every call, saved in the caller's transaction | in memory; an optional snapshot in a commit of its own | in memory; written explicitly through a storage provider |
-| When a call fails | its state, its alarm and the caller's writes roll back together | the snapshot may be ahead of or behind the caller's data | as for an actor, unless the grain uses Orleans transactions |
+| One at a time | across all nodes, by a row lock | in one process; each node has an actor of its own | across the cluster, through its grain directory |
+| The state | read on every call, saved in the caller's transaction | in memory, gone with the process | in memory; written explicitly through a storage provider |
+| When a call fails | its state, its alarm and the caller's writes roll back together | its memory keeps what the call changed; the caller's writes roll back without it | as for an actor, unless the grain uses Orleans transactions |
 | Acting by itself | one alarm, run as a message, exactly once | none; a timer dies with the process | reminders, which last, and timers, which do not |
 | Calls per key | hundreds a second | far more, from memory | far more, from memory |
 | What it needs | the PostgreSQL the application already runs | the application's processes | a cluster runtime with membership and placement |
 
 A durable object is a transaction with an address. An actor is memory with an address. Orleans is an actor system for a
-cluster, the step to take when actors outgrow one process or a home node; the
+cluster, the step to take when one actor per key must serve the callers of every node; the
 [actor pages](/docs/concepts/actors#the-migration-seam) show that path.
 
 ## Setting it up

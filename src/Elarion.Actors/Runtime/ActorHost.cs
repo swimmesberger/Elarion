@@ -38,26 +38,6 @@ internal sealed class ActorHost<TActor, TKey, TFacade> : IActorHostEntry, IActor
 
     public async ValueTask EnqueueAsync(object key, ActorWorkItem<TActor> item, CancellationToken cancellationToken) {
         var typedKey = (TKey)key;
-        var canonicalKey = typedKey.ToString() ?? string.Empty;
-        // Ownership is checked per call (not per activation), so a lease lost mid-activation stops
-        // new work immediately; in-flight turns finish and any conflicting write is caught by the
-        // snapshot ETag + transparent retry.
-        if (_registration.Options.Placement == ActorPlacementMode.SingleHome &&
-            _runtime.HomeLease is { IsHeld: false } homeLease)
-            throw new ActorNotHomedException(Name, canonicalKey, homeLease.CurrentHolder);
-
-        if (_registration.Options.Placement == ActorPlacementMode.VirtualShards &&
-            _runtime.PlacementResolver is { } placementResolver) {
-            var placement = placementResolver.Resolve(Name, canonicalKey);
-            if (!placement.IsHeld)
-                throw new ActorNotHomedException(
-                    Name,
-                    canonicalKey,
-                    placement.CurrentHolder,
-                    placement.Role,
-                    placement.CurrentHolderAddress);
-        }
-
         while (true) {
             if (_stopping)
                 throw new InvalidOperationException(
@@ -79,10 +59,9 @@ internal sealed class ActorHost<TActor, TKey, TFacade> : IActorHostEntry, IActor
 
             if (await cell.TryEnqueueAsync(item, cancellationToken).ConfigureAwait(false)) return;
 
-            // The cell closed (idle passivation, snapshot conflict, or activation failure) between
-            // lookup and enqueue, and its lifecycle (OnDeactivateAsync, scope disposal) may still be
-            // running. Replace it atomically with a successor chained on that lifecycle, so the
-            // replacement's activation cannot overlap the predecessor's drain. TryUpdate (not
+            // The cell closed (idle passivation or activation failure) between lookup and enqueue, and
+            // its lifecycle (OnDeactivateAsync, scope disposal) may still be running. Replace it
+            // atomically with a successor chained on that lifecycle, so the replacement's activation cannot overlap the predecessor's drain. TryUpdate (not
             // remove + add) makes exactly one racer install the successor: a lost update means
             // either another caller already installed a chained successor, or the cell's own close
             // removed it from the map — which happens only after its lifecycle completed, so the
@@ -115,7 +94,6 @@ internal sealed class ActorHost<TActor, TKey, TFacade> : IActorHostEntry, IActor
             _logger,
             stoppingCts,
             cell => _cells.TryRemove(new KeyValuePair<TKey, ActorCell<TActor>>(key, cell)),
-            item => EnqueueAsync(key, item, CancellationToken.None),
             predecessorLifecycle);
     }
 }

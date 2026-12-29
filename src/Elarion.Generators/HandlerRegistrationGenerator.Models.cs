@@ -75,8 +75,8 @@ public sealed partial class HandlerRegistrationGenerator {
         AuditInfo? Audit,
         EquatableArray<string> VariantContractDeps,
         // The DI service key of a consumer of events or of a journal (its FQN); null for commands/queries, which stay
-        // registered unkeyed so exactly one handler resolves per request. The key lets any number of consumers (incl. actor
-        // relays) take one event or entry type without colliding on IHandler<T, Result<Unit>>.
+        // registered unkeyed so exactly one handler resolves per request. The key lets any number of consumers take one event
+        // or entry type without colliding on IHandler<T, Result<Unit>>.
         string? ConsumerKey,
         // The effective [HandlerTelemetry] resolution (handler over module over assembly, default Full): false
         // means the observability decorator is not generated at all for this handler (ADR-0066).
@@ -221,8 +221,8 @@ public sealed partial class HandlerRegistrationGenerator {
     internal sealed record CacheInvalidationInfo(
         EquatableArray<string> Tags,
         int ScopeValue,
-        // The command's default invalidation of its resources (ADR-0141), attached only when a handler cache is
-        // registered; false for a declared [CacheInvalidate], which requires one.
+        // The command's default invalidation of its resources (ADR-0141), attached only when the host has a handler cache;
+        // false for a declared [CacheInvalidate], which requires one.
         bool Implicit = false
     );
 

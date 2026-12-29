@@ -14,8 +14,9 @@ contract ([ADR-0052](https://github.com/swimmesberger/Elarion/blob/main/docs/dec
 this page describes, numbers elements in the memory of one node: publishing writes nothing to the database, and the recent
 elements it keeps are gone after a restart. A [journal](/docs/capabilities/journals#reading-it-as-a-stream) keeps its entries in
 the database: each costs a write, and a reader goes on from any node, also after a restart. Take a journal for facts you would
-store anyway, such as the course of an order, and a `StreamHub` for values that change too often for a write each, such as
-prices.
+store anyway, such as the course of an order. Take a `StreamHub` for values that change too often for a write each, such as
+prices, when each node can read their source. When one node reads it for all, batch the values into a journal
+([Live values on every node](#live-values-on-every-node)).
 </Callout>
 
 The litmus test is one question: **if a message is lost, is the consumer merely *stale*, or is it
@@ -38,10 +39,10 @@ and per-key connections don't scale to a 100-symbol screen.
 | Latest-wins live state | Live producer, versioned payload | Client events (payload tier + greeting) |
 | Every element, machine consumer | Any handler | [Integration events](/docs/capabilities/events/backends) |
 | Every element in order, resumable on any node and after a restart | Any handler that writes to the database | [A stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) |
-| Every element in order, completion, resume, too often for a write each | One sequencer per key (a homed actor) | **`StreamHub` (this page)** |
+| Every element in order, completion, resume, too often for a write each | One sequencer per key (an actor, on each node its own) | **`StreamHub` (this page)** |
 
 No sequencer → no ordering source → not a stream. A journal is one too: it numbers what committed, so facts that are
-written anyway need no actor and no routing to its node. If latest-wins is enough, stay on the payload tier.
+written anyway need no actor. If latest-wins is enough, stay on the payload tier.
 
 `StreamHub` is not merely an SSE implementation. It is a shared, producer-owned sequence/replay/resume
 contract; use a cold [`IStreamHandler`](/docs/capabilities/transports/server-streaming) when one request
@@ -65,7 +66,7 @@ await _stream.PublishAsync(quote, ct);
 // Subscribing is atomic replay-then-live: the retained ring and every subsequent publish, no seam
 // between them — the greeting race client events resolve client-side does not exist here.
 IAsyncEnumerable<StreamItem<Quote>> subscription = _stream.SubscribeSequenced(new StreamSubscribeOptions {
-    ResumeAfterSequence = lastSeen,          // replay everything newer; a gap that outran the ring
+    ResumeAfter = lastSeen.Position,         // replay everything newer; a gap that outran the ring
 });                                          // shows as a sequence jump, never a silent hole
 
 _stream.Complete();          // ends every subscription — the signal fire-and-forget events don't have
@@ -75,8 +76,15 @@ _stream.Fail(exception);     // ends them with the error
 Each subscriber picks its own overflow strategy — one slow consumer must never stall the fan-out unless
 it asked to: `DropOldest` (conflation, the default), `Wait` (true backpressure — trusted in-process
 consumers only), or `Cancel` (the subscriber gets `StreamLaggedException` and re-subscribes with
-`ResumeAfterSequence`; the publisher is never delayed). `SubscriberCount` is the interest pull for lazy
+`ResumeAfter`; the publisher is never delayed). `SubscriberCount` is the interest pull for lazy
 producers.
+
+**A position names its hub.** Every hub numbers its elements from 1, also the one another node has for the same key and
+the one a restarted process makes. So a `StreamItem<T>` carries a `StreamPosition`: the hub and the number (`Sequence`).
+A subscriber hands it back in `ResumeAfter`. The same hub answers what follows; another one answers as it answers a new
+subscriber, by its `Replay` option, and the subscriber sees another `Position.Hub` than before. `hub.LastPosition` is the
+position of the latest publish: hand it out with a state you load, and the subscription continues where that state ends.
+In JSON a position is its text, `"3f9c0a51d27be846-5000"`; keep it as it is and send it back.
 
 Two contract points come with the single-sequencer design. **Serialize publishes with completion**: the
 ordering guarantees assume the producer serializes `PublishAsync` with `Complete`/`Fail` — automatic when
@@ -94,7 +102,7 @@ An `[Actor]` method returning `IAsyncEnumerable<T>` becomes a **facade stream** 
 grain-interface shape, so call sites stay migration-portable:
 
 ```csharp
-[Actor(Placement = ActorPlacementMode.SingleHome)]
+[Actor]
 public sealed class StockQuoteActor(IActorContext<string> context) : IActorLifecycle {
     private readonly StreamHub<Quote> _stream = new(new() { ReplayCapacity = 256 });
 
@@ -104,8 +112,8 @@ public sealed class StockQuoteActor(IActorContext<string> context) : IActorLifec
     }
 
     // The attach runs as a mailbox turn (fast); enumeration never holds the mailbox.
-    public IAsyncEnumerable<StreamItem<Quote>> Watch(long? resumeAfter) =>
-        _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = resumeAfter });
+    public IAsyncEnumerable<StreamItem<Quote>> Watch(StreamPosition? resumeAfter) =>
+        _stream.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = resumeAfter });
 
     public ValueTask OnActivateAsync(CancellationToken ct) => ValueTask.CompletedTask;
 
@@ -122,24 +130,22 @@ public sealed class StockQuoteActor(IActorContext<string> context) : IActorLifec
 await foreach (var item in actors.Get<IStockQuote>("ELN").Watch(resumeAfter: null, ct)) { … }
 ```
 
-Two generator rules keep this safe (**ELACT012**): a stream method must not take a `CancellationToken` —
-the turn token is pooled and its lifetime ends with the attach turn; the facade adds the trailing token,
-which cancels the queued attach and (linked with the enumerator's token) the stream — and it cannot be a
-`[ConsumeEvent]` consumer.
+A stream method must not take a `CancellationToken` (**ELACT012**): the turn token is pooled and its lifetime ends with the
+attach turn. The facade adds the trailing token, which cancels the queued attach and (linked with the enumerator's token) the
+stream.
 
 **A live enumeration retains the activation** (refCount lifetime): idle passivation never ends a stream
 mid-flight, so a streaming-only actor — consumers attached, no turns arriving — stays alive, and the
-idle window restarts when the last consumer leaves. Correctness passivations are deliberately exempt
-(snapshot conflict, shutdown): those complete the hub via `OnDeactivateAsync`, consumers observe the end
-and re-subscribe, and the fresh hub starts a new sequence *epoch* — which is why resume is a
-within-one-hub-lifetime contract, and a consumer that sees ids restart treats it as a reset.
+idle window restarts when the last consumer leaves. A shutdown does not wait for them: it completes the hub via
+`OnDeactivateAsync`, consumers observe the end and re-subscribe, and the hub they meet greets them as new subscribers.
 
 ## The SSE endpoint: `MapElarionStream`
 
 `Elarion.AspNetCore` maps a stream as Server-Sent Events with **resume built in**: each element's
-canonical JSON is one event whose `id:` is the sequence, so the browser's automatic `Last-Event-ID`
-reconnect header (or an explicit `?after=`) resumes from the hub's ring — gap-free within the retained
-window, a visible sequence jump beyond it.
+canonical JSON is one event whose `id:` is the position (`3f9c0a51d27be846-5000`), so the browser's automatic
+`Last-Event-ID` reconnect header (or an explicit `?after=`) resumes from the hub's ring — gap-free within the retained
+window, a visible jump of the number beyond it. A browser that reconnects at another node or after a restart is greeted
+there as a new subscriber, and so is one whose `Last-Event-ID` is no position.
 
 ```csharp
 app.MapElarionStream<Quote>("/quotes/{symbol}/stream", (context, after) =>
@@ -156,15 +162,125 @@ end-to-end with zero extra infrastructure.
 
 The stream breaks off when the [sign-in of its caller ends](/docs/capabilities/open-sign-ins), and is answered `401` when it has ended already.
 
-## Multi-node reach: home-served by design
+## Live values on every node
 
-A stream needs its sequencer, so consumers must connect to the producer's node — which the recommended
-topology already guarantees: put the streamed routes under the prefixes the
-[role-holder proxy](/docs/capabilities/hosting) (and later your identical ingress rule) sends to the
-actor home. `pg_notify` is deliberately not involved: it has no ordering across sessions and no replay —
-and no role, since one HTTP connection to the home is already reliable and ordered. When the elements
-are facts that may cost a write each, a [stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) needs no
-home at all.
+A `StreamHub` ends at its process, and so does the actor that owns it. An application on several nodes has one per node, and
+a browser is served by the node it reached. Whether they all show the same depends on the source of the values. Ask one
+question: **can each node read the source?**
+
+| The source | Who reads it | How the values reach the other nodes |
+| --- | --- | --- |
+| Gives every node the same: a multicast feed, a broker's fan-out, a table | Each node | They do not have to. Actors, hubs and client events stay in the process |
+| Allows one reader: a licence for one connection, a serial line, one account | The holder of a [role lease](/docs/capabilities/coordination) | Through the database, in batches |
+
+### Each node reads the source
+
+`samples/LiveQuotes` is this one: start it twice, and both show the same prices, changes and numbers. It works because the
+numbers and everything a value is compared with (the opening price of the day, say) come from the source. A node that counted
+for itself, or took the first value it saw as the opening price, would show something else than its neighbour.
+
+Every node publishes for its own subscribers, so these client events must not travel: with
+[`Elarion:SeveralNodes`](/docs/capabilities/node-hints) an event goes to all nodes, and each value would reach every browser once
+per node. `[PublishedOnEveryNode]` on the contract keeps the events of its topic on the node that published them. A
+[`StreamHub` behind `MapElarionStream`](#the-sse-endpoint-mapelarionstream) stays in the process anyway.
+
+### One node reads the source
+
+First ask what a page needs. **When only the newest value counts**, the reader publishes a
+[client event](/docs/capabilities/events/client-events), at most one per key and window, and `Elarion:SeveralNodes`
+brings it to every node; a page that opens loads the newest value from a row. The reader must not ask `IClientEventInterest`
+whether somebody is watching: it knows the subscribers of its own node only.
+
+**When every value counts**, the reader collects for a moment and appends what each key did as one entry of a
+[journal](/docs/capabilities/journals). Every node streams the journal, and a page goes on where it was on any of them:
+
+```csharp
+// What one symbol did in a quarter of a second.
+[Journal("quotes", Key = nameof(Symbol), KeepDays = 1)]
+public sealed record QuoteTicks(string Symbol, IReadOnlyList<QuoteTick> Ticks);
+
+// The newest one, for a page that opens.
+[SqlRecord("latest_quotes")]
+public sealed partial record LatestQuote([property: SqlKey] string Symbol, long Seq, decimal Price);
+
+public sealed class MarketFeed(
+    [FromKeyedServices("market-feed")] IRoleLease lease, IVendor vendor, IServiceScopeFactory scopes, ILogger<MarketFeed> logger)
+    : BackgroundService {
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try {
+            while (await timer.WaitForNextTickAsync(stoppingToken)) {
+                if (!lease.IsHeld) {
+                    vendor.Disconnect();
+                    continue;
+                }
+
+                // Fires 5 s before another node can have the role: a database that hangs must not keep the connection past it.
+                using var round = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lease.HoldEnded);
+                try {
+                    var entries = vendor.Pending();          // connects if need be; an entry per symbol that has new ticks
+                    await SaveAsync(entries, round.Token);
+                    vendor.Done(entries);                    // what was not saved is pending again next time
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested) {
+                    logger.LogError(ex, "The quotes could not be saved.");      // the next round tries again, if the role is still here
+                }
+            }
+        }
+        finally {
+            vendor.Disconnect();
+        }
+    }
+
+    private async Task SaveAsync(IReadOnlyList<QuoteTicks> entries, CancellationToken ct) {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await using var transaction = await services.GetRequiredService<IUnitOfWork>().BeginAsync(new UnitOfWorkOptions(), ct);
+        await services.GetRequiredService<IJournal<QuoteTicks>>().AppendManyAsync(entries, ct);
+        await services.GetRequiredService<ISqlSession>().UpsertManyAsync(
+            entries.Select(entry => new LatestQuote(entry.Symbol, entry.Ticks[^1].Seq, entry.Ticks[^1].Price)).ToList(),
+            $"""
+             ORDER BY symbol
+             ON CONFLICT (symbol) DO UPDATE SET seq = EXCLUDED.seq, price = EXCLUDED.price
+             WHERE EXCLUDED.seq > {LatestQuote.Table}.seq
+             """, ct);
+        await transaction.CommitAsync(ct);
+    }
+}
+```
+
+A page opens the journal with [`ToJournalStreamResult`](/docs/capabilities/journals#reading-it-as-a-stream) and loads its row of
+`latest_quotes` when the stream is open. The other way round, what is said between the two is missing.
+
+Register the role with `AddElarionPostgreSqlRoleLease(options => options.RoleName = "market-feed")` **before** the feed. A host
+stops its services in the reverse order, so the connection is closed before the role is free.
+
+What to know before you take it:
+
+- **A journal of its own, and a transaction of its own.** `AppendManyAsync` over many keys holds back other appends to the
+  journal until the transaction ends.
+- **Nobody reads while the role moves.** The other nodes try every 10 seconds, so after an ordinary stop, such as each deployment,
+  it takes up to 10 seconds, and up to 40 when the reader dies, because its lease of 30 seconds has to end first. `RenewInterval`
+  and `LeaseDuration` make it shorter. What the source said in between is in the journal only if the source can repeat it.
+- **Two readers for a moment.** A process that stands still for longer than its lease's safety margin and goes on, or a node
+  whose clock is wrong by more than the margin, has its connection beside its successor's. A source with one licence
+  refuses one of the two, so be ready for a refusal and try again. It may also append once beside its successor. The
+  numbers of the source sort it out: a page drops a tick whose number is not above its last one, and the `WHERE` above
+  keeps the newer row.
+- **What it costs.** Three nodes in one process on PostgreSQL 17, 20 values a second per symbol, collected for 250 ms, pages on
+  every node and three that changed the node every 1.5 seconds. One run of 15 seconds each on a laptop busy with other work, so
+  read the times as upper bounds; the disk is computed from the size of a row:
+
+| | 5 symbols, 63 readers | 500 symbols, 303 readers |
+| --- | --- | --- |
+| Entries a second | 20 | 1,930 |
+| From value to page, median and 95th percentile | 153 ms, 270 ms | 308 ms, 650 ms |
+| Disk for the one day a journal keeps at least | about 0.5 GB | about 46 GB |
+
+A shorter window hardly helps: 100 ms instead of 250 ms wrote more than twice the entries and made the median 7 ms shorter.
+
+When the elements are facts you store anyway, you need none of this: any handler appends them, and
+[a stream from a journal](/docs/capabilities/journals#reading-it-as-a-stream) brings them to every node.
 
 `samples/LiveQuotes` ships both tiers side by side: the dashboard converges on conflated
 `market.quoteChanged` client events, while `curl -N /quotes/ELN/stream` tails every accepted tick in

@@ -1,6 +1,8 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createServer} from 'node:http'
 import {createRequire} from 'node:module'
+import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -3506,6 +3508,119 @@ describe('generated output under the stricter compiler flags', () => {
       expect(typeCheck(files)).toEqual([])
       expect(typeCheck(files, stricter)).toEqual([])
     }, 120_000)
+})
+
+describe('current answers (spec 0150, FR-011)', () => {
+  // The value is the page's, so every test of this file that called a command left one behind.
+  beforeEach(() => {
+    delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('elarion.currentAnswersUntil')]
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // One module's client: the cache mode of every request it sent, by method.
+  async function client(sent: [string, RequestCache | undefined][], answer = async (): Promise<Response> => jsonResponse(3)) {
+    const schema = rpcClientTestSchema()
+    schema.methods['user.get'].readOnly = true
+    const generated = await loadGeneratedClient(generateRpcClientFiles(schema).clientSource)
+    return generated.createRpcClient({
+      fetch: async (input, init) => {
+        const method = input.toString().split('/').at(-1)!
+        sent.push([method, init?.cache])
+        return method === 'user.get' ? jsonResponse({id: 'u', name: 'n'}) : answer()
+      },
+    })
+  }
+
+  it('asks with every query for five seconds after a command, from every client of the page', async () => {
+    vi.useFakeTimers({toFake: ['Date']})
+    const sent: [string, RequestCache | undefined][] = []
+    const [one, other] = [await client(sent), await client(sent)]
+
+    await one.call('user.get', {id: 'u'})
+    await one.call('math.add', {left: 1, right: 2})
+    await one.call('user.get', {id: 'u'})
+    await other.call('user.get', {id: 'u'})
+    vi.setSystemTime(Date.now() + 4_900)
+    await other.call('user.get', {id: 'u'})
+    vi.setSystemTime(Date.now() + 200)
+    await other.call('user.get', {id: 'u'})
+
+    expect(sent).toEqual([
+      ['user.get', undefined],
+      ['math.add', undefined],
+      ['user.get', 'no-cache'],
+      ['user.get', 'no-cache'],
+      ['user.get', 'no-cache'],
+      ['user.get', undefined],
+    ])
+  })
+
+  it('asks after a command that failed too, and stops when the clock is set back', async () => {
+    vi.useFakeTimers({toFake: ['Date']})
+    const sent: [string, RequestCache | undefined][] = []
+    const one = await client(sent, async () => {
+      throw new TypeError('Failed to fetch')
+    })
+
+    await expect(one.call('math.add', {left: 1, right: 2})).rejects.toThrow('Failed to fetch')
+    await one.call('user.get', {id: 'u'})
+    vi.setSystemTime(Date.now() - 60 * 60 * 1000)
+    await one.call('user.get', {id: 'u'})
+
+    expect(sent.map(([, cache]) => cache)).toEqual([undefined, 'no-cache', undefined])
+  })
+
+  it('asks after an event and after the connection, already in the handlers they call', async () => {
+    vi.useFakeTimers({toFake: ['Date']})
+    const sent: [string, RequestCache | undefined][] = []
+    const rpc = await client(sent)
+    const eventsModule = await loadGeneratedEventsClient(generateRpcClientFiles(eventsTestSchema()).eventsClientSource as string)
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch})
+    const query = () => void rpc.call('user.get', {id: 'u'})
+    events.$client.onConnected(query)
+    events['invoicing']['invoiceChanged'].subscribe(query)
+    await settle()
+
+    await server.connections[0].emit('elarion.connected', '')
+    vi.setSystemTime(Date.now() + 6_000)
+    await server.connections[0].emit('elarion.keepAlive', '')
+    query()
+    await server.connections[0].emit('invoicing.invoiceChanged', JSON.stringify({invoiceId: 'inv-1'}))
+    events.$client.close()
+
+    expect(sent.map(([, cache]) => cache)).toEqual(['no-cache', undefined, 'no-cache'])
+  })
+
+  // What a page does is the business of fetch: it adds the header itself, after the CORS check.
+  it('reaches the server as Cache-Control', async () => {
+    const seen: [string | undefined, string | undefined][] = []
+    const server = createServer((request, response) => {
+      seen.push([request.method, request.headers['cache-control']])
+      request.resume()
+      response.setHeader('Content-Type', 'application/json')
+      response.end(request.url?.endsWith('math.add') ? '3' : '{"id":"u","name":"n"}')
+    })
+    await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
+    try {
+      const schema = rpcClientTestSchema()
+      schema.methods['user.get'].readOnly = true
+      const generated = await loadGeneratedClient(generateRpcClientFiles(schema).clientSource)
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/rpc`
+
+      for (const queryMethod of ['QUERY', 'POST'] as const) {
+        const rpc = generated.createRpcClient({url, queryMethod})
+        await rpc.call('math.add', {left: 1, right: 2})
+        await rpc.call('user.get', {id: 'u'})
+      }
+    } finally {
+      server.close()
+    }
+
+    expect(seen).toEqual([['POST', undefined], ['QUERY', 'max-age=0'], ['POST', undefined], ['POST', 'max-age=0']])
+  })
 })
 
 describe('client events (ADR-0043)', () => {

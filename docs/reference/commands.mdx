@@ -189,7 +189,7 @@ their own set of steps.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--output <file>` | `elarion-sql-schema.json` | Where to write the snapshot |
-| `--database <connection string>` | a new throwaway database | An empty database to migrate instead, for example one a pipeline provides; it is neither created nor dropped |
+| `--database <connection string>` | a new throwaway database | An empty database to migrate instead, for example one a pipeline provides; it is neither created nor dropped. A database on which the plan has run is refused with exit code 1 |
 
 Creates a throwaway database, runs the whole plan there with the application's registrations (scripts, code steps,
 EF Core steps, every stream), describes it, writes the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot)
@@ -253,6 +253,7 @@ and `ELSQL030` for that build ([SQL mapping](/docs/capabilities/sql-mapping#read
 | `--output <dir or file>` | `Migrations/` | A directory for `B{version}__baseline.sql`, or a `.sql` file name |
 | `--database <connection string>` | a new throwaway database | As for `db snapshot` |
 | `--tool "<command line>"` | `pg_dump` | PostgreSQL only: the dump program and its leading arguments, for example `"docker exec -e PGUSER -e PGPASSWORD -e PGDATABASE db pg_dump"` |
+| `--adopted` | off | Leave out the tables a store's stream took over from the application's own steps, see [below](#tables-a-store-took-over); not with `--stream` or `--database` |
 
 Migrates a throwaway database like `db snapshot` and writes a
 [baseline script](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script) of one stream: its
@@ -263,6 +264,30 @@ streams. Embed the file unchanged.
   `PGUSER`, `PGPASSWORD` and `PGDATABASE`, never on the command line. The `pg_dump` must be able to dump the server's
   version; `--tool` runs one inside the database's container.
 - **SQLite**: written in process from `sqlite_schema`; `--tool` is refused.
+
+### Tables a store took over
+
+A store such as the [settings](/docs/concepts/settings#the-database-store) or the [accounts](/docs/capabilities/identity)
+has a migration stream of its own, which takes over a table that an older step of the application created, for example
+an EF Core migration. On a new database the stream runs before the application's steps and creates the table, so the
+application's step, and a baseline script that holds the table, fail with "already exists". `--adopted` writes the
+baseline script such an application needs:
+
+```bash
+dotnet run -- db dump --adopted
+# Wrote Migrations/B20260901000300__baseline.sql: the baseline script of the application's stream, …
+# Left out 9 table(s) that a stream beside the application's creates: public.elarion_settings, public.users, ….
+# Added 1 column(s) of the application's own on them: public.users.nick_name.
+# Indexes, constraints and triggers of the application's own on these tables are not in the script; add them by hand.
+```
+
+It uses two throwaway databases. On the first it runs the application's steps without the streams that keep their
+tables beside the application's, then the whole plan, which is what a deployed database went through. On the second it
+runs those streams alone; the tables it finds there are theirs. The script leaves them out and adds each column that only
+the first database has with `ALTER TABLE … ADD COLUMN`.
+
+It fails with exit code 1 when a step of the application needs a table that only a stream creates, because that step does
+not run without the stream. Write the script by hand then, with `pg_dump` and an `--exclude-table` for each of the tables.
 
 ## db reset
 

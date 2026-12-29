@@ -40,7 +40,7 @@ internal sealed partial class SqlQueueStore(
             return (await EnqueueOneWaitingAsync(store, message.Name, message.OneWaiting, [message], ct).ConfigureAwait(false))[0];
 
         await InsertAsync(store, message, time.GetUtcNow(), ct).ConfigureAwait(false);
-        await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
+        await SentAsync(store, message.Name, message.Queue, message.DueAt, message.ExpiresAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
         return new EnqueuedMessage(message.Id, EnqueueOutcome.Added);
     }
 
@@ -95,7 +95,7 @@ internal sealed partial class SqlQueueStore(
             await unit.CommitAsync(ct).ConfigureAwait(false);
         }
 
-        await SentAsync(store, queue.Name, null, null, null, queue.InOrder, ct).ConfigureAwait(false);
+        await SentAsync(store, queue.Name, null, null, expires, null, queue.InOrder, ct).ConfigureAwait(false);
     }
 
     public async ValueTask EnqueueManyAsync(IReadOnlyList<StoredMessage> messages, CancellationToken ct = default) {
@@ -127,9 +127,9 @@ internal sealed partial class SqlQueueStore(
 
         await WriteAsync().ConfigureAwait(false);
         var sent = messages.Where(static message => message.Failure is null)
-            .DistinctBy(static message => (message.Name, message.Queue, message.DueAt, message.Role));
+            .DistinctBy(static message => (message.Name, message.Queue, message.DueAt, message.ExpiresAt, message.Role));
         foreach (var message in sent)
-            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
+            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.ExpiresAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
 
         async Task WriteAsync() {
             if (written == 0) return;
@@ -175,7 +175,7 @@ internal sealed partial class SqlQueueStore(
                      """, ct)
                 .ConfigureAwait(false);
         if (retried) {
-            await SentAsync(store, message.Name, message.Queue, due, message.Role, message.InOrder, ct).ConfigureAwait(false);
+            await SentAsync(store, message.Name, message.Queue, due, message.ExpiresAt, message.Role, message.InOrder, ct).ConfigureAwait(false);
             return;
         }
 
@@ -217,10 +217,12 @@ internal sealed partial class SqlQueueStore(
     }
 
     // Wakes the workers once the message is there.
-    private async ValueTask SentAsync(QueueStoreCall store, string name, string? queue, DateTimeOffset? due, string? role, bool inOrder,
-        CancellationToken ct) {
+    private async ValueTask SentAsync(QueueStoreCall store, string name, string? queue, DateTimeOffset? due, DateTimeOffset? expires, string? role,
+        bool inOrder, CancellationToken ct) {
         var committed = store.Services.GetRequiredService<QueueCommitted>();
-        if (due is null || due <= time.GetUtcNow()) committed.Sent(store.Key, catalog.QueueOf(name, queue), role);
+        var isDue = due is null || due <= time.GetUtcNow();
+        if (isDue) committed.Sent(store.Key, catalog.QueueOf(name, queue), role);
+        committed.Coming(store.Key, isDue ? null : due, expires);
         if (inOrder && store.Session.CurrentTransaction is { } transaction
                     && (await database.DialectAsync(store.Session, ct).ConfigureAwait(false)).MayMissOrder(transaction))
             committed.OrderMissed(store.Key);
@@ -254,7 +256,7 @@ internal sealed partial class SqlQueueStore(
                 .ConfigureAwait(false);
             outcomes[i] = new EnqueuedMessage(id,
                 id == message.Id ? EnqueueOutcome.Added : rule == OneWaiting.Keep ? EnqueueOutcome.Kept : EnqueueOutcome.Replaced);
-            await SentAsync(store, name, message.Queue, message.DueAt, message.Role, false, ct).ConfigureAwait(false);
+            await SentAsync(store, name, message.Queue, message.DueAt, message.ExpiresAt, message.Role, false, ct).ConfigureAwait(false);
         }
 
         if (alone is not null) await alone.CommitAsync(ct).ConfigureAwait(false);
@@ -311,7 +313,7 @@ internal sealed partial class SqlQueueStore(
 
             if (id is not { } written) continue;
 
-            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.Role, false, ct).ConfigureAwait(false);
+            await SentAsync(store, message.Name, message.Queue, message.DueAt, message.ExpiresAt, message.Role, false, ct).ConfigureAwait(false);
             await unit.CommitAsync(ct).ConfigureAwait(false);
             return new EnqueuedMessage(written, waiting is null ? EnqueueOutcome.Added : EnqueueOutcome.Merged);
         }
@@ -545,9 +547,12 @@ internal sealed partial class SqlQueueStore(
 
     private void Woken(QueueStoreCall store, List<MessageRow> messages) {
         var now = time.GetUtcNow();
+        var committed = store.Services.GetRequiredService<QueueCommitted>();
         foreach (var row in messages)
-            if (row.State == MessageStates.Waiting && row.DueOnUtc <= now)
-                store.Services.GetRequiredService<QueueCommitted>().Sent(store.Key, row.Queue, row.Role);
+            if (row.State == MessageStates.Waiting) {
+                if (row.DueOnUtc <= now) committed.Sent(store.Key, row.Queue, row.Role);
+                else committed.Coming(store.Key, row.DueOnUtc, null);
+            }
     }
 
     // Under a savepoint of the caller's transaction, so a newer message that waits leaves it usable: false then.

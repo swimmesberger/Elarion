@@ -1,11 +1,9 @@
-using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.Sql;
-using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -61,8 +59,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         var queues = services.GetRequiredService<IQueueTestSupport>();
         string[] failed = [.. catalog.Consumers.Where(consumer => only?.Contains(consumer.Name) != false).SelectMany(JournalPrivateQueues.NamesOf)];
         List<JournalCallReport> reports = [];
-        var roles = new WorkerRoles(services.GetService<IRoleLeaseRegistry>());
-        var runner = new JournalRunner(roles, options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
+        var runner = new JournalRunner(options, services.GetRequiredService<TimeProvider>(), logger, ct, reports.Add);
         try {
             while (true) {
                 ct.ThrowIfCancellationRequested();
@@ -72,7 +69,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
                     if (only?.Contains(slice.Consumer.Descriptor.Name) != false) due.Add((slice, page));
                     else others.Add(slice);
                     return true;
-                }, ct).ConfigureAwait(false);
+                }, true, ct).ConfigureAwait(false);
                 foreach (var slice in others) store.Ended(slice, true);
                 foreach (var (slice, page) in due) await runner.RunAsync(store, store.Lease, slice, page).ConfigureAwait(false);
 

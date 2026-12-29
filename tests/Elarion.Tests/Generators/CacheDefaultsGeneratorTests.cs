@@ -90,11 +90,80 @@ public sealed class CacheDefaultsGeneratorTests {
         var (result, _) = Run(source);
         var generated = GetGenerated(result, "Sample_App_CreateInvoiceHandler.g.cs");
 
-        // Attached softly: an application without a handler cache pays nothing and needs no registration.
+        // Attached softly: a host built without the composition may have no handler cache.
         generated.Should().Contain(SoftInvalidation);
         generated.Should().Contain("CacheInvalidationDecorator");
+        generated.Should().Contain("public bool IsDefault => true;");
         generated.Should().Contain("CacheTags = new[] { \"invoices\" }");
+        // Inside the transaction, so that the hint commits with it (spec 0150, FR-001).
+        generated.IndexOf("new global::Elarion.Pipeline.CacheInvalidationDecorator<", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal));
         AssertCompiles(source, generated);
+    }
+
+    // Spec 0150, FR-026: a command finds out whether anything is cached under what it writes, whatever modules the host switched off.
+    [Fact]
+    public void TheTagsOfAllCachedQueries_AreInTheAssemblysServices_AndAnAssemblyWithoutOneHasNoSuchFile() {
+        const string cached = Preamble +
+                              """
+                                  [Operation("invoices.list")]
+                                  [Reads("clients")]
+                                  [Cacheable]
+                                  public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+
+                                  public sealed record CountQuery(int Page) : IQuery;
+
+                                  [Cacheable("counts", "invoices")]
+                                  public sealed class CountHandler : IHandler<CountQuery, int> {
+                                      public ValueTask<int> HandleAsync(CountQuery request, CancellationToken ct) => ValueTask.FromResult(1);
+                                  }
+
+                                  [Operation("orders.create")]
+                                  public sealed class CreateHandler : IHandler<CreateInvoiceCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              """ + Close;
+        const string uncached = Preamble +
+                                """
+                                    [Operation("orders.create")]
+                                    public sealed class CreateHandler : IHandler<CreateInvoiceCommand, Result<int>> {
+                                        public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
+                                            ValueTask.FromResult(Result<int>.Success(1));
+                                    }
+                                """ + Close;
+
+        var (result, _) = Run(cached);
+        var (none, _) = Run(uncached);
+
+        GetGenerated(result, "HandlerCacheTags.g.cs").Should()
+            .Contain("new global::Elarion.Abstractions.Caching.HandlerCacheTags(\"clients\", \"counts\", \"invoices\")");
+        none.GeneratedTrees.Should().NotContain(static tree => tree.FilePath.EndsWith("HandlerCacheTags.g.cs", StringComparison.Ordinal));
+    }
+
+    // Spec 0150, FR-025: what is kept is the JSON of the value, read and written with the canonical options' metadata, so that nobody
+    // changes what another caller gets, and native code needs no reflection.
+    [Fact]
+    public void TheCachePolicy_KeepsTheValueAsJson_WithTheMetadataOfTheCanonicalOptions() {
+        const string source = Preamble +
+                              """
+                                  [Operation("invoices.list")]
+                                  [Cacheable]
+                                  public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              """ + Close;
+
+        var (result, _) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_ListInvoicesHandler.g.cs");
+
+        generated.Should().Contain(
+            ": global::Elarion.Abstractions.Caching.IHandlerCachePolicy<global::Sample.App.ListInvoicesQuery, global::Elarion.Abstractions.Result<int>>");
+        generated.Should().Contain("options.GetTypeInfo(typeof(int))");
     }
 
     [Fact]
@@ -116,7 +185,7 @@ public sealed class CacheDefaultsGeneratorTests {
     }
 
     [Fact]
-    public void ADeclaredCacheInvalidateWithoutTags_InvalidatesTheResource_AndRequiresTheCache() {
+    public void ADeclaredCacheInvalidateWithoutTags_InvalidatesTheResource_AndIsNoDefault() {
         const string source = Preamble +
                               """
                                   [Operation("invoices.create")]
@@ -132,6 +201,7 @@ public sealed class CacheDefaultsGeneratorTests {
 
         generated.Should().Contain("CacheInvalidationDecorator");
         generated.Should().NotContain(SoftInvalidation);
+        generated.Should().NotContain("IsDefault");
         generated.Should().Contain("CacheTags = new[] { \"invoices\" }");
         AssertCompiles(source, generated);
     }

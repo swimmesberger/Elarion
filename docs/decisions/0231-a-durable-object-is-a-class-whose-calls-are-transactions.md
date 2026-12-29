@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted (2026-12-19)
 - Date: 2026-12-17
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) ("Direction for actors with durable state" is closed:
+  an actor gets no durable state)
 - Related: [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the wake-up),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md), [ADR-0151](0151-locks-on-the-sql-session-and-on-sqlite.md) and
   [ADR-0156](0156-a-command-may-name-what-excludes-it.md) (transactions and locks),

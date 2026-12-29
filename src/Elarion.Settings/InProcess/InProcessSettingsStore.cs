@@ -1,13 +1,14 @@
 using System.Collections.Concurrent;
+using Elarion.Abstractions.Coordination;
 
 namespace Elarion.Settings.InProcess;
 
 /// <summary>
 /// Thread-safe in-memory <see cref="ISettingsStore"/>. The shipped default backend: usable on its own for
 /// single-process apps, tests, and development, and the reference implementation of the sink contract. Writes
-/// signal the supplied <see cref="ISettingsChangePublisher"/> so watchers observe changes.
+/// send a <see cref="SettingsChangeHint"/>, so watchers observe changes.
 /// </summary>
-public sealed class InProcessSettingsStore(ISettingsChangePublisher publisher, TimeProvider timeProvider)
+public sealed class InProcessSettingsStore(INodeHints hints, TimeProvider timeProvider)
     : ISettingsStore {
     private readonly ConcurrentDictionary<(SettingsScope Scope, string Key), SettingEntry> _entries = new();
 
@@ -33,7 +34,7 @@ public sealed class InProcessSettingsStore(ISettingsChangePublisher publisher, T
     }
 
     /// <inheritdoc />
-    public ValueTask<SettingWriteResult> SetAsync(
+    public async ValueTask<SettingWriteResult> SetAsync(
         SettingsScope scope,
         string key,
         string? value,
@@ -74,14 +75,14 @@ public sealed class InProcessSettingsStore(ISettingsChangePublisher publisher, T
         }
 
         if (changed)
-            // Published outside the lock so change callbacks never run while the write lock is held.
-            publisher.Publish(scope, key);
+            // Outside the lock, so that no watcher runs while it is held.
+            await hints.SendAsync(SettingsChangeHint.Channel, SettingsChangeHint.Write(scope, key)).ConfigureAwait(false);
 
-        return ValueTask.FromResult(result);
+        return result;
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> RemoveAsync(
+    public async ValueTask<bool> RemoveAsync(
         SettingsScope scope,
         string key,
         int? expectedVersion = null,
@@ -98,8 +99,9 @@ public sealed class InProcessSettingsStore(ISettingsChangePublisher publisher, T
             }
         }
 
-        if (removed) publisher.Publish(scope, key);
+        if (removed)
+            await hints.SendAsync(SettingsChangeHint.Channel, SettingsChangeHint.Write(scope, key)).ConfigureAwait(false);
 
-        return ValueTask.FromResult(removed);
+        return removed;
     }
 }

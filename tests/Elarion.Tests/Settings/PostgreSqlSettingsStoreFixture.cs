@@ -1,6 +1,7 @@
 using Elarion.Settings.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Xunit;
 
 namespace Elarion.Tests.Settings;
 
@@ -11,7 +12,10 @@ namespace Elarion.Tests.Settings;
 public sealed class PostgreSqlSettingsStoreFixture : PostgreSqlStoreFixture, ISettingsStoreFixture {
     /// <inheritdoc />
     public async Task<StoreHostView> HostAsync(StoreHost kind) {
-        return StoreHostView.Of(await GetHostAsync(kind));
+        var host = await GetHostAsync(kind);
+        // It is one of several nodes, whose watches fire once when it begins to hear the others.
+        await host.Services.HearsSettingsAsync(TestContext.Current.CancellationToken);
+        return StoreHostView.Of(host);
     }
 
     protected override void AddStore(IServiceCollection services) {

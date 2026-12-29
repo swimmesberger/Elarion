@@ -19,18 +19,12 @@ public sealed class UnreadableEventTests {
 
     private readonly EventScript _script = new();
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Spec0161_FR016_AnEventTheOlderBuildCannotRead_WaitsForTheNewer_AlsoWhereItNamesTheRole(bool byRole) {
+    [Fact]
+    public async Task Spec0161_FR016_AnEventTheOlderBuildCannotRead_WaitsForTheNewer() {
         await using var nodes = await new TwoBuilds(false, elarion => {
             MessagingJournalsPackageDefaults.Register(elarion);
             elarion.Services.AddSingleton(_script);
             EventTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
-            if (byRole)
-                EventSetup.Change(elarion.Services, "events.Elarion.Tests.Events.ShipOrder", static subscription => subscription with {
-                    ResolveDeliveryRole = static (_, @event) => ((OrderPlaced)@event).Number < 0 ? "gateway" : null
-                });
         }, static services => TwoBuilds.CannotRead<OrderPlaced>(services, static placed => placed.Number >= New)).StartAsync();
         await PublishAsync(nodes, new OrderPlaced("new", New));
         await PublishAsync(nodes, new OrderPlaced("old", 1));
@@ -40,7 +34,7 @@ public sealed class UnreadableEventTests {
 
         Assert.Equal((0, 3), (_script.CallsOf("new").Count, _script.CallsOf("old").Count));
         MessageInfo[] waiting = [.. await nodes.MessagesAsync("event:"), .. await nodes.MessagesAsync("journal:")];
-        Assert.Equal(byRole ? 1 : 0, waiting.Count(static info => info.Name.StartsWith("journal:", StringComparison.Ordinal)));
+        Assert.DoesNotContain(waiting, static info => info.Name.StartsWith("journal:", StringComparison.Ordinal));
         Assert.Equal(3, waiting.Length);
         Assert.All(waiting, static info => Assert.Equal((MessageState.Waiting, 0, QueueErrors.Unreadable), (info.State, info.Attempts, info.Error?.Code)));
 

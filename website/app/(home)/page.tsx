@@ -329,13 +329,13 @@ const capabilityGroups: CapabilityGroup[] = [
       },
       {
         name: 'Data-level filters',
-        desc: 'Owner, tenant, and grant rules compiled into EF Core predicates — rows filter in SQL, not memory.',
+        desc: 'Owner, tenant, and grant rules as one predicate in your statement — rows filter in SQL, not memory.',
         tag: '[ResourceFilter<T>]',
         href: '/docs/concepts/resource-authorization',
       },
       {
         name: 'Identity',
-        desc: 'ASP.NET Core Identity on the SQL session or your plain DbContext; any OIDC/JWT provider works too.',
+        desc: 'ASP.NET Core Identity on the SQL session; any OIDC/JWT provider works too.',
         tag: 'AddElarionIdentity',
         href: '/docs/capabilities/identity',
       },
@@ -351,22 +351,16 @@ const capabilityGroups: CapabilityGroup[] = [
         href: '/docs/capabilities/sql-mapping',
       },
       {
-        name: 'EF Core wiring',
-        desc: 'DbSets and configuration application emitted from entity configurations — one source of truth.',
-        tag: '[GenerateDbSets]',
-        href: '/docs/capabilities/entity-framework',
-      },
-      {
         name: 'Pagination',
-        desc: 'Keyset cursors with provider-aware row-value seeks, plus offset paging, sorted by an allow-list you declare.',
+        desc: 'Keyset cursors with row-value seeks, plus offset paging, sorted by an allow-list you declare.',
         tag: 'Page<T>',
         href: '/docs/capabilities/pagination',
       },
       {
         name: 'Bulk inserts and upserts',
-        desc: 'Thousands of rows in one call, through COPY or one statement over arrays, on Elarion.Sql and on EF Core.',
+        desc: 'Thousands of rows in one call, through COPY or one statement over arrays.',
         tag: 'CopyInAsync',
-        href: '/docs/capabilities/bulk-operations',
+        href: '/docs/capabilities/sql-mapping#insert-many-rows',
       },
       {
         name: 'Blob storage',
@@ -440,13 +434,13 @@ const capabilityGroups: CapabilityGroup[] = [
       },
       {
         name: 'Actors',
-        desc: 'Mailbox-serialized live state with generated typed facades; use only when a row is not the answer.',
+        desc: 'Live memory or a live resource of one process, one call at a time, behind a generated typed facade.',
         tag: '[Actor]',
         href: '/docs/concepts/actors',
       },
       {
         name: 'Role leases',
-        desc: 'Elect one instance for a coarse role and proxy holder-owned HTTP routes when needed.',
+        desc: 'Elect one instance for a coarse role on PostgreSQL, and send it work as messages and jobs.',
         tag: 'IRoleLease',
         href: '/docs/capabilities/coordination',
       },
@@ -463,7 +457,7 @@ const capabilityGroups: CapabilityGroup[] = [
     caps: [
       {
         name: 'Caching',
-        desc: 'Two-tier HybridCache with a PostgreSQL L2 — reuse the database you already run, skip Redis.',
+        desc: 'One attribute caches a query; the commit of a command evicts it, on every node. No Redis.',
         tag: '[Cacheable]',
         href: '/docs/capabilities/caching',
       },
@@ -511,8 +505,8 @@ function CapabilityIndex() {
             <>
               Each capability is a focused package over seams in{' '}
               <Mono>Elarion.Abstractions</Mono>. The core depends on Microsoft.Extensions
-              abstractions and nothing else — Polly, HybridCache, and OpenFeature enter your build
-              the day a handler asks for them, not before.
+              abstractions and nothing else — Polly and OpenFeature enter your build the day a handler
+              asks for them, not before.
             </>
           }
         />

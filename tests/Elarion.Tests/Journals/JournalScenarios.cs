@@ -2,6 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Journals;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
@@ -38,6 +39,17 @@ public sealed class SqliteJournalTests(JournalSqliteFixture fixture) : JournalSc
         await node.StartAsync();
         await SqliteLeases.AssertRenewalLastsAsync(node.Host, new SqlStatement($"SELECT lease_until FROM elarion_journal_workers"),
             node.Options.LeaseDuration, TestContext.Current.CancellationToken);
+    }
+
+    // ADR-0322: another process may write to the file without a word, so the only node of a host looks as often as ever.
+    [Fact]
+    public async Task TheOnlyNode_DoesNotRest() {
+        await using var node = await StartAsync(services: static services => services.AddElarionNodeHints(static options => options.SeveralNodes = false));
+        var polls = node.Worker.Polls;
+        await node.WaitAsync(() => Task.FromResult(node.Worker.Polls > polls + 5));
+
+        Assert.False(node.Worker.Rests);
+        Assert.Equal(JournalStoreWorker.UpkeepInterval, node.Worker.UpkeepWithoutConsumers);
     }
 
     // The renewal waits for the file as every writer does, and in no order: beside consumers that write one after the other it may

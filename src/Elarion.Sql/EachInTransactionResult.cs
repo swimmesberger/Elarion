@@ -1,8 +1,8 @@
 namespace Elarion.Sql;
 
 /// <summary>
-/// What a run with one transaction per item did with its items: <c>RunEachInTransactionAsync</c> on the unit of work
-/// (<see cref="UnitOfWorkEachInTransactionExtensions"/>) or on an EF Core context.
+/// What a run with one transaction per item did with its items
+/// (<see cref="UnitOfWorkEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/>).
 /// </summary>
 public readonly record struct EachInTransactionResult {
     /// <summary>Items whose work returned <see langword="true"/> and whose transaction committed.</summary>

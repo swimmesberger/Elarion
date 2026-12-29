@@ -27,11 +27,12 @@ public sealed record RowLockOptions {
 }
 
 /// <summary>
-/// Transaction-scoped row and advisory locks on a <see cref="DbContext"/>, on PostgreSQL and SQLite: one row of an entity
-/// (<see cref="LockRowAsync{TEntity}(DbContext, object, RowLockMode, CancellationToken)"/>) or an advisory key (<see cref="AdvisoryLockAsync"/>,
-/// <see cref="TryAdvisoryLockAsync"/>), or several of them in one stable order (<see cref="LockRowsAsync{TEntity, TKey}(DbContext, IEnumerable{TKey}, RowLockMode, CancellationToken)"/>,
-/// <see cref="AdvisoryLockAllAsync"/>). All are held until the current transaction commits or rolls back — a
-/// command's pipeline transaction, or one the caller opened — and never across it.
+/// Transaction-scoped row locks on a <see cref="DbContext"/>, on PostgreSQL and SQLite: one row of an entity
+/// (<see cref="LockRowAsync{TEntity}(DbContext, object, RowLockMode, CancellationToken)"/>), or several in one stable
+/// order (<see cref="LockRowsAsync{TEntity, TKey}(DbContext, IEnumerable{TKey}, RowLockMode, CancellationToken)"/>).
+/// They are held until the current transaction commits or rolls back (a command's pipeline transaction, or a unit of
+/// work the caller began) and never across it. An advisory key is locked on the SQL session, whose transaction is the
+/// context's (<c>sql.AdvisoryLockAsync</c>, <c>Elarion.Sql</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -51,12 +52,7 @@ public sealed record RowLockOptions {
 /// transaction, not an ambient one, and not one at <see cref="System.Data.IsolationLevel.ReadUncommitted"/>, the one
 /// level SQLite begins deferred) and runs nothing more. <see cref="LockRowAsync{TEntity}(DbContext, object, RowLockMode, CancellationToken)"/>
 /// still looks the row up and answers whether it is visible. Every other provider is refused rather than silently not
-/// locking. A test context on such a provider whose tests only pass through a lock opts out explicitly with
-/// <see cref="UnenforcedLocksDbContextOptionsExtensions.UseUnenforcedElarionLocks(DbContextOptionsBuilder)"/>.
-/// </para>
-/// <para>
-/// Advisory keys follow <see cref="AdvisoryLockKey"/>: <c>hashtextextended('scope:key', 0)</c>, with the
-/// <c>elarion.</c> scopes reserved for the framework.
+/// locking.
 /// </para>
 /// </remarks>
 /// <example>
@@ -64,11 +60,6 @@ public sealed record RowLockOptions {
 /// // Periods of one lease unit must not overlap: serialize every writer of the unit's periods.
 /// if (!await db.LockRowAsync&lt;LeaseUnit&gt;(request.UnitId, RowLockMode.NoKeyUpdate, ct))
 ///     return AppError.NotFound("No such unit.");
-///
-/// // No row to lock (the account may not exist yet): lock the key instead.
-/// await db.AdvisoryLockAsync("billing-account", request.AccountNumber, ct);
-/// if (!await db.TryAdvisoryLockAsync("statement-run", request.PeriodKey, ct))
-///     return AppError.Conflict("A statement run for this period is already in progress.");
 /// </code>
 /// </example>
 public static class DbContextLockExtensions {
@@ -140,7 +131,7 @@ public static class DbContextLockExtensions {
 
         var visible = await target.IsVisible(db, target.Key.Name, id, options.IgnoreQueryFilters, ct)
             .ConfigureAwait(false);
-        // SQLite: the transaction's write lock already holds the row; unenforced: nothing is locked.
+        // SQLite: the transaction's write lock already holds the row.
         if (!visible || provider != LockProvider.PostgreSql) return visible;
 
         var sql = (target.Statement ?? throw new InvalidOperationException(
@@ -231,99 +222,11 @@ public static class DbContextLockExtensions {
         return db.LockRowsAsync<TEntity, TKey>(ids, new RowLockOptions { Mode = mode }, ct);
     }
 
-    /// <summary>
-    /// Takes the transaction-scoped advisory lock on <c>(<paramref name="scope"/>, <paramref name="key"/>)</c>
-    /// (<c>pg_advisory_xact_lock</c>; on SQLite the transaction's write lock), waiting for a holder in another
-    /// transaction. The scope names what is
-    /// serialized (<c>"billing-account"</c>) and the key which one (usually an id).
-    /// </summary>
-    /// <exception cref="ArgumentException">The scope is empty, contains <c>:</c>, or starts with the reserved <c>elarion.</c>.</exception>
-    /// <exception cref="InvalidOperationException">The context has no transaction.</exception>
-    /// <exception cref="NotSupportedException">The provider is neither PostgreSQL nor SQLite.</exception>
-    public static async Task AdvisoryLockAsync(this DbContext db, string scope, string key, CancellationToken ct = default) {
-        ArgumentNullException.ThrowIfNull(db);
-        var text = AdvisoryLockKey.Text(scope, key);
-        if (EnsureLockable(db) != LockProvider.PostgreSql) return;
-
-        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", [text], ct)
-            .ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Takes the advisory locks of <see cref="AdvisoryLockAsync"/> on <paramref name="scope"/> and each of
-    /// <paramref name="keys"/>, each once and in ordinal order of the key, waiting for each holder in turn.
-    /// </summary>
-    /// <remarks>
-    /// The fixed order is what makes several locks safe: two transactions that take overlapping sets in different
-    /// orders can each wait for the other, a deadlock PostgreSQL breaks by failing one of them. Take every set of
-    /// several keys of a scope through this method, not one by one in the order a request lists them; a command that
-    /// needs keys of several scopes takes the scopes in one fixed order, the same in every command. One statement runs
-    /// per key.
-    /// </remarks>
-    /// <example>
-    /// <code>
-    /// // Every command that touches several invoice families serializes on all of them, in the one order.
-    /// await db.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
-    /// </code>
-    /// </example>
-    /// <exception cref="ArgumentException">The scope is empty, contains <c>:</c>, or starts with the reserved <c>elarion.</c>.</exception>
-    /// <exception cref="InvalidOperationException">The context has no transaction.</exception>
-    /// <exception cref="NotSupportedException">The provider is neither PostgreSQL nor SQLite.</exception>
-    public static async Task AdvisoryLockAllAsync(
-        this DbContext db, string scope, IEnumerable<string> keys, CancellationToken ct = default) {
-        ArgumentNullException.ThrowIfNull(db);
-        ArgumentNullException.ThrowIfNull(keys);
-        // Every key shares the scope prefix, so ordering the texts orders the keys; an empty set still checks the scope.
-        var texts = keys
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .Select(key => AdvisoryLockKey.Text(scope, key))
-            .ToList();
-        if (texts.Count == 0) AdvisoryLockKey.Text(scope, string.Empty);
-        if (EnsureLockable(db) != LockProvider.PostgreSql) return;
-
-        foreach (var text in texts)
-            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))", [text], ct)
-                .ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Tries the advisory lock of <see cref="AdvisoryLockAsync"/> without waiting (<c>pg_try_advisory_xact_lock</c>):
-    /// <see langword="true"/> when this transaction now holds it (or already did), <see langword="false"/> when another
-    /// transaction does. On SQLite always <see langword="true"/>: no other writer can hold it while this transaction
-    /// holds the write lock.
-    /// </summary>
-    /// <exception cref="ArgumentException">The scope is empty, contains <c>:</c>, or starts with the reserved <c>elarion.</c>.</exception>
-    /// <exception cref="InvalidOperationException">The context has no transaction.</exception>
-    /// <exception cref="NotSupportedException">The provider is neither PostgreSQL nor SQLite.</exception>
-    public static async Task<bool> TryAdvisoryLockAsync(
-        this DbContext db, string scope, string key, CancellationToken ct = default) {
-        ArgumentNullException.ThrowIfNull(db);
-        var text = AdvisoryLockKey.Text(scope, key);
-        if (EnsureLockable(db) != LockProvider.PostgreSql) return true;
-
-        var acquired = await db.Database
-            .SqlQueryRaw<bool>("SELECT pg_try_advisory_xact_lock(hashtextextended({0}, 0)) AS \"Value\"", text)
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
-        return acquired is [true];
-    }
-
     // Throws for the ways a lock would silently protect nothing: a provider without locks, and a missing (or, on
-    // SQLite, deferred) transaction. Answers None for a test context opted out with UseUnenforcedElarionLocks: lock
-    // nothing.
+    // SQLite, deferred) transaction.
     private static LockProvider EnsureLockable(DbContext db) {
         var providerName = db.Database.ProviderName;
-        var postgres = string.Equals(providerName, NpgsqlProviderName, StringComparison.Ordinal);
-        if (UnenforcedLocksOptionsExtension.IsOn(db)) {
-            if (postgres)
-                throw new InvalidOperationException(
-                    "UseUnenforcedElarionLocks is for test contexts on a provider without PostgreSQL's locks; a PostgreSQL " +
-                    "context always takes them. Remove it from this context's options.");
-            return LockProvider.None;
-        }
-
-        if (postgres) {
+        if (string.Equals(providerName, NpgsqlProviderName, StringComparison.Ordinal)) {
             // An ambient System.Transactions transaction counts only because the connection enlists in it by default;
             // a connection string with Enlist=false would autocommit each statement — documented, not detectable here.
             if (db.Database.CurrentTransaction is null && Transaction.Current is null)
@@ -350,8 +253,8 @@ public static class DbContextLockExtensions {
         }
 
         throw new NotSupportedException(
-            $"Row and advisory locks need PostgreSQL or SQLite; the provider is '{providerName}'. A test context on " +
-            "another provider that does not exercise locking can opt out with UseUnenforcedElarionLocks().");
+            $"A row lock needs PostgreSQL or SQLite; the provider is '{providerName}'. Test a handler that locks on one " +
+            "of them.");
     }
 
     private static RowLockTarget RowLockTargetOf<TEntity>(DbContext db) where TEntity : class {
@@ -377,10 +280,9 @@ public static class DbContextLockExtensions {
         }
     }
 
-    // The lock statement, for a relational model whose entity maps to a table; null otherwise (an unenforced test
-    // context on EF InMemory looks rows up but never runs it).
+    // The lock statement of an entity that maps to a table; null for one that does not, which has no row to lock.
     private static string? StatementOf(DbContext db, IEntityType entity, IProperty key) {
-        if (!db.Database.IsRelational() || entity.GetTableName() is not { } tableName) return null;
+        if (entity.GetTableName() is not { } tableName) return null;
 
         var table = StoreObjectIdentifier.Table(tableName, entity.GetSchema());
         var sql = db.GetService<ISqlGenerationHelper>();
@@ -406,7 +308,6 @@ public static class DbContextLockExtensions {
     }
 
     private enum LockProvider {
-        None,
         PostgreSql,
         Sqlite
     }

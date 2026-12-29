@@ -10,7 +10,6 @@
     <Project Path="src/Elarion.Abstractions/Elarion.Abstractions.csproj"/>
     <Project Path="src/Elarion.Abstractions.Generators/Elarion.Abstractions.Generators.csproj"/>
     <Project Path="src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
-    <Project Path="src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <Project Path="src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>
     <Project Path="src/Elarion.AspNetCore.OpenApi/Elarion.AspNetCore.OpenApi.csproj"/>
     <Project Path="src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
@@ -19,7 +18,6 @@
     <Project Path="src/Elarion.AspNetCore.WebUi/Elarion.AspNetCore.WebUi.csproj"/>
     <Project Path="src/Elarion.AspNetCore.WebUi.Tool/Elarion.AspNetCore.WebUi.Tool.csproj"/>
     <Project Path="src/Elarion.Actors/Elarion.Actors.csproj"/>
-    <Project Path="src/Elarion.Actors.PostgreSql/Elarion.Actors.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Agents/Elarion.Agents.csproj"/>
     <Project Path="src/Elarion.Agents.Copilot/Elarion.Agents.Copilot.csproj"/>
     <Project Path="src/Elarion.Agents.PostgreSql/Elarion.Agents.PostgreSql.csproj"/>
@@ -37,11 +35,8 @@
     <Project Path="src/Elarion.Blobs.Azure/Elarion.Blobs.Azure.csproj"/>
     <Project Path="src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Blobs.Tus/Elarion.Blobs.Tus.csproj"/>
-    <Project Path="src/Elarion.Caching/Elarion.Caching.csproj"/>
-    <Project Path="src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <Project Path="src/Elarion.ClientEvents/Elarion.ClientEvents.csproj"/>
     <Project Path="src/Elarion.ClientEvents.AspNetCore/Elarion.ClientEvents.AspNetCore.csproj"/>
-    <Project Path="src/Elarion.ClientEvents.PostgreSql/Elarion.ClientEvents.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Connections/Elarion.Connections.csproj"/>
     <Project Path="src/Elarion.Connections.AspNetCore/Elarion.Connections.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Connections.AspNetCore.Simulation/Elarion.Connections.AspNetCore.Simulation.csproj"/>
@@ -70,7 +65,6 @@
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
     <Project Path="src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <Project Path="src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
-    <Project Path="src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
     <Project Path="src/Elarion.Sql/Elarion.Sql.csproj"/>
     <Project Path="src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"/>
@@ -83,16 +77,11 @@
     <Project Path="src/Elarion.DataProtection.PostgreSql/Elarion.DataProtection.PostgreSql.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
-    <Project Path="src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <Project Path="src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Grpc/Elarion.Grpc.csproj"/>
     <Project Path="src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
-    <Project Path="src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>
-    <Project Path="src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>
-    <Project
-      Path="src/Elarion.EntityFrameworkCore.Identity.Generators/Elarion.EntityFrameworkCore.Identity.Generators.csproj"/>
     <Project Path="src/Elarion.FeatureFlags.FeatureManagement/Elarion.FeatureFlags.FeatureManagement.csproj"/>
     <Project Path="src/Elarion.FeatureFlags.OpenFeature/Elarion.FeatureFlags.OpenFeature.csproj"/>
     <Project Path="src/Elarion.Generators/Elarion.Generators.csproj"/>

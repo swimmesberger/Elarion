@@ -74,6 +74,10 @@ generator. Elarion owns only the ~20% Microsoft cannot:
    `ElarionIdempotentEndpointMetadata`; an operation transformer reads it and adds an optional
    `Idempotency-Key` header parameter plus an `x-elarion-idempotent: true` vendor extension — the OpenAPI
    analog of the JSON-RPC schema's `idempotent` flag, which is what lets a generated client auto-attach.
+   (Amended 2026-12-29: in the document of an HTTP API
+   ([ADR-0233](0233-an-http-api-is-a-named-set-of-endpoints-the-host-maps.md)) the parameter is required where the server
+   refuses a call without a key. An outsider writes that call by hand. In the default document it stays optional, because the
+   application's client attaches the key.)
 
 Client generation is **off-the-shelf**: the recommended toolchain is `openapi-typescript` +
 `openapi-fetch` (portable `fetch`, small deps, optional Zod — matching the JSON-RPC client's ethos), with a

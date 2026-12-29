@@ -72,6 +72,16 @@ public sealed class ClientEventTopicOptions {
     }
 
     /// <summary>
+    /// Declares that every node publishes the events of this topic itself, each for its own subscribers, such as the prices each
+    /// node reads from the same feed. An event then stays on the node that published it, where it otherwise goes to every node of a
+    /// host with <c>Elarion:SeveralNodes</c>. Declarative form: <c>[PublishedOnEveryNode]</c> on the contract.
+    /// </summary>
+    public ClientEventTopicOptions PublishedOnEveryNode() {
+        IsPublishedOnEveryNode = true;
+        return this;
+    }
+
+    /// <summary>
     /// Declares the topic's <see cref="IClientEventSubscriptionObserver"/>: called with a per-subscriber sink
     /// when a client subscribes (producer-controlled initial value) and on debounced first/last interest
     /// transitions (lazy compute). Resolved from a fresh DI scope per callback. Declarative form:
@@ -100,6 +110,8 @@ public sealed class ClientEventTopicOptions {
     internal bool AllowsAnyResource { get; private set; }
 
     internal bool IsPerTenant { get; private set; }
+
+    internal bool IsPublishedOnEveryNode { get; private set; }
 
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
     internal Type? ObserverType { get; private set; }

@@ -35,18 +35,18 @@ Outermost first. Each stage attaches only when its trigger applies; the three sl
 8. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
 9. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
 10. **`PipelineSlot.Admitted`** — the call passed every check, and nothing has run yet.
-11. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
-    that can fail once a handler cache is registered (it evicts the operation's resources).
-12. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
-13. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
+11. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
+12. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
     [inbox](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus) of an integration-event consumer on a
     bus other than the journal.
-14. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
+13. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
     the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
-15. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
+14. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
     `[NoTransaction]`.
-16. [Exclusive](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) — `[Exclusive]` commands (takes
+15. [Exclusive](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) — `[Exclusive]` commands (takes
     their advisory locks as the first statement of the unit of work, directly inside whichever stage owns it).
+16. [Cache invalidation](/docs/capabilities/caching#when-an-entry-is-gone) — `[CacheInvalidate]`, or any command that
+    can fail (it evicts the operation's resources). It takes effect when the unit of work commits.
 17. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
     handler.
 18. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.

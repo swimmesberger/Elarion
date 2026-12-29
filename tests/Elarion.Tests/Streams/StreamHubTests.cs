@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Streams;
 using Xunit;
@@ -22,9 +24,9 @@ public sealed class StreamHubTests {
         hub.Complete();
 
         var items = await Collect(subscription);
-        items.Should().Equal(
-            new StreamItem<int>(1, 10), new StreamItem<int>(2, 20), new StreamItem<int>(3, 30),
-            new StreamItem<int>(4, 40), new StreamItem<int>(5, 50));
+        items.Select(static i => (i.Sequence, i.Value)).Should().Equal((1, 10), (2, 20), (3, 30), (4, 40), (5, 50));
+        items.Select(static i => i.Position.Hub).Distinct().Should().ContainSingle().Which.Should().NotBe(0);
+        hub.LastPosition.Should().Be(items[^1].Position);
     }
 
     [Fact]
@@ -37,7 +39,8 @@ public sealed class StreamHubTests {
         hub.Complete();
 
         var items = await Collect(subscription);
-        items.Should().ContainSingle().Which.Should().Be(new StreamItem<string>(2, "current"));
+        items.Should().ContainSingle().Which.Should().Be(new StreamItem<string>(hub.LastPosition, "current"));
+        items[0].Sequence.Should().Be(2);
     }
 
     [Fact]
@@ -81,7 +84,7 @@ public sealed class StreamHubTests {
         var hub = new StreamHub<int>(new StreamHubOptions { ReplayCapacity = 16 });
         for (var i = 1; i <= 5; i++) await hub.PublishAsync(i, TestToken);
 
-        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = 3 });
+        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = At(hub, 3) });
         hub.Complete();
 
         var items = await Collect(subscription);
@@ -94,11 +97,97 @@ public sealed class StreamHubTests {
         for (var i = 1; i <= 6; i++) await hub.PublishAsync(i, TestToken);
 
         // The subscriber saw 1 and asks for everything after; only 5 and 6 survive in the ring.
-        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = 1 });
+        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = At(hub, 1) });
         hub.Complete();
 
         var items = await Collect(subscription);
         items.Select(static i => i.Sequence).Should().Equal(5, 6);
+    }
+
+    [Theory]
+    [InlineData(StreamReplay.None, new long[] { 4 })]
+    [InlineData(StreamReplay.Latest, new long[] { 3, 4 })]
+    [InlineData(StreamReplay.Available, new long[] { 1, 2, 3, 4 })]
+    public async Task Resume_WithAPositionOfAnotherHub_IsAnsweredAsANewSubscriber(StreamReplay replay, long[] expected) {
+        // The hub of another node, or of this one before it restarted: further along, so its number would skip everything here.
+        var elsewhere = new StreamHub<int>(new StreamHubOptions { ReplayCapacity = 16 });
+        for (var i = 1; i <= 5000; i++) await elsewhere.PublishAsync(i, TestToken);
+
+        var hub = new StreamHub<int>(new StreamHubOptions { ReplayCapacity = 16 });
+        for (var i = 1; i <= 3; i++) await hub.PublishAsync(i, TestToken);
+
+        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions {
+            Replay = replay, ResumeAfter = elsewhere.LastPosition
+        });
+        await hub.PublishAsync(4, TestToken);
+        hub.Complete();
+
+        var items = await Collect(subscription);
+        items.Select(static i => i.Sequence).Should().Equal(expected);
+        items.Should().OnlyContain(i => i.Position.Hub != elsewhere.LastPosition.Hub, "the reader sees that the stream is another one");
+    }
+
+    [Fact]
+    public async Task Resume_AfterThePositionOfAnEmptyHub_DeliversEverythingPublishedSince() {
+        var hub = new StreamHub<int>(new StreamHubOptions { ReplayCapacity = 16 });
+        var before = hub.LastPosition;
+        before.Sequence.Should().Be(0);
+        for (var i = 1; i <= 3; i++) await hub.PublishAsync(i, TestToken);
+
+        var subscription = hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = before });
+        hub.Complete();
+
+        (await Collect(subscription)).Select(static i => i.Sequence).Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public void Position_HasOneTextForm_ThatReadsBack() {
+        var position = new StreamPosition(0x1f, 42);
+
+        position.ToString().Should().Be("000000000000001f-42");
+        StreamPosition.TryParse("000000000000001f-42", out var read).Should().BeTrue();
+        read.Should().Be(position);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("42")]
+    [InlineData("000000000000001f")]
+    [InlineData("000000000000001f-")]
+    [InlineData("000000000000001f--1")]
+    [InlineData("000000000000001f- 1")]
+    [InlineData("000000000000001f-1x")]
+    [InlineData("000000000000001g-1")]
+    [InlineData("1f-1")]
+    [InlineData("000000000000001f-99999999999999999999")]
+    public void Position_OfAnotherText_IsNone(string? text) {
+        StreamPosition.TryParse(text, out var position).Should().BeFalse();
+        position.Should().Be(default(StreamPosition));
+    }
+
+    [Fact]
+    public void Spec0157_FR020_InJson_APositionIsItsText_BecauseJavaScriptRoundsTheHub() {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var item = new StreamItem<int>(new StreamPosition(5782904893498234234, 17), 1);
+
+        var json = JsonSerializer.Serialize(item, options);
+
+        json.Should().Be("""{"position":"5041015c8ad4957a-17","value":1,"sequence":17}""");
+        JsonSerializer.Deserialize<StreamItem<int>>(json, options).Should().Be(item);
+    }
+
+    [Theory]
+    [InlineData("17")]
+    [InlineData("\"17\"")]
+    [InlineData("null")]
+    [InlineData("""{"hub":1,"sequence":17}""")]
+    public void InJson_AnythingElse_IsNoPosition(string json) {
+        var options = new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+
+        var read = () => JsonSerializer.Deserialize<StreamPosition>(json, options);
+
+        read.Should().Throw<JsonException>();
     }
 
     [Fact]
@@ -174,7 +263,7 @@ public sealed class StreamHubTests {
 
         var act = async () => await Collect(subscription);
         (await act.Should().ThrowAsync<StreamLaggedException>())
-            .WithMessage("*ResumeAfterSequence*");
+            .WithMessage("*ResumeAfter*");
         hub.SubscriberCount.Should().Be(0);
     }
 
@@ -275,6 +364,10 @@ public sealed class StreamHubTests {
         await foreach (var item in subscription.WithCancellation(TestToken)) items.Add(item);
 
         items.Should().Equal("greeting", "live");
+    }
+
+    private static StreamPosition At<T>(StreamHub<T> hub, long sequence) {
+        return hub.LastPosition with { Sequence = sequence };
     }
 
     private static async Task<List<StreamItem<T>>> Collect<T>(IAsyncEnumerable<StreamItem<T>> source) {

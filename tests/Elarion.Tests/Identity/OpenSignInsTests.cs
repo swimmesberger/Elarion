@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Identity;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -240,19 +242,19 @@ public sealed class OpenSignInsTests {
     [Fact]
     public async Task ItListensOnlyOnceItRuns_AndThenAlsoForWhatOpenedBefore() {
         // Listening costs a database connection, and nobody would read what a list hears that does not run.
-        var relay = new CountingRelay();
-        await using var provider = Services(new SignInScript()).AddSingleton<ISignInRelay>(relay).BuildServiceProvider();
+        var hints = new CountingHints();
+        await using var provider = Services(new SignInScript()).ReplaceNodeHints(hints).BuildServiceProvider();
         var signIns = provider.GetRequiredService<OpenSignIns>();
         using var before = await signIns.OpenAsync(SignInScript.Person("me"), "thing", Ct);
-        relay.Listeners.Should().Be(0);
+        hints.Listeners.Should().Be(0);
 
         await signIns.StartAsync(Ct);
-        relay.Listeners.Should().Be(1);
+        hints.Listeners.Should().Be(1);
         using var after = await signIns.OpenAsync(SignInScript.Person("other"), "thing", Ct);
-        relay.Listeners.Should().Be(1);
+        hints.Listeners.Should().Be(1);
         await signIns.StopAsync(Ct);
 
-        relay.Listeners.Should().Be(0);
+        hints.Listeners.Should().Be(0);
     }
 
     [Fact]
@@ -307,23 +309,6 @@ public sealed class OpenSignInsTests {
         }
     }
 
-    private sealed class CountingRelay : ISignInRelay, IAsyncDisposable {
-        public int Listeners { get; private set; }
-
-        public void Send(string userId) {
-        }
-
-        public IAsyncDisposable Listen(ISignInRelayListener listener) {
-            Listeners++;
-            return this;
-        }
-
-        public ValueTask DisposeAsync() {
-            Listeners--;
-            return ValueTask.CompletedTask;
-        }
-    }
-
     private sealed class FailingTenants : ITenantResolver {
         public bool Fails { get; set; } = true;
 
@@ -370,6 +355,33 @@ public sealed class OpenSignInsTests {
         }
 
         public void Dispose() {
+        }
+    }
+
+    private sealed class CountingHints : INodeHints, IAsyncDisposable {
+        public int Listeners { get; private set; }
+
+        public bool ReachesOtherNodes => true;
+
+        public void Send(string channel, string text) {
+        }
+
+        public Task SendAsync(string channel, string text, Task<bool>? commit = null) {
+            return Task.CompletedTask;
+        }
+
+        public IAsyncDisposable Listen(string channel, INodeHintListener listener) {
+            Listeners++;
+            return this;
+        }
+
+        public ValueTask<bool> CatchUpAsync(CancellationToken cancellationToken = default) {
+            return ValueTask.FromResult(true);
+        }
+
+        public ValueTask DisposeAsync() {
+            Listeners--;
+            return ValueTask.CompletedTask;
         }
     }
 }

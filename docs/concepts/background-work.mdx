@@ -30,8 +30,9 @@ it survives a crash, and how often it happens when several nodes run.
   model or a copy elsewhere: append to a **journal**.
 - "Do this every night", or "every fifteen minutes", once for the application: a job with a **schedule**.
 - "Each process keeps something of its own up to date": a **node timer**.
-- "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example dropping a cache
-  entry of this process.
+- "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example telling a metric
+  or a log how much was sold.
+- "Every process that keeps this in memory has to drop it now": a [**hint**](/docs/capabilities/node-hints).
 - "Do this, then wait for that, then do the next thing, and take it all back if it fails": a **workflow** (see
   [Workflow or a job that enqueues a job](#workflow-or-a-job-that-enqueues-a-job)).
 - "This thing has a key and rules between its calls, and it acts by itself when its time comes", such as a pickup
@@ -69,7 +70,7 @@ afterwards.
 | What you write | An instruction: "tell the ledger" | A fact: "an invoice was created" | A callback |
 | Who runs it | One handler, which the caller names | Every consumer of the event, in any module; the publisher knows none of them | The process that handled the request |
 | Survives a crash | Yes | Yes | No |
-| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]`, a method and an actor at least once | At most once |
+| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Per consumer as for a job: database work of a handler once; `[NoTransaction]` and a method at least once | At most once |
 | Due later, or after a delay | Yes | No | No |
 | One at a time per thing | `[JobKey]` | No | No |
 | Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
@@ -152,7 +153,7 @@ deployment would stall.
 | Ping the connections this process holds | `[NodeTimer]` | No other process can. |
 | Look every five seconds whether a row is waiting | Job, enqueued by whoever writes the row | The clock is only a substitute for the action. |
 | Warm a cache once at the start | A hosted service | It does not repeat. |
-| Drop this process's cached price list after a change | After-commit work | Losing it costs a stale read, and other nodes need their own signal anyway. |
+| Drop a cached price list after a change | A [hint](/docs/capabilities/node-hints), sent with the commit | It reaches every node that keeps the list, and a rollback sends none. After-commit work reaches this process only. |
 
 The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing#durable-work-one-example-per-layer)
 has one of each in code: the handover of an unpaid invoice as a job, the overdue flags on a schedule, receipt OCR in queues by customer
@@ -292,7 +293,7 @@ Each row has its own transaction, its own retries and its own error.
 a crash, and one bad row that fails the whole night's run.
 
 Where one job must keep the loop, because the rows are many, small and need no retry of their own, make it
-`[NoTransaction]` and call `RunEachInTransactionAsync` on the injected `IUnitOfWork` (or on the `DbContext`). It gives each
+`[NoTransaction]` and call `RunEachInTransactionAsync` on the injected `IUnitOfWork`. It gives each
 row its own transaction, logs and counts the ones that fail, and goes on; it refuses to run inside a transaction, so a job
 without `[NoTransaction]` cannot use it:
 
@@ -487,7 +488,7 @@ runs at least once, so its one write must replace the result of an earlier attem
 | --- | --- |
 | change several rows together | one command |
 | let other modules react to a fact | an integration event |
-| have an actor hear of its events in order | a journal, and [`[ConsumeJournal]` on its method](/docs/concepts/actors/integrations#events-in-order) |
+| handle the events of one thing in order | [a journal with a key](/docs/capabilities/events/backends#events-in-order) and a `[ConsumeJournal]` handler |
 | list, join or report on it, also when it has a status | a table and commands |
 | keep live state in memory per key, which may be lost | an [actor](/docs/concepts/actors) |
 

@@ -94,6 +94,7 @@ public sealed class ErrorUnionPipelineStagesTests {
         var driver = CSharpGeneratorDriver.Create(
                 new DeclaredErrorGenerator(),
                 new HandlerRegistrationGenerator(),
+                new ModuleServiceRegistrationGenerator(),
                 new ModuleDefaultServicesGenerator())
             .WithUpdatedParseOptions(parseOptions);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics, Ct);

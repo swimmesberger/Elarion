@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
+using Elarion.EntityFrameworkCore.Authorization;
 using Xunit;
 
 namespace Elarion.Tests.Authorization;

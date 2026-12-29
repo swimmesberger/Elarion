@@ -30,9 +30,13 @@ namespace Elarion.Sql;
 /// </para>
 /// <para>
 /// The method refuses a unit of work that is open already, which the items would share. Inside a command handler that
-/// runs in a transaction, dispatch one command per item through <c>IHandlerSender</c> instead. What the enlisted EF Core
-/// contexts track is discarded after every item. A handler that writes through a context calls the context's
-/// <c>RunEachInTransactionAsync</c> (<c>Elarion.EntityFrameworkCore.UnitOfWork</c>), which also refuses unsaved changes.
+/// runs in a transaction, dispatch one command per item through <c>IHandlerSender</c> instead.
+/// </para>
+/// <para>
+/// A handler that writes through an EF Core context on the session (<c>AddElarionDbContext</c>) uses this method too: each
+/// item's commit saves the context's changes. The method refuses to start while a context has unsaved changes, which the
+/// first item would commit. It discards what the contexts track before the first item and after every item, so an entity
+/// loaded before the list is detached and an item reads its rows afresh.
 /// </para>
 /// <para>
 /// The method suits many small items that need no retry of their own: a failed item, also one whose transaction the
@@ -85,7 +89,9 @@ public static class UnitOfWorkEachInTransactionExtensions {
     /// <param name="logger">Receives one error per failed item.</param>
     /// <param name="ct">Stops the run before the next item, or inside the current one, which then rolls back.</param>
     /// <returns>How many items committed, were skipped and failed.</returns>
-    /// <exception cref="InvalidOperationException"><paramref name="unitOfWork"/> is open already.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="unitOfWork"/> is open already, or an EF Core context on the session has unsaved changes.
+    /// </exception>
     public static async Task<EachInTransactionResult> RunEachInTransactionAsync<TItem>(
         this IUnitOfWork unitOfWork,
         IEnumerable<TItem> items,
@@ -102,6 +108,11 @@ public static class UnitOfWorkEachInTransactionExtensions {
                 "RunEachInTransactionAsync opens one transaction per item, but the scope's unit of work already has " +
                 "one, which every item would share. Call it outside a transaction (a [NoTransaction] job or command, " +
                 "a query), or dispatch one command per item through IHandlerSender.");
+
+        if ((unitOfWork as SqlSession)?.PendingChanges() is { } pending)
+            throw new InvalidOperationException(
+                $"RunEachInTransactionAsync opens one transaction per item, and {pending} has unsaved changes, which the " +
+                "first item would commit. Save them before the list, or make them part of an item's work.");
 
         return await EachInTransaction.RunAsync(
             items,

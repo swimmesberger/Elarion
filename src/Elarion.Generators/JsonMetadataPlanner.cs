@@ -12,8 +12,7 @@ namespace Elarion.Generators;
 /// <para>
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
-/// <c>IIntegrationEvent</c>, <c>IClientEvent</c> and <c>IWebhookEvent</c> it declares, each entry type of its journals, the state behind each <c>IActorState&lt;T&gt;</c> an
-/// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
+/// <c>IIntegrationEvent</c>, <c>IClientEvent</c> and <c>IWebhookEvent</c> it declares, each entry type of its journals, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, the status and the configuration behind each <c>[DeviceKind]</c>, each
 /// <c>[ClientCall]</c> and <c>[ClientCommand]</c> with its result, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
@@ -53,7 +52,6 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _integrationEvent;
     private readonly INamedTypeSymbol? _clientEvent;
     private readonly INamedTypeSymbol? _webhookEvent;
-    private readonly INamedTypeSymbol? _actorState1;
     private readonly INamedTypeSymbol? _sqlRecord;
     private readonly INamedTypeSymbol? _sqlJson;
     private readonly INamedTypeSymbol? _settingDefinitions;
@@ -91,7 +89,6 @@ internal sealed class JsonMetadataPlanner {
         _integrationEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.Messaging.IIntegrationEvent");
         _clientEvent = compilation.GetTypeByMetadataName("Elarion.Abstractions.ClientEvents.IClientEvent");
         _webhookEvent = compilation.GetTypeByMetadataName(WebhookEventRegistrationGenerator.WebhookEventInterfaceMetadataName);
-        _actorState1 = compilation.GetTypeByMetadataName("Elarion.Actors.IActorState`1");
         _sqlRecord = compilation.GetTypeByMetadataName("Elarion.Sql.SqlRecordAttribute");
         _sqlJson = compilation.GetTypeByMetadataName("Elarion.Sql.SqlJsonAttribute");
         _settingDefinitions =
@@ -130,7 +127,7 @@ internal sealed class JsonMetadataPlanner {
 
     /// <summary>A type the framework serializes, where it comes from, and whether the build checks it.</summary>
     /// <param name="Type">The root type.</param>
-    /// <param name="Role">What it is to the site: request, response, item, event, actor state, stored JSON, setting.</param>
+    /// <param name="Role">What it is to the site: request, response, item, event, durable object state, stored JSON, setting.</param>
     /// <param name="Site">The declaration a diagnostic about it is reported on.</param>
     /// <param name="Checked">Whether <c>ELRPC016</c> checks it: false for a handler dispatched in process only.</param>
     public sealed record Root(ITypeSymbol Type, string Role, ISymbol Site, bool Checked);
@@ -226,7 +223,7 @@ internal sealed class JsonMetadataPlanner {
                             yield return new Root(signal.TypeArguments[0], "signal value", field, true);
             }
 
-            // What a device of the kind reports is stored as JSON (spec 0120), so it is checked like the state of an actor.
+            // What a device of the kind reports is stored as JSON (spec 0120), so it is checked like the state of a durable object.
             if (_deviceKindAttribute is not null && HasAttribute(type, _deviceKindAttribute))
                 foreach (var contract in type.AllInterfaces)
                     if (DeviceKindGenerator.IsKindInterface(contract))
@@ -251,13 +248,7 @@ internal sealed class JsonMetadataPlanner {
                         yield return new Root(result, "client command result", type, true);
             }
 
-            foreach (var constructor in type.InstanceConstructors)
-                foreach (var parameter in constructor.Parameters)
-                    if (parameter.Type is INamedTypeSymbol { TypeArguments.Length: 1 } state
-                        && Is(state.OriginalDefinition, _actorState1))
-                        yield return new Root(state.TypeArguments[0], "actor state", type, true);
-
-            // A durable object's state is stored as JSON between its calls (spec 0074), so it is checked like an actor's.
+            // A durable object's state is stored as JSON between its calls (spec 0074), so it is checked too.
             if (_durableObjectAttribute is not null && _durableContext2 is not null && HasAttribute(type, _durableObjectAttribute))
                 foreach (var constructor in type.InstanceConstructors)
                     foreach (var parameter in constructor.Parameters)

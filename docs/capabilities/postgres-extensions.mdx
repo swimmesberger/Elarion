@@ -8,7 +8,7 @@ reflex to add a second database, and with it a second connection string, a secon
 second thing that can be down. Elarion's positioning says otherwise: **a PostgreSQL extension changes
 what the one Postgres can do, not how many infrastructure pieces you run.** Adding
 [TimescaleDB](https://www.timescale.com/) or [pgvector](https://github.com/pgvector/pgvector) to your
-existing database is composition, exactly like the `UNLOGGED` L2 cache or `LISTEN/NOTIFY` fan-out —
+existing database is composition, exactly like the job queue or the `LISTEN/NOTIFY` between nodes —
 not scale-out
 ([ADR-0056](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0056-postgres-extensions-posture.md)).
 
@@ -48,22 +48,9 @@ var container = new PostgreSqlBuilder()
 
 Activation is schema, so it belongs in the same migration history as everything else:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```sql title="Migrations/V20260713090000__timescaledb.sql"
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## Combining extensions
 

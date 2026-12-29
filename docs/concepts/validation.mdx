@@ -225,7 +225,7 @@ reflection), registered through the module's gated `ConfigureDefaultServices` �
 The framework-owned `ValidationDecorator<TRequest, TResponse>` (`Elarion.Pipeline`) is
 auto-attached by the handler generator **just inside the feature gate** — the pipeline runs
 observability → audit → your `Outer` decorators → authorization → feature gate → **validation** → your `Admitted`
-decorators → cache invalidation → resilience → idempotency → transaction → your `Inner` decorators → handler (the
+decorators → resilience → idempotency → transaction → cache invalidation → your `Inner` decorators → handler (the
 full order is in [Decorator pipelines](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)) — for any
 handler whose request type graph carries validation attributes. Two consequences:
 
@@ -336,9 +336,6 @@ handle the conflict regardless.
   in the handler.
 </Callout>
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [SqlQuery("SELECT EXISTS (SELECT 1 FROM clients WHERE owner_id = @ownerId AND email = @email)")]
 private static partial SqlQuery<bool> EmailTaken(string ownerId, string email);
@@ -360,31 +357,6 @@ public async ValueTask<Result<Response>> HandleAsync(Command command, Cancellati
     // ...
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-    // Cross-field rule: field-keyed so the client can bind it to the input.
-    if (command.ValidFrom > command.ValidTo) {
-        return AppError.Validation("Invalid validity range.", new Dictionary<string, string[]> {
-            ["validTo"] = ["Must be on or after validFrom."],
-        });
-    }
-
-    // Database-backed rule: checked inside the transaction, backed by a unique constraint.
-    var exists = await db.Clients.AnyAsync(c => c.OwnerId == user.UserId && c.Email == command.Email, ct);
-    if (exists) {
-        return AppError.Conflict($"A client with email {command.Email} already exists.");
-    }
-
-    // ...
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 The `AppError.Validation(message, fieldErrors)` overload produces the same field-keyed error shape as
 tier 1, so tier-2 failures render identically on every transport. A rule shared by several handlers

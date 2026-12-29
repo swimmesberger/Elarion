@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Coordination;
 using Elarion.ClientCommands;
 
 namespace Elarion.Devices;
@@ -96,12 +97,9 @@ internal interface IDeviceLinkStore {
     ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken);
 }
 
-/// <summary>Wakes the links of this node.</summary>
-internal sealed class DeviceLinkWakes {
-    /// <summary>Set by the one <see cref="DeviceLinks"/>.</summary>
-    public Action<string>? Woken { get; set; }
-
+/// <summary>Wakes the link of a device, on whichever node it is.</summary>
+internal sealed class DeviceLinkWakes(INodeHints hints) {
     public void Wake(string deviceId) {
-        Woken?.Invoke(deviceId);
+        hints.Send(DeviceLinks.Channel, DeviceLinks.WakeHint(deviceId));
     }
 }

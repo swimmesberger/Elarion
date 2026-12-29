@@ -19,9 +19,6 @@ confirmed, so it commits only that outcome
 The request carries two members, the outcome type stamps a fingerprint, and the handler is an ordinary command that
 makes its decision inside the transaction:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 using Elarion.Abstractions;
 using Elarion.Abstractions.Previews;
@@ -62,46 +59,6 @@ public sealed partial class ImportStatement(ISqlSession db)
 
 An inserted booking is visible to the next statement, so a reference that occurs twice in one import is held back the
 second time.
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions;
-using Elarion.Abstractions.Previews;
-
-[Operation("banking.imports.commit")]
-public sealed class ImportStatement(BankingDbContext db)
-    : IHandler<ImportStatement.Command, Result<ImportStatement.Outcome>> {
-
-    // Defaults make both members optional on the wire: an ordinary call sends neither.
-    public sealed record Command(Guid StatementId, bool Preview = false, string? PreviewFingerprint = null)
-        : IPreviewableRequest;
-
-    public sealed record Outcome(IReadOnlyList<RowDecision> Rows, int NewCount, int HeldBackCount)
-        : IPreviewOutcome<Outcome> {
-        public string? PreviewFingerprint { get; init; }
-
-        public Outcome WithPreviewFingerprint(string? fingerprint) => this with { PreviewFingerprint = fingerprint };
-    }
-
-    public async ValueTask<Result<Outcome>> HandleAsync(Command command, CancellationToken ct) {
-        var rows = await db.StatementRows.Where(r => r.StatementId == command.StatementId)
-            .OrderBy(r => r.Position).ToListAsync(ct);
-        var decisions = new List<RowDecision>();
-        foreach (var row in rows) {
-            var duplicate = await db.Bookings.AnyAsync(b => b.Reference == row.Reference, ct);
-            if (!duplicate) db.Bookings.Add(Booking.From(row)); // the real write, previewed or not
-            decisions.Add(new RowDecision(row.Position, duplicate ? "heldBack" : "new"));
-        }
-
-        return new Outcome(decisions, decisions.Count(d => d.Kind == "new"), decisions.Count(d => d.Kind == "heldBack"));
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 There is no `if (command.Preview)` around the database writes: the preview *is* the commit, rolled back. The
 generator attaches the preview decorator to every handler whose request implements `IPreviewableRequest`; a response
@@ -164,11 +121,9 @@ The preview rolls back the **database transaction**. Everything enlisted in it g
 jobs, messages and integration events (in the journal, or buffered by the in-memory tier), PostgreSQL blob commits, settings
 writes and the [audit](/docs/concepts/auditing) success record. Anything outside it stays done:
 
-- **Client events** are broadcast when they are published. They are re-query hints, so a preview's event only makes
+- **Client events** are sent when they are published. They are re-query hints, so a preview's event only makes
   clients re-read unchanged data; harmless, but publish them as integration events or skip them when `Preview` is set
   if the noise matters.
-- **Cache invalidation** (`[CacheInvalidate]`) runs after a successful result, preview or not. It only costs a
-  re-computation.
 - **External calls** — a payment provider, an e-mail, an Azure blob commit, an HTTP request — happen for real. Check
   `command.Preview` and skip them, or better, move them into a job or behind an integration event, which rolls back with
   the preview.
@@ -176,7 +131,7 @@ writes and the [audit](/docs/concepts/auditing) success record. Anything outside
 ## Requirements and composition
 
 A preview needs a unit of work whose rollback really discards writes. `IUnitOfWork.SupportsRollback` says so; it is
-fail-closed (`false` by default), and the SQL session, the unit of work of both host tiers (`AddElarionPostgreSql`,
+fail-closed (`false` by default), and the SQL session, the unit of work (`AddElarionPostgreSql`,
 `AddElarionSqlite`), sets it. Without one — no unit of work registered, or only the in-memory no-op default — a preview or a fingerprinted
 commit answers `500`/`Internal`, code `preview.unsupported`, and the handler never runs. A preview can never commit.
 

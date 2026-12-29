@@ -5,11 +5,7 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Actors;
-using Elarion.Actors.PostgreSql;
 using Elarion.Auditing.PostgreSql;
-using Elarion.Caching;
-using Elarion.Caching.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Jobs;
@@ -26,7 +22,6 @@ using Elarion.WebPush;
 using Elarion.WebPush.Sql;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -105,9 +100,8 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
     }
 
-    // ADR-0160's table: the jobs, idempotency keys and the audit trail are the tenant's, actor snapshots the catalog's
-    // (ADR-0166); the cache's second level is no store of either, and its one table would put tenants' results in the
-    // catalog.
+    // ADR-0160's table: the jobs, idempotency keys and the audit trail are the tenant's. The cached results are in no store:
+    // they are in the memory of each node (ADR-0301).
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -119,7 +113,6 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 else e.UsePostgreSql("Host=unused;Database=app");
             },
             static e => {
-                Use(e, ElarionCapability.Caching);
                 Use(e, ElarionCapability.Auditing);
                 Use(e, ElarionCapability.Idempotency);
                 Use(e, ElarionCapability.Transactions);
@@ -127,15 +120,11 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 MessagingJournalsPackageDefaults.Register(e);
                 PostgreSqlIdempotencyPackageDefaults.Register(e);
                 PostgreSqlAuditingPackageDefaults.Register(e);
-                PostgreSqlActorsPackageDefaults.Register(e);
-                CachingPackageDefaults.Register(e);
-                PostgreSqlCachingPackageDefaults.Register(e);
             });
         Plan(builder.Services);
 
         using var host = builder.Build();
 
-        host.Services.GetService<IActorSnapshotStore>().Should().NotBeNull();
         await using (var scope = host.Services.CreateAsyncScope()) {
             scope.ServiceProvider.GetService<IHandlerCache>().Should().NotBeNull();
             scope.ServiceProvider.GetService<IIntegrationEventBus>().Should().NotBeNull();
@@ -151,18 +140,12 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             ["Elarion.Queues"] = MigrationStore.Tenant,
             ["Elarion.Journals"] = MigrationStore.Tenant,
             ["Elarion.Idempotency"] = MigrationStore.Tenant,
-            ["Elarion.Auditing"] = MigrationStore.Tenant,
-            ["Elarion.Actors"] = MigrationStore.Catalog
+            ["Elarion.Auditing"] = MigrationStore.Tenant
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog"],
-                    "only the tenant catalog, the actor snapshots and the jobs, messages and entries of the whole application belong to no tenant here");
-            builder.Services.Should().NotContain(static d => d.ServiceType == typeof(IDistributedCache),
-                "a tenant's cached results do not belong in the catalog");
-        }
-        else {
-            builder.Services.Should().Contain(static d => d.ServiceType == typeof(IDistributedCache));
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog"],
+                    "only the tenant catalog and the jobs, messages and entries of the whole application belong to no tenant here");
         }
     }
 

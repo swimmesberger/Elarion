@@ -20,7 +20,7 @@ Builds [spec 0161](0161-stored-work-a-build-cannot-read.md) on
 - `src/Elarion.Jobs`, `src/Elarion.DurableObjects`: a layer over the queue, which only gives its own code to the end.
 - `src/Elarion.Journals`: an entry that cannot be read goes to the private queue of its consumer, with the later ones of its
   key. The position moves on.
-- `src/Elarion.Messaging.Journals`: a consumer that names a role by the event reads it in `OpenAsync`, so the same rule holds.
+- `src/Elarion.Messaging.Journals`: an event is read when its delivery runs, which is a message of a queue, so the same rule holds.
 - `src/Elarion.Workflows`: a third cause of a mismatch, `InputUnreadable`, with the existing stall. When a stalled run is tried
   again does not change.
 - `src/Elarion.Abstractions`: `UnreadablePayloadException` in `Serialization`, public because the packages above share it.

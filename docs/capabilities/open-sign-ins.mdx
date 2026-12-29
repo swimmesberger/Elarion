@@ -21,9 +21,10 @@ For all but the last there is nothing to register or call: the checks come with 
   [client events](/docs/capabilities/events/client-events) stream, the answers of
   [stream handlers](/docs/capabilities/transports/server-streaming) and [journals](/docs/capabilities/journals#reading-it-as-a-stream),
   [ordered streams](/docs/capabilities/events/streams), and gRPC server streaming.
-- **When:** within a second of the change on every node that shares the PostgreSQL database. A notice between the nodes that is
-  lost, and a change nobody announces, such as an expiry, take up to a minute. Without PostgreSQL the second holds on the node
-  that made the change, and the minute on the others.
+- **When:** within a second of the change, on every node of a host that sets
+  [`Elarion:SeveralNodes`](/docs/capabilities/node-hints). A notice between the nodes that is lost, and a change nobody announces,
+  such as an expiry, take up to a minute. Without the setting the second holds on the node that made the change, and the minute on
+  the others.
 - **What the client sees:** a WebSocket is closed with `1008` `revoked`, a TCP peer sees its connection end, and gRPC answers
   `UNAUTHENTICATED`. A stream over HTTP breaks off, so an export never looks complete. The stream of client events ends as it does at
   the expiry of a token. The attempt to open a stream again is answered `401`, also when the host still accepts the cookie.
@@ -94,9 +95,6 @@ second type; a host that has roles does not start then.
 An application whose people sign in at a [proxy](/docs/capabilities/proxy-identity) or an identity provider, and that closes
 accounts in a table of its own, says so in one class:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 using Elarion.Abstractions.Identity;
 
@@ -111,28 +109,6 @@ public sealed class AccountCheck(ISqlSession db) : ISignInCheck {
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions.Identity;
-
-public sealed class AccountCheck(AppDbContext db) : ISignInCheck {
-    // Gets the principals of what is open, and returns those whose sign-in no longer holds.
-    public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(
-        IReadOnlyList<ClaimsPrincipal> principals, CancellationToken ct) {
-        var ids = principals.Select(p => p.FindFirstValue("sub")).OfType<string>().Distinct().ToArray();
-        var closed = await db.Accounts
-            .Where(account => account.ClosedAt != null && ids.Contains(account.UserId))
-            .Select(account => account.UserId).ToListAsync(ct);
-        return principals.Where(p => closed.Contains(p.FindFirstValue("sub"))).ToArray();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ```csharp
 builder.Services.AddElarionSignInCheck<AccountCheck>();
@@ -152,9 +128,6 @@ builder.Services.AddElarionSignInCheck<AccountCheck>();
 
 Without a word the check notices within a minute. The command that closes an account makes it a second:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation, RequirePermission("accounts", "close")]
 public sealed class CloseAccount(ISqlSession db, ISignIns signIns, TimeProvider time)
@@ -168,27 +141,6 @@ public sealed class CloseAccount(ISqlSession db, ISignIns signIns, TimeProvider 
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation, RequirePermission("accounts", "close")]
-public sealed class CloseAccount(AppDbContext db, ISignIns signIns, TimeProvider time)
-    : IHandler<CloseAccount.Command, Result> {
-    public sealed record Command(string UserId);
-
-    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        var account = await db.Accounts.SingleAsync(account => account.UserId == command.UserId, ct);
-        account.ClosedAt = time.GetUtcNow();
-        await signIns.ChangedAsync(command.UserId, ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 `ChangedAsync` makes every node ask all checks again about what that user id has open. It takes effect once the handler has
 committed, and not at all when the handler fails. It ends nothing by itself, so a call too many costs a read. In a unit of

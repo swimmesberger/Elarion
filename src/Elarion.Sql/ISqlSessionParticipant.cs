@@ -46,9 +46,18 @@ public interface ISqlSessionParticipant {
     ValueTask SavepointAsync(SqlSavepointAction action, string name, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The transaction rolled back and the unit of work is about to run again from its first read (ADR-0147): discard
-    /// what the participant still holds from the failed run (an EF Core context forgets the entities it tracked, which
-    /// the rollback left in their changed state). Called outside a transaction; the default holds nothing.
+    /// What the participant holds that is not written yet, as a name for an error message (an EF Core context with unsaved
+    /// changes answers its type's name), or <see langword="null"/> when it holds nothing. A run with one transaction per
+    /// item asks before the first one, because that item would commit it. A cached query asks too, and then runs its
+    /// handler, whose reads may contain what is held (ADR-0301). The default holds nothing.
+    /// </summary>
+    string? PendingChanges => null;
+
+    /// <summary>
+    /// Discard what the participant holds from before (an EF Core context forgets the entities it tracks), so the work
+    /// that follows reads afresh: the transaction rolled back and the unit of work is about to run again from its first
+    /// read (ADR-0147), or a run with one transaction per item starts or ended an item. Called outside a transaction; the
+    /// default holds nothing.
     /// </summary>
     ValueTask ResetAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }

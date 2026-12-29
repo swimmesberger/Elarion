@@ -8,12 +8,15 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-08)
 - Date: 2026-12-08
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (actor snapshots, and with them their place in the
+  catalog, go)
 - Amends: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (its "What is not built"),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) (actor snapshots, settings change
   notifications and the in-memory bus, and its rejected alternative "Actor snapshots in the catalog")
 - Related: [ADR-0047](0047-actor-state-snapshotting.md) (actor snapshots), [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)
   (the database commands), [ADR-0154](0154-test-support-and-required-data.md) (the test fixture),
   [ADR-0025](0025-distributed-scheduler-coordination.md) (the scale tier), [spec 0037](../../specs/0037-tenant-store-gaps.md)
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (a settings change in a tenant store is a hint sent after the commit)
 
 ## Context
 

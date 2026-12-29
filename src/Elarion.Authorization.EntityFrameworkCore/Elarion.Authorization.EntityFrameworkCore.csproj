@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion.EntityFrameworkCore\Elarion.EntityFrameworkCore.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

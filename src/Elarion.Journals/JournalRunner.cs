@@ -13,14 +13,13 @@ using Microsoft.Extensions.Options;
 namespace Elarion.Journals;
 
 /// <summary>Takes a slice of a consumer through its entries, call by call (ADR-0275, points 6, 7 and 17).</summary>
-/// <param name="roles">The roles this process holds.</param>
 /// <param name="options">The options of the journals.</param>
 /// <param name="time">The host's clock.</param>
 /// <param name="logger">The worker's logger.</param>
 /// <param name="stopping">Cancelled when a stopping host does not wait for its handlers any longer.</param>
 /// <param name="report">Told of every call once its entries are done or failed, for the test support.</param>
-internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsOptions> options, TimeProvider time, ILogger logger,
-    CancellationToken stopping, Action<JournalCallReport>? report = null) {
+internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, TimeProvider time, ILogger logger, CancellationToken stopping,
+    Action<JournalCallReport>? report = null) {
     // After so many entries that failed alone, with no success between them, the consumer waits before each next one: the
     // cause is not in the entries.
     internal const int LoneFailuresBeforeWaiting = 3;
@@ -56,7 +55,7 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         var failed = slice.FailedKeys = slice.HasFailed
             ? await store.FailedKeysAsync(slice, entries, stopping).ConfigureAwait(false)
             : new HashSet<string>(StringComparer.Ordinal);
-        var passedOn = await ElsewhereAsync(store, consumer.Descriptor, entries, failed).ConfigureAwait(false);
+        var passedOn = new HashSet<long>();
         // Where the calls of a batch that failed end, the nearest on top.
         var ends = new Stack<int>();
         for (var from = 0; from < entries.Count;) {
@@ -148,25 +147,6 @@ internal sealed class JournalRunner(WorkerRoles roles, IOptionsMonitor<JournalsO
         var at = from;
         while (!ReferenceEquals(entries[at], next)) at++;
         return at;
-    }
-
-    // The numbers of the entries for a role that another node holds; their keys count as failed. Decided once for the page, so
-    // the entries of a key stay together when the role changes hands meanwhile.
-    private async Task<HashSet<long>> ElsewhereAsync(JournalStoreWorker store, JournalConsumerDescriptor consumer, IReadOnlyList<EntryRow> entries,
-        HashSet<string> failed) {
-        HashSet<long> found = [];
-        if (consumer.RoleOf is null) return found;
-
-        await using var scope = store.Scopes.CreateAsyncScope();
-        foreach (var entry in entries) {
-            using var tenant = TenantLabel.Enter(scope.ServiceProvider, entry.TenantId);
-            if (roles.MayRun(JournalPrivateQueues.RoleOf(scope.ServiceProvider, consumer, entry))) continue;
-
-            found.Add(entry.Number);
-            if (JournalPrivateQueues.KeyOf(consumer, entry, failed) is { } key) failed.Add(key);
-        }
-
-        return found;
     }
 
     // The entries the handler gets. The private queue gets the others: those that are passed on, and the later ones of a key that

@@ -120,6 +120,16 @@ public sealed record SchemaObjectName(string? Schema, string Name) {
     }
 }
 
+/// <summary>A column named by its table and its name.</summary>
+/// <param name="Table">The table.</param>
+/// <param name="Name">The column's name.</param>
+public sealed record SchemaColumnName(SchemaObjectName Table, string Name) {
+    /// <inheritdoc />
+    public override string ToString() {
+        return Table + "." + Name;
+    }
+}
+
 /// <summary>What <see cref="IMigrationDatabaseTools.DescribeAsync"/> leaves out.</summary>
 public sealed record SchemaDescribeOptions {
     /// <summary>
@@ -151,6 +161,14 @@ public sealed record SchemaDumpOptions {
 
     /// <summary>The plan's history tables, as <see cref="SchemaDescribeOptions.ExcludedHistories"/> names them.</summary>
     public IReadOnlyList<MigrationHistoryLocation> ExcludedHistories { get; init; } = [];
+
+    /// <summary>
+    /// Columns of tables the script leaves out, as the database names them: the script adds each with
+    /// <c>ALTER TABLE … ADD COLUMN</c>, in the order given and before the first object that may read it, with its type,
+    /// its default and its <c>NOT NULL</c> as the catalog holds them. <c>db dump --adopted</c> names the application's own
+    /// columns on a table that a store's stream creates.
+    /// </summary>
+    public IReadOnlyList<SchemaColumnName> AddedColumns { get; init; } = [];
 
     /// <summary>
     /// The dump tool's command line, program first, when it is not the provider's default (PostgreSQL:

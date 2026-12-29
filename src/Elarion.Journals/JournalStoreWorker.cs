@@ -29,6 +29,8 @@ internal sealed class JournalStoreWorker {
     // Positions that moved over entries of other slices only are written after so many polls' time.
     private const int PersistAfterPolls = 5;
     internal static readonly TimeSpan UpkeepInterval = TimeSpan.FromMinutes(1);
+    // A part takes entries for hours at least, so the only worker need not look for its end every minute.
+    internal static readonly TimeSpan UpkeepWhileResting = TimeSpan.FromMinutes(5);
 
     private readonly StoreDialect _sql;
     private readonly JournalTables _tables;
@@ -53,8 +55,13 @@ internal sealed class JournalStoreWorker {
     private volatile bool _crashed;
     private volatile bool _reassign = true;
     private volatile bool _alone;
+    // Until a renewal says so, there may be other workers.
+    private volatile bool _only;
+    private readonly NextLook _nextLook;
     private long _assignedAt;
     private long _persistedAt = Stopwatch.GetTimestamp();
+    private long _movedAt;
+    private long _failuresAskedAt;
     private int _turn;
     private int _resets;
 
@@ -73,6 +80,7 @@ internal sealed class JournalStoreWorker {
         _hints = hints;
         _logger = logger;
         _classifiers = classifiers;
+        _nextLook = new NextLook(time, () => options.CurrentValue.LongestRest);
         var journals = catalog.Consumers.Select(static consumer => consumer.Journal).Distinct(StringComparer.Ordinal)
             .ToDictionary(static name => name, static name => new WatchedJournal(name), StringComparer.Ordinal);
         _journals = [.. journals.Values];
@@ -80,7 +88,7 @@ internal sealed class JournalStoreWorker {
         if (sql.IsPostgreSql) return;
 
         _turns = new WriterTurns(scopes, tables.W, () => Lease.Id, () => Options.LeaseDuration,
-            () => _consumers.Sum(static consumer => consumer.Slices.Count(static slice => slice is { Busy: true })), () => {
+            () => BusyCount, () => {
                 _reassign = true;
                 hints.WakeOwn(key);
             }, logger);
@@ -104,11 +112,29 @@ internal sealed class JournalStoreWorker {
     /// <summary>Whether no call may start now, because another worker needs the SQLite file.</summary>
     public bool Yields => _turns is { Yields: true };
 
+    /// <summary>
+    /// Whether this worker is the only one and nobody else writes to its store as far as it knows (ADR-0322): the host is not set
+    /// up for several nodes, and no other worker is registered, not even one that died. It then looks when it is told, and now
+    /// and then all the same. On SQLite, whose file other processes share without a word, never.
+    /// </summary>
+    public bool Rests => _only && _sql.IsPostgreSql && !_hints.HasSeveralNodes;
+
+    /// <summary>
+    /// How often a node that runs no consumers lets old entries go. It registers no worker, so the setting alone decides.
+    /// </summary>
+    public TimeSpan UpkeepWithoutConsumers => _sql.IsPostgreSql && !_hints.HasSeveralNodes ? UpkeepWhileResting : UpkeepInterval;
+
+    /// <summary>How often it was this store's turn, whether the worker looked or not.</summary>
+    public int Turns { get; private set; }
+
     /// <summary>How often the worker looked into this store.</summary>
     public int Polls { get; private set; }
 
     /// <summary>How many slices it has, for the tests.</summary>
     internal int SliceCount => _consumers.Sum(static consumer => consumer.Slices.Count(static slice => slice is not null));
+
+    private int BusyCount => _consumers.Sum(static consumer => consumer.Slices.Count(static slice => slice is { Busy: true }));
+    private bool IsBusy => BusyCount > 0;
 
     private JournalsOptions Options => _options.CurrentValue;
     private TimeSpan RenewalInterval => Options.LeaseDuration / 5;
@@ -120,19 +146,49 @@ internal sealed class JournalStoreWorker {
 
     /// <summary>
     /// Numbers what was appended, reads it, and answers the slices that have something to do: <paramref name="start"/> is
-    /// called for each until it says that no place is left.
+    /// called for each until it says that no place is left. A worker that <see cref="Rests"/> asks the database only when it was
+    /// <paramref name="told"/> to look; a slice whose hold is over starts all the same, because what it reads is known.
     /// </summary>
-    public async Task PollAsync(Func<WatchedSlice, EntryPage?, bool> start, CancellationToken ct) {
-        Polls++;
-        if (_resets != _database.Resets) await ForgetAsync(ct).ConfigureAwait(false);
-        await RegisterAsync(ct).ConfigureAwait(false);
-        if (_reassign || Stopwatch.GetElapsedTime(_assignedAt) > RenewalInterval) await AssignAsync(ct).ConfigureAwait(false);
-        await LookAsync(ct).ConfigureAwait(false);
-        if (_reassign) await AssignAsync(ct).ConfigureAwait(false); // Someone changed a consumer.
-        foreach (var journal in _journals)
-            if (journal.TailTo < journal.Last && HasSlices(journal)) await ReadTailAsync(journal, ct).ConfigureAwait(false);
-        Start(start);
-        if (Stopwatch.GetElapsedTime(_persistedAt) > Options.PollingInterval * PersistAfterPolls) await PersistAsync(ct).ConfigureAwait(false);
+    public async Task PollAsync(Func<WatchedSlice, EntryPage?, bool> start, bool told, CancellationToken ct) {
+        Turns++;
+        try {
+            if (_resets != _database.Resets) {
+                await ForgetAsync(ct).ConfigureAwait(false);
+                told = true;
+            }
+
+            await RegisterAsync(ct).ConfigureAwait(false);
+            if (_reassign || Stopwatch.GetElapsedTime(_assignedAt) > (Rests ? UpkeepInterval : RenewalInterval)) await AssignAsync(ct).ConfigureAwait(false);
+            if (told || !Rests || _nextLook.IsTime) {
+                Polls++;
+                _nextLook.Begin();
+                // The first look of a worker that begins to rest comes at once.
+                if (!Rests) _nextLook.Now();
+                await LookAsync(ct).ConfigureAwait(false);
+            }
+
+            if (_reassign) await AssignAsync(ct).ConfigureAwait(false); // Someone changed a consumer.
+            foreach (var journal in _journals)
+                if (journal.TailTo < journal.Last && HasSlices(journal)) await ReadTailAsync(journal, ct).ConfigureAwait(false);
+            Start(start);
+            if (IsTimeToPersist) await PersistAsync(false, ct).ConfigureAwait(false);
+        }
+        catch {
+            // What it was told is used up, and an assignment that failed would come again in a minute only.
+            _nextLook.Now();
+            if (Rests) _reassign = true;
+            throw;
+        }
+    }
+
+    // While entries keep coming, a worker that rests writes once a minute how far its slices passed over them, and otherwise when it
+    // is quiet, so nobody reads for long that a consumer is behind.
+    private bool IsTimeToPersist {
+        get {
+            var soon = Options.PollingInterval * PersistAfterPolls;
+            var since = Stopwatch.GetElapsedTime(_persistedAt);
+            return since > soon && (!Rests || since > UpkeepInterval || Stopwatch.GetElapsedTime(_movedAt) > soon);
+        }
     }
 
     // A test emptied the tables: the rows of this worker and its slices are gone, and the numbers begin again.
@@ -191,6 +247,7 @@ internal sealed class JournalStoreWorker {
 
             var (last, part) = row.Waits ? await StepAsync(journal.Name, ct).ConfigureAwait(false) : (row.LastNumber, row.Part);
             if (journal.Open?.Part != part) journal.Open = part is { } open ? (open, await FirstOfAsync(open, ct).ConfigureAwait(false)) : null;
+            if (journal.Last != last) _movedAt = Stopwatch.GetTimestamp();
             journal.Last = last;
         }
     }
@@ -241,7 +298,10 @@ internal sealed class JournalStoreWorker {
                     $"SELECT * FROM {_tables.E} WHERE part = {open.Part} AND number > {from} AND number <= {to} ORDER BY number", ct)
                 .ConfigureAwait(false);
             // An operator's reset or the end of the part may have come between; the numbers have no holes.
-            if (entries.Count != to - from) return;
+            if (entries.Count != to - from) {
+                _nextLook.Now();
+                return;
+            }
         }
 
         WarnOfUnknown(journal, entries);
@@ -500,11 +560,15 @@ internal sealed class JournalStoreWorker {
 
     // Writes where the slices stand that only passed over entries of others, so a new worker does not read them again and
     // old entries can go.
-    private async Task PersistAsync(CancellationToken ct) {
+    private async Task PersistAsync(bool everything, CancellationToken ct) {
         _persistedAt = Stopwatch.GetTimestamp();
         var ahead = _consumers.SelectMany(static consumer => consumer.Slices)
             .Where(static slice => slice is { Busy: false, LetGo: false } && slice.Seen > slice.Position).Select(static slice => slice!).ToArray();
         if (ahead.Length > 0) await WriteSeenAsync(Lease, ahead, false, ct).ConfigureAwait(false);
+        // Until it is known that nothing failed is left, a run asks for it, so this only saves that question.
+        if (!everything && Rests && Stopwatch.GetElapsedTime(_failuresAskedAt) < UpkeepInterval) return;
+
+        _failuresAskedAt = Stopwatch.GetTimestamp();
         foreach (var consumer in _consumers)
             if (consumer.Slices.Any(static slice => slice is { HasFailed: true, Busy: false })) await ForgetFailuresAsync(consumer, ct).ConfigureAwait(false);
     }
@@ -554,6 +618,11 @@ internal sealed class JournalStoreWorker {
     }
 
     // ---- Who has which slice ----------------------------------------------------------------------
+
+    /// <summary>The next round looks, whether the worker is told to or not.</summary>
+    public void LookNext() {
+        _nextLook.Now();
+    }
 
     /// <summary>The next look computes again which slices are this worker's.</summary>
     public void Reassign() {
@@ -705,7 +774,7 @@ internal sealed class JournalStoreWorker {
                          {_sql.LeaseClock(RenewalInterval)}, {_sql.LeaseClock(SilentAfter)}, {_sql.LeaseClock(Options.LeaseDuration)})
                  """), ct)
             .ConfigureAwait(false);
-        lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
+        lease.Renewed(Options.LeaseDuration, asked);
         return lease;
     }
 
@@ -717,12 +786,33 @@ internal sealed class JournalStoreWorker {
         await on.ExecuteAsync(Renewal(lease), ct).ConfigureAwait(false);
     }
 
+    // One that rests renews now and then only, and is silent for no one who comes meanwhile.
     private SqlStatement Renewal(WorkerLease lease) {
         return new SqlStatement(
             $"""
-             UPDATE {_tables.W} SET silent_from = {_sql.LeaseClock(SilentAfter)}, lease_until = {_sql.LeaseClock(Options.LeaseDuration)}
+             UPDATE {_tables.W} SET silent_from = {_sql.LeaseClock(Rests ? Options.LeaseDuration : SilentAfter)}, lease_until = {_sql.LeaseClock(Options.LeaseDuration)}
              WHERE id = {lease.Id}
              """);
+    }
+
+    // The renewal of a node that may be the only one: in the same statement it learns whether it is.
+    private async Task<bool> RenewAndLookAroundAsync(ISqlSession session, WorkerLease lease) {
+        var answer = (await session.QueryAsync<RenewalRow>(
+                $"""
+                 WITH me AS ({Renewal(lease)} RETURNING id)
+                 SELECT EXISTS (SELECT 1 FROM me) AS renewed, EXISTS (SELECT 1 FROM {_tables.W} w WHERE w.id <> {lease.Id}) AS others
+                 """, CancellationToken.None)
+            .ConfigureAwait(false))[0];
+        var had = _only;
+        _only = answer is { Renewed: true, Others: false };
+        if (had != _only) {
+            // Another one came and gets its slices, and nobody tells this node what it appends. Or the last other one went, and what
+            // it had must not wait for the next assignment of a worker that rests.
+            _reassign = true;
+            _hints.LookHere(Key);
+        }
+
+        return answer.Renewed;
     }
 
     // It goes on while the runs of a stopping host end, so their slices stay theirs.
@@ -732,17 +822,21 @@ internal sealed class JournalStoreWorker {
             if (ended.IsCancellationRequested) return;
 
             var lease = Lease;
+            // With nothing in hand every third round is enough.
+            if (Rests && !IsBusy && lease.CanWait(RenewalInterval)) continue;
+
             try {
                 var asked = Stopwatch.GetTimestamp();
                 var renewed = false;
                 // One whose runs have stopped is not renewed: its slices would stay with it and nobody would run them.
                 if (!lease.Lost.IsCancellationRequested) {
                     await using var scope = Scopes.CreateAsyncScope();
-                    renewed = await _sql.WriteLeaseAsync(scope.ServiceProvider, () => Renewal(lease), CancellationToken.None)
-                        .ConfigureAwait(false) > 0;
+                    renewed = _sql.IsPostgreSql && !_hints.HasSeveralNodes
+                        ? await RenewAndLookAroundAsync(SessionOf(scope), lease).ConfigureAwait(false)
+                        : await _sql.WriteLeaseAsync(scope.ServiceProvider, () => Renewal(lease), CancellationToken.None).ConfigureAwait(false) > 0;
                 }
 
-                if (renewed) lease.Renewed(Options.LeaseDuration, Stopwatch.GetElapsedTime(asked));
+                if (renewed) lease.Renewed(Options.LeaseDuration, asked);
                 else await StartAnewAsync(lease).ConfigureAwait(false);
             }
             catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
@@ -759,7 +853,8 @@ internal sealed class JournalStoreWorker {
         try {
             if (_lease != lost) return; // The loop heard of a reset and began anew already.
 
-            _logger.LogWarning("This node's lease on its journal consumers ended, so other nodes take them over; it starts anew.");
+            if (IsBusy) _logger.LogWarning("This node's lease on its journal consumers ended, so other nodes take them over; it starts anew.");
+            else _logger.LogDebug("This node's lease on its journal consumers ended while none ran; it starts anew.");
             await RenewAnewAsync(lost).ConfigureAwait(false);
         }
         finally {
@@ -785,6 +880,7 @@ internal sealed class JournalStoreWorker {
 
     // Only under _anew.
     private async Task RenewAnewAsync(WorkerLease lost) {
+        _only = false;
         lost.Lose();
         _lease = await NewLeaseAsync(CancellationToken.None).ConfigureAwait(false);
         _hints.TellOthers(Key);
@@ -795,12 +891,15 @@ internal sealed class JournalStoreWorker {
 
     // Not in the loop that starts the runs: dropping a part may wait for a reader.
     private async Task TendAsync(CancellationToken ended) {
+        long? tidied = null;
         while (true) {
             await Task.Delay(UpkeepInterval, ended).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (ended.IsCancellationRequested) return;
+            if (Rests && tidied is { } last && Stopwatch.GetElapsedTime(last) < UpkeepWhileResting) continue;
 
             try {
                 await TidyAsync(ended).ConfigureAwait(false);
+                tidied = Stopwatch.GetTimestamp();
             }
             catch (Exception ex) when (ended.IsCancellationRequested || StoreDialect.IsBusy(ex, _classifiers)) {
                 _logger.LogDebug(ex, "The upkeep of the journals ended early; the next round goes on.");
@@ -932,7 +1031,7 @@ internal sealed class JournalStoreWorker {
 
     /// <summary>Writes every position, so a test reads where the consumers stand.</summary>
     public Task FlushAsync(CancellationToken ct) {
-        return PersistAsync(ct);
+        return PersistAsync(true, ct);
     }
 
     // -----------------------------------------------------------------------------------------------

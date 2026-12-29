@@ -301,8 +301,9 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
 
     [Fact]
     public async Task FR016_ACommandWhoseHintWasLost_IsFoundInTheNextRound() {
-        await using var node = await CommandNode.StartAsync(
-            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.AddSingleton<ISqlHints, LostHints>()));
+        // No round before the node starts: one that is still running would find the second command.
+        await using var node = new CommandNode(
+            await fixture.CreateHostAsync(StoreHost.Sql, static services => services.ReplaceNodeHints(new LostHints())), true);
         await using var caller = new CommandCaller(node.Host.Services);
         var first = await caller.SendAsync(new UpdateKiosk("4.2"));
         await using var watch = new Watch(caller);
@@ -312,9 +313,39 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         await Task.Delay(300, Ct);
         watch.Commands.Should().Equal(first);
 
-        caller.Time.Advance(ClientCommandWatches.Interval);
+        await node.Watches.StartAsync(Ct);
 
         await watch.HasAsync(first, command);
+        var third = await caller.SendAsync(new UpdateKiosk("4.4"));
+        await caller.ReportAsync(command, ClientCommandState.Succeeded);
+
+        caller.Time.Advance(ClientCommandWatches.Interval);
+
+        await watch.HasAsync(first, command, third);
+    }
+
+    // ADR-0322: the round of the only node is long, so what waits behind a paused queue is looked for by its watcher.
+    [Fact]
+    public async Task OnTheOnlyNode_ACommandBehindAPausedQueue_ComesSoonAfterThatGoesOn() {
+        await using var node = await CommandNode.StartAsync(await fixture.CreateHostAsync(StoreHost.Sql,
+            static services => services.AddElarionNodeHints(static options => options.SeveralNodes = false)));
+        await using var caller = new CommandCaller(node.Host.Services);
+        var control = caller.Services.GetRequiredService<IQueueControl>();
+        await using var watch = new Watch(caller);
+        await control.PauseAsync("clients.command", "maintenance", Ct);
+        var command = await caller.SendAsync(new UpdateKiosk("4.2"));
+        await Task.Delay(300, Ct);
+        watch.Commands.Should().BeEmpty();
+        await control.ResumeAsync("clients.command", Ct);
+        var resumedAt = caller.Now;
+
+        await Eventually(() => {
+            caller.Time.Advance(TimeSpan.FromSeconds(1));
+            return watch.Commands.Count > 0;
+        });
+
+        watch.Commands.Should().Equal(command);
+        (caller.Now - resumedAt).Should().BeLessThan(ClientCommandWatches.OnlyNodeInterval / 2);
     }
 
     // The queue finds such a command a moment after its commit, and nothing tells the watcher.
@@ -519,6 +550,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
         services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddSeveralNodes();
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlClientCommands();
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
@@ -568,6 +600,42 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
             await call.Should().ThrowAsync<InvalidOperationException>().WithMessage("*in the store of a tenant*");
     }
 
+    // Without statistics PostgreSQL expects one row of any equality, so an index that begins with the queue costs what the primary
+    // key does, and it may read every command there is for the one it needs.
+    [Fact]
+    public async Task EachStep_ReadsOnlyTheCommandItIsAbout_WhileTheTableHasNoStatistics() {
+        const string table = "elarion_client_commands";
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        await using var caller = new CommandCaller(host.Services);
+        var command = await caller.SendAsync(new UpdateKiosk("4.2"));
+        await ExecuteAsync(host,
+            """
+            ALTER TABLE elarion_client_commands SET (autovacuum_enabled = false);
+            INSERT INTO elarion_client_commands (id, queue, principal_id, name, arguments, state, runs_for, created_at, expires_at)
+            SELECT gen_random_uuid(), queue, 'other-' || n, name, arguments, state, runs_for, created_at, expires_at
+            FROM elarion_client_commands, generate_series(1, 1000) n;
+            """);
+        await using var scope = host.CreateScope();
+        await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var (commands, inbox) = (scope.Get<IClientCommands>(), scope.Get<IClientCommandInbox>());
+
+        var read = new Dictionary<string, long> {
+            ["find"] = await RowsRead.OfAsync(scope.Session, table, async () => (await commands.FindAsync(command, Ct)).Should().NotBeNull()),
+            ["take"] = await RowsRead.OfAsync(scope.Session, table, async () =>
+                (await inbox.TakeAsync(caller.Principal, Ct))!.Id.Should().Be(command)),
+            ["run"] = await RowsRead.OfAsync(scope.Session, table, () => ReportAsync(ClientCommandState.Running)),
+            ["end"] = await RowsRead.OfAsync(scope.Session, table, () => ReportAsync(ClientCommandState.Succeeded))
+        };
+
+        await RowsRead.AssertNoStatisticsAsync(scope.Session, table);
+        read.Should().OnlyContain(static step => step.Value > 0 && step.Value < 20);
+
+        async Task ReportAsync(ClientCommandState state) {
+            (await inbox.ReportAsync(caller.Principal, new ClientCommandReport { Id = command, State = state }, Ct))
+                .Value!.State.Should().Be(state);
+        }
+    }
+
     private static async Task<Guid> SendAsync(StoreScope scope, CommandCaller to) {
         return (await scope.Get<IClientCommands>().SendAsync(to.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Value;
     }
@@ -586,20 +654,5 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(Ct);
-    }
-
-    private sealed class LostHints : ISqlHints {
-        public void Send(string channel, string name) {
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

@@ -1,5 +1,5 @@
 using AwesomeAssertions;
-using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -8,9 +8,10 @@ using Xunit;
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// Integration tests for <see cref="DbContextEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/> against
-/// real PostgreSQL: every item commits or rolls back on its own, a failing item is logged and neither stops the run
-/// nor leaks its tracked entities into the next item's save.
+/// <see cref="UnitOfWorkEachInTransactionExtensions.RunEachInTransactionAsync{TItem}"/> for a job that writes through a
+/// context on the SQL session, against real PostgreSQL: every item commits or rolls back on its own, a failing item is
+/// logged and neither stops the run nor leaks its tracked entities into the next item's save, and no item works on what
+/// the context tracked before the list (spec 0152, FR-005).
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFixture fixture)
@@ -27,8 +28,9 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         string[] ids = [NewId(), NewId(), NewId(), NewId()];
         var logger = new ErrorRecordingLogger();
 
-        await using var context = fixture.CreateContext();
-        var result = await context.RunEachInTransactionAsync(ids, async (id, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await session.UnitOfWork.RunEachInTransactionAsync(ids, async (id, ct) => {
             context.Widgets.Add(new WidgetRow { Id = id, Name = "item" });
             if (id == ids[1]) {
                 // Written inside the item's transaction, then the item fails: both must roll back.
@@ -58,8 +60,9 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         var leaked = NewId();
         var next = NewId();
 
-        await using var context = fixture.CreateContext();
-        var result = await context.RunEachInTransactionAsync([leaked, next], (id, _) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await session.UnitOfWork.RunEachInTransactionAsync([leaked, next], (id, _) => {
             if (id == leaked) {
                 // Added but never saved: without the clear, the next item's commit would insert it.
                 context.Widgets.Add(new WidgetRow { Id = leaked, Name = "leaked" });
@@ -83,9 +86,10 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         var after = NewId();
         var logger = new ErrorRecordingLogger();
 
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         // The same primary key twice: the second item's save violates the key.
-        var result = await context.RunEachInTransactionAsync([id, id, after], (item, _) => {
+        var result = await session.UnitOfWork.RunEachInTransactionAsync([id, id, after], (item, _) => {
             context.Widgets.Add(new WidgetRow { Id = item, Name = "dup" });
             return ValueTask.FromResult(true);
         }, logger, Ct);
@@ -104,8 +108,9 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
         var logger = new ErrorRecordingLogger();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        await using var context = fixture.CreateContext();
-        var run = () => context.RunEachInTransactionAsync([first, second], async (id, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var run = () => session.UnitOfWork.RunEachInTransactionAsync([first, second], async (id, ct) => {
             context.Widgets.Add(new WidgetRow { Id = id, Name = "item" });
             if (id == second) {
                 await context.SaveChangesAsync(ct);
@@ -128,23 +133,61 @@ public sealed class RunEachInTransactionIntegrationTests(PostgreSqlUnitOfWorkFix
     public async Task OpenTransaction_IsRefused() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        await using var context = fixture.CreateContext();
-        await using var transaction = await context.Database.BeginTransactionAsync(Ct);
-        var run = () => context.RunEachInTransactionAsync(
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        await using var transaction = await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var run = () => session.UnitOfWork.RunEachInTransactionAsync(
             [NewId()], (_, _) => ValueTask.FromResult(true), new ErrorRecordingLogger(), Ct);
 
         (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*already has one*");
     }
 
     [Fact]
-    public async Task UnsavedChanges_AreRefused() {
+    public async Task Spec0152_FR005_UnsavedChanges_AreRefusedByName_AndNothingIsSaved() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var pending = NewId();
+        var reached = 0;
 
-        await using var context = fixture.CreateContext();
-        context.Widgets.Add(new WidgetRow { Id = NewId(), Name = "pending" });
-        var run = () => context.RunEachInTransactionAsync(
-            [NewId()], (_, _) => ValueTask.FromResult(true), new ErrorRecordingLogger(), Ct);
+        await using (var session = fixture.CreateSession()) {
+            var context = session.Context;
+            context.Widgets.Add(new WidgetRow { Id = pending, Name = "pending" });
+            var run = () => session.UnitOfWork.RunEachInTransactionAsync([NewId()], (_, _) => {
+                reached++;
+                return ValueTask.FromResult(true);
+            }, new ErrorRecordingLogger(), Ct);
 
-        (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*unsaved changes*");
+            (await run.Should().ThrowAsync<InvalidOperationException>())
+                .WithMessage($"*{nameof(UnitOfWorkDbContext)} has unsaved changes*");
+            context.ChangeTracker.HasChanges().Should().BeTrue("the caller's changes are left as they were");
+        }
+
+        reached.Should().Be(0);
+        await using var verify = fixture.CreateContext();
+        (await verify.Widgets.CountAsync(w => w.Id == pending, Ct)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0152_FR005_TheFirstItem_WorksOnTheRowAsItIsNow_NotAsTheListReadIt() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = NewId();
+        await using (var seed = fixture.CreateContext()) {
+            seed.VersionedWidgets.Add(new VersionedWidgetRow { Id = id, Name = "as listed", Version = 1 });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var listed = await context.VersionedWidgets.Where(w => w.Id == id).ToListAsync(Ct);
+        await using (var other = fixture.CreateContext())
+            await other.VersionedWidgets.Where(w => w.Id == id)
+                .ExecuteUpdateAsync(set => set.SetProperty(w => w.Name, "changed meanwhile"), Ct);
+
+        List<string> seen = [];
+        await session.UnitOfWork.RunEachInTransactionAsync(listed, async (item, ct) => {
+            seen.Add((await context.VersionedWidgets.SingleAsync(w => w.Id == item.Id, ct)).Name);
+            return true;
+        }, new ErrorRecordingLogger(), Ct);
+
+        seen.Should().Equal("changed meanwhile");
     }
 }
