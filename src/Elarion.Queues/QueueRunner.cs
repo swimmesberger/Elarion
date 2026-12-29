@@ -44,7 +44,8 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
 
         var loneFailures = 0;
         while (todo.TryPop(out var messages)) {
-            if (stopping.IsCancellationRequested) {
+            // Of a lost registration nobody may have taken them over yet: then they wait again, and no attempt is used up.
+            if (stopping.IsCancellationRequested || lease.Lost.IsCancellationRequested) {
                 todo.Push(messages);
                 break;
             }

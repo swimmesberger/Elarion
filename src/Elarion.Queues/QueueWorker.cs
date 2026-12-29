@@ -394,10 +394,10 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
         var calls = 0;
         // Lost with its worker twice: one at a time, so it is the one that is found when it happens again.
         if (due.Alone && Interlocked.CompareExchange(ref store.AloneRunning, 1, 0) == 0) {
-            var (alone, _) = await store.ClaimAsync(queue, Losses.More, 1, 1, roles, ct).ConfigureAwait(false);
+            var (alone, _, lease) = await store.ClaimAsync(queue, Losses.More, 1, 1, roles, ct).ConfigureAwait(false);
             if (alone.Count == 0) Volatile.Write(ref store.AloneRunning, 0);
             else {
-                Start(store, queue, alone, true);
+                Start(store, lease, queue, alone, true);
                 calls++;
             }
         }
@@ -405,17 +405,17 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
         // Lost once: each in a call of its own, as many at once as there are places.
         var suspectsLeft = due.Suspect;
         if (due.Suspect && calls < places) {
-            var (suspects, more) = await store.ClaimAsync(queue, Losses.One, places - calls, 1, roles, ct).ConfigureAwait(false);
-            foreach (var suspect in suspects) Start(store, queue, [suspect], false);
+            var (suspects, more, lease) = await store.ClaimAsync(queue, Losses.One, places - calls, 1, roles, ct).ConfigureAwait(false);
+            foreach (var suspect in suspects) Start(store, lease, queue, [suspect], false);
             calls += suspects.Count;
             suspectsLeft = more;
         }
 
         var freshLeft = due.Fresh;
         if (due.Fresh && calls < places) {
-            var (fresh, more) = await store.ClaimAsync(queue, Losses.None, places - calls, queue.BatchSize, roles, ct).ConfigureAwait(false);
+            var (fresh, more, lease) = await store.ClaimAsync(queue, Losses.None, places - calls, queue.BatchSize, roles, ct).ConfigureAwait(false);
             foreach (var batch in fresh.Chunk(queue.BatchSize)) {
-                Start(store, queue, batch, false);
+                Start(store, lease, queue, batch, false);
                 calls++;
             }
 
@@ -425,9 +425,8 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
         return (calls, suspectsLeft || freshLeft ? due with { Alone = false, Suspect = suspectsLeft, Fresh = freshLeft } : null);
     }
 
-    private void Start(QueueStoreWorker store, QueueCatalog.Consumed queue, IReadOnlyList<MessageRow> messages, bool alone) {
+    private void Start(QueueStoreWorker store, WorkerLease lease, QueueCatalog.Consumed queue, IReadOnlyList<MessageRow> messages, bool alone) {
         var run = Interlocked.Increment(ref _runs);
-        var lease = store.Lease;
         _places.Take(queue);
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _running[run] = done.Task;

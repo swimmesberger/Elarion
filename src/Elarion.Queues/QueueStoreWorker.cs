@@ -205,9 +205,16 @@ internal sealed class QueueStoreWorker(
     }
 
     /// <summary>Claims due messages of a queue for up to <paramref name="calls"/> calls of <paramref name="batch"/>.</summary>
-    /// <returns>The messages in the order they are due, and whether more may be there.</returns>
-    public async Task<(List<MessageRow> Messages, bool More)> ClaimAsync(QueueCatalog.Consumed queue, Losses lost, int calls, int batch,
-        IReadOnlyCollection<string> roles, CancellationToken ct) {
+    /// <returns>
+    /// The messages in the order they are due, whether more may be there, and the registration that has them in the database. The node
+    /// may have started anew since, and a run under the new one could not write their end.
+    /// </returns>
+    public async Task<(List<MessageRow> Messages, bool More, WorkerLease Lease)> ClaimAsync(QueueCatalog.Consumed queue, Losses lost, int calls,
+        int batch, IReadOnlyCollection<string> roles, CancellationToken ct) {
+        var lease = Lease;
+        // It would have to give them back. The node looks again once it started anew.
+        if (lease.Lost.IsCancellationRequested) return ([], false, lease);
+
         var across = Options.ByName.TryGetValue(queue.Name, out var limits) ? limits.AcrossNodes : null;
         var losses = lost switch {
             Losses.None => SqlStatement.Verbatim("m.losses = 0"),
@@ -232,12 +239,12 @@ internal sealed class QueueStoreWorker(
             var held = _held.Where(message => string.Equals(message.Value.Queue, queue.Name, StringComparison.Ordinal)).ToArray();
             calls = Math.Min(calls, own - held.Select(static message => message.Value.CallNo?.ToString(CultureInfo.InvariantCulture)
                                                                          ?? message.Key.ToString()).Distinct(StringComparer.Ordinal).Count());
-            if (calls <= 0) return ([], false);
+            if (calls <= 0) return ([], false, lease);
 
             count = calls * batch;
             var isAlone = new SqlStatement(
                 $"""
-                  AND NOT EXISTS (SELECT 1 FROM {tables.W} w WHERE w.id <> {Lease.Id})
+                  AND NOT EXISTS (SELECT 1 FROM {tables.W} w WHERE w.id <> {lease.Id})
                   AND (SELECT count(*) FROM {tables.M} r WHERE r.queue = {queue.Name} AND r.state = 'running') <= {held.Length}
                  """);
             var rows = await TakeAloneAsync(Due() + isAlone, batch > 1 ? Interlocked.Increment(ref _calls) : null).ConfigureAwait(false);
@@ -259,16 +266,16 @@ internal sealed class QueueStoreWorker(
                          """, ct)
                     .ConfigureAwait(false);
                 calls = (int)Math.Min(calls, limit - running);
-                if (calls <= 0) return ([], false);
+                if (calls <= 0) return ([], false, lease);
                 count = calls * batch;
             }
 
             // The transaction may have waited for another writer or for the limit's lock, and a message starts after that.
             now = time.GetUtcNow();
             int? callNo = across is not null && batch > 1 ? Interlocked.Increment(ref _calls) : null;
-            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
+            if (queue.ExclusiveKeys) claim = await TakeByKeyAsync(tx, lease, Due(), count, callNo, now, ct).ConfigureAwait(false);
             else {
-                var rows = await TakeAsync(tx, Due(), count, callNo, now, ct).ConfigureAwait(false);
+                var rows = await TakeAsync(tx, lease, Due(), count, callNo, now, ct).ConfigureAwait(false);
                 claim = (rows, rows.Count == count);
             }
 
@@ -285,11 +292,11 @@ internal sealed class QueueStoreWorker(
         foreach (var row in claim.Messages) _held[row.Id] = (row.Queue, row.CallNo);
         claim.Messages.Sort(static (a, b) => a.DueOnUtc != b.DueOnUtc ? a.DueOnUtc.CompareTo(b.DueOnUtc) : a.Id.CompareTo(b.Id));
         QueueTelemetry.RecordStarted(claim.Messages, now);
-        return claim;
+        return (claim.Messages, claim.More, lease);
 
         async Task<List<MessageRow>> TakeAloneAsync(SqlStatement due, int? callNo) {
             try {
-                return await TakeAsync(SessionOf(scope), due, count, callNo, now, CancellationToken.None).ConfigureAwait(false);
+                return await TakeAsync(SessionOf(scope), lease, due, count, callNo, now, CancellationToken.None).ConfigureAwait(false);
             }
             catch {
                 _mayHaveUnknown = true;
@@ -309,9 +316,9 @@ internal sealed class QueueStoreWorker(
 
     // The lock on its own row: a node that was taken over claims nothing, and one that is claiming is not taken over before
     // its claim shows. Without it a message would belong to a worker that no longer exists, for ever.
-    private Task<List<MessageRow>> TakeAsync(ISqlStatementSession on, SqlStatement due, int count, int? callNo, DateTimeOffset now,
-        CancellationToken ct) {
-        var worker = Lease.Id;
+    private Task<List<MessageRow>> TakeAsync(ISqlStatementSession on, WorkerLease lease, SqlStatement due, int count, int? callNo,
+        DateTimeOffset now, CancellationToken ct) {
+        var worker = lease.Id;
         return on.QueryAsync<MessageRow>(
             $"""
              WITH me AS MATERIALIZED (
@@ -329,9 +336,9 @@ internal sealed class QueueStoreWorker(
     // Messages of one key never run beside each other, and a key's order would say so by itself. Without one the claim has to:
     // it takes the locks of the keys it finds, and only then, in a statement with a snapshot of its own, looks which of them
     // run. A key another claim holds is passed over, so no claim waits for another.
-    private async Task<(List<MessageRow>, bool)> TakeByKeyAsync(ISqlStatementSession tx, SqlStatement due, int count, int? callNo,
-        DateTimeOffset now, CancellationToken ct) {
-        var worker = Lease.Id;
+    private async Task<(List<MessageRow>, bool)> TakeByKeyAsync(ISqlStatementSession tx, WorkerLease lease, SqlStatement due, int count,
+        int? callNo, DateTimeOffset now, CancellationToken ct) {
+        var worker = lease.Id;
         // More than there is room for, since the messages of one key take one place between them.
         var window = Math.Max(count, Math.Min(count * 4, 1000));
         var candidates = await tx.QueryAsync<Candidate>(
