@@ -51,4 +51,24 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
 
         return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
     }
+
+    /// <summary>
+    /// Runs <paramref name="statement"/>, which creates or drops a database, and keeps it waiting for
+    /// <paramref name="wait"/> on a lock of <paramref name="database"/>, as a busy server does with its checkpoint.
+    /// </summary>
+    public async Task KeepWaitingAsync(string database, TimeSpan wait, Func<Task> statement, CancellationToken cancellationToken) {
+        await using var other = new NpgsqlConnection(_container!.GetConnectionString());
+        await other.OpenAsync(cancellationToken);
+        await using var transaction = await other.BeginTransactionAsync(cancellationToken);
+        await using (var hold = new NpgsqlCommand($"COMMENT ON DATABASE \"{database}\" IS 'held'", other, transaction))
+            await hold.ExecuteNonQueryAsync(cancellationToken);
+
+        var running = statement();
+        await using (var waits = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)", other, transaction))
+            while (!running.IsCompleted && await waits.ExecuteScalarAsync(cancellationToken) is not true)
+                await Task.Delay(20, cancellationToken);
+        await Task.WhenAny(running, Task.Delay(wait, cancellationToken));
+        await transaction.RollbackAsync(cancellationToken);
+        await running;
+    }
 }

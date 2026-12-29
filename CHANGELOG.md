@@ -3278,6 +3278,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Creating and dropping a database has no command timeout** (`Elarion.Sql.PostgreSql`). Provisioning, resetting and erasing a
+  tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
+  `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that
+  PostgreSQL refuses to connect to (`cannot connect to invalid database`). Erase or reset such a tenant again to drop it.
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

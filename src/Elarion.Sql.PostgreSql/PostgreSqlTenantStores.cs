@@ -188,10 +188,12 @@ internal sealed class PostgreSqlTenantStoreProvider(
             options.ConfigureDataSource);
     }
 
-    // CREATE DATABASE and DROP DATABASE run outside a transaction, on a database other than the one they act on.
+    // CREATE DATABASE and DROP DATABASE run outside a transaction, on a database other than the one they act on. They have
+    // no command timeout: both can wait for a checkpoint of a busy server, and a drop cancelled halfway leaves a database
+    // that takes no connections. The caller's token still cancels them.
     private async Task<NpgsqlConnection> OpenMaintenanceAsync(CancellationToken cancellationToken) {
         var builder = new NpgsqlConnectionStringBuilder(catalogConnectionString) {
-            Database = MaintenanceDatabase, Pooling = false, SearchPath = null
+            Database = MaintenanceDatabase, Pooling = false, SearchPath = null, CommandTimeout = 0
         };
         var connection = new NpgsqlConnection(builder.ConnectionString);
         try {

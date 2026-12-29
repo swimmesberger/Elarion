@@ -61,6 +61,21 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         return CountAsync(connectionString, "SELECT count(*) FROM pg_database WHERE datname LIKE 'elarion\\_scratch\\_%'");
     }
 
+    // A DROP DATABASE that the command timeout cancels can leave a database that PostgreSQL refuses to connect to.
+    [Fact]
+    public async Task Reset_OutlastsTheCommandTimeout() {
+        var settings = new NpgsqlConnectionStringBuilder(await CreateDatabaseAsync());
+        var (database, connectionString) = (settings.Database!, settings.ConnectionString);
+        settings.CommandTimeout = 1;
+        await using var services = new ServiceCollection().AddLogging()
+            .AddElarionPostgreSql(settings.ConnectionString).BuildServiceProvider();
+        var tools = services.GetRequiredService<IMigrationDatabaseTools>();
+
+        await fixture.KeepWaitingAsync(database, TimeSpan.FromSeconds(2), () => tools.ResetAsync(TestToken), TestToken);
+
+        (await CountAsync(connectionString, CountTablesSql)).Should().Be(0, "the new database takes connections");
+    }
+
     [Fact]
     public async Task Snapshot_RunsCodeAndEfCoreSteps_OnTheThrowawayDatabase() {
         var connectionString = await CreateDatabaseAsync();
