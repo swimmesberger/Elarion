@@ -120,11 +120,17 @@ returns the original outcome instead of running again. The server already honors
 operation wire reads it itself, and for an `[HttpEndpoint]` `app.UseElarionIdempotencyKey()` feeds it to the pipeline.
 The OpenAPI package makes that contract **discoverable**: for every idempotent operation it adds
 
-- an optional `Idempotency-Key` **header parameter**, and
+- an `Idempotency-Key` **header parameter**, and
 - an `x-elarion-idempotent: true` **vendor extension** — the OpenAPI analog of `rpc-schema.json`'s
   `idempotent` flag, which lets a generated client auto-attach the key (see [below](#automatic-idempotency-keys)).
 
 Non-idempotent operations carry neither, so the document tells a client exactly which calls are safe to retry.
+
+In the document of an [HTTP API](#a-document-per-http-api) the parameter is `required` where the server refuses a call
+without the key, because an outsider writes the call by hand. That is each idempotent operation, except one whose handler says
+`[Idempotent(KeyRequired = false)]` or whose request carries the key itself (`IIdempotentRequest`). In the application's own
+document the parameter is always optional: its client [adds the key](#automatic-idempotency-keys), and a required one would have
+to be written at each call.
 
 ## A document per HTTP API
 

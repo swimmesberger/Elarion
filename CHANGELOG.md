@@ -3487,12 +3487,25 @@ the upgrade. The second step comes before every other: put each context on the s
   tenant's store, `db reset` and the throwaway database of the `db` commands ended after Npgsql's 30 seconds, or the
   `Command Timeout` of the connection string. A busy server can need longer, and a drop cancelled halfway leaves a database that
   PostgreSQL refuses to connect to (`cannot connect to invalid database`). Erase or reset such a tenant again to drop it.
+- **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
+  `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
+  reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
+  had could read every message that ran. Each now reads that one row. Nothing to change in an application.
 - **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
   (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
   name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
   that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
+- **The export of the schema takes a relative path from the project** (`Elarion.AspNetCore.SchemaGeneration`). A build that was started
+  in another folder, as the build of a solution is, wrote `rpc-schema.json` and the OpenAPI documents into the `obj` of that folder when
+  their path was relative, which the default is. An `ElarionSchemaOutputPath` relative to the folder of the solution is now relative to
+  the project: start it with `$(SolutionDir)`, or write it from the project.
+- **The document of an HTTP API says where the idempotency key is required** (`Elarion.AspNetCore.OpenApi`). It called the
+  `Idempotency-Key` header optional at each `[Idempotent]` operation, also where the server refuses a call without the key, so an
+  outsider found out with the first call. The header is `required` there now. It stays optional for `KeyRequired = false`, for a request
+  that carries the key itself, and in the application's own document. A client generated from the document of an HTTP API asks for the
+  header at such a call. See [Idempotency parity](https://elarion.wimmesberger.dev/docs/capabilities/transports/openapi#idempotency-parity).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
   `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
   from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled

@@ -19,7 +19,7 @@ internal readonly struct MessageHolder {
         Release = release;
     }
 
-    /// <summary>The condition that it has the message.</summary>
+    /// <summary>The condition that the message runs and that it has it.</summary>
     public SqlStatement Has { get; }
 
     /// <summary>What an <c>UPDATE</c> sets so that it has the message no more.</summary>
@@ -27,16 +27,24 @@ internal readonly struct MessageHolder {
 
     /// <summary>A worker, by the id of its lease.</summary>
     public static MessageHolder Worker(Guid id) {
-        return new MessageHolder(new SqlStatement($"worker_id = {id}"), SqlStatement.Verbatim("worker_id = NULL"));
+        return new MessageHolder(new SqlStatement($"worker_id = {id} AND state = 'running'"), SqlStatement.Verbatim("worker_id = NULL"));
     }
 
     /// <summary>A consumer outside the application, by the name it takes messages under.</summary>
+    /// <remarks>
+    /// The state is compared as an expression, which no index has. The index of the running messages is by worker, so for this holder
+    /// it could only be read from end to end. A table without statistics is expected to have so few of them that PostgreSQL would do
+    /// that instead of looking the message up by its id.
+    /// </remarks>
     public static MessageHolder Outside(string takenBy) {
-        return new MessageHolder(new SqlStatement($"taken_by = {takenBy}"), SqlStatement.Verbatim("taken_by = NULL, taken_until = NULL"));
+        return new MessageHolder(new SqlStatement($"taken_by = {takenBy} AND state || '' = 'running'"),
+            SqlStatement.Verbatim("taken_by = NULL, taken_until = NULL"));
     }
 
-    /// <summary>Whoever it is: the transaction has locked the rows, so nobody else ends them meanwhile.</summary>
-    public static readonly MessageHolder Locked = new(SqlStatement.Verbatim("1 = 1"),
+    /// <summary>
+    /// Whoever it is: the transaction has locked the rows, so nobody else ends them meanwhile. The state is an expression here too.
+    /// </summary>
+    public static readonly MessageHolder Locked = new(SqlStatement.Verbatim("state || '' = 'running'"),
         SqlStatement.Verbatim("worker_id = NULL, taken_by = NULL, taken_until = NULL"));
 }
 
@@ -68,7 +76,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
                     $"""
                      UPDATE {tables.M}
                      SET state = 'waiting', {holder.Release}, error = {text}, postponed_reason = NULL, due_on_utc = {due}{Renamed([message])}
-                     WHERE id = {message.Id} AND attempt = {message.Attempt} AND {holder.Has} AND state = 'running'
+                     WHERE id = {message.Id} AND attempt = {message.Attempt} AND {holder.Has}
                      """, ct)
                 .ConfigureAwait(false);
             if (waits == 0) return;
@@ -112,7 +120,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
                      SET state = 'waiting', {holder.Release}, attempt = attempt - 1, due_on_utc = {due},
                          postponed_count = coalesce(postponed_count, 0) + 1,
                          postponed_ms = coalesce(postponed_ms, 0) + {(long)delay.TotalMilliseconds}, postponed_reason = {error.Message}{Renamed(waiting)}
-                     WHERE id {sql.In(Ids(waiting))} AND {holder.Has} AND state = 'running'
+                     WHERE id {sql.In(Ids(waiting))} AND {holder.Has}
                      """, ct)
                 .ConfigureAwait(false);
             held |= waits > 0 || superseded.Count > 0;
@@ -144,7 +152,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
         var dead = await services.GetRequiredService<ISqlSession>().ExecuteAsync(
                 $"""
                  {dies}
-                 WHERE id = {message.Id} AND attempt = {message.Attempt} AND {holder.Has} AND state = 'running'
+                 WHERE id = {message.Id} AND attempt = {message.Attempt} AND {holder.Has}
                  """, ct)
             .ConfigureAwait(false);
         if (dead == 0) return false;
@@ -160,7 +168,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
         IReadOnlyList<MessageRow> messages, MessageTally count, CancellationToken ct) {
         var cancelled = await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
                 $"""
-                 DELETE FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND {holder.Has} AND state = 'running' AND cancel_requested
+                 DELETE FROM {tables.M} WHERE id {sql.In(Ids(messages))} AND {holder.Has} AND cancel_requested
                  RETURNING *
                  """, ct)
             .ConfigureAwait(false);
@@ -181,7 +189,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
             superseded.AddRange(await services.GetRequiredService<ISqlSession>().QueryAsync<MessageRow>(
                     $"""
                      DELETE FROM {tables.M} AS m
-                     WHERE m.id {sql.In(Ids([.. consumer]))} AND {holder.Has} AND m.state = 'running'
+                     WHERE m.id {sql.In(Ids([.. consumer]))} AND {holder.Has}
                        AND m.one_waiting AND EXISTS (
                            SELECT 1 FROM {tables.M} w WHERE w.name {sql.In(names)} AND coalesce(w.key, '') = coalesce(m.key, '')
                              AND coalesce(w.tenant_id, '') = coalesce(m.tenant_id, '') AND w.state = 'waiting' AND w.one_waiting)
