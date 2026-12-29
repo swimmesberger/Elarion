@@ -54,14 +54,14 @@ public sealed class RegistrationByUseTests {
     private static readonly string[] HostedServicesWithoutAUse = [
         // The composition's own checks, and what UsePostgreSql brings.
         "ElarionStartCheck", "DatabaseStartWait", "PermissionGrantStartupCheck",
+        // Warns a host that counts as the only node about a second one (ADR-0300): two questions, at the start and a minute later.
+        "OtherNodesCheck",
         // Ends connections of people who are signed out; it asks nothing while no connection is open.
         "OpenSignIns",
         // The key ring (ADR-0306, point 7).
         "DataProtectionHostedService", "KeyRingStart",
         // ASP.NET Core's own, for health checks.
-        "HealthCheckPublisherHostedService",
-        // Goes with its package, which ADR-0300 ends.
-        "PostgreSqlClientEventListener"
+        "HealthCheckPublisherHostedService"
     ];
 
     // The streams each capability brings: its store's, and those of the layers it is built on.
