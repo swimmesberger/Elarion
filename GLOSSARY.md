@@ -337,10 +337,11 @@ maps under a prefix of its own with `MapElarionHttpApi`, with its own convention
 (ADR-0233).
 _Avoid_: API surface, surface (a read surface is another thing), endpoint group (a module's route group)
 
-**Host tier**:
-One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The
-two are not mixed.
-_Avoid_: mode, flavor, profile
+**EF Core adapter**:
+What Elarion offers an application that has an EF Core `DbContext`: a closed list of features that puts the context on the
+SQL session and gives a table that has not moved the guarantees of one that has (ADR-0303). The way to data is the SQL
+session; an extension of the list needs a decision record.
+_Avoid_: EF tier, host tier, EF Core support, EF integration
 
 **Scale tier**:
 The size Elarion's shipped defaults are built for: one to ten nodes, vertical first, on the one PostgreSQL the
@@ -386,7 +387,7 @@ _Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
 
 **Generated JSON metadata**:
 `{ModuleClass}ElarionJsonMetadata`, the `JsonTypeInfo` metadata Elarion's generator writes for the types the
-framework serializes for a module (handler contracts, events, actor state, `[SqlJson]` properties) and every type
+framework serializes for a module (handler contracts, events, durable object states, `[SqlJson]` properties) and every type
 they reach. Contributed after the module's JSON contexts.
 _Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
 
@@ -593,7 +594,7 @@ _Avoid_: channel, bus (which names the pub/sub mechanism), tier
 **Consumer**:
 Code that reacts to an event, or a handler that reads a journal from a position of its own (`[ConsumeJournal]`). The
 handler form runs the full handler pipeline; the method form is for a lightweight side effect of an event that does not
-need it, and for an actor, which gets events or the entries of its key. A consumer never returns a reply.
+need it. A consumer never returns a reply, and an actor is never one (ADR-0309).
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Delivery**:
@@ -653,8 +654,8 @@ _Avoid_: retry queue, dead letter queue, error topic
 
 **Ordered stream**:
 A stream whose items carry a number, so a reader sees each one in order and goes on where it was; used only when a lost
-message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`) or
-from a journal (`IJournalReader<T>`).
+message makes the consumer wrong and not merely stale. The numbers come from one live sequencer per key (`StreamHub`),
+whose positions name it because every hub counts from 1 (ADR-0309), or from a journal (`IJournalReader<T>`).
 _Avoid_: event stream, feed, client event (a different guarantee)
 
 **Webhook event**:
@@ -710,15 +711,11 @@ _Avoid_: fake mail, sandbox mail, preview
 ### Actors and connections
 
 **Actor**:
-A mailbox-protected, in-memory state machine with a generated typed facade. It is justified only when the
-consistency unit is a live in-memory thing, never as a substitute for a table with a version column.
+A class with a key per instance whose calls run one after the other in the memory of one process, behind a generated typed
+facade. Each process has its own for a key, and it keeps nothing that outlives the process. It is justified only when what it
+guards is alive in memory (a live resource, or hot values that may be lost), never as a substitute for a table with a
+version column (ADR-0309).
 _Avoid_: grain, agent, worker, service
-
-**Placement**:
-Where an actor is activated: `Local` (on whichever node asks, the default, so several nodes may host one
-key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each keyed actor belongs to one of a
-fixed set of role-lease partitions).
-_Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
@@ -869,7 +866,8 @@ _Avoid_: broken run, non-deterministic run
 
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
-`elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.
+`elarion_role_leases`, renewed on the SQL session with or without EF Core. It elects a holder, tells it when its hold ends (`HoldEnded`), and routes
+nothing: work reaches the holder as a message or a job with the role (ADR-0310). It is not a distributed-lock API.
 _Avoid_: leader lock, distributed lock, mutex
 
 **Connection**:
@@ -932,9 +930,9 @@ runs its statements one after another (ADR-0263).
 _Avoid_: batch service, batch provider, batch strategy
 
 **Protected column**:
-A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
-`ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier
-encrypts or decrypts (ADR-0206, spec 0056).
+A column that only ever holds a payload encrypted at rest, never a plaintext: on a SQL record and on an entity of the EF Core
+adapter a property of type `ProtectedValue`, stored as text. The application protects and unprotects through the column
+protector; neither encrypts or decrypts (ADR-0206, spec 0056).
 _Avoid_: encrypted column, secret column, [Protected] property
 
 **Protected value**:
@@ -1046,7 +1044,7 @@ _Avoid_: campaign, deployment, update job
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).
 The SQL tier's counterpart of an EF Core entity.
-_Avoid_: row record, entity (the EF tier's term), row DTO, model
+_Avoid_: row record, entity (EF Core's term), row DTO, model
 
 **Search column**:
 A stored generated column that holds what people may look for in a record, folded by `elarion_search_text`: lower case, without
@@ -1078,8 +1076,8 @@ tenant** keeps them in shared tables.
 _Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database
 
 **Rows per tenant**:
-The level of tenancy that keeps every tenant's rows in shared tables, told apart by a tenant column: on the EF tier by
-its query filter and `SaveChanges` stamp (ADR-0075), on the SQL tier by **tenant-scoped records** (ADR-0190).
+The level of tenancy that keeps every tenant's rows in shared tables, told apart by a tenant column: on the SQL tier by
+**tenant-scoped records** (ADR-0190), in the EF Core adapter by its query filter and `SaveChanges` stamp (ADR-0075).
 _Avoid_: shared schema, discriminator column, pooled tenancy
 
 **Tenant-scoped record**:
@@ -1097,7 +1095,7 @@ _Avoid_: discriminator, owner column, workspace column (for the concept)
 ` AND tenant_id = @elarion_tenant`, the end of every generated statement by key, by keys, of many rows and of children of
 a tenant-scoped record, bound to the scope's tenant and dropped in the system scope; `session.TenantId<T>()` binds the
 same tenant in a hand-written statement (ADR-0190).
-_Avoid_: tenant filter (the EF tier's query filter), scope clause
+_Avoid_: tenant filter (the EF Core adapter's query filter), scope clause
 
 **Tenant rows**:
 Every row of the current tenant of a tenant-scoped record, `Record.TenantRows`: read with
@@ -1170,7 +1168,7 @@ _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
 A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
-trail, the role leases, the actor snapshots, app passwords, the Identity accounts, device identity, the resource grants,
+trail, the role leases, app passwords, the Identity accounts, device identity, the resource grants,
 settings, the key ring, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository
@@ -1217,7 +1215,7 @@ the SQL session, through a writer the generator emits under the Npgsql provider;
 (ADR-0174). On a table whose row-level security applies to the login, where PostgreSQL refuses `COPY FROM`, it is staged:
 the same copy into a temporary table, then one `INSERT … SELECT` the policy checks. It has no conflict handling: one
 violation fails the whole copy.
-_Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
+_Avoid_: bulk insert (the EF Core adapter's `ExecuteInsertAsync`), bulk copy, import
 
 **Bulk insert**:
 The write of many entities of one `DbSet` in one call that tracks none of them: `ExecuteInsertAsync(entities)` from
@@ -1236,7 +1234,7 @@ _Avoid_: merge, insert-or-update, bulk merge, synchronize
 The bulk upsert's counterpart on the SQL session: `UpsertManyAsync(rows)` inserts or updates the rows of a SQL record by
 key in one set-based write and refuses a key given twice; `UpsertManyAsync(rows, clause)` takes the caller's `ON CONFLICT`
 clause (ADR-0289).
-_Avoid_: bulk upsert (the EF tier's `ExecuteUpsertAsync`), merge, batch upsert
+_Avoid_: bulk upsert (the EF Core adapter's `ExecuteUpsertAsync`), merge, batch upsert
 
 **Match key**:
 The properties by which a bulk upsert decides that an incoming row is a stored one: the primary key, or the key or
@@ -1274,7 +1272,7 @@ _Avoid_: conflicting rows, failed rows, partial update
 The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
 columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows
 only, so no query of it needs a predicate. `ArchiveAsync` moves a row in, `RestoreAsync` moves it back, and
-`{Type}Archived` reads it (ADR-0155). Not the EF tier's archived state, which is a nullable timestamp on the row.
+`{Type}Archived` reads it (ADR-0155). Not the archived state of an entity in the EF Core adapter, which is a nullable timestamp on the row.
 _Avoid_: soft-delete table, history table, deleted flag, tombstone
 
 **Archive stamp**:
@@ -1303,8 +1301,8 @@ The children of a set of parent rows, loaded in one statement by the parents' ke
 _Avoid_: eager loading, include, preload, lazy loading, join fetch
 **Sort map**:
 The fixed list of sort keys a list handler allows, each bound to what it orders by, with one default key and a cap
-on how many keys a sort may combine: `SortMap<T>` (typed selectors, EF tier) or `SqlSortMap<T>` (sortable columns,
-SQL tier), both a `SortKeySet` that parses and validates the request's sort the same way. The schema exports the keys
+on how many keys a sort may combine: `SqlSortMap<T>` (sortable columns, SQL tier) or `SortMap<T>` (typed selectors,
+EF Core adapter), both a `SortKeySet` that parses and validates the request's sort the same way. The schema exports the keys
 of a handler's one static sort map (ADR-0100, ADR-0158). A map may also declare sort key families.
 _Avoid_: sort whitelist, order map, sort config
 
@@ -1384,8 +1382,8 @@ _Avoid_: pessimistic lock, select for update, row latch
 
 **Advisory lock**:
 A transaction-scoped lock on a `(scope, key)` pair rather than a row, for what no row holds yet; one key scheme
-(`AdvisoryLockKey`) for the framework and applications, on the session and on an EF Core context alike. On SQLite it
-is the transaction's write lock (ADR-0087, ADR-0151).
+(`AdvisoryLockKey`) for the framework and applications, taken on the SQL session. On SQLite it is the transaction's
+write lock (ADR-0087, ADR-0151).
 _Avoid_: named lock, mutex, distributed lock (it ends with the transaction and spans one database)
 
 **Exclusive command**:
@@ -1604,13 +1602,6 @@ A contact of kind group (`ContactKind.Group`) whose members are references to ot
 `urn:uuid:{uid}`; written as Apple's `X-ADDRESSBOOKSERVER-KIND:group` in vCard 3.0 and as `KIND:group` with `MEMBER` in
 4.0, and published over CardDAV like any contact.
 _Avoid_: distribution list, contact list, mailing list (for the card)
-
-**Designer file**:
-The second file `dotnet ef migrations add` writes for an EF migration (`<id>.Designer.cs`): the migration's id and
-the whole model as it is after that migration. A Designer file is **whole** while it declares the model's entities;
-`Elarion.EntityFrameworkCore.Design` removes them from the older ones and lets the newest take its model from the
-model snapshot (ADR-0134).
-_Avoid_: metadata file, migration snapshot (the model snapshot is the one file for the newest model)
 
 **Migration plan**:
 The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, under one lock; roll-forward

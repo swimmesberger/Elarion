@@ -4,9 +4,8 @@ using Elarion.Abstractions.Coordination;
 namespace Elarion.Sql;
 
 /// <summary>
-/// Transaction-scoped advisory locks on the SQL session, under the names and with the contract of the EF Core helpers
-/// (<c>db.AdvisoryLockAsync</c>): a lock on <c>(scope, key)</c> serializes every transaction that asks for the same
-/// pair, and is held until the session's transaction commits or rolls back. The row lock is a mode on the find by key
+/// Transaction-scoped advisory locks on the SQL session: a lock on <c>(scope, key)</c> serializes every transaction that
+/// asks for the same pair, and is held until the session's transaction commits or rolls back. The row lock is a mode on the find by key
 /// a <c>[SqlRecord]</c> with <c>[SqlKey]</c> generates: <c>FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)</c>.
 /// </summary>
 /// <remarks>
@@ -17,8 +16,8 @@ namespace Elarion.Sql;
 /// </para>
 /// <para>
 /// <b>PostgreSQL</b>: <c>pg_advisory_xact_lock(hashtextextended('scope:key', 0))</c>, the one key scheme of
-/// <see cref="AdvisoryLockKey"/>, shared with the EF Core helpers and the framework, whose <c>elarion.</c> scopes are
-/// reserved. A wait ends with the unit of work's lock timeout and is answered <c>concurrency.locked</c>.
+/// <see cref="AdvisoryLockKey"/>, shared with the framework, whose <c>elarion.</c> scopes are reserved. A wait ends with
+/// the unit of work's lock timeout and is answered <c>concurrency.locked</c>.
 /// </para>
 /// <para>
 /// <b>SQLite</b> has one writer and no locks of its own. A command's unit of work begins as a write transaction there

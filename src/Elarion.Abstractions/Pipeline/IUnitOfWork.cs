@@ -30,8 +30,8 @@ public readonly record struct UnitOfWorkOptions {
 /// decorator) can wrap a handler in one atomic commit/rollback, without depending on EF Core directly.
 /// </summary>
 /// <remarks>
-/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, on both host tiers (ADR-0142): it owns the
-/// connection and the transaction, and an EF Core context registered with <c>AddElarionDbContext</c> enlists in it.
+/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, (ADR-0142): it owns the connection and
+/// the transaction, and an EF Core context registered with <c>UseDbContext</c> enlists in it.
 /// Core ships a no-op in-memory implementation for dev/test.
 /// </remarks>
 public interface IUnitOfWork {

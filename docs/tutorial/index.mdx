@@ -87,7 +87,7 @@ application logic, not an infrastructure detail — see [Solution structure](/do
 
 The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) is this
 application, compiled and tested in the repository, with a few additions the tutorial leaves out: OpenAPI, a
-per-client dunning actor, feature flags, and a PostgreSQL second level for the handler cache.
+dunning object per client, feature flags, and a PostgreSQL second level for the handler cache.
 
 ## Prerequisites
 
@@ -227,9 +227,8 @@ fresh database is ready on first run.
 The skeleton is in place. Next, model the domain and define the modules that own it.
 
 <Callout type="info">
-  **With EF Core instead.** An application that already has an EF Core model keeps its `DbContext`: handlers inject
-  it, `UseDbContext<TContext>(…)` joins it to the same unit of work, and its EF migrations run as steps of the same
-  migration plan. [Entity Framework Core](/docs/capabilities/entity-framework) has the details.
+  An application that already has an EF Core model puts its context on the same session and moves table by table:
+  [Moving from EF Core](/docs/capabilities/moving-from-ef-core).
 </Callout>
 
 <Cards>

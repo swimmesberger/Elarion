@@ -56,7 +56,7 @@ internal static class BulkReadBack {
 /// <remarks>
 /// Like the copy plan, it compiles expression trees and makes closed generic types at run time once per entity type
 /// (<c>LambdaExpression.Compile</c>, <c>Type.MakeGenericType</c>), which trimming and NativeAOT do not
-/// support; the EF Core tier is not an AOT tier.
+/// support; EF Core does not support them either.
 /// </remarks>
 internal sealed class BulkReadBackPlan<TEntity> where TEntity : class {
     private static readonly MethodInfo GetFieldValueMethod =

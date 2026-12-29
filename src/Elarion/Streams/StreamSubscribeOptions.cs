@@ -43,12 +43,14 @@ public sealed class StreamSubscribeOptions {
     public StreamReplay Replay { get; init; } = StreamReplay.Latest;
 
     /// <summary>
-    /// Resume after a previously observed <see cref="StreamItem{T}.Sequence"/>: replays every retained
-    /// element newer than the value, then continues live. When the gap has outrun the replay ring the
+    /// Resume after a previously observed <see cref="StreamItem{T}.Position"/>: replays every retained
+    /// element newer than it, then continues live. When the gap has outrun the replay ring the
     /// subscriber still gets everything retained — the loss shows as a sequence jump, never a silent
-    /// hole. Overrides <see cref="Replay"/> when set.
+    /// hole. Overrides <see cref="Replay"/> when it is a position of this hub. A position of another hub (of
+    /// another node, or from before a restart) says nothing about this one, so <see cref="Replay"/> applies as for a
+    /// new subscriber.
     /// </summary>
-    public long? ResumeAfterSequence { get; init; }
+    public StreamPosition? ResumeAfter { get; init; }
 
     /// <summary>Buffered elements between publisher and this subscriber. Default 64.</summary>
     public int BufferCapacity { get; init; } = 64;

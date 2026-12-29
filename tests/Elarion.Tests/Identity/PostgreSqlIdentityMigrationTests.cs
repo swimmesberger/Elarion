@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using AwesomeAssertions;
-using Elarion.EntityFrameworkCore.Identity;
 using Elarion.Identity.PostgreSql;
 using Elarion.Migrations;
 using Elarion.Sql;
@@ -25,8 +24,7 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
     [Fact]
     public async Task Spec0139_FR006_TheTables_AreTheOnesTheEfModelCreates() {
         var ef = await fixture.CreateDatabaseAsync(Ct);
-        await using (var context = new ElarionIdentityContext(Options<ElarionIdentityContext>(ef)))
-            await context.Database.EnsureCreatedAsync(Ct);
+        await ExecuteAsync(ef, EfCoreModel());
         var sql = await fixture.CreateDatabaseAsync(Ct);
         await using (var host = SqlHost<SqlUser, SqlRole, Guid>(sql)) await MigrateAsync(host);
 
@@ -40,11 +38,10 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
     [Fact]
     public async Task Spec0139_FR006_ADatabaseOfTheElarionEfModel_IsAdoptedWithItsAccounts() {
         var database = await fixture.CreateDatabaseAsync(Ct);
-        await using (var context = new ElarionIdentityContext(Options<ElarionIdentityContext>(database)))
-            await context.Database.EnsureCreatedAsync(Ct);
+        await ExecuteAsync(database, EfCoreModel());
         var password = PostgreSqlIdentityFixture.NewPassword();
         Account account;
-        await using (var ef = EfHost<ElarionIdentityContext>(database)) account = await SeedAsync(ef, password, passkey: false);
+        await using (var ef = EfHost<AccountsDbContext>(database)) account = await SeedAsync(ef, password, passkey: false);
 
         await using var host = SqlHost<SqlUser, SqlRole, Guid>(database, services => services.AddCodeMigration<AddDisplayNameMigration>());
         await MigrateAsync(host);
@@ -52,6 +49,49 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
         await VerifyAsync(host, account, password);
         // Running the plan again finds nothing to do.
         await MigrateAsync(host);
+    }
+
+    [Fact]
+    public async Task Spec0152_FR012_TheOldModelsTables_WithTextKeys_AreAdoptedAsTheyAre() {
+        await AdoptsAsync(".text-keys", "public",
+            static database => SqlHost<SqlTextUser, SqlTextRole, string>(database),
+            static host => RoundTripAsync<SqlTextUser, SqlTextRole, string>(host, static id => id.Should().NotBeEmpty()));
+    }
+
+    [Fact]
+    public async Task Spec0152_FR012_TheOldModelsTables_WithNumberedKeysInASchemaUnderAPrefix_AreAdoptedAsTheyAre() {
+        await AdoptsAsync(".numbered-keys-in-a-schema", "auth",
+            static database => SqlHost<SqlNumberedUser, SqlNumberedRole, int>(database, configure: static options => {
+                options.Schema = "auth";
+                options.TablePrefix = "acct_";
+            }),
+            static host => RoundTripAsync<SqlNumberedUser, SqlNumberedRole, int>(host, static id => id.Should().BePositive()));
+    }
+
+    [Fact]
+    public async Task Spec0152_FR012_TheOldModelsTables_WithTheNamesOfAspNetCore_AreRenamed() {
+        await AdoptsAsync(".aspnet-names", "public",
+            static database => SqlHost<SqlUser, SqlRole, Guid>(database,
+                static services => services.AddCodeMigration<AddDisplayNameMigration>(),
+                static options => options.AspNetTables = AspNetIdentityTables.Rename),
+            static host => RoundTripAsync<SqlUser, SqlRole, Guid>(host, static id => id.Should().NotBeEmpty()));
+    }
+
+    // The plan runs over the old tables and over an empty database, and leaves the same schema in both.
+    private async Task AdoptsAsync(
+        string shape, string schema, Func<string, ServiceProvider> host, Func<ServiceProvider, Task> use) {
+        var old = await fixture.CreateDatabaseAsync(Ct);
+        await ExecuteAsync(old, EfCoreModel(shape));
+        var fresh = await fixture.CreateDatabaseAsync(Ct);
+        await using (var other = host(fresh)) await MigrateAsync(other);
+
+        await using var adopting = host(old);
+        await MigrateAsync(adopting);
+
+        var expected = await SchemaAsync(fresh, schema);
+        expected.Should().HaveCountGreaterThan(40);
+        (await SchemaAsync(old, schema)).Should().BeEquivalentTo(expected);
+        await use(adopting);
     }
 
     [Fact]
@@ -285,8 +325,8 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
         var services = new ServiceCollection();
         PostgreSqlIdentityFixture.AddWebParts(services);
         services.AddDbContext<TContext>(options => options.UseNpgsql(database));
-        services.AddElarionIdentity<ApplicationUser, ApplicationRole, TContext>(static identity =>
-            identity.Stores.SchemaVersion = IdentitySchemaVersions.Version3);
+        services.AddElarionIdentity<ApplicationUser, ApplicationRole>(static identity =>
+            identity.Stores.SchemaVersion = IdentitySchemaVersions.Version3).AddEntityFrameworkStores<TContext>();
         return services.BuildServiceProvider();
     }
 
@@ -310,12 +350,13 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
         return host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
     }
 
-    private static DbContextOptions<TContext> Options<TContext>(string database) where TContext : DbContext {
-        return new DbContextOptionsBuilder<TContext>().UseNpgsql(database).Options;
+    // The create script of the EF Core model Elarion shipped until 0.5.2, which no release can write any more (spec 0152).
+    internal static string EfCoreModel(string shape = "") {
+        return File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", $"ef-core-identity{shape}.sql"));
     }
 
     // Every column, constraint and index of a schema, a line each, without the histories of the migration plan.
-    private static async Task<List<string>> SchemaAsync(string database, string schema = "public") {
+    internal static async Task<List<string>> SchemaAsync(string database, string schema = "public") {
         return await LinesAsync(database,
             $"""
              SELECT line FROM (
@@ -344,14 +385,14 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
         return lines;
     }
 
-    private static async Task<long> ScalarAsync(string database, string sql) {
+    internal static async Task<long> ScalarAsync(string database, string sql) {
         await using var connection = new NpgsqlConnection(database);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         return (long)(await command.ExecuteScalarAsync(Ct))!;
     }
 
-    private static async Task ExecuteAsync(string database, string sql) {
+    internal static async Task ExecuteAsync(string database, string sql) {
         await using var connection = new NpgsqlConnection(database);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
@@ -377,13 +418,6 @@ public sealed partial class SchemaUser : IdentityUser<Guid> {
 [SqlRecord("auth.roles")]
 public sealed partial class SchemaRole : IdentityRole<Guid> {
     [SqlKey] public override Guid Id { get; set; }
-}
-
-/// <summary>The Identity model as Elarion maps it on EF Core.</summary>
-public sealed class ElarionIdentityContext(DbContextOptions<ElarionIdentityContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.ApplyElarionIdentity<ApplicationUser, ApplicationRole, Guid>();
-    }
 }
 
 /// <summary>The stock Identity model, with its <c>AspNet*</c> tables.</summary>

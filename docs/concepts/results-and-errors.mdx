@@ -200,9 +200,6 @@ import it anyway?", or a choice such as changing an exported invoice "only here"
 `ErrorKind.DecisionRequired`; every flow then shares one shape on the server, on the wire and in the generated
 client ([ADR-0101](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0101-a-decision-required-answer.md)).
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 public enum DuplicateChoice { Import, Skip }
 
@@ -236,46 +233,6 @@ public sealed class CommitImport(ISqlSession db) : IHandler<CommitImport.Command
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-public enum DuplicateChoice { Import, Skip }
-
-[Operation]
-[RequirePermission("banking", Verbs.Write)]
-[RequiresDecision(Codes.PossibleDuplicate, Options = typeof(DuplicateChoice), PerItem = true,
-    DataType = typeof(PossibleDuplicates))]
-[RequiresDecision(Codes.ClosedPeriod)]          // no Options: a confirmation
-public sealed class CommitImport(AppDbContext db) : IHandler<CommitImport.Command, Result<ImportOutcome>> {
-    public sealed record Command : ICommand, IDecidingRequest {
-        public required UploadedFile Statement { get; init; }
-        public IReadOnlyList<DecisionAnswer>? Decisions { get; init; }
-    }
-
-    public async ValueTask<Result<ImportOutcome>> HandleAsync(Command command, CancellationToken ct) {
-        var lines = await ReadLinesAsync(command.Statement, ct);
-        if (lines.Any(l => l.InClosedPeriod) && !command.IsConfirmed(Codes.ClosedPeriod))
-            return AppError.DecisionRequired(Codes.ClosedPeriod, "Some lines fall into a closed period. Import them?");
-
-        // Per item: refuse while any line the server finds has no declared option, then act on each answer.
-        var duplicates = await FindPossibleDuplicatesAsync(lines, ct);
-        var unanswered = command.Unanswered<DuplicateChoice>(Codes.PossibleDuplicate, duplicates.Select(d => d.Key));
-        if (unanswered.Count > 0)
-            return AppError.DecisionRequired(Codes.PossibleDuplicate, "Some lines look like existing bookings.",
-                new PossibleDuplicates([.. duplicates.Where(d => unanswered.Contains(d.Key))]));
-
-        foreach (var line in lines)
-            if (command.Decision<DuplicateChoice>(Codes.PossibleDuplicate, line.Key) != DuplicateChoice.Skip)
-                db.Bookings.Add(line.ToBooking());
-        …
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 - **The declaration** (`[RequiresDecision(code, Options = typeof(TEnum), PerItem = …, DataType = …)]`) joins the
   operation's error contract like `[ProducesError]`: the schema exports the code with kind `decision_required`, its

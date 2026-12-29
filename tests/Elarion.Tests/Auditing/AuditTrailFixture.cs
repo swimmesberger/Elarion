@@ -5,7 +5,6 @@ using Elarion.Auditing;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Pipeline;
 using Elarion.Tests.Infrastructure;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -149,41 +148,4 @@ public sealed class ThrowAfterCommitDecorator(IHandler<AuditPipeline.DemoCommand
         await inner.HandleAsync(request, ct);
         throw new TimeoutException("cache invalidation down");
     }
-}
-
-/// <summary>
-/// An application context with an <c>[Audited]</c> business entity, enlisted in the session beside the trail, so the
-/// change-capture tests can prove the record carries the diffs of the handler's writes.
-/// </summary>
-public sealed class AuditIntegrationDbContext(DbContextOptions<AuditIntegrationDbContext> options)
-    : DbContext(options) {
-    public const string CreateTable =
-        "CREATE TABLE properties (id uuid PRIMARY KEY, name text NOT NULL, street text NOT NULL, secret text NOT NULL)";
-
-    public DbSet<AuditedProperty> Properties => Set<AuditedProperty>();
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.Entity<AuditedProperty>(builder => {
-            builder.ToTable("properties");
-            builder.HasKey(property => property.Id);
-            builder.Property(property => property.Id).HasColumnName("id").ValueGeneratedNever();
-            builder.Property(property => property.Name).HasColumnName("name");
-            builder.Property(property => property.Street).HasColumnName("street");
-            builder.Property(property => property.Secret).HasColumnName("secret");
-        });
-    }
-}
-
-/// <summary>An opted-in entity with one excluded column, exercising the capture policy edges.</summary>
-[Audited]
-public sealed class AuditedProperty {
-    public required Guid Id { get; init; }
-
-    public required string Name { get; set; }
-
-    public required string Street { get; set; }
-
-    /// <summary>Never captured — the <c>[AuditIgnore]</c> assertion target.</summary>
-    [AuditIgnore]
-    public string Secret { get; set; } = "";
 }

@@ -2,11 +2,16 @@
 type: Architecture Decision Record
 title: "ADR-0047: Actor state snapshotting (`IActorState<TState>` + `IActorSnapshotStore`, PostgreSQL default)"
 description: "Actor state snapshotting (`IActorState<TState>` + `IActorSnapshotStore`, PostgreSQL default)."
-status: stable
+status: deprecated
+superseded_by: 0309
 ---
 # ADR-0047: Actor state snapshotting (`IActorState<TState>` + `IActorSnapshotStore`, PostgreSQL default)
 
-- Status: Accepted
+> Superseded: an actor keeps nothing. State that has to last is a row or a durable object, and a warm start reads a row
+> ([ADR-0309](0309-an-actor-is-live-memory-of-one-process.md), point 2). The packages behave as decided here until
+> [spec 0157](../../specs/0157-actors-in-one-process.md) is built.
+
+- Status: Superseded by [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) on 2026-12-28
 - Date: 2026-07-10
 - Related: [ADR-0042](0042-in-memory-actors.md) (the in-memory actor runtime; named this seam "the obvious
   phase 2"), [ADR-0023](0023-canonical-json-serialization.md) (snapshots serialize through the canonical

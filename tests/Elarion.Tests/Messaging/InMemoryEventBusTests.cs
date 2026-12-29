@@ -91,11 +91,11 @@ public sealed class InMemoryEventBusTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
-            dispatch.ContextTransactionStarted();
+            dispatch.ReportBegin();
             await bus.PublishAsync(new SampleIntegrationEvent("y"), cts.Token);
             recorder.Items.Should().BeEmpty();
 
-            await dispatch.ContextTransactionCommittedAsync();
+            await dispatch.ReportCommitAsync();
         }
 
         await recorder.WaitForAsync(1, cts.Token);
@@ -249,9 +249,9 @@ public sealed class InMemoryEventBusTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
-            dispatch.ContextTransactionStarted();
+            dispatch.ReportBegin();
             await bus.PublishAsync(new SampleIntegrationEvent("y"), cts.Token);
-            dispatch.ContextTransactionRolledBack();
+            await dispatch.ReportRollbackAsync();
         }
 
         await Task.Delay(100, cts.Token);
@@ -306,8 +306,7 @@ public sealed class InMemoryEventBusTests {
         foreach (var descriptor in descriptors) services.AddSingleton(descriptor);
 
         configure(services);
-        // No database: a test that needs a transaction reports one to the buffer by hand, as the EF Core interceptor
-        // would, so these use the registration without a context to attach the interceptor to.
+        // No database: a test that needs a transaction reports one to the buffer by hand, as the SQL session would.
         services.AddElarionDomainEventBus();
         services.AddElarionInMemoryIntegrationEventBus();
         return services.BuildServiceProvider();

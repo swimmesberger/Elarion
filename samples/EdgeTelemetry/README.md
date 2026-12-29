@@ -1,4 +1,4 @@
-# EdgeTelemetry — the Elarion EF-free NativeAOT tier, on TimescaleDB
+# EdgeTelemetry — an Elarion application published with Native AOT, on TimescaleDB
 
 A telemetry ingest node published as a **native binary**: devices send readings, operators query
 latest values, recent history, and hourly aggregates from a **TimescaleDB hypertable**. The use case
@@ -236,18 +236,16 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
 
 ## Why this shape
 
-The other samples show Elarion's default tier: [Billing](../Billing) is the layered EF host,
-[LiveQuotes](../LiveQuotes) the realtime in-memory middle ground. EdgeTelemetry is the third
-position: when the deployment target punishes cold start and footprint, drop EF — not correctness.
+The other samples run on the JIT: [Billing](../Billing) is the layered application on PostgreSQL,
+[LiveQuotes](../LiveQuotes) the realtime in-memory middle ground. EdgeTelemetry has the same way to data as Billing,
+the SQL session, published with Native AOT: for a deployment target that punishes cold start and footprint.
 The [SQL mapping](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping) and
-[migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations) docs carry the
-full tier decision table; the short version is the first row of each: **if you can use EF Core, use
-EF Core.** This tier exists for the hosts that can't. The
-[time series](https://elarion.wimmesberger.dev/docs/capabilities/time-series) recipe shows the same
-TimescaleDB composition on the EF tier;
+[migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations) docs describe both halves; nothing in them is
+specific to Native AOT. The [time series](https://elarion.wimmesberger.dev/docs/capabilities/time-series) recipe shows the
+TimescaleDB composition;
 [PostgreSQL extensions](https://elarion.wimmesberger.dev/docs/capabilities/postgres-extensions)
 carries the image guidance.
 
 The mapper itself is benchmarked at **hand-written ADO.NET parity in time and allocations**
-(`tests/Elarion.Benchmarks`, `--filter "*SqlMapping*"`), so choosing this tier costs no runtime
+(`tests/Elarion.Benchmarks`, `--filter "*SqlMapping*"`), so it costs no runtime
 performance over the code you would have written by hand — it just stops you writing it.

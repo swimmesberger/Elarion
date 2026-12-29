@@ -8,7 +8,7 @@ namespace Elarion.Idempotency;
 /// A no-op <see cref="IUnitOfWork"/> for single-instance dev/test hosts with no database transaction. Commit
 /// and rollback do nothing; the in-memory store manages its own dedup state and honors abandon/complete
 /// explicitly. Registering a database for the SQL session (<c>AddElarionPostgreSql</c>, <c>AddElarionSqlite</c>)
-/// replaces it with the session, whose transaction is the unit of work on both host tiers (ADR-0142).
+/// replaces it with the session, whose transaction is the unit of work (ADR-0142).
 /// </summary>
 /// <remarks>
 /// It keeps the advisory locks of an exclusive command (ADR-0156) per key, in a table shared by the scopes of the

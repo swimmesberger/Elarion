@@ -15,8 +15,8 @@ namespace Elarion.Tests.Coordination;
 
 /// <summary>
 /// The role leases' migration stream (ADR-0143, ADR-0145) on PostgreSQL: <c>elarion_role_leases</c> is version 1 of
-/// <c>Elarion.Coordination</c>, recorded in a history of its own; a database whose EF Core model created the table keeps
-/// it and its leases. Docker-gated; each test gets a database of its own.
+/// <c>Elarion.Coordination</c>, recorded in a history of its own, and version 2 drops the address of the holder (ADR-0310); a
+/// database whose EF Core model created the table keeps it and its leases. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrationsFixture fixture)
@@ -33,10 +33,8 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
         services.AddLogging();
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
-        services.AddElarionPostgreSqlRolePartition(partition => {
-            partition.Name = "shards";
-            partition.PartitionCount = 2;
-        });
+        services.AddElarionPostgreSqlRoleLease(options => options.RoleName = "maintenance");
+        services.AddElarionPostgreSqlRoleLease(options => options.RoleName = "market-feed");
         return services.BuildServiceProvider();
     }
 
@@ -48,20 +46,21 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
     }
 
     [Fact]
-    public async Task FreshDatabase_CreatesTheTable_AndRecordsVersion1InItsOwnHistory() {
+    public async Task FreshDatabase_CreatesTheTable_AndRecordsItsVersionsInItsOwnHistory() {
         var connectionString = await CreateDatabaseAsync();
         await using var host = BuildHost(connectionString);
 
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.Coordination", "1", MigrationOutcome.Applied));
+            .Should().Equal(("Elarion.Coordination", "1", MigrationOutcome.Applied),
+                ("Elarion.Coordination", "2", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'elarion_role_leases'"))
             .Should().Be(1);
         (await ScalarAsync<string>(connectionString,
-                "SELECT string_agg(version, ',') FROM elarion_coordination_schema_history"))
-            .Should().Be("1");
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_coordination_schema_history"))
+            .Should().Be("1,2");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -98,11 +97,11 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
 
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_role_leases")).Should().Be(1);
 
-        // The lease works on the row it took over: the legacy holder keeps the role, and its address is learned.
+        // The lease works on the row it took over: the legacy holder keeps the role.
         var lease = new PostgreSqlRoleLease(
             host.GetRequiredService<IServiceScopeFactory>(),
             new RoleLeaseOptions { RoleName = "legacy-role", InstanceId = "new-instance" },
@@ -110,7 +109,85 @@ public sealed class PostgreSqlRoleLeaseMigrationStreamTests(PostgreSqlMigrations
             NullLogger<PostgreSqlRoleLease>.Instance);
         (await lease.TryAcquireOrRenewAsync(Ct)).Should().BeFalse();
         lease.CurrentHolder.Should().Be("legacy-instance");
-        lease.CurrentHolderAddress.Should().Be("http://10.0.0.9:8080");
+    }
+
+    [Fact]
+    public async Task Spec0157_FR012_Version2_DropsTheAddress_AndKeepsTheRows() {
+        var connectionString = await CreateDatabaseAsync();
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        await GoBackToVersion1Async(connectionString);
+        await ExecuteAsync(connectionString,
+            """
+            INSERT INTO elarion_role_leases (role, owner, address, expires_on_utc)
+                VALUES ('market-feed', 'node-a', 'http://10.0.0.1:8080', now() + interval '1 day'),
+                       ('maintenance', 'node-b', NULL, now() - interval '1 day');
+            """);
+
+        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        applied.Select(result => (result.Step.Version, result.Outcome)).Should().Equal(("2", MigrationOutcome.Applied));
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns WHERE table_name = 'elarion_role_leases'"))
+            .Should().Be("expires_on_utc,owner,role");
+        (await ScalarAsync<string>(connectionString, "SELECT string_agg(role || '=' || owner, ',' ORDER BY role) FROM elarion_role_leases"))
+            .Should().Be("maintenance=node-b,market-feed=node-a");
+        (await LeaseOf("market-feed").TryAcquireOrRenewAsync(Ct)).Should().BeFalse("node-a still holds it");
+        (await LeaseOf("maintenance").TryAcquireOrRenewAsync(Ct)).Should().BeTrue("the hold of node-b is over");
+
+        PostgreSqlRoleLease LeaseOf(string role) {
+            return new PostgreSqlRoleLease(host.GetRequiredService<IServiceScopeFactory>(),
+                new RoleLeaseOptions { RoleName = role, InstanceId = "node-c" },
+                new FakeTimeProvider(DateTimeOffset.UtcNow), NullLogger<PostgreSqlRoleLease>.Instance);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0157_FR012_ANodeOfTheFormerVersion_CannotRenewAfterVersion2_AndANewNodeTakesOverWhenItsLeaseEnds() {
+        // What a node of the former version sends to take or renew a role for 30 seconds.
+        const string formerStatement =
+            """
+            INSERT INTO elarion_role_leases AS lease (role, owner, address, expires_on_utc)
+            VALUES ('market-feed', 'former-node', 'http://10.0.0.1:8080', now() + interval '30 seconds')
+            ON CONFLICT (role) DO UPDATE SET owner = EXCLUDED.owner, address = EXCLUDED.address,
+                expires_on_utc = EXCLUDED.expires_on_utc
+            WHERE lease.owner = EXCLUDED.owner OR lease.expires_on_utc <= now()
+            """;
+        var connectionString = await CreateDatabaseAsync();
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        await GoBackToVersion1Async(connectionString);
+        (await ExecuteAsync(connectionString, formerStatement)).Should().Be(1, "the former node holds the role");
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var newNode = new PostgreSqlRoleLease(host.GetRequiredService<IServiceScopeFactory>(),
+            new RoleLeaseOptions { RoleName = "market-feed", InstanceId = "new-node" }, time,
+            NullLogger<PostgreSqlRoleLease>.Instance);
+
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        var renew = () => ExecuteAsync(connectionString, formerStatement);
+        (await renew.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.UndefinedColumn);
+        (await newNode.TryAcquireOrRenewAsync(Ct)).Should().BeFalse("the lease of the former node still runs");
+        newNode.CurrentHolder.Should().Be("former-node");
+        time.Advance(TimeSpan.FromMinutes(1));
+        (await newNode.TryAcquireOrRenewAsync(Ct)).Should().BeTrue("the former node could not renew it");
+        newNode.IsHeld.Should().BeTrue();
+    }
+
+    /// <summary>The table and the history as version 1 left them: a column with the holder's address, and no version 2.</summary>
+    private static Task GoBackToVersion1Async(string connectionString) {
+        return ExecuteAsync(connectionString,
+            """
+            DELETE FROM elarion_coordination_schema_history WHERE version = '2';
+            ALTER TABLE elarion_role_leases ADD COLUMN address character varying(512);
+            """);
+    }
+
+    private static async Task<int> ExecuteAsync(string connectionString, string sql) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteNonQueryAsync(Ct);
     }
 }
 
@@ -137,17 +214,14 @@ public sealed class SqliteRoleLeaseMigrationStreamTests(SqliteMigrationsFixture 
     }
 }
 
-/// <summary>The role-lease registrations add the store's stream and its table step once, however many leases.</summary>
+/// <summary>The role-lease registrations add the store's stream and its steps once, however many leases.</summary>
 public sealed class RoleLeaseRegistrationTests {
     [Fact]
-    public void SeveralLeasesAndAPartition_RegisterTheStreamAndTheTableStep_Once() {
+    public void SeveralLeases_RegisterTheStreamAndItsSteps_Once() {
         var services = new ServiceCollection();
 
         services.AddElarionPostgreSqlRoleLease(options => options.RoleName = "maintenance");
-        services.AddElarionPostgreSqlRolePartition(partition => {
-            partition.Name = "shards";
-            partition.PartitionCount = 3;
-        });
+        services.AddElarionPostgreSqlRoleLease(options => options.RoleName = "market-feed");
 
         using var provider = services.BuildServiceProvider();
         var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
@@ -155,8 +229,7 @@ public sealed class RoleLeaseRegistrationTests {
         stream.Name.Should().Be("Elarion.Coordination");
         stream.Schema.Should().BeNull();
         stream.HistoryTableName.Should().Be("elarion_coordination_schema_history");
-        provider.GetServices<ICodeMigration>().Should().ContainSingle()
-            .Which.Should().BeOfType<RoleLeasesTableMigration>()
-            .Which.Version.Should().Be("1");
+        provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
+            (typeof(RoleLeasesTableMigration), "1"), (typeof(DropHolderAddressMigration), "2"));
     }
 }

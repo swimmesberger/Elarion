@@ -49,6 +49,26 @@ public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
         return Task.FromResult(File.Exists(path) ? 1L : 0L);
     }
 
+    // The settings table as the EF Core mapping before ADR-0145 created it, with two columns of the application's own.
+    protected override string AdoptedTablesStep =>
+        """
+        CREATE TABLE "elarion_settings" (
+            "kind" TEXT NOT NULL, "owner" TEXT NOT NULL, "key" TEXT NOT NULL, "value" TEXT NULL, "protection" TEXT NULL,
+            "updated_on_utc" TEXT NOT NULL, "version" INTEGER NOT NULL,
+            "note" TEXT NULL, "Rank" INTEGER NOT NULL DEFAULT 3,
+            CONSTRAINT "PK_elarion_settings" PRIMARY KEY ("kind", "owner", "key")
+        );
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+        CREATE INDEX ix_orders_title ON orders (title);
+        CREATE VIEW noted_settings AS SELECT key, note FROM elarion_settings WHERE note IS NOT NULL;
+        """;
+
+    protected override IReadOnlyList<string> AdoptedColumns => ["elarion_settings.note", "elarion_settings.Rank"];
+
+    protected override void AddAdoptingStores(IServiceCollection services) {
+        services.AddElarionSqlSettings();
+    }
+
     [Fact]
     public async Task Describe_ReadsTheRowIdKeysChecksAndComputedColumns() {
         var connectionString = await CreateDatabaseAsync();

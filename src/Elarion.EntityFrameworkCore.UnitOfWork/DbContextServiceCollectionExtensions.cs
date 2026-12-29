@@ -31,8 +31,13 @@ public static class DbContextServiceCollectionExtensions {
     /// The context joins every transaction the session opens, whenever it is resolved. Before the session commits, it
     /// saves the context's tracked changes, so a handler that forgot <c>SaveChangesAsync</c> still commits its writes
     /// atomically with the transaction. Each commit, rollback and savepoint of the session reaches the context's own
-    /// transaction interceptors as if the context had performed it, so the features that observe them (the in-memory
-    /// integration events, settings change notifications, the audit trail) keep working.
+    /// transaction interceptors as if the context had performed it, so an interceptor of the application's own keeps
+    /// working.
+    /// </para>
+    /// <para>
+    /// The transaction belongs to the session: beginning one on the context (<c>Database.BeginTransactionAsync</c>,
+    /// <c>EnsureCreated</c>, <c>Migrate</c>) throws. Begin a unit of work with <see cref="IUnitOfWork.BeginAsync"/>, and
+    /// change the schema with the migration plan.
     /// </para>
     /// <para>
     /// Also registers the classifier that answers EF Core's <see cref="DbUpdateConcurrencyException"/> as a stale row
@@ -147,6 +152,7 @@ public static class DbContextServiceCollectionExtensions {
             var enlistment = Enlistment(sp);
             configure(sp, options, enlistment.Connection);
             options.AddInterceptors(sp.GetRequiredService<SessionTransactionReplay>());
+            ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(SessionOptionsExtension.Instance);
             // A host that enforces tenant rows (ADR-0190): the session prepares the context's commands as it prepares its
             // own statements, with the tenant's setting. Outside a session transaction nothing else sets the tenant for a
             // context's command.
@@ -154,8 +160,6 @@ public static class DbContextServiceCollectionExtensions {
                 options.AddInterceptors(
                     new SessionStatementCommandInterceptor(enlistment), new SessionStatementSavepointInterceptor(enlistment),
                     new SessionStatementConnectionInterceptor(enlistment));
-            ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(
-                new SqlSessionOptionsExtension(sp.GetRequiredService<IUnitOfWork>()));
         });
 
         services.TryAddEnumerable(

@@ -405,7 +405,7 @@ public sealed partial class OpenAnswersEndTests {
             app.MapElarionClientEvents("/events");
             app.MapGet("/handler", static () => ElarionHttpResults.ToStreamResult<Watch, Item>(new Watch()));
             app.MapGet("/journal", static () => ElarionHttpResults.ToJournalStreamResult<Watch, Item>(static _ => new Watch()));
-            app.MapElarionStream<Item>("/ordered", (_, after) => hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = after }));
+            app.MapElarionStream<Item>("/ordered", (_, after) => hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = after }));
             await app.StartAsync(Ct);
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
             return new Web(app, new HttpClient { BaseAddress = new Uri(address) }, hub, script, finished);

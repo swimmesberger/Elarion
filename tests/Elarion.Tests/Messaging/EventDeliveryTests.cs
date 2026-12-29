@@ -252,27 +252,26 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0127_FR007_ADeliveryToARole_RunsWhereTheRoleIsHeld_TheOthersAnywhere() {
+    public async Task Spec0157_FR011_WhatFollowsFromAnEvent_IsSentToARole_WithTheEndOfTheDelivery() {
         var lease = new MutableRoleLease { Role = "gateway" };
-        await using var node = await fixture.StartAsync(services: services => {
-            services.AddSingleton<IRoleLeaseRegistry>(new FakeRoleLeaseRegistry(lease));
-            EventSetup.Change(services, ShipOrderName, static subscription => subscription with {
-                ResolveDeliveryRole = static (_, @event) => ((OrderPlaced)@event).Number == 1 ? "gateway" : null
-            });
-        });
-        await node.PublishAsync(new OrderPlaced("bound", 1));
-        await node.PublishAsync(new OrderPlaced("free", 2));
-        // Of the six deliveries, five have ended. Counting the calls would not do: a call is noted when its handler starts.
-        await node.WaitAsync(async () => await node.SentOnAsync() && (await node.DeliveriesAsync()).Count == 1);
-        Assert.Equal((3, 2), (node.Script.CallsOf("free").Count, node.Script.CallsOf("bound").Count));
+        await using var node = await fixture.StartAsync(services: services => services.AddSingleton<IRoleLeaseRegistry>(new FakeRoleLeaseRegistry(lease)));
+        node.Script.Behavior = async call => {
+            if (call.Consumer != nameof(ProjectOrder)) return Result.Success();
+
+            await call.Services.GetRequiredService<IQueue<OpenGate>>().EnqueueAsync(new OpenGate(call.Event.Tag), new EnqueueOptions { Role = "gateway" }, call.Token);
+            // The first attempt takes its message back with it.
+            return node.Script.CallsOf(nameof(ProjectOrder), call.Event.Tag).Count == 1 ? AppError.Internal("not yet") : Result.Success();
+        };
+        await node.PublishAsync(new OrderPlaced("a", 1));
+        await node.DoneAsync();
+        Assert.Equal(2, node.Script.CallsOf(nameof(ProjectOrder), "a").Count);
         // Several polls find nothing they may start.
         await Task.Delay(200, Ct);
-        var bound = Assert.Single(await node.DeliveriesAsync());
-        Assert.Equal(("event:" + ShipOrderName, MessageState.Waiting, 0), (bound.Name, bound.State, bound.Attempts));
+        Assert.Empty(node.Script.OpenedGates);
 
         lease.IsHeld = true;
-        await node.DoneAsync();
-        Assert.Single(node.Script.CallsOf(nameof(ShipOrder), "bound"));
+        await node.WaitAsync(() => Task.FromResult(!node.Script.OpenedGates.IsEmpty));
+        Assert.Equal(["a"], node.Script.OpenedGates);
     }
 
     [Fact]

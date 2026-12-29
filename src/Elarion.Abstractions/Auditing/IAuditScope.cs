@@ -1,15 +1,13 @@
 namespace Elarion.Abstractions.Auditing;
 
 /// <summary>
-/// The ambient per-invocation audit accumulator. While an audited handler executes, three producers write
-/// into one scope — the pipeline (actor/action/outcome), the persistence layer's change contributors
-/// (field-level diffs for <see cref="AuditedAttribute">[Audited]</see> entities), and the handler itself —
-/// and the framework drains it into a single <see cref="AuditRecord"/>.
+/// The audit accumulator of one invocation. While an audited handler executes, the pipeline writes the actor, the action
+/// and the outcome into it and the handler writes the rest, and the framework drains it into a single
+/// <see cref="AuditRecord"/>.
 /// </summary>
 /// <remarks>
-/// Handlers inject this to name the resource and to add what automatic capture cannot see: intent-level
-/// details (display names, the rule that triggered), and changes made through change-tracker-bypassing
-/// writes (<c>ExecuteUpdate</c>/raw SQL). Outside an audited invocation — or in a host without auditing
+/// Handlers inject this to name the resource, to add the changed fields (<see cref="AddChange"/>), and to add
+/// intent-level details (display names, the rule that triggered). Outside an audited invocation — or in a host without auditing
 /// registered — <see cref="IsActive"/> is <see langword="false"/> and writes are ignored, so module code
 /// stays host-independent without guarding every call.
 /// </remarks>

@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-12
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) ("Reach: home-served by design" no longer holds:
+  each node reads the source, or a journal carries the values; a position names its hub)
 - Related: [ADR-0044](0044-streaming-requests-and-responses.md) (request-driven streaming handlers; this ADR
   realizes the producer-owned half), [ADR-0043](0043-client-events.md) (the at-most-once
   hint/state tier this deliberately does not replace), [ADR-0042](0042-in-memory-actors.md) (the mailbox is the

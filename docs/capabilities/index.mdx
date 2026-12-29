@@ -41,7 +41,7 @@ wire the runtime in your host.
     Transport-neutral access to the authenticated caller, without depending on `HttpContext`.
   </Card>
   <Card title="Identity" href="/docs/capabilities/identity">
-    Optional ASP.NET Core Identity host wiring, with the accounts on the SQL session or in your `DbContext`.
+    Optional ASP.NET Core Identity host wiring, with the accounts on the SQL session.
   </Card>
   <Card title="Proxy identity" href="/docs/capabilities/proxy-identity">
     Validate the token an authenticating reverse proxy forwards, fail closed at startup, and develop with a stand-in user.
@@ -92,7 +92,7 @@ wire the runtime in your host.
     Hot sequenced broadcasts with replay, visible gaps, and resumable SSE delivery.
   </Card>
   <Card title="Coordination & role leases" href="/docs/capabilities/coordination">
-    Elect one instance for a coarse application role and route holder-owned HTTP work to it.
+    Elect one instance for a coarse application role, and send it work as messages and jobs.
   </Card>
   <Card title="Client connections" href="/docs/capabilities/connections">
     Long-lived bidirectional links (device gateways, interactive clients) over a transport-neutral kernel.
@@ -117,20 +117,14 @@ wire the runtime in your host.
   <Card title="SQL mapping" href="/docs/capabilities/sql-mapping">
     Elarion.Sql: generated row mapping, statements by key and injection-safe SQL, NativeAOT included.
   </Card>
-  <Card title="Entity Framework Core" href="/docs/capabilities/entity-framework">
-    Generated `DbSet`s and entity configuration on your concrete `DbContext`.
-  </Card>
   <Card title="Multi-tenancy" href="/docs/capabilities/multi-tenancy">
-    For one instance that serves many tenants — a read filter and a write-time stamp from one marker. An instance per tenant needs none of it.
-  </Card>
-  <Card title="Bulk operations" href="/docs/capabilities/bulk-operations">
-    Non-tracking `ExecuteInsertAsync`, `ExecuteUpsertAsync` and read-back of generated keys, in one package.
+    For one instance that serves many tenants — a predicate on reads and a stamp on writes from one marker on the record. An instance per tenant needs none of it.
   </Card>
   <Card title="Pagination" href="/docs/capabilities/pagination">
     Transport-neutral keyset and offset paging that produces a `Page<T>` or an `OffsetPage<T>`.
   </Card>
   <Card title="Archive & restore" href="/docs/capabilities/archive-restore">
-    Deliberate soft delete — an `ArchivedAt` timestamp, explicit predicates, and restore as a command.
+    Deliberate soft delete — an archive table beside the live one, and restore as a command.
   </Card>
   <Card title="Migrations" href="/docs/capabilities/migrations">
     One startup-applied plan for SQL scripts, C# code steps and EF Core migrations — one version order, one history, one lock; PostgreSQL or SQLite.

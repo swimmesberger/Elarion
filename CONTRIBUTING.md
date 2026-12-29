@@ -104,7 +104,8 @@ database conventions, UI frameworks, and deployment quirks belong in consuming r
 - `Elarion.Schema` owns the schema export (`rpc-schema.json`), and `Elarion.JsonRpc` the JSON-RPC format MCP speaks
   (`JsonRpcDispatcher`, its telemetry), both without ASP.NET Core dependencies.
 - `Elarion.AspNetCore` owns the operation wire, the HTTP transport, and ASP.NET Core-specific behavior.
-- EF Core packages own only EF-specific marker APIs and source generation.
+- The way to data is the SQL session (`Elarion.Sql`). The EF Core packages are an adapter with a closed list of features;
+  an extension needs a decision record ([ADR-0303](docs/decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)).
 - Source generators emit deterministic, inspectable code and fail with diagnostics for unsupported
   patterns. Do not add runtime reflection scanning where compile-time generation is feasible.
 

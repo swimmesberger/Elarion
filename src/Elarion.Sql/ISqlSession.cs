@@ -42,13 +42,12 @@ public interface ISqlStatementSession : IAsyncDisposable {
 }
 
 /// <summary>
-/// The scoped SQL session, and the unit of work of the request scope on both host tiers (ADR-0142): one
+/// The scoped SQL session, and the unit of work of the request scope (ADR-0142): one
 /// <see cref="DbConnection"/> shared for the lifetime of the scope, plus the transaction currently open on it. A
 /// handler injects <see cref="ISqlSession"/> instead of a raw <see cref="DbDataSource"/> so its reads and writes run
-/// on the connection and in the transaction the framework <c>TransactionDecorator</c> commits or rolls back. On a
-/// host with EF Core, the contexts registered with <c>AddElarionDbContext</c> are created on the same connection and
-/// enlist in the same transaction, so a handler on a context, a handler on the session and the framework stores
-/// commit together.
+/// on the connection and in the transaction the framework <c>TransactionDecorator</c> commits or rolls back. The
+/// framework stores run on it, and an EF Core context registered with <c>UseDbContext</c> is created on the same
+/// connection and enlists in the same transaction, so all of them commit together.
 /// </summary>
 /// <remarks>
 /// <para>
