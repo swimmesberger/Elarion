@@ -75,6 +75,9 @@ jobs:
       - name: Test
         # Not on main: publish.yml runs the same tests on the same commit there, before it publishes anything.
         if: github.event_name != 'push'
+        env:
+          # In memory: SQLite waits for the disk on every commit, and no test here is about a machine that loses power.
+          TMPDIR: /dev/shm
         # --output Detailed streams per-test progress, so a hang shows exactly which tests completed
         # before the silence instead of the job dying with an empty log at the timeout. Deliberately NOT
         # --xunit-info: that flag reproducibly kills the MTP run midway (exit 137, truncated counts).

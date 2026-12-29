@@ -119,7 +119,9 @@ jobs:
         run: dotnet build Elarion.slnx --configuration Release --no-restore /p:Version=${{ steps.version.outputs.version }}
 
       - name: Test
-        # The only run of the tests for a push to main; nothing below publishes when it fails.
+        # The only run of the tests for a push to main; nothing below publishes when it fails. In memory as in ci.yml.
+        env:
+          TMPDIR: /dev/shm
         run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed
 
       - name: Pack
