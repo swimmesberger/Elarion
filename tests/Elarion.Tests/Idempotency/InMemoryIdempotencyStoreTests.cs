@@ -24,6 +24,23 @@ public sealed class InMemoryIdempotencyStoreTests {
 
     private CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // What the in-memory event bus needs for its inbox, on a host whose unit of work is a database's.
+    [Fact]
+    public void TheStoreAlone_BringsNoUnitOfWork_AndKeepsTheHostsStore() {
+        var alone = new ServiceCollection();
+        alone.AddElarionInMemoryIdempotencyStore();
+        alone.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IIdempotencyStore))
+            .Which.ImplementationType.Should().Be<InMemoryIdempotencyStore>();
+        alone.Should().NotContain(descriptor => descriptor.ServiceType == typeof(IUnitOfWork));
+
+        var withItsOwn = new ServiceCollection();
+        var own = CreateStore().Store;
+        withItsOwn.AddSingleton(own);
+        withItsOwn.AddElarionInMemoryIdempotencyStore();
+        withItsOwn.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IIdempotencyStore))
+            .Which.ImplementationInstance.Should().BeSameAs(own);
+    }
+
     [Fact]
     public async Task InMemoryStore_WarnsOnce_ThatItIsSingleProcess() {
         var log = new CapturingLoggerProvider();

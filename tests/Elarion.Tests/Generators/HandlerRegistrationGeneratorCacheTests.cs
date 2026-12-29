@@ -70,6 +70,7 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
             "ServiceScopeFacts",
             "Handlers",
             "HandlerModuleAggregation",
+            "CacheTags",
             "UploadLimitsSites",
             "UploadLimitsCheck");
     }

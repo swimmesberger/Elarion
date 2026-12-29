@@ -97,8 +97,9 @@ Contact:
   open connection without that setting MUST NOT count by itself, and a refused credential MUST NOT count.
 - FR-007: `IClientConnectionSink` MUST say when the server last heard from the client, on every adapter Elarion ships and in
   the simulation.
-- FR-008: The stored time of the last contact MUST be at most 30 seconds older than the last contact while the database is
-  reachable.
+- FR-008: The last contact a device is answered with MUST be at most 30 seconds older than its last contact while the database is
+  reachable. On a host of one node (`Elarion:SeveralNodes` unset) the **stored** time MAY be up to 5 minutes older, because the node
+  answers from what it heard: a node that stops writes it, and a crash may lose the difference ([ADR-0322](../docs/decisions/0322-what-only-several-nodes-need-rests-on-one.md)).
 - FR-009: Noting contacts MUST NOT add a statement to a request or a message, and MUST NOT fail or delay one.
 
 Presence:
@@ -106,7 +107,9 @@ Presence:
 - FR-010: `Device` MUST carry the last contact and a presence: `Online`, `Offline`, or `Unknown` for a device that is not
   `Active`, was never heard from, or has a kind without `OfflineAfter`.
 - FR-011: A device MUST become `Offline` when its last contact is longer ago than its `OfflineAfter`, never before that, and
-  at most 90 seconds after.
+  at most 90 seconds after. On a host of one node, a device that was not heard since the process started MAY become `Offline` up
+  to 7 minutes after, because the process before it may have heard it later than it wrote. So MAY every device while another process is
+  connected to the database.
 - FR-012: After a time in which the application did not run or did not reach its database, a device MUST NOT become
   `Offline` before its full `OfflineAfter` has passed again.
 - FR-013: Unblocking MUST start the time of FR-011 anew.

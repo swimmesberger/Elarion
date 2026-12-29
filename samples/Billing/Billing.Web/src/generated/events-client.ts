@@ -197,10 +197,13 @@ export function createElarionEventsClient(options: ElarionEventsOptions): Elario
     if (event.id !== undefined) lastEventId = event.id
     if (event.type === CONNECTED_EVENT_TYPE) {
       failedAttempts = 0
+      askForCurrentAnswers()
       for (const handler of [...connectedHandlers]) callSafely(handler)
       return
     }
-    if (topics.has(event.type)) dispatch(event.type as RpcEventTopic, event.data)
+    if (!topics.has(event.type)) return
+    askForCurrentAnswers()
+    dispatch(event.type as RpcEventTopic, event.data)
   }
 
   function dispatch(topic: RpcEventTopic, data: string): void {
@@ -285,6 +288,17 @@ export function createElarionEventsClient(options: ElarionEventsOptions): Elario
       connectedHandlers.clear()
     },
   }
+}
+
+// After a command, a client event or a (re)connect, queries ask the server for a current answer for a moment: a node
+// that keeps results in memory then makes sure that it has heard of every change. One value for all generated
+// clients of the page, because the one that is told is often not the one that queries.
+const CURRENT_ANSWERS_MS = 5_000
+const currentAnswersUntil = Symbol.for('elarion.currentAnswersUntil')
+const sharedByClients = globalThis as unknown as Record<symbol, number | undefined>
+
+function askForCurrentAnswers(): void {
+  sharedByClients[currentAnswersUntil] = Date.now() + CURRENT_ANSWERS_MS
 }
 
 function defaultReconnectDelay(attempt: number): number {

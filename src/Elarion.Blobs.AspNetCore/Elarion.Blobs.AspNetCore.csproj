@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core direct blob-upload endpoint for Elarion: a minimal pre-upload transport that produces pending blobs for the commit/garbage-collection lifecycle, compatible with FilePond's process/revert and plain fetch/form clients.</Description>
+    <Description>Blob uploads over ASP.NET Core for Elarion: a direct endpoint, compatible with FilePond's process/revert and plain fetch/form clients, and tus 1.0 for large files that resume after a lost connection or a closed browser (compatible with Uppy @uppy/tus and tus-js-client). Both produce pending blobs for the commit/garbage-collection lifecycle.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

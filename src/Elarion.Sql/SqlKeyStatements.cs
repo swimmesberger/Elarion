@@ -600,7 +600,8 @@ public static class SqlKeyStatements {
         return true;
     }
 
-    internal static DbCommand CreateCommand(DbConnection connection, ISqlStatementSession session, string commandText) {
+    /// <summary>A command with <paramref name="commandText"/> in the transaction of <paramref name="session"/>, if one is open.</summary>
+    public static DbCommand CreateCommand(DbConnection connection, ISqlStatementSession session, string commandText) {
         var command = connection.CreateCommand();
         command.CommandText = commandText;
         if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;

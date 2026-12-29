@@ -94,6 +94,7 @@ public sealed class ClientCommandRegistrationTests {
         ElarionComposition.Compose(builder, elarion => elarion.UseDatabase(new ElarionDatabase {
             Kind = kind, ConnectionString = kind == ElarionDatabaseKind.InMemory ? null : "Host=unused"
         }), static elarion => {
+            ClientCommandTestsModuleElarionModuleServices.RecordUses(elarion.Services, false);
             ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
             ClientCommandsPackageDefaults.Register(elarion);
         }, static (services, validate) => services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate }));

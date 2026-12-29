@@ -21,7 +21,7 @@ public sealed class RequirementsTests {
         var requirements = ElarionHostRequirements.Of(ReferenceHost.Compose("Host=unused").Services, "TemplateModule");
         var block = requirements.Count == 0
             ? "- Nothing beyond the database.\n"
-            : string.Concat(requirements.Select(static r => $"- **{r.Service.Name}** ({r.Reason}): {r.Remedy}.\n"));
+            : string.Concat(requirements.Select(static r => $"- **{r.Service}** ({r.Reason}): {r.Remedy}.\n"));
         var path = ReadmePath();
         // LF on every operating system, so two runs write the same bytes.
         var readme = (await File.ReadAllTextAsync(path, Ct)).ReplaceLineEndings("\n");

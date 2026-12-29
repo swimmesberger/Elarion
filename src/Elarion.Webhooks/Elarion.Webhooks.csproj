@@ -11,11 +11,10 @@
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <!-- A delivery is a message of the queue, which tries it again and lets an endpoint rest (ADR-0312, ADR-0314). -->
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
-    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. The event types of an endpoint are a
+    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers, and their tables are a stream of the
+         host's migration plan (ADR-0143). The event types of an endpoint are a
          text[] column, whose mapper names Npgsql. -->
     <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
-    <!-- Their tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->

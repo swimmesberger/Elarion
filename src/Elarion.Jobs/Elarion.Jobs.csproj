@@ -22,8 +22,6 @@
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
     <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <!-- The module declares the client event jobs.changed (spec 0082, FR-028): the generated topic registration calls the
          client-event package, which depends on Abstractions alone. The job store itself publishes through
          IClientEventPublisher (Abstractions), resolved as an optional service. -->
@@ -51,6 +49,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
     <!-- The worker runs in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->

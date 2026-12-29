@@ -1,11 +1,14 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Auditing;
 
 /// <summary>
 /// The audit sink seam. The framework's audit decorators build one <see cref="AuditRecord"/> per audited
 /// handler invocation and write it through this interface; the durable default is the trail on the SQL session in
-/// <c>Elarion.Auditing.PostgreSql</c> (ADR-0145). Replace the registration to ship records elsewhere
+/// <c>Elarion.Auditing</c> (ADR-0145). Replace the registration to ship records elsewhere
 /// (a log pipeline, a SIEM) — the decorators and capture seams are unchanged (ADR-0045).
 /// </summary>
+[UsesCapability(ElarionCapability.Auditing)]
 public interface IAuditTrail {
     /// <summary>
     /// Records a success. When the caller's unit-of-work transaction is ambient the write must enlist in it —

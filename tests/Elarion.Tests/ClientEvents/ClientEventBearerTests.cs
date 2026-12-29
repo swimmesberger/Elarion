@@ -43,9 +43,10 @@ public sealed partial class ClientEventBearerTests {
 
     [Fact]
     public async Task AStream_OpenedWithABearerTokenInTheAuthorizationHeader_DeliversTheCallersEvents() {
-        await using var host = await StartAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var time = Clock();
+        await using var host = await StartAsync(time);
 
-        using var response = await host.OpenAsync(Token(TimeSpan.FromMinutes(10)));
+        using var response = await host.OpenAsync(Token(time, TimeSpan.FromMinutes(10)));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
@@ -58,10 +59,11 @@ public sealed partial class ClientEventBearerTests {
 
     [Fact]
     public async Task AStream_WithoutTheToken_OrWithAnExpiredOne_IsRefused() {
-        await using var host = await StartAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var time = Clock();
+        await using var host = await StartAsync(time);
 
         using var anonymous = await host.OpenAsync(null);
-        using var expired = await host.OpenAsync(Token(TimeSpan.FromMinutes(-10)));
+        using var expired = await host.OpenAsync(Token(time, TimeSpan.FromMinutes(-10)));
 
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         expired.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -69,9 +71,9 @@ public sealed partial class ClientEventBearerTests {
 
     [Fact]
     public async Task AStream_EndsWhenTheTokenThatOpenedItExpires() {
-        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var time = Clock();
         await using var host = await StartAsync(time);
-        using var response = await host.OpenAsync(Token(TimeSpan.FromMinutes(10)));
+        using var response = await host.OpenAsync(Token(time, TimeSpan.FromMinutes(10)));
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
         (await ReadUntilAsync(reader, "event: elarion.connected")).Should().BeTrue();
 
@@ -88,9 +90,9 @@ public sealed partial class ClientEventBearerTests {
     public async Task AStream_WhoseTokenIsPastItsExpiry_WithinTheClockSkew_LastsAMinute_NotAMoment() {
         // The handler still accepts a token within its clock skew; ending such a stream at once would make the client
         // connect again and again until it refreshed the token.
-        var time = new FakeTimeProvider(DateTimeOffset.UtcNow.AddMinutes(2));
+        var time = Clock();
         await using var host = await StartAsync(time);
-        using var response = await host.OpenAsync(Token(TimeSpan.FromMinutes(1)));
+        using var response = await host.OpenAsync(Token(time, TimeSpan.FromMinutes(-1)));
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
         (await ReadUntilAsync(reader, "event: elarion.connected")).Should().BeTrue();
 
@@ -113,8 +115,14 @@ public sealed partial class ClientEventBearerTests {
         return false;
     }
 
-    private static string Token(TimeSpan expiresIn) {
-        var now = DateTime.UtcNow;
+    // A token's expiry is cut to whole seconds. The clock starts on one and the token counts from it, so the stream ends
+    // when the test has moved the clock that far, whatever second it is when the token is made.
+    private static FakeTimeProvider Clock() {
+        return new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+
+    private static string Token(TimeProvider time, TimeSpan expiresIn) {
+        var now = time.GetUtcNow().UtcDateTime;
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor {
             IssuedAt = now.AddMinutes(-30),
             NotBefore = now.AddMinutes(-30),

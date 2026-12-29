@@ -43,9 +43,8 @@ builder.AddElarion(elarion => elarion
 ```
 
 The referenced packages register their stores where [they belong](#3-data-that-belongs-to-no-tenant): a tenant's in its
-store, the others in the catalog. The handler cache's PostgreSQL second level is not registered: its one table would
-hold every tenant's cached results in the catalog, where erasing a tenant leaves them. The cache keeps its in-process
-level; a host that wants a second level registers one itself.
+store, the others in the catalog. [Cached results](/docs/capabilities/caching#several-nodes) are in no store, only in the
+memory of each node.
 
 The host refuses to start without the catalog's connection string, without the directory on SQLite, and without the
 migration plan, which makes and migrates every tenant's store. A `null` connection string still builds the host, so
@@ -240,8 +239,8 @@ other tenants go on; the next cycle tries it again. The tenants are the ones the
 at the node's plan. The node knows them from its copy of the catalog, so a tenant provisioned on another node is reached
 within `CatalogRefreshInterval`.
 
-The job worker visits every tenant once per `PollingInterval` (one second). On PostgreSQL that
-keeps one connection per tenant open on each node that runs the worker; see
+The job worker visits every tenant once per `PollingInterval` (one second), and the [only node](/docs/capabilities/node-hints#what-one-node-leaves-out) of a host only when something is
+due there. On PostgreSQL that keeps one connection per tenant open on each node that runs the worker; see
 [Connections on PostgreSQL](#connections-on-postgresql).
 
 The [in-memory integration bus](/docs/capabilities/events/backends#in-memory-integration-bus) has no worker in the
@@ -288,21 +287,14 @@ another tenant or erasing this one is refused.
 
 ## Settings changes across nodes
 
-The [PostgreSQL change source](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify) listens on one database,
-so under a store per tenant give it the catalog's connection string:
-
-```csharp
-services.AddElarionPostgreSqlSettingsChanges(catalogConnectionString);
-```
-
-A setting written in a tenant's store is then announced on the catalog once the write's unit of work commits, and every
-node's watches of that scope and key fire; a rolled-back write is never announced. The announcement follows the commit
-instead of being part of it, so a node that stops between the two loses it, as it would lose an in-process one. A write
-on the catalog's own session, which is the request's on a host with one database, keeps its `NOTIFY` inside the
+On a host with [several nodes](/docs/capabilities/node-hints) each node listens on one database, the catalog, for all tenants. A setting that is
+written in a tenant's store is told there right after its unit of work has committed, and every node's
+[watches](/docs/concepts/settings#when-a-change-is-told) of that scope and key fire; a rolled-back write is never told. The message follows the
+commit instead of being part of it, so a node that is killed between the two loses it. A write on the catalog's own session keeps it inside the
 transaction.
 
 A watch has no tenant: it fires when any tenant writes the scope and key it watches, and the watcher reads the value in
-its own tenant's scope. One listen connection per node covers every tenant.
+its own tenant's scope.
 
 ## Connections on PostgreSQL
 
@@ -315,15 +307,15 @@ runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the
 must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
 `Max Auto Prepare=0` to the connection string.
 
-The worker of the queues uses every tenant's pool once a second, and so does that of the journals where the host has
-them, so on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
+The worker of the queues uses every tenant's pool once a second, or a few times a minute on the only node of a host, and so does that of the journals where the host has
+them. So on each node that runs one every tenant keeps a connection open: a hundred tenants on three nodes are three
 hundred connections. To hold fewer, raise `Elarion:Queues:PollingInterval` and `Elarion:Journals:PollingInterval`, run the
 workers on a few nodes only (`RunWorker` in both sections set to `false` on the others, which still enqueue, append and
 publish), or put the pooler in front.
 
 ## Tests
 
-`TenantStoreTestFixture` in `Elarion.Testing.Sql` leases a catalog per parallel test worker and keeps the declared
+`TenantStoreTestFixture` in `Elarion.Testing` leases a catalog per parallel test worker and keeps the declared
 tenants' stores beside it, each emptied between tests that commit; see
 [A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page.
 

@@ -1,0 +1,173 @@
+---
+title: Several nodes and hints
+description: A host is one node unless one setting says that it has several. Then its nodes tell each other what changed over one PostgreSQL connection each, with nothing else to register. How an application sends and hears such hints itself, and how it replaces the channel.
+---
+
+A host runs as **one node** unless you say otherwise. Everything that has to hear of a change then hears of it inside the process: no
+database connection listens, and no commit carries a message for others.
+
+A second process on the same database makes it several nodes: another copy of the application, or a worker beside the web application. Say so
+with one setting, on every one of them:
+
+```json
+{ "Elarion": { "SeveralNodes": true } }
+```
+
+On PostgreSQL there is nothing else to do. Each node listens on one connection of its own, and tells the others there when something changed. Such
+a message is a **hint**: a short text without a guarantee.
+
+What the setting changes:
+
+| | One node (default) | `Elarion:SeveralNodes` |
+| --- | --- | --- |
+| A [job or message](/docs/capabilities/queues) this node cannot start at once | waits for a free place | wakes another node within milliseconds |
+| A [client call](/docs/capabilities/connections#on-several-nodes) to a client that is not connected here | is answered `client.not_connected` at once | asks the other nodes |
+| A command that changes what a [cached query](/docs/capabilities/caching) answers | evicts it in the process | evicts it on every node, with its commit |
+| A changed [setting](/docs/concepts/settings#on-several-nodes) | fires the watches of the process | fires those of every node, with its commit |
+| A [client event](/docs/capabilities/events/client-events) | reaches the browsers of the process | reaches those of every node, after the evictions of the commits before it |
+| A [client command](/docs/capabilities/connections/client-commands), a change to a [device](/docs/capabilities/devices), a [sign-in](/docs/capabilities/open-sign-ins) that was withdrawn | reaches the connections of the process | reaches those of every node |
+
+**What protects stored data does not depend on it.** Claims, leases and version checks are always on, so a message is not handled twice because
+the setting is missing. What suffers is how soon the other nodes notice something: they find it when they look by themselves, or answer a cached result until its duration has passed.
+
+## What one node leaves out
+
+Most of what an idle host asks its database is there for other nodes. The only node leaves it out, so a host with queues and a journal sends 17 statements a minute
+while nothing happens instead of 200:
+
+- **The workers of queues and journals** look when a commit of the process tells them to, when the next message comes due, and every 30 seconds in any case. With several nodes they look
+  at every `PollingInterval`, once a second.
+- **When a device was last heard** is answered from memory and written every five minutes instead of every 25 seconds.
+- **Links of devices and clients that watch for commands** are compared with the database every five minutes instead of every 30 seconds.
+
+A worker first makes sure that it is alone. While a second one is registered in the database, during a deployment for example, both look once a second whatever the setting says. SQLite is always asked
+at every interval, because another process can write to the file.
+
+## When the setting is missing
+
+A node that counts as the only one asks PostgreSQL at its start and a minute later whether another node uses the same database and schema. When
+one is still there after the minute, the log warns and names the setting. Until you set it, the nodes work and nothing is lost or done twice, but some of it waits. A second process
+**without a worker** (`RunWorker` set to `false`), such as a web application beside its worker, is the one to look out for: what it sends starts within 30 seconds instead of at once, and
+its commands to devices and clients connected elsewhere arrive within five minutes.
+
+- **A deployment that overlaps is no mistake.** When the new process starts before the old one stops, both run for a moment. The new one asks again every
+  minute, and once the old one has gone it looks at everything again. Nothing warns when that took less than a minute.
+- **How a node is recognised:** Elarion puts a mark behind the `Application Name` of the connection string. A data source that the application built
+  itself (`AddElarionPostgreSql(dataSource)`) has no mark, and then nothing warns.
+- **A host that cannot accept that minute** during a deployment sets the setting although it is one node otherwise.
+
+## Settings
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:SeveralNodes` | `false` | Whether more than one process works on the database. |
+| `Elarion:Hints:ConnectionString` | the host's | The connection to listen on. Needed when the host's goes through a pooler in transaction mode, such as PgBouncer: nothing ever arrives there. Name the database directly. |
+| `Elarion:Hints:Scope` | the schema | What keeps applications in one database apart. The schema of the connection string's `Search Path` unless it is set, so two applications in schemas of their own do not hear each other. |
+
+`services.AddElarionNodeHints(options => …)` sets the same in code; the configuration wins.
+
+SQLite and in-memory hosts are always one node. With `Elarion:SeveralNodes` they do not start unless the application registers [a channel of its
+own](#replace-the-channel).
+
+## Send a hint yourself
+
+Two interfaces send, and which one to take depends on **what finds the change when the hint is lost**:
+
+| | `INodeHints` | `ICommitHints` |
+| --- | --- | --- |
+| Use it for | a wake-up: something looks at the database at an interval anyway | what nothing else finds, such as a value a node keeps in memory |
+| When it goes | now; after the commit when you call it there | with the transaction: exactly when it commits, and never when it rolls back |
+| Lifetime | singleton | scoped |
+| Costs | one statement, shared by all hints that wait | on PostgreSQL the commits that carry a hint wait for each other, about one per flush of the disk |
+
+```csharp title="RenameRateCard.cs"
+[Handler]
+public sealed class RenameRateCard(ISqlSession db, ICommitHints hints) : IHandler<RenameRateCard.Command, Result<Unit>> {
+    public sealed record Command(Guid Id, string Name) : ICommand;
+
+    public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
+        await db.ExecuteAsync($"UPDATE rate_cards SET name = {command.Name} WHERE id = {command.Id}", ct);
+        await hints.SendAsync("app_rate_cards", command.Id.ToString("N"), ct);
+        return Unit.Value;
+    }
+}
+```
+
+When this command has answered, its own node has heard the hint. The other nodes have within milliseconds.
+
+`SendAfterCommit` sends right after the commit without waiting for it, and drops the hint on a rollback. A command that commits
+several times itself registers `BeforeEachCommit`, which runs in each of its transactions.
+
+A text has at most 7,999 bytes, is not empty and has no NUL character; another one throws. The name of a channel has at most 63 bytes. Send what
+says *where to look*, such as an id, and not the data: every role that may connect to the database can read a hint.
+
+## Hear a hint
+
+```csharp title="RateCards.cs"
+[Service(typeof(RateCards), Scope = ServiceScope.Singleton)]
+public sealed class RateCards : INodeHintListener, IAsyncDisposable {
+    private readonly ConcurrentDictionary<Guid, RateCard> _kept = new();
+    private readonly IAsyncDisposable _listening;
+    private volatile bool _isHearing;
+
+    public RateCards(INodeHints hints) => _listening = hints.Listen("app_rate_cards", this);
+
+    // A card changed, on this node or on another one.
+    public void Received(string text) {
+        if (Guid.TryParse(text, out var id)) _kept.TryRemove(id, out _);
+    }
+
+    // From now on the node hears. What happened before is unknown, so nothing that is kept may stay.
+    public void Listening() {
+        _kept.Clear();
+        _isHearing = true;
+    }
+
+    // The connection is gone: a hint may be lost until Listening is called again.
+    public void Interrupted() => _isHearing = false;
+
+    public ValueTask DisposeAsync() => _listening.DisposeAsync();
+}
+```
+
+- **`Received`, `Listening` and `Interrupted` must not block.** They run where the hint arrives, and the next hint waits for them. `Listening` can be called at
+  any time, also twice in a row.
+- **The sender hears its own hints** like every other node, as a rule once. A hint of a commit that is not out within two seconds is told to the
+  listeners of its own node at once, and they may hear it again later: the command goes on, and its own node must not answer what it just changed.
+- **Every node hears the hints in the order of the commits**, whatever channel they are on.
+- **A text may come from another version** of the application, because two run side by side during a deployment. Ignore what you cannot read.
+
+`await hints.CatchUpAsync(ct)` answers `true` when the node has heard every hint that was out before the call. It costs one round trip on PostgreSQL, which callers share, and nothing on
+one node. `false` means that the node does not hear at the moment, so what it keeps in memory may be old.
+
+## When a node does not hear
+
+A node of several asks its listening connection after seven quiet seconds, so it knows within 15 that it is dead. It then says so in the log, once per interruption, and
+connects again. A hint that could not be sent is tried again for a minute, and dropped with a warning after it. When more than 10,000 wait, the oldest go, with a warning as well.
+A node that stops first sends what waits, for up to two seconds.
+
+At the start a node sends itself a hint. When that does not come back within five seconds, the log names `Elarion:Hints:ConnectionString`: the usual reason is a pooler in transaction mode.
+
+The meter `Elarion.Hints` has the gauge `elarion.hints.listening`, `1` while the node hears, and the counter `elarion.hints.dropped`.
+
+## Replace the channel
+
+An application that registers an `INodeHints` of its own replaces the channel for every feature at once, and needs no setting for it:
+
+```csharp title="Program.cs"
+builder.Services.AddSingleton<INodeHints, RedisNodeHints>();
+```
+
+It implements five members. What each has to do on Redis, as the example:
+
+| Member | What it does there |
+| --- | --- |
+| `ReachesOtherNodes` | `true` |
+| `Send`, `SendAsync` | `PUBLISH`, in the order of the calls. One Redis channel for all hints keeps their order |
+| `Listen` | Adds the listener to those the one subscription serves |
+| `CatchUpAsync` | Publishes a random id and waits until it comes back |
+
+`SendAsync` has an optional task, the commit the hint belongs to: send it when the task ends with `true`, and not when it ends with `false`. `ICommitHints` uses that, so hints still follow the rules for commits and
+rollbacks. **What such a channel cannot do is go with the commit.** The hint leaves right after it, so when the node dies between the two, the others never hear of the change.
+
+PostgreSQL is enough for one to ten nodes. Look at another channel when many commits a second carry a hint and wait for each other, or for several processes without PostgreSQL.

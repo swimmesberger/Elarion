@@ -1,4 +1,5 @@
 using System.Globalization;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Settings;
@@ -44,6 +45,7 @@ namespace Elarion.Settings;
 /// <see cref="SettingNormalizationOptions.RemoveUnrecoverable"/>: that is an environment problem, not legacy data.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingNormalizer {
     /// <summary>
     /// Normalizes the entries of <paramref name="scope"/> (optionally limited to a key subtree by

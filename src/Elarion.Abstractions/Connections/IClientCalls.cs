@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Connections;
 
 /// <summary>
@@ -28,6 +30,7 @@ namespace Elarion.Abstractions.Connections;
 ///     ClientCallTarget.Connection(connectionId), new ScanForMowers(10), cancellationToken: ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.ClientCalls)]
 public interface IClientCalls {
     /// <summary>Asks the client and waits for its answer.</summary>
     /// <typeparam name="TResult">What the client answers; inferred from <paramref name="call"/>.</typeparam>

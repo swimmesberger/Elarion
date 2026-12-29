@@ -2,6 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Pipeline;
 using Elarion.AmbientTenant;
+using Elarion.ClientCommands;
 using Elarion.DeviceReleases;
 using Elarion.Sql;
 
@@ -39,7 +40,7 @@ internal sealed class DeviceReleaseService(
         var release = new DeviceReleaseRow {
             Id = Guid.CreateVersion7(), Kind = manifest.Kind, Version = manifest.Version, Number = manifest.Number,
             Models = manifest.Models, Size = manifest.Size, Sha256 = manifest.Sha256, Manifest = upload.Manifest,
-            Signature = upload.Signature.ToArray(), CreatedAt = DeviceTimes.Now(time)
+            Signature = upload.Signature.ToArray(), CreatedAt = CommandTimes.Now(time)
         };
         var added = await session.ExecuteAsync(
                 $"""
@@ -112,7 +113,7 @@ internal sealed class DeviceReleaseService(
                     $"Device '{stranger}' cannot be first: it is no active device of the kind '{release.Kind}' with hardware the release fits, or it runs a higher release.");
         }
 
-        var now = DeviceTimes.Now(time);
+        var now = CommandTimes.Now(time);
         var row = new DeviceRolloutRow {
             Id = Guid.CreateVersion7(), ReleaseId = releaseId, Kind = release.Kind, State = (short)DeviceRolloutState.Running,
             FirstCount = first.Length > 0 ? first.Length : options.First, FirstDevices = first, AtOnce = options.AtOnce,
@@ -154,7 +155,7 @@ internal sealed class DeviceReleaseService(
         if (IsInTenant()) return DeviceUpdateErrors.ApplicationWide;
         if (await session.FindAsync(DeviceRolloutRow.ByKey(rolloutId), cancellationToken).ConfigureAwait(false) is null)
             return DeviceUpdateErrors.RolloutNotFound;
-        var late = DeviceTimes.Now(time) - options.ReturnsWithin;
+        var late = CommandTimes.Now(time) - options.ReturnsWithin;
         var rows = await session.QueryAsync<FailedDeviceUpdateRow>(
                 $"""
                  SELECT u.device_id, COALESCE(d.name, u.device_id) AS device_name, u.offered_at, u.ended_at, u.error
@@ -176,7 +177,7 @@ internal sealed class DeviceReleaseService(
         const short stopped = (short)DeviceRolloutState.Stopped;
         await session.ExecuteAsync(
                 $"""
-                 UPDATE {DeviceRolloutRow.Table} SET state = {stopped}, changed_at = {DeviceTimes.Now(time)}
+                 UPDATE {DeviceRolloutRow.Table} SET state = {stopped}, changed_at = {CommandTimes.Now(time)}
                  WHERE id = {rolloutId} AND state = 0
                  """,
                 cancellationToken)
@@ -198,7 +199,7 @@ internal sealed class DeviceReleaseService(
             // Another rollout of the release may have begun since.
             var resumed = await session.ExecuteAsync(
                     $"""
-                     UPDATE {DeviceRolloutRow.Table} SET state = 0, changed_at = {DeviceTimes.Now(time)} WHERE id = {rolloutId}
+                     UPDATE {DeviceRolloutRow.Table} SET state = 0, changed_at = {CommandTimes.Now(time)} WHERE id = {rolloutId}
                      AND NOT EXISTS (
                          SELECT 1 FROM {DeviceRolloutRow.Table} WHERE release_id = {rollout.ReleaseId} AND state = 0)
                      """,
@@ -209,7 +210,7 @@ internal sealed class DeviceReleaseService(
             await session.ExecuteAsync(
                     $"""
                      DELETE FROM {DeviceUpdateRow.Table} WHERE rollout_id = {rolloutId}
-                     AND (state = 2 OR (state = 0 AND offered_at < {DeviceTimes.Now(time) - options.ReturnsWithin}))
+                     AND (state = 2 OR (state = 0 AND offered_at < {CommandTimes.Now(time) - options.ReturnsWithin}))
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -245,7 +246,7 @@ internal sealed class DeviceReleaseService(
             $"{DeviceReleaseRow.Select} WHERE id = ANY({SqlArray.Of(rows.Select(static row => row.ReleaseId))})", cancellationToken)
             .ConfigureAwait(false)).ToDictionary(static release => release.Id);
         var counts = (await session.QueryAsync<DeviceRolloutCountsRow>(
-            $"{DeviceRolloutCounts.Of(DeviceTimes.Now(time) - options.ReturnsWithin)} WHERE o.id = ANY({SqlArray.Of(rows.Select(static row => row.Id))})",
+            $"{DeviceRolloutCounts.Of(CommandTimes.Now(time) - options.ReturnsWithin)} WHERE o.id = ANY({SqlArray.Of(rows.Select(static row => row.Id))})",
             cancellationToken).ConfigureAwait(false)).ToDictionary(static count => count.Id);
         // Deleted between two statements, a rollout is left out.
         return rows.Where(row => releases.ContainsKey(row.ReleaseId) && counts.ContainsKey(row.Id)).Select(row => {

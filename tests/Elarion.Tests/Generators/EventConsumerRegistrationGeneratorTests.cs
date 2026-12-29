@@ -136,6 +136,42 @@ public sealed class EventConsumerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0155_FR002_AConsumerOfIntegrationEvents_UsesTheBus_AndOneOfDomainEventsDoesNot() {
+        var source = CreateSource(
+            """
+            namespace Sample.Events {
+                [Elarion.Abstractions.Modules.AppModule("Billing")]
+                public static class BillingModule { }
+
+                public sealed record InvoiceCreating(int Id) : Elarion.Abstractions.Messaging.IDomainEvent;
+                public sealed record InvoiceCreated(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+                public sealed record InvoicePaid(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                [Elarion.Abstractions.Service]
+                public sealed class Projections {
+                    [Elarion.Abstractions.Messaging.ConsumeEvent]
+                    public System.Threading.Tasks.Task OnCreating(InvoiceCreating e) => System.Threading.Tasks.Task.CompletedTask;
+                }
+
+                [Elarion.Abstractions.Service]
+                public sealed class EmailSender {
+                    [Elarion.Abstractions.Messaging.ConsumeEvent]
+                    public System.Threading.Tasks.Task OnCreated(InvoiceCreated e) => System.Threading.Tasks.Task.CompletedTask;
+
+                    [Elarion.Abstractions.Messaging.ConsumeEvent]
+                    public System.Threading.Tasks.Task OnPaid(InvoicePaid e) => System.Threading.Tasks.Task.CompletedTask;
+                }
+            }
+            """);
+
+        var uses = GetGeneratedSource(Generate(source), "Sample_Events_BillingModuleElarionModuleServices.EventConsumerUses.g.cs");
+
+        uses.Should().Contain("static partial void RecordEventConsumerUses(").And.NotContain("Projections");
+        uses.Split("ElarionCapability.IntegrationEvents, Module = \"Billing\", Handler = \"EmailSender\", IsOptional = true, "
+                   + "IsModuleSwitchedOff = isSwitchedOff").Should().HaveCount(2, "a class is one use, however many events it consumes");
+    }
+
+    [Fact]
     public void GenerateEventConsumers_UnmatchedModule_EmitsWarning() {
         var source = CreateSource(
             """

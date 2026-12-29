@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Messaging;
 
 /// <summary>
@@ -22,6 +24,7 @@ namespace Elarion.Abstractions.Messaging;
 /// </code>
 /// </example>
 /// </remarks>
+[UsesCapability(ElarionCapability.IntegrationEvents)]
 public interface IIntegrationEventBus {
     /// <summary>
     /// Records <paramref name="event"/> for after-commit delivery to every registered

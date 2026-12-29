@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
 using Elarion.Queues;
@@ -546,14 +547,8 @@ internal sealed class LinkNode(DeviceLinks links, QueueWorker? queue) : IAsyncDi
     public static async Task<LinkNode> StartAsync(IServiceProvider services) {
         var ct = TestContext.Current.CancellationToken;
         var links = services.GetRequiredService<DeviceLinks>();
-        if (services.GetService<ISqlHints>() is { } hints) {
-            var listening = new TaskCompletionSource();
-            await using var probe = hints.Listen(DeviceLinks.Channel, new Probe(listening));
-            await links.StartAsync(ct);
-            await listening.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
-        }
-        else await links.StartAsync(ct);
-
+        await links.StartAsync(ct);
+        await services.GetRequiredService<INodeHints>().ListeningAsync(DeviceLinks.Channel, ct);
         return new LinkNode(links, services.GetService<QueueWorker>());
     }
 
@@ -565,15 +560,6 @@ internal sealed class LinkNode(DeviceLinks links, QueueWorker? queue) : IAsyncDi
 
     public async ValueTask DisposeAsync() {
         await links.StopAsync(CancellationToken.None);
-    }
-
-    private sealed class Probe(TaskCompletionSource listening) : ISqlHintListener {
-        public void Received(string name) {
-        }
-
-        public void Listening() {
-            listening.TrySetResult();
-        }
     }
 }
 

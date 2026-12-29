@@ -439,6 +439,26 @@ public sealed class OperationSchemaGenerationToolTests {
         File.ReadAllText(Path.Combine(projectDirectory, "rpc-schema.json")).Should().Contain("\"sample.ping\"");
     }
 
+    // A build of a solution starts in the solution's folder. The relative paths are the project's all the same: the schema's here,
+    // and the documents' default, which is obj/.
+    [Fact]
+    public async Task BuildTarget_TakesRelativePathsFromTheProject_WhereverTheBuildWasStarted() {
+        var root = FindRepositoryRoot();
+        var package = await PackSchemaGenerationPackageAsync(root);
+        var solutionDirectory = Directory.CreateTempSubdirectory("elarion-schema-solution-").FullName;
+        var projectDirectory = Path.Combine(solutionDirectory, "app");
+        Directory.Move(await CreateFixtureApplicationAsync(root, package, items: OpenApiReference(root),
+            properties: "<ElarionSchemaOutputPath>exported/rpc-schema.json</ElarionSchemaOutputPath>",
+            services: OpenApiServices, routes: OpenApiRoutes), projectDirectory);
+
+        var result = await RunDotnetAsync(solutionDirectory, "build", "app", "--configuration", TestConfiguration, "--nologo");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        MethodsOf(Path.Combine(projectDirectory, "exported", "rpc-schema.json")).Should().Contain("sample.ping");
+        PathsOf(Path.Combine(projectDirectory, "obj", "openapi", "v1.json")).Should().Contain("/status");
+        Directory.EnumerateFileSystemEntries(solutionDirectory).Should().Equal(projectDirectory);
+    }
+
     // Spec 0080 FR-003, FR-010: the documents go below ElarionDocumentsOutputDirectory, and Microsoft's exporter turned on
     // beside Elarion's is a warning that names it.
     [Fact]

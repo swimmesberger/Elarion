@@ -28,7 +28,7 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IMigrationRunner>().Should().BeOfType<MigrationRunner>();
-        provider.GetServices<IHostedService>().Should().ContainSingle();
+        provider.GetServices<IHostedService>().OfType<MigrationHostedService>().Should().ContainSingle();
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IMigrationRunner>().Should().NotBeNull();
-        provider.GetServices<IHostedService>().Should().BeEmpty();
+        provider.GetServices<IHostedService>().OfType<MigrationHostedService>().Should().BeEmpty();
     }
 
     [Fact]
@@ -65,16 +65,14 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
     }
 
     [Fact]
-    public void WithoutAnyStepSource_FailsWhenTheRunnerIsResolved() {
+    public void WithoutAnyStepSource_TheRunnerIsThere_ForAStoreBringsItsStepsWhenItIsUsed() {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
         services.AddElarionMigrations(_ => { });
 
         using var provider = services.BuildServiceProvider();
-        var act = () => provider.GetRequiredService<IMigrationRunner>();
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("*at least one step source*");
+        provider.GetRequiredService<IMigrationRunner>().Should().NotBeNull();
     }
 
     [Fact]
@@ -161,11 +159,8 @@ public sealed class MigrationsServiceCollectionExtensionsTests {
     }
 
     [Fact]
-    public void InvalidHistoryTableName_FailsAtRunnerConstruction() {
-        var options = new MigrationOptions { HistoryTableName = "bad name; drop" };
-        options.AddScripts(typeof(MigrationsServiceCollectionExtensionsTests).Assembly);
-
-        var act = () => new PostgreSqlMigrationRunner(ConnectionString, options);
+    public void AHistoryTableNameThatIsNoIdentifier_IsRefusedWhereItIsSet() {
+        var act = () => new MigrationOptions { HistoryTableName = "bad name; drop" };
 
         act.Should().Throw<MigrationException>().WithMessage("*bad name; drop*");
     }

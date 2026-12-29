@@ -130,8 +130,9 @@ public class AppPasswordAuthenticationEvents {
         var appPasswords = context.Services.GetService<IAppPasswords>()
                            ?? throw new InvalidOperationException(
                                "The app-password scheme checks credentials through IAppPasswords, which is not "
-                               + "registered. Call AddElarionPostgreSqlAppPasswords() or "
-                               + "AddElarionAppPasswords(), or set Events.OnVerifyCredential to a check of your own.");
+                               + "registered. A host composed with AddElarion that injects it nowhere calls "
+                               + "elarion.DeclareUse(ElarionCapability.AppPasswords); another one calls "
+                               + "AddElarionPostgreSqlAppPasswords(), or sets Events.OnVerifyCredential to a check of its own.");
         return appPasswords.VerifyAsync(context.Secret, context.Accepts, context.CancellationToken);
     }
 }

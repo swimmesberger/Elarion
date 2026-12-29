@@ -1,7 +1,9 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Queues;
 using Elarion.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -36,14 +38,14 @@ public sealed class ElarionHostRequirementsTests {
         var builder = Compose(elarion => {
             Use(elarion, ElarionCapability.Auditing, "RemoveItem");
             Use(elarion, ElarionCapability.Auditing, "AddItem");
-            Use(elarion, ElarionCapability.Caching, "ListItems");
+            Use(elarion, ElarionCapability.Validation, "ListItems");
             elarion.RequirePort("Items", typeof(IWorkerDirectory));
             elarion.RequirePort("Items", typeof(IClock));
         });
 
         var requirements = ElarionHostRequirements.Of(builder.Services, "Items");
 
-        requirements.Select(static r => r.Service.Name).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IHandlerCache");
+        requirements.Select(static r => r.Service).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IRequestValidator");
         requirements[0].Should().BeEquivalentTo(new {
             Module = "Items", Kind = ElarionHostRequirementKind.RequiredPort, Reason = "required port",
             Remedy = "register exactly one implementation", IsProvided = false
@@ -51,7 +53,7 @@ public sealed class ElarionHostRequirementsTests {
         requirements[2].Should().BeEquivalentTo(new {
             Kind = ElarionHostRequirementKind.Capability, Capability = ElarionCapability.Auditing,
             Handlers = new[] { "RemoveItem", "AddItem" }, Reason = "[Auditable] handlers: RemoveItem, AddItem",
-            Remedy = "reference Elarion.Auditing.PostgreSql", IsProvided = false
+            Remedy = "reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql)", IsProvided = false
         });
     }
 
@@ -99,7 +101,7 @@ public sealed class ElarionHostRequirementsTests {
         });
 
         ElarionHostRequirements.Of(builder.Services, "Items").Should().ContainSingle()
-            .Which.Service.Should().Be<IWorkerDirectory>();
+            .Which.Service.Should().Be(nameof(IWorkerDirectory));
         ElarionHostRequirements.Of(builder.Services, "Nobody").Should().BeEmpty();
         ElarionHostRequirements.Of(builder.Services).Select(static r => r.Module).Should().Equal("Items", "Payroll");
     }
@@ -118,7 +120,7 @@ public sealed class ElarionHostRequirementsTests {
         missing.Should().HaveCount(2);
         var message = act.Should().Throw<InvalidOperationException>().Which.Message;
         message.Should().Contain(
-            "Handler AddItem of module Items (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing.PostgreSql.");
+            "Handler AddItem of module Items (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing, and run the host on PostgreSQL (UsePostgreSql).");
         message.Should().Contain("Module Items requires IWorkerDirectory, and no implementation is registered.");
     }
 
@@ -143,6 +145,41 @@ public sealed class ElarionHostRequirementsTests {
 
         ElarionHostRequirements.Of(builder.Services, "Items").Should().ContainSingle()
             .Which.Reason.Should().Be("types that protect columns: GatewayDbContext, UpstreamSecrets");
+    }
+
+    [Fact]
+    public void AHostThatImplementsWhatItsModulesInject_NeedsNotTheRestOfTheCapability() {
+        var builder = Compose(static elarion => {
+            Inject(elarion, ElarionCapability.Jobs, "PlanImport", typeof(ISchedules));
+            Inject(elarion, ElarionCapability.Queues, "Readings", typeof(IQueue<>));
+        });
+        ElarionHostRequirements.Of(builder.Services, "Items").Should().HaveCount(2).And.AllSatisfy(static r => r.IsProvided.Should().BeFalse())
+            .And.Contain(static r => r.Reason == "types that inject IQueue: Readings");
+
+        builder.Services.AddScoped<ISchedules>(static _ => throw new NotSupportedException());
+        builder.Services.AddScoped<IQueue<string>>(static _ => throw new NotSupportedException());
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Should().HaveCount(2).And.AllSatisfy(static r => r.IsProvided.Should().BeTrue());
+        builder.Build().Dispose();
+    }
+
+    [Fact]
+    public void AHostThatImplementsOnlySomeOfWhatItsModulesUse_IsRefused() {
+        var injects = Compose(static elarion => {
+            Inject(elarion, ElarionCapability.Jobs, "PlanImport", typeof(ISchedules));
+            Inject(elarion, ElarionCapability.Jobs, "StartImport", typeof(IJobs));
+        });
+        var declares = Compose(static elarion => {
+            Inject(elarion, ElarionCapability.Jobs, "PlanImport", typeof(ISchedules));
+            Use(elarion, ElarionCapability.Jobs, "ImportJob");
+        });
+
+        foreach (var builder in new[] { injects, declares }) {
+            builder.Services.AddScoped<ISchedules>(static _ => throw new NotSupportedException());
+
+            var act = () => builder.Build();
+            act.Should().Throw<InvalidOperationException>().WithMessage("*no IJobs is registered*");
+        }
     }
 
     [Fact]
@@ -209,6 +246,11 @@ public sealed class ElarionHostRequirementsTests {
     // What a module's generated registration records for a handler that uses a capability.
     private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler) {
         elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Items", Handler = handler });
+    }
+
+    // And for a type that injects a contract.
+    private static void Inject(IElarionBuilder elarion, ElarionCapability capability, string type, Type contract) {
+        elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Items", Handler = type, Contract = contract });
     }
 
     private static HostApplicationBuilder Compose(Action<IElarionBuilder> compose, bool sql = false) {

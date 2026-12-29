@@ -96,4 +96,4 @@ cd test && idf.py --preview set-target linux && idf.py build && ./build/device_t
 ```
 
 The run in the emulator needs QEMU, which the image `espressif/idf` brings, and the published server; `emulator/build.sh` and
-`emulator/run.sh` say how, and the job `Firmware` of `.github/workflows/ci.yml` does it.
+`emulator/run.sh` say how, and the workflow `.github/workflows/firmware.yml` does it.

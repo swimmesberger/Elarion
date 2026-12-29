@@ -10,13 +10,16 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
-    <!-- It answers the files of a web UI by the same decision (ADR-0259). -->
-    <InternalsVisibleTo Include="Elarion.AspNetCore.WebUi"/>
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The decision over conditional and range requests, which the embedded web UI makes too (ADR-0257, ADR-0259). -->
+    <Compile Include="..\Shared\FileRequests\**\*.cs" LinkBase="FileRequests"/>
   </ItemGroup>
 
   <!-- The build file that copies a packaged module's UI package into the web application and keeps it out of the host's

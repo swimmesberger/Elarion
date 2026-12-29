@@ -426,6 +426,9 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             var prefix = module.Namespace.Length > 0 ? $"global::{module.Namespace}." : "global::";
             ModuleDefaultsEmitter.EmitFiller(spc, module.Namespace, module.TypeName,
                 ModuleDefaultsEmitter.AddWorkflowsMethod, "Workflows", $"{prefix}{className}.{methodName}(services);");
+            // The start check names the class when no provider is registered.
+            ModuleDefaultsEmitter.EmitUses(spc, module.Namespace, module.TypeName, ModuleDefaultsEmitter.RecordWorkflowUsesMethod, "WorkflowUses",
+                ordered.Select(workflow => CapabilityUseEmission.OfModule("Workflows", module.Name, workflow.ClassName)));
         }
     }
 
@@ -481,12 +484,6 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             }
             sb.AppendLine($"            RunAsync = static (input, run) => new {workflow.TypeFqn}().RunAsync(({workflow.InputFqn})input, run),");
             sb.AppendLine("        });");
-            // The start check names the class when no IWorkflows is registered (spec 0083, FR-002).
-            sb.AppendLine(
-                "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-                + "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Workflows, "
-                + $"Module = {SourceLiterals.String(module.Name)}, "
-                + $"Handler = {SourceLiterals.String(workflow.ClassName)} }});");
         }
 
         sb.AppendLine("        return services;");

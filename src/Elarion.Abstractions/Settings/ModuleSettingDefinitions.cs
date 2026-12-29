@@ -9,14 +9,3 @@ namespace Elarion.Abstractions.Settings;
 /// <param name="Module">The module that declares the settings.</param>
 /// <param name="Definitions">Its definitions, in declaration order of its containers.</param>
 public sealed record ModuleSettingDefinitions(string Module, IReadOnlyList<SettingDefinition> Definitions);
-
-/// <summary>
-/// The marker <c>AddElarionSettings</c> registers, so the host's start check can tell that the settings subsystem is
-/// there when a composed module declares settings (spec 0057).
-/// </summary>
-public sealed class SettingsSubsystem {
-    private SettingsSubsystem() { }
-
-    /// <summary>The one instance.</summary>
-    public static SettingsSubsystem Instance { get; } = new();
-}

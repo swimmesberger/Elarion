@@ -1,8 +1,11 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Resilience;
 
 /// <summary>
 /// Executes delegates through named resilience policies.
 /// </summary>
+[UsesCapability(ElarionCapability.Resilience)]
 public interface IResiliencePipelineRunner {
     /// <summary>Executes an async operation through the named resilience policy.</summary>
     ValueTask ExecuteAsync(

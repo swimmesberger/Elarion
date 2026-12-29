@@ -261,8 +261,8 @@ value comes from:
 - **Environment variables** — a per-environment choice.
 - **The settings bridge** — `AddElarionSettingsConfiguration()` surfaces the runtime
   [settings store](/docs/concepts/settings) as live configuration, so an admin writes
-  `Email:Backend = office365` through the settings API and (with `AddElarionPostgreSqlSettingsChanges`) the next
-  scope on **every node** resolves `Office365EmailSender` — no restart, and no feature-flag provider involved.
+  `Email:Backend = office365` through the settings API and the next scope resolves `Office365EmailSender`, on every node
+  of a host with [several](/docs/capabilities/node-hints) — no restart, and no feature-flag provider involved.
 
 ## Feature-selected or configuration-selected?
 
@@ -277,7 +277,7 @@ per caller, a configuration variant's cannot.
 | **Evaluation** | async, once per DI scope — the handler is wrapped in an async-resolving proxy that warms a per-scope cache | a synchronous configuration read at resolution — no proxy, no warm-up, no per-scope cache |
 | **Inject the contract** | transparently in handlers (same compilation); elsewhere use `IVariantServiceProvider<T>` | anywhere — any service, any assembly |
 | **Requires** | an OpenFeature provider that surfaces variant names (flagd, ConfigCat, LaunchDarkly, …) | nothing beyond `IConfiguration`; add the [settings bridge](/docs/concepts/settings) for admin-writable runtime switching |
-| **A switch takes effect** | on the next scope, once the provider re-allocates | on the next scope after the value changes — cluster-wide with `AddElarionPostgreSqlSettingsChanges` |
+| **A switch takes effect** | on the next scope, once the provider re-allocates | on the next scope after the value changes, on every node |
 | **Reach for it when** | A/B experiments, gradual rollouts, per-user/percentage targeting | admin- or ops-chosen backends, environment-shaped choices, kill-switch-style implementation swaps |
 
 The decision rule: ask **who decides the answer**. If two concurrent requests could legitimately get

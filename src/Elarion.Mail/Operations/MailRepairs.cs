@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Pipeline;
 using Elarion.AmbientTenant;
@@ -10,6 +11,7 @@ namespace Elarion.Mail.Operations;
 /// What a person does about a mail that did not arrive (FR-050 to FR-053). The package itself never sends a mail a second time under
 /// another key; here a person decides it, after everything that can be known was asked.
 /// </summary>
+[UsesCapability(ElarionCapability.Mail)]
 internal sealed class MailRepairs(
     MailRecords records,
     Mailer mailer,

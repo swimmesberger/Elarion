@@ -242,8 +242,8 @@ back with the writes. When two workers race for one message, the loser waits for
 Nothing is declared for it, and where the journal delivers it does not run.
 
 - **Durability follows the idempotency store.** The inbox keeps its claims in the
-  [idempotency store](/docs/concepts/idempotency). The in-memory bus registers the in-memory one; a broker's bus wants
-  `Elarion.Idempotency.PostgreSql`, so the claims survive a restart. A host with such consumers and no store refuses to
+  [idempotency store](/docs/concepts/idempotency). The in-memory bus registers the in-memory one; with a broker's bus, a host
+  that names PostgreSQL keeps them in its database, so they survive a restart. A host with such consumers and no store refuses to
   start.
 - **Claims expire after 24 hours**, like idempotency keys. A broker that delivers a message again after that runs the
   consumer again.

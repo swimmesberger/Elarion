@@ -48,14 +48,14 @@ internal sealed partial class DeviceService(
             .ConfigureAwait(false);
         work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return device.ToDevice(kinds);
+        return ToDevice(device);
     }
 
     /// <inheritdoc />
     public async ValueTask<Device?> FindAsync(string deviceId, CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        return device is not null && IsCallers(device) ? device.ToDevice(kinds) : null;
+        return device is not null && IsCallers(device) ? ToDevice(device) : null;
     }
 
     /// <inheritdoc />
@@ -71,7 +71,7 @@ internal sealed partial class DeviceService(
         // One more than asked for says whether there is a next page.
         var devices = await store.ListAsync(query, CallersTenant(), query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
-        var items = devices.Take(query.Limit).Select(device => device.ToDevice(kinds)).ToArray();
+        var items = devices.Take(query.Limit).Select(ToDevice).ToArray();
         return new DevicePage { Items = items, Next = devices.Count > query.Limit ? items[^1].Id : null };
     }
 
@@ -109,7 +109,7 @@ internal sealed partial class DeviceService(
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var device = await LockCallersAsync(work, deviceId, cancellationToken).ConfigureAwait(false);
         if (device is null) return DeviceErrors.NotFound;
-        if (device.State == DeviceState.Retired) return device.ToDevice(kinds);
+        if (device.State == DeviceState.Retired) return ToDevice(device);
 
         device = device with { State = DeviceState.Retired, TokenHash = null, NextTokenHash = null };
         await work.UpdateAsync(device, cancellationToken).ConfigureAwait(false);
@@ -122,7 +122,7 @@ internal sealed partial class DeviceService(
         await NoteAsync(work, deviceId, DeviceHistoryKinds.Retired, now, null, cancellationToken).ConfigureAwait(false);
         work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return device.ToDevice(kinds);
+        return ToDevice(device);
     }
 
     /// <inheritdoc />
@@ -212,7 +212,7 @@ internal sealed partial class DeviceService(
         device = device with { NextTokenHash = hash == device.TokenHash ? null : hash };
         await work.UpdateAsync(device, cancellationToken).ConfigureAwait(false);
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new DeviceTokenReplacement { Device = device.ToDevice(kinds), Token = made };
+        return new DeviceTokenReplacement { Device = ToDevice(device), Token = made };
     }
 
     /// <inheritdoc />
@@ -238,13 +238,13 @@ internal sealed partial class DeviceService(
             await NoteAsync(work, imported.Id, DeviceHistoryKinds.Created, now, null, cancellationToken).ConfigureAwait(false);
             work.Announce(DeviceChange.Of(imported, kinds));
             await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return imported.ToDevice(kinds);
+            return ToDevice(imported);
         }
 
         var locked = await work.LockAsync([device.Id], cancellationToken).ConfigureAwait(false);
         if (!locked.TryGetValue(device.Id, out var existing)) return DeviceErrors.HardwareKnown;
         if (existing.TenantId != tenant || existing.Kind != device.Kind) return DeviceErrors.IdTaken;
-        if (existing.State != DeviceState.Pending) return existing.ToDevice(kinds);
+        if (existing.State != DeviceState.Pending) return ToDevice(existing);
         if (holder is not null) return DeviceErrors.HardwareKnown;
 
         existing = existing with {
@@ -256,7 +256,7 @@ internal sealed partial class DeviceService(
         await work.DeleteCodesAsync(existing.Id, null, now, cancellationToken).ConfigureAwait(false);
         work.Announce(DeviceChange.Of(existing, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return existing.ToDevice(kinds);
+        return ToDevice(existing);
     }
 
     private async ValueTask<PairingOutcome> PairAsync(DevicePairingRequest request, string codeHash, string? sentHash,
@@ -321,10 +321,11 @@ internal sealed partial class DeviceService(
         }, cancellationToken).ConfigureAwait(false);
         work.Announce(DeviceChange.Of(device, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        // One that was offline is back, and its return is noted and published where the contact is written.
-        if (device.Status.OfflineSince is not null) contacts.Heard(device.Id);
+        // One that was offline is back, and its return is noted and published where the contact is written. The only node judges a
+        // device by what it heard.
+        if (device.Status.OfflineSince is not null || contacts.IsOnlyNode) contacts.Heard(device.Id);
         return new DevicePairing {
-            Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId, Token = madeToken,
+            Device = ToDevice(device), IssuedForDeviceId = code.DeviceId, Token = madeToken,
             // Without the cast null converts to an empty key instead of none.
             Key = madeKey is null ? (ReadOnlyMemory<byte>?)null : madeKey
         };
@@ -348,7 +349,7 @@ internal sealed partial class DeviceService(
 
         var device = await work.FindAsync(code.PairedDeviceId!, cancellationToken).ConfigureAwait(false);
         return device is { State: DeviceState.Active } && IsCallers(device)
-            ? new DevicePairing { Device = device.ToDevice(kinds), IssuedForDeviceId = code.DeviceId }
+            ? new DevicePairing { Device = ToDevice(device), IssuedForDeviceId = code.DeviceId }
             : DeviceErrors.CodeInvalid;
     }
 
@@ -377,7 +378,7 @@ internal sealed partial class DeviceService(
 
         var changed = change(device);
         if (!changed.IsSuccess) return changed.Error;
-        if (changed.Value == device) return device.ToDevice(kinds);
+        if (changed.Value == device) return ToDevice(device);
 
         var now = Now();
         var result = changed.Value;
@@ -392,16 +393,17 @@ internal sealed partial class DeviceService(
                 cancellationToken).ConfigureAwait(false);
         work.Announce(DeviceChange.Of(result, kinds));
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return result.ToDevice(kinds);
+        return ToDevice(result);
     }
 
     // Its silence counts from now on, and it is not offline until that was too long. The mark of a device that is back stays
     // for the one who tells of its return; that of a device in another state ends here.
-    private static async ValueTask<DeviceStatusEntry> WatchAsync(IDeviceWork work, string deviceId, DateTimeOffset now,
+    private async ValueTask<DeviceStatusEntry> WatchAsync(IDeviceWork work, string deviceId, DateTimeOffset now,
         DateTimeOffset? heard, CancellationToken cancellationToken, bool isBack = false) {
         var status = await work.LockStatusAsync(deviceId, cancellationToken).ConfigureAwait(false);
         status = status with { WatchedFrom = now, OfflineSince = isBack ? status.OfflineSince : null, LastSeenAt = heard ?? status.LastSeenAt };
         await work.PutStatusAsync(status, null, now, cancellationToken).ConfigureAwait(false);
+        contacts.WatchFrom(deviceId, now);
         return status;
     }
 
@@ -415,6 +417,11 @@ internal sealed partial class DeviceService(
         CancellationToken cancellationToken) {
         var locked = await work.LockAsync([deviceId], cancellationToken).ConfigureAwait(false);
         return locked.TryGetValue(deviceId, out var device) && IsCallers(device) ? device : null;
+    }
+
+    // A contact this node heard may not be written yet.
+    private Device ToDevice(DeviceEntry device) {
+        return device.ToDevice(kinds, contacts.LastHeard(device.Id));
     }
 
     // The tenant the caller is in: none in the system scope, in no tenant, or without tenancy (ADR-0224, point 7).

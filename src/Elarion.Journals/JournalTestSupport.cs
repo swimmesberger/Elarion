@@ -69,7 +69,7 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
                     if (only?.Contains(slice.Consumer.Descriptor.Name) != false) due.Add((slice, page));
                     else others.Add(slice);
                     return true;
-                }, ct).ConfigureAwait(false);
+                }, true, ct).ConfigureAwait(false);
                 foreach (var slice in others) store.Ended(slice, true);
                 foreach (var (slice, page) in due) await runner.RunAsync(store, store.Lease, slice, page).ConfigureAwait(false);
 

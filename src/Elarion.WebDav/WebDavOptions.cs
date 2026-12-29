@@ -1,7 +1,7 @@
 namespace Elarion.WebDav;
 
 /// <summary>
-/// The WebDAV settings (ADR-0111), bound by <c>AddElarionWebDav(configuration)</c> from the <see cref="SectionName"/>
+/// The WebDAV settings (ADR-0111), which <c>AddElarionWebDav()</c> reads from the <see cref="SectionName"/>
 /// section, for example <c>WebDav:Prefix</c>. Limits are named <c>Max…</c> as in the format packages.
 /// </summary>
 public sealed class WebDavOptions {

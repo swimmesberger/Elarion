@@ -19,10 +19,11 @@ namespace Elarion.Queues;
 /// free place, sends it to its handler, and ends it in the handler's transaction; a lease per store tells the other nodes
 /// that it lives.
 /// </summary>
-internal sealed class QueueWorker : BackgroundService {
+internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
     // A full node asks again what is due after this long; until then it goes on with the queues it knows to have more.
     private static readonly TimeSpan DueIsFresh = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan WaitingRefresh = TimeSpan.FromSeconds(15);
+    private static readonly Woken Everything = new(true, null);
 
     private readonly IServiceScopeFactory _scopes;
     private readonly QueueCatalog _catalog;
@@ -43,6 +44,7 @@ internal sealed class QueueWorker : BackgroundService {
     private readonly SemaphoreSlim _polling = new(1, 1);
     private readonly CancellationTokenSource _crash = new();
     private CancellationTokenSource _stopping = new();
+    private Task? _ending;
     private QueueRunner _runner;
     private long _runs;
 
@@ -73,6 +75,12 @@ internal sealed class QueueWorker : BackgroundService {
     /// <summary>How often this node looked into its stores.</summary>
     internal int Polls => _stores.Values.Sum(static store => store.Polls);
 
+    /// <summary>How often it was the turn of its stores, whether this node looked or rested, for the tests that it rests.</summary>
+    internal int Turns => _stores.Values.Sum(static store => store.Turns);
+
+    /// <summary>Whether this node rests in each of its stores (ADR-0322).</summary>
+    internal bool Rests => !_stores.IsEmpty && _stores.Values.All(static store => store.Rests);
+
     /// <summary>How many calls run here.</summary>
     internal int RunningCount => _running.Count;
 
@@ -82,7 +90,7 @@ internal sealed class QueueWorker : BackgroundService {
             .ToDictionary(static store => store.Key, static store => store.Value.Lease.Id, StringComparer.Ordinal);
 
     /// <summary>Looks into every store once, for a test of a worker it did not start.</summary>
-    internal Task PollOnceAsync(CancellationToken ct) => EveryStoreAsync(PollAsync, ct);
+    internal Task PollOnceAsync(CancellationToken ct) => EveryStoreAsync((scopes, token) => PollAsync(scopes, Everything, token), ct);
 
     /// <summary>Whether a due message of the queue and the role would start here now.</summary>
     internal bool CanStart(string queue, string? role) {
@@ -98,10 +106,22 @@ internal sealed class QueueWorker : BackgroundService {
         if (_stores.TryGetValue(store, out var worker)) worker.OrderMissed();
     }
 
+    /// <summary>A message of the store will be due, or over, at these times. A store it does not serve yet is looked into first.</summary>
+    internal void Coming(string store, DateTimeOffset? due, DateTimeOffset? over) {
+        if (!_stores.TryGetValue(store, out var worker)) return;
+
+        if (due is { } starts) worker.NextDue.At(starts);
+        if (over is { } ends) worker.NextOver.At(ends);
+    }
+
     /// <inheritdoc />
     public override Task StartAsync(CancellationToken cancellationToken) {
+        // Asked here and not by the registration, which does not know what the host or its configuration says later.
+        if (!_options.CurrentValue.RunWorker) return Task.CompletedTask;
+
         // Afresh, so a host that stopped can start again.
         _stopping = new CancellationTokenSource();
+        _ending = null;
         _runner = new QueueRunner(_roles, _options, _logger, _stopping.Token);
         _stores.Clear();
         WarnOfUndeclared();
@@ -145,17 +165,29 @@ internal sealed class QueueWorker : BackgroundService {
     }
 
     /// <summary>
+    /// On SQLite the grace begins here, for every worker of the host at once. The host asks them to stop one after the other, and a handler
+    /// of one may hold the file that another waits for in its stop, so nobody would cancel it.
+    /// </summary>
+    public Task StoppingAsync(CancellationToken cancellationToken) {
+        if (_stores.Values.Any(static store => store.HasOneWriter)) _ending = EndRunsAsync(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// Claims nothing more, lets the running handlers go on for <see cref="QueuesOptions.ShutdownGrace"/>, then cancels them;
     /// what they did not end goes back with its attempt.
     /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken) {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        var runs = Task.WhenAll(_running.Values);
-        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
-        if (!runs.IsCompleted)
-            await Task.WhenAny(runs, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken)).ConfigureAwait(false);
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await runs.ConfigureAwait(false);
+        await (_ending ?? EndRunsAsync(cancellationToken)).ConfigureAwait(false);
         QueueTelemetry.ForgetWaiting(this);
         foreach (var store in _stores.Values)
             try {
@@ -164,6 +196,20 @@ internal sealed class QueueWorker : BackgroundService {
             catch (Exception ex) {
                 _logger.LogDebug(ex, "The queue worker could not remove its registration; its lease ends instead.");
             }
+    }
+
+    private async Task EndRunsAsync(CancellationToken ct) {
+        var ended = EndedAsync();
+        // Asked only when something runs: a host whose settings cannot be read stops too, and throws what it threw at its start.
+        if (!ended.IsCompleted) await Task.WhenAny(ended, Task.Delay(_options.CurrentValue.ShutdownGrace, ct)).ConfigureAwait(false);
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await ended.ConfigureAwait(false);
+
+        // The loop is part of it: on SQLite it may wait for the file that a running handler holds.
+        async Task EndedAsync() {
+            await base.StopAsync(ct).ConfigureAwait(false);
+            await Task.WhenAll(_running.Values).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -178,15 +224,16 @@ internal sealed class QueueWorker : BackgroundService {
     // ---- The loop ---------------------------------------------------------------------------------
 
     private async Task LoopAsync(CancellationToken ct) {
-        IReadOnlyCollection<string>? woken = null;
+        var woken = Everything;
         var counted = 0L;
         while (true) {
             ct.ThrowIfCancellationRequested();
             try {
-                if (woken is null || woken.Any(store => !_stores.ContainsKey(store))) await EveryStoreAsync(PollAsync, ct).ConfigureAwait(false);
+                if (woken.Stores is not { } named || named.Any(store => !_stores.ContainsKey(store)))
+                    await EveryStoreAsync((scopes, token) => PollAsync(scopes, woken, token), ct).ConfigureAwait(false);
                 else
-                    foreach (var store in woken)
-                        await PollAsync(_stores[store].Scopes, ct).ConfigureAwait(false);
+                    foreach (var store in named)
+                        await PollAsync(_stores[store].Scopes, woken, ct).ConfigureAwait(false);
 
                 if (QueueTelemetry.WaitingObserved && (counted == 0 || Stopwatch.GetElapsedTime(counted) > WaitingRefresh)) {
                     counted = Stopwatch.GetTimestamp();
@@ -195,6 +242,8 @@ internal sealed class QueueWorker : BackgroundService {
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) {
                 _logger.LogError(ex, "The queue could not claim messages; it tries again at the next poll.");
+                // The round may have ended before the turn of a store that was told to look.
+                foreach (var store in _stores.Values) store.NextDue.Now();
             }
 
             woken = await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, ct).ConfigureAwait(false);
@@ -223,12 +272,15 @@ internal sealed class QueueWorker : BackgroundService {
             _classifiers));
     }
 
-    private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+    private async Task PollAsync(IServiceScopeFactory scopes, Woken woken, CancellationToken ct) {
         await _polling.WaitAsync(ct).ConfigureAwait(false);
+        QueueStoreWorker? store = null;
         try {
-            var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+            store = await StoreAsync(scopes, ct).ConfigureAwait(false);
             await store.RegisterAsync(ct).ConfigureAwait(false);
+            store.Turns++;
             if (store.Yields) return;
+            if (!woken.Tells(store.Key) && !store.IsTimeToLook(OpenQueues(_options.CurrentValue), _roles.Held())) return;
 
             await store.FreeMissedAsync().ConfigureAwait(false);
             await StartDueAsync(store, ct).ConfigureAwait(false);
@@ -236,6 +288,11 @@ internal sealed class QueueWorker : BackgroundService {
         }
         catch (Exception ex) when (StoreDialect.IsBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The queue's claim waited for a busy database.");
+        }
+        catch {
+            // It was this store's turn, and what the worker was told is used up.
+            store?.NextDue.Now();
+            throw;
         }
         finally {
             _polling.Release();
@@ -273,14 +330,20 @@ internal sealed class QueueWorker : BackgroundService {
     // Null when no queue has room: what it left due still is.
     private async Task<Dictionary<string, DueQueue>?> DueAsync(QueueStoreWorker store, QueuesOptions options, IReadOnlyCollection<string> roles,
         CancellationToken ct) {
-        var open = _catalog.Queues.Where(queue => RoomOf(queue, options) > 0).Select(static queue => queue.Name).ToArray();
-        if (open.Length == 0) return null;
+        var open = OpenQueues(options);
+        if (open.Length == 0) {
+            // What it was told is looked at as soon as a queue has room.
+            store.NextDue.Now();
+            return null;
+        }
 
         var (left, askedAt) = store.Left;
         if (left.Count > 0 && Stopwatch.GetElapsedTime(askedAt) < DueIsFresh) {
             var highest = left.Max(queue => PriorityOf(queue.Queue, options));
-            if (open.All(queue => PriorityOf(queue, options) <= highest))
+            if (open.All(queue => PriorityOf(queue, options) <= highest)) {
+                store.NextDue.Now();
                 return left.ToDictionary(static queue => queue.Queue, StringComparer.Ordinal);
+            }
         }
 
         askedAt = Stopwatch.GetTimestamp();
@@ -388,6 +451,10 @@ internal sealed class QueueWorker : BackgroundService {
     }
 
     // ---- Places -----------------------------------------------------------------------------------
+
+    private string[] OpenQueues(QueuesOptions options) {
+        return [.. _catalog.Queues.Where(queue => RoomOf(queue, options) > 0).Select(static queue => queue.Name)];
+    }
 
     private int RoomOf(QueueCatalog.Consumed queue, QueuesOptions options) {
         var perNode = options.ByName.TryGetValue(queue.Name, out var limits) ? limits.PerNode : null;

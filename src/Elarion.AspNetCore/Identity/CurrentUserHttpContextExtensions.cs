@@ -11,7 +11,8 @@ namespace Elarion.AspNetCore.Identity;
 public static class CurrentUserHttpContextExtensions {
     /// <summary>
     /// Seeds the request scope with <see cref="HttpContext.User"/> through the registered dispatch-scope initializers,
-    /// as <c>app.UseElarion()</c> does for every request.
+    /// as <c>app.UseElarion()</c> does for every request. It also tells the scope whether <c>Cache-Control</c> asks for an
+    /// answer that contains every change so far (<see cref="Elarion.Abstractions.Caching.ICacheFreshness"/>).
     /// </summary>
     /// <remarks>
     /// <c>UseElarion</c> runs before routing and sees the principal of the default scheme. A route group that
@@ -35,6 +36,7 @@ public static class CurrentUserHttpContextExtensions {
         var dispatchContext = new DispatchScopeContext();
         dispatchContext.Set<ClaimsPrincipal>(context.User);
         dispatchContext.Set(new CallerAddress(context.Connection.RemoteIpAddress));
+        dispatchContext.SetCacheFreshness(context.Request);
         context.RequestServices.SeedScope(dispatchContext);
     }
 }

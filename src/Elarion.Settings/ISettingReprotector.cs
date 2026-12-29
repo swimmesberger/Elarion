@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Settings;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Elarion.Settings;
 /// protected, and a payload under a retired key or an older scheme is rewritten under the current one. Idempotent —
 /// a second run over converged data changes nothing — and safe to run on several nodes at once.
 /// </summary>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingReprotector {
     /// <summary>
     /// Re-protects every secret entry of <paramref name="scope"/> (optionally limited to a key subtree). Each

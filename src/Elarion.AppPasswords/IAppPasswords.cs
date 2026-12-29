@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 
 namespace Elarion.AppPasswords;
@@ -18,6 +19,7 @@ namespace Elarion.AppPasswords;
 /// return new CreatedAppPassword(issued.Value.Password.Id, issued.Value.Secret);   // shown once
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.AppPasswords)]
 public interface IAppPasswords {
     /// <summary>
     /// Creates an app password for <paramref name="userId"/> and returns it with its secret, the only time the secret

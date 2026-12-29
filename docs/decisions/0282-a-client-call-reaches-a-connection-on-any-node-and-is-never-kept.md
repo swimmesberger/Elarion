@@ -13,6 +13,7 @@ status: stable
   own": that state is rows, or the memory of the node with the connection)
 - Amends: [ADR-0053](0053-bidirectional-client-connections.md), "node-local port, home-routed composition";
   [ADR-0280](0280-a-device-is-told-by-rows-over-one-address.md), points 1 and 4
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (other nodes are asked only on a host that is set up for several)
 - Related: [spec 0133](../../specs/0133-client-calls.md), [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md)
 
 ## Context
