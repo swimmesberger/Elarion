@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Elarion.Abstractions.Authorization;
+using Elarion.EntityFrameworkCore.Authorization;
 using Elarion.Authorization.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;

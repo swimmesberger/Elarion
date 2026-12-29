@@ -21,7 +21,7 @@ namespace EdgeTelemetry.Tests;
 /// <summary>
 /// End-to-end over the real host against real PostgreSQL with TimescaleDB, through the test fixture (ADR-0154; skips
 /// without a container runtime): the fixture migrates the database the host runs on, ingest binds through the generated
-/// mapper, and the query endpoints read back through interpolated SQL — the whole EF-free tier. Every test sends HTTP
+/// mapper, and the query endpoints read back through interpolated SQL — the whole SQL tier. Every test sends HTTP
 /// requests, which commit, so each starts from a reset database. The NativeAOT publish itself is verified out-of-band
 /// (see the README); under the test host the same code runs JIT-compiled.
 /// </summary>

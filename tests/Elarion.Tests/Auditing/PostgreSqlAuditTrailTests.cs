@@ -142,6 +142,26 @@ public sealed class PostgreSqlAuditTrailTests(AuditTrailFixture fixture) : IClas
     [Theory]
     [InlineData(StoreHost.EntityFrameworkCore)]
     [InlineData(StoreHost.Sql)]
+    public async Task AChangeAddedWhileAParticipantWritesBack_IsInTheRecord(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        var resourceId = Guid.NewGuid().ToString("N");
+
+        // What an application's own SaveChanges interceptor does for a write the handler left to the commit.
+        await using var scope = host.CreateScope();
+        scope.Get<ISqlSessionEnlistment>().Enlist(new RecordingParticipant(scope.Get<IAuditScope>(), resourceId));
+        var result = await AuditPipeline.RunAsync(scope.Services, (audit, _) => {
+            audit.SetResource("property", resourceId);
+            return Task.FromResult(Result<string>.Success("ok"));
+        }, Ct);
+
+        result.IsSuccess.Should().BeTrue();
+        (await AuditPipeline.ReadAsync(host.ConnectionString, resourceId, Ct)).Should().ContainSingle()
+            .Which.Changes.Should().Contain("\"newValue\":\"New Street\"");
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
     public async Task RetentionPurge_DeletesRecordsOlderThanTheWindow_AndKeepsTheRest(StoreHost kind) {
         var clock = new FakeTimeProvider(new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero));
         await using var host = await fixture.CreateHostAsync(kind, services => {
@@ -181,6 +201,31 @@ public sealed class PostgreSqlAuditTrailTests(AuditTrailFixture fixture) : IClas
         retained.AddElarionPostgreSqlAuditing(options => options.RetainFor = TimeSpan.FromDays(90));
         retained.Where(descriptor => descriptor.ServiceType == typeof(IHostedService)).Should().ContainSingle()
             .Which.ImplementationType.Should().Be<AuditRetentionService>();
+    }
+
+    private sealed class RecordingParticipant(IAuditScope audit, string entityId) : ISqlSessionParticipant {
+        private bool _written;
+
+        public void Join(System.Data.Common.DbTransaction transaction) {
+        }
+
+        public ValueTask FlushAsync(CancellationToken cancellationToken) {
+            if (_written) return ValueTask.CompletedTask;
+            _written = true;
+            audit.AddChange(new AuditChange {
+                Entity = "Property", EntityId = entityId, Property = "Street", OldValue = "Old Street",
+                NewValue = "New Street", Kind = AuditChangeKind.Modified
+            });
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask SavepointAsync(SqlSavepointAction action, string name, CancellationToken cancellationToken) {
+            return ValueTask.CompletedTask;
+        }
     }
 }
 

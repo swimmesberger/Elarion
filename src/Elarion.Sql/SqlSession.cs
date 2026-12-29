@@ -95,14 +95,7 @@ internal sealed class SqlSession(
     public bool IsOpen => CurrentTransaction is not null;
 
     /// <inheritdoc />
-    public bool HasPendingChanges {
-        get {
-            if (_participants is { } participants)
-                foreach (var participant in participants)
-                    if (participant.PendingChanges is not null) return true;
-            return false;
-        }
-    }
+    public bool HasPendingChanges => PendingChanges() is not null;
 
     /// <inheritdoc />
     public DbConnection Connection {
@@ -269,6 +262,12 @@ internal sealed class SqlSession(
         }
 
         return new RootScope(this, transaction);
+    }
+
+    /// <summary>The first unwritten work a participant holds, by name; <see langword="null"/> when none does.</summary>
+    internal string? PendingChanges() {
+        return _participants?.Select(static participant => participant.PendingChanges)
+            .FirstOrDefault(static pending => pending is not null);
     }
 
     /// <inheritdoc />

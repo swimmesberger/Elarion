@@ -82,9 +82,6 @@ newest first, and `CancelAsync(id)`. Who may do that is yours to decide, so the 
 
 The end is an integration event, published once in the transaction that notes it:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Service]
 public sealed class NoteTheUpdate(ISqlSession db) {
@@ -95,24 +92,6 @@ public sealed class NoteTheUpdate(ISqlSession db) {
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Service]
-public sealed class NoteTheUpdate(AppDbContext db) {
-    [ConsumeEvent]
-    public async ValueTask HandleAsync(ClientCommandEnded e, CancellationToken ct) {
-        if (e is { Name: "kiosk.update", State: ClientCommandState.Expired })
-            await db.Kiosks.Where(kiosk => kiosk.Id == e.PrincipalId)
-                .ExecuteUpdateAsync(set => set.SetProperty(kiosk => kiosk.NeedsAVisit, true), ct);
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## Give it to the client
 

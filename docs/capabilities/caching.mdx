@@ -23,9 +23,6 @@ without naming a tag
 
 ## Caching a read handler
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
@@ -47,37 +44,6 @@ public sealed class GetClient(ISqlSession db)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-using Elarion.Abstractions;
-using Elarion.Abstractions.Caching;
-using Microsoft.EntityFrameworkCore;
-
-[Cacheable(DurationSeconds = 120)]   // cached under "clients", the operation's resource
-[Operation("clients.get")]
-public sealed class GetClient(AppDbContext db)
-    : IHandler<GetClient.Query, Result<GetClient.Response>> {
-    public sealed record Query(Guid Id) : IQuery;
-    public sealed record Response(Guid Id, string Name);
-
-    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Name))
-            .FirstOrDefaultAsync(ct);
-
-        return client is null
-            ? AppError.NotFound($"Client {query.Id} was not found.")
-            : client;
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 The generator emits an `IHandlerCachePolicy<GetClient.Query, Result<GetClient.Response>>` from the attribute
 metadata and inserts a `CacheDecorator<,>` into the handler's pipeline. The decorator computes a key from the
@@ -140,9 +106,6 @@ anything declares `[Writes(IncludeNameResource = false)]`.
 Invalidation is tag-based, so the writer does not need to know the concrete keys produced by read handlers.
 Declare `[CacheInvalidate]` to name other tags or another scope; without tags it names the same resources:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [CacheInvalidate("clients", "reports")]
 [Operation("clients.update")]
@@ -162,34 +125,6 @@ public sealed class UpdateClient(ISqlSession db)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[CacheInvalidate("clients", "reports")]
-[Operation("clients.update")]
-public sealed class UpdateClient(AppDbContext db)
-    : IHandler<UpdateClient.Command, Result<UpdateClient.Response>> {
-    public sealed record Command(Guid Id, string Name) : ICommand;
-    public sealed record Response(Guid Id);
-
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-        var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == command.Id, ct);
-        if (client is null) {
-            return AppError.NotFound($"Client {command.Id} was not found.");
-        }
-
-        client.Name = command.Name;
-        await db.SaveChangesAsync(ct);
-        // The "clients" and "reports" tags are evicted when this commits.
-        return new Response(client.Id);
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 `[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. The scopes compose precisely:
 
@@ -277,7 +212,7 @@ Most applications do not have to think about it:
 ## Tenant isolation
 
 A cache hit never runs the handler, so it never runs the
-[tenant read filter](/docs/capabilities/multi-tenancy#reads--a-named-model-level-filter) either. Once
+[tenant predicate](/docs/capabilities/multi-tenancy#how-it-holds) either. Once
 tenant scoping is registered (`AddElarionTenantScoping()`), the default cache therefore puts the tenant in
 scope into every key and tag, whatever the `Scope`. A `[Cacheable(Scope = HandlerCacheScope.Global)]`
 query over tenant-scoped rows caches one entry per tenant, and a user who belongs to several tenants gets

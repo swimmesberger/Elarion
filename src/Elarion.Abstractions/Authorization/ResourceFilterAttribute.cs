@@ -26,7 +26,7 @@ namespace Elarion.Abstractions.Authorization;
 /// A filter that sets <see cref="Shared"/> consults the grants table, so it is a <b>scoped service</b> with no static
 /// accessor — inject <c>IQueryAuthorizer&lt;TEntity&gt;</c> instead. A rule the properties cannot express is a further member
 /// (<see cref="Allow"/>, <see cref="Require"/>), or is composed around the generated filter with
-/// <see cref="QueryAuthorizers"/>.
+/// <c>QueryAuthorizers</c> (<c>Elarion.EntityFrameworkCore</c>).
 /// </para>
 /// </remarks>
 /// <typeparam name="TEntity">The type whose rows are authorized: a <c>[SqlRecord]</c> of the same project, or an EF Core
@@ -130,8 +130,8 @@ public sealed class ResourceFilterAttribute<TEntity> : Attribute {
     /// </para>
     /// <para>
     /// For an EF Core entity it is a property or field typed <c>IQueryAuthorizer&lt;TEntity&gt;</c>, stated with
-    /// <see cref="QueryAuthorizers"/>. The filter composes it with its own rules, so the list, the point check and the
-    /// inverse all follow it; a part without an inverse (<see cref="QueryAuthorizers.From{TEntity}"/>) refuses that one.
+    /// <c>QueryAuthorizers</c>. The filter composes it with its own rules, so the list, the point check and the
+    /// inverse all follow it; a part without an inverse (<c>QueryAuthorizers.From</c>) refuses that one.
     /// </para>
     /// </remarks>
     public string[] Allow { get; init; } = [];
@@ -146,7 +146,7 @@ public sealed class ResourceFilterAttribute<TEntity> : Attribute {
     /// Whether the module's registration takes the filter up: as the point check of a SQL record, and as the
     /// <c>IQueryAuthorizer&lt;TEntity&gt;</c> of an EF Core entity. Defaults to <see langword="true"/>. Set it to
     /// <see langword="false"/> on a filter that is only a <b>building block</b> of another rule
-    /// (<see cref="QueryAuthorizers.AnyOf{TEntity}"/>, or <c>Allows</c> spliced by a method of another filter), or that
+    /// (<c>QueryAuthorizers.AnyOf</c>, or <c>Allows</c> spliced by a method of another filter), or that
     /// states one right among several — otherwise the building block is what the point check resolves, which is only part
     /// of the rule.
     /// </summary>

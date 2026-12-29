@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
+using Elarion.EntityFrameworkCore.Authorization;
 using Xunit;
 
 namespace Elarion.Tests.Authorization;

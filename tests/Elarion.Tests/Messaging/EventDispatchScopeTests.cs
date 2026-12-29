@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
 using Elarion.Messaging.InMemory;
+using Elarion.Sql;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -10,9 +11,10 @@ using Xunit;
 namespace Elarion.Tests.Messaging;
 
 /// <summary>
-/// Behavioural tests for the in-memory integration-event buffer inside a transaction an EF Core context runs itself:
-/// savepoint awareness (C4), the undelivered-on-scope-end warning (H3), idempotent registration (M5), the synchronous-flush drop
-/// policy (M6), and the pump's continue-on-processing-failure guarantee (M7).
+/// Behavioural tests for the in-memory integration-event buffer inside a transaction, which the tests report to it as the
+/// SQL session does (<see cref="EventDispatchScopeReports"/>): savepoint awareness (C4), the undelivered-on-scope-end warning
+/// (H3), idempotent registration (M5), the drop policy of a full channel (M6), and the pump's
+/// continue-on-processing-failure guarantee (M7). <see cref="InMemoryIntegrationEventSessionTests"/> runs a real session.
 /// </summary>
 public sealed class EventDispatchScopeTests {
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
@@ -30,15 +32,15 @@ public sealed class EventDispatchScopeTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
-            dispatch.ContextTransactionStarted();
+            dispatch.ReportBegin();
             await bus.PublishAsync(new SampleIntegrationEvent("before"), cts.Token);
-            dispatch.PushSavepoint();
+            await dispatch.SavepointAsync(SqlSavepointAction.Created, "failure", cts.Token);
             await bus.PublishAsync(new SampleIntegrationEvent("after"), cts.Token);
 
             // The idempotency decorator rolls a failed command back to its savepoint yet still commits the
             // outer transaction to persist the failure record: only pre-savepoint events must survive.
-            dispatch.RollbackToSavepoint();
-            await dispatch.ContextTransactionCommittedAsync();
+            await dispatch.SavepointAsync(SqlSavepointAction.RolledBackTo, "failure", cts.Token);
+            await dispatch.ReportCommitAsync();
         }
 
         await recorder.WaitForAsync(1, cts.Token);
@@ -60,12 +62,12 @@ public sealed class EventDispatchScopeTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
-            dispatch.ContextTransactionStarted();
+            dispatch.ReportBegin();
             await bus.PublishAsync(new SampleIntegrationEvent("before"), cts.Token);
-            dispatch.PushSavepoint();
+            await dispatch.SavepointAsync(SqlSavepointAction.Created, "failure", cts.Token);
             await bus.PublishAsync(new SampleIntegrationEvent("after"), cts.Token);
-            dispatch.ReleaseSavepoint();
-            await dispatch.ContextTransactionCommittedAsync();
+            await dispatch.SavepointAsync(SqlSavepointAction.Released, "failure", cts.Token);
+            await dispatch.ReportCommitAsync();
         }
 
         await recorder.WaitForAsync(2, cts.Token);
@@ -80,7 +82,7 @@ public sealed class EventDispatchScopeTests {
         var pump = provider.GetRequiredService<EventDispatchPump>();
         var logger = new RecordingLogger<EventDispatchScope>();
         var scope = new EventDispatchScope(pump, logger);
-        scope.ContextTransactionStarted();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("x"), TestContext.Current.CancellationToken);
 
         scope.Dispose();
@@ -96,10 +98,10 @@ public sealed class EventDispatchScopeTests {
         var pump = provider.GetRequiredService<EventDispatchPump>();
         var logger = new RecordingLogger<EventDispatchScope>();
         var scope = new EventDispatchScope(pump, logger);
-        scope.ContextTransactionStarted();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("x"), TestContext.Current.CancellationToken);
 
-        await scope.ContextTransactionCommittedAsync();
+        await scope.ReportCommitAsync();
         scope.Dispose();
 
         logger.Entries.Should().NotContain(e => e.Level == LogLevel.Warning);
@@ -115,10 +117,10 @@ public sealed class EventDispatchScopeTests {
 
         // A first transaction commits and flushes; a second one is still open when the scope ends, so its event is
         // dropped — the earlier flush must not suppress the warning.
-        scope.ContextTransactionStarted();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("committed"), ct);
-        await scope.ContextTransactionCommittedAsync();
-        scope.ContextTransactionStarted();
+        await scope.ReportCommitAsync();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("dropped"), ct);
 
         scope.Dispose();
@@ -142,44 +144,7 @@ public sealed class EventDispatchScopeTests {
     }
 
     [Fact]
-    public void AddElarionInMemoryIntegrationEventBus_CalledTwice_RegistersEachInterceptorOnce() {
-        var services = new ServiceCollection();
-        services.AddLogging();
-
-        services.AddElarionInMemoryIntegrationEventBus();
-        services.AddElarionInMemoryIntegrationEventBus();
-
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var interceptors = scope.ServiceProvider
-            .GetServices<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>()
-            .ToList();
-
-        interceptors.Should().ContainSingle(i => i is EventDispatchTransactionInterceptor);
-    }
-
-    [Fact]
-    public async Task FlushSynchronously_WhenChannelIsFull_DropsWithErrorLogInsteadOfBlocking() {
-        var logger = new RecordingLogger<EventDispatchPump>();
-        var options = new EventBusOptions { DeliveryChannelCapacity = 1 };
-        using var provider = BuildProvider(new EventRecorder(), options: options, pumpLogger: logger);
-        var pump = provider.GetRequiredService<EventDispatchPump>();
-
-        var scope = new EventDispatchScope(pump, new RecordingLogger<EventDispatchScope>());
-        // Two events into a capacity-1 channel with no reader running: the first fits, the second overflows.
-        scope.ContextTransactionStarted();
-        await scope.PublishAsync(Envelope("a"), TestContext.Current.CancellationToken);
-        await scope.PublishAsync(Envelope("b"), TestContext.Current.CancellationToken);
-
-        // Must return without blocking the (synchronous) commit thread.
-        scope.ContextTransactionCommitted();
-
-        logger.Entries.Should().Contain(e =>
-            e.Level == LogLevel.Error && e.Message.Contains("Dropped integration event"));
-    }
-
-    [Fact]
-    public async Task ContextTransactionCommitted_WithTheCallersTokenCancelled_StillDeliversTheEvent() {
+    public async Task ACommit_WithTheCallersTokenCancelled_StillDeliversTheEvent() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var recorder = new EventRecorder();
         await using var provider = BuildProvider(recorder, Subscriber("consumed"));
@@ -188,12 +153,11 @@ public sealed class EventDispatchScopeTests {
 
         using (var scope = provider.CreateScope()) {
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
-            var interceptor = new EventDispatchTransactionInterceptor(dispatch);
-            dispatch.ContextTransactionStarted();
+            dispatch.ReportBegin();
             await dispatch.PublishAsync(Envelope("committed"), cts.Token);
 
             // The client disconnects right after the commit: the token is cancelled, the transaction is durable.
-            await interceptor.TransactionCommittedAsync(null!, null!, new CancellationToken(canceled: true));
+            await dispatch.LeaveAsync(committed: true, new CancellationToken(canceled: true));
         }
 
         await recorder.WaitForAsync(1, cts.Token);
@@ -214,11 +178,11 @@ public sealed class EventDispatchScopeTests {
         await pump.StopAsync(cts.Token);
 
         var scope = new EventDispatchScope(pump, new RecordingLogger<EventDispatchScope>());
-        scope.ContextTransactionStarted();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("fits"), cts.Token);
         await scope.PublishAsync(Envelope("overflows"), cts.Token);
 
-        await scope.ContextTransactionCommittedAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
+        await scope.ReportCommitAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
 
         logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Which.Message.Should()
             .Contain("after its transaction committed").And.Contain(nameof(SampleIntegrationEvent));
@@ -299,9 +263,9 @@ public sealed class EventDispatchScopeTests {
         await pump.EnqueueAsync(Envelope("fills the channel"), ct);
 
         var scope = new EventDispatchScope(pump, provider.GetRequiredService<ILogger<EventDispatchScope>>());
-        scope.ContextTransactionStarted();
+        scope.ReportBegin();
         await scope.PublishAsync(Envelope("waits"), ct);
-        var handOver = scope.ContextTransactionCommittedAsync().AsTask();
+        var handOver = scope.ReportCommitAsync().AsTask();
         handOver.IsCompleted.Should().BeFalse("the channel is full and its only reader is stuck");
         return handOver;
     }
@@ -326,9 +290,9 @@ public sealed class EventDispatchScopeTests {
 
                 var dispatch = sp.GetRequiredService<EventDispatchScope>();
                 var bus = sp.GetRequiredService<IIntegrationEventBus>();
-                if (inTransaction) dispatch.ContextTransactionStarted();
+                if (inTransaction) dispatch.ReportBegin();
                 for (var i = 0; i < count; i++) await bus.PublishAsync(new SampleIntegrationEvent("child"), ct);
-                if (inTransaction) await dispatch.ContextTransactionCommittedAsync();
+                if (inTransaction) await dispatch.ReportCommitAsync();
             }
         };
     }
@@ -551,5 +515,20 @@ public sealed class EventDispatchScopeTests {
             public void Dispose() {
             }
         }
+    }
+}
+
+/// <summary>What the SQL session reports to the buffer as its participant, for a test without a database.</summary>
+internal static class EventDispatchScopeReports {
+    public static void ReportBegin(this EventDispatchScope scope) {
+        scope.Join(null!);
+    }
+
+    public static ValueTask ReportCommitAsync(this EventDispatchScope scope) {
+        return scope.LeaveAsync(committed: true, CancellationToken.None);
+    }
+
+    public static ValueTask ReportRollbackAsync(this EventDispatchScope scope) {
+        return scope.LeaveAsync(committed: false, CancellationToken.None);
     }
 }

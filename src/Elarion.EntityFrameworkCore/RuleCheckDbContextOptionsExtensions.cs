@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Elarion.EntityFrameworkCore.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -41,13 +42,10 @@ public static class RuleCheckDbContextOptionsExtensions {
 
 /// <summary>
 /// The query-compilation check behind <see cref="RuleCheckDbContextOptionsExtensions.UseElarionRuleCheck"/>. It runs
-/// after EF Core has turned captured values into parameters, so it recognizes a rule invocation by its method alone:
-/// this package does not reference the core package that defines the rules, so the methods are matched by name.
+/// after EF Core has turned captured values into parameters, so it recognizes a rule invocation by its method alone.
 /// </summary>
 internal sealed class UnexpandedRuleInterceptor : IQueryExpressionInterceptor {
     public static readonly UnexpandedRuleInterceptor Instance = new();
-
-    private const string RulesNamespace = "Elarion.Expressions";
 
     public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData) {
         new Finder().Visit(queryExpression);
@@ -67,14 +65,14 @@ internal sealed class UnexpandedRuleInterceptor : IQueryExpressionInterceptor {
         }
 
         private static bool IsRuleInvocation(System.Reflection.MethodInfo method) {
-            if (method.Name != "Invoke" || method.DeclaringType is not { Namespace: RulesNamespace } declaringType)
+            if (method.Name != nameof(RuleExpressionExtensions.Invoke) || method.DeclaringType is not { } declaringType)
                 return false;
 
-            if (declaringType.Name == "RuleExpressionExtensions") return true;
+            if (declaringType == typeof(RuleExpressionExtensions)) return true;
 
-            // Rule`2 to Rule`5 (one to four inputs) and any arity added later: the prefix spares this package a list
-            // of names to keep in step with the core package it cannot reference.
-            return declaringType.IsGenericType && declaringType.Name.StartsWith("Rule`", StringComparison.Ordinal);
+            // Rule`2 to Rule`5 (one to four inputs), and any arity added later.
+            return declaringType.IsGenericType && declaringType.Namespace == typeof(RuleExpressionExtensions).Namespace
+                                               && declaringType.Name.StartsWith("Rule`", StringComparison.Ordinal);
         }
     }
 }

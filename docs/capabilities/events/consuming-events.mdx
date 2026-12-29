@@ -87,9 +87,6 @@ The framework gets the transaction right on its own: the pipeline's
 handler and wraps an integration consumer, whose delivery by the durable bus ends in the same transaction. On another bus
 the [inbox](#the-inbox-on-another-bus) owns that unit of work. Nothing is declared per handler.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 // Domain-event handler: shares the publisher's session and transaction. The transaction stage
 // does not wrap it, so it needs no annotation at all.
@@ -103,27 +100,6 @@ public sealed class RecalculateTotals(ISqlSession db) : IHandler<InvoiceLineAdde
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// Domain-event handler: shares the publisher's DbContext and transaction. The transaction stage
-// does not wrap it, so it needs no annotation at all.
-[ConsumeEvent]
-public sealed class RecalculateTotals(AppDbContext db) : IHandler<InvoiceLineAdded> {
-    public async ValueTask<Result> HandleAsync(InvoiceLineAdded e, CancellationToken ct) {
-        // Shares the publisher's DbContext; this write commits atomically with the command.
-        await db.Invoices
-            .Where(i => i.Id == e.InvoiceId)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Total, i => i.Total + e.Amount), ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## Method form (alternative)
 

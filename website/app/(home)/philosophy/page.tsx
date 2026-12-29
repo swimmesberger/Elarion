@@ -250,7 +250,7 @@ const opinions = [
   },
   {
     stance: 'No repository pattern',
-    why: 'Handlers inject the SQL session, or the concrete DbContext on EF Core — no repository in between. The database is application logic; wrapping it buys ceremony, not portability, and leaks the moment a query needs what PostgreSQL does best.',
+    why: 'Handlers inject the SQL session — no repository in between. The database is application logic; wrapping it buys ceremony, not portability, and leaks the moment a query needs what PostgreSQL does best.',
     ref: 'ADR-0007',
     href: `${githubUrl}/blob/main/docs/decisions/0007-data-is-platform-module-as-plugin.md`,
   },

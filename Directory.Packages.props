@@ -41,17 +41,14 @@
          per-framework groups below once the provider ships. -->
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16"/>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16"/>
     <!-- Generator Roslyn floor: match the compiler of the oldest SDK band consumers may build with (10.0.3xx = Roslyn 5.6),
          not the repository's own global.json SDK (11.0.1xx = Roslyn 5.12). A newer Microsoft.CodeAnalysis.CSharp makes the
          bundled generators fail to load (CS9057) for consumers on an older SDK; raise it only when that support floor moves.
          C# 15 unions are recognisable without a newer Roslyn API: they carry System.Runtime.CompilerServices.UnionAttribute. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0"/>
-    <!-- Only the test project references this: Microsoft.EntityFrameworkCore.Design brings Roslyn's workspaces at its own
-         version, which pin Microsoft.CodeAnalysis.CSharp exactly (NU1608 next to the version above). Keep both in step. -->
+    <!-- The code fixes' own reference; it pins Microsoft.CodeAnalysis.CSharp exactly (NU1608). Keep both in step. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0"/>
-    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16"/>
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>

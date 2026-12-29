@@ -25,8 +25,8 @@ internal static class IdentityMigrations {
 
 /// <summary>
 /// Version 1 of the Identity stream: the eight Identity tables, each only when it is missing. The definitions are the ones
-/// EF Core derives from <c>ApplyElarionIdentity</c>, down to the names of the constraints, so a database that has them is
-/// adopted as it is. The tables of a stock <c>IdentityDbContext</c> are renamed to these where the host asked for it.
+/// EF Core derived from the model Elarion shipped until 0.5.2, down to the names of the constraints, so a database that
+/// has them is adopted as it is. The tables of a stock <c>IdentityDbContext</c> are renamed to these where the host asked for it.
 /// </summary>
 internal sealed class IdentityTablesMigration(IdentityTables tables) : ICodeMigration {
     // Table by table: this package's name, the stock model's, and the columns under both names. The stock tables of an

@@ -9,7 +9,8 @@ status: stable
 - Status: Accepted
 - Date: 2026-07-07
 - Amended by: [ADR-0228](0228-audit-defaults-can-cover-reads.md) (audit defaults can cover reads),
-  [ADR-0229](0229-a-sealed-audit-trail.md) (the default trail can be sealed)
+  [ADR-0229](0229-a-sealed-audit-trail.md) (the default trail can be sealed),
+  [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (field-level change capture is removed; a handler calls `IAuditScope.AddChange`)
 - Related: [ADR-0021](0021-idempotency.md) (the in-transaction store-write pattern the success record
   reuses), [ADR-0003](0003-decorator-attachment-predicates.md) (decorator attachment),
   [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md) (contracts in Abstractions,

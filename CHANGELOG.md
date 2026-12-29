@@ -8,7 +8,18 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+**An application on EF Core upgrades in one change** (spec 0152, ADR-0303). EF Core is an adapter of the SQL session now, with a closed
+list of features; what is not on the list is under Changed and Removed below. 0.5.2 has none of the replacements, so follow part one of
+[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) from its first step, which happens before
+the upgrade. The second step comes before every other: put each context on the session with `UseDbContext`. A context left on
+`AddDbContext` compiles with the new calls and loses rows and events without an error.
+
 ### Added
+- **`db dump --adopted`** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, spec 0152, ADR-0303) writes the baseline
+  script of an application whose own steps created a table that a store's stream takes over today: the settings or the accounts that EF
+  Core migrations made. On such an application a new database failed with "already exists", and so did a baseline script that `db dump`
+  wrote. The new script leaves those tables out and adds the application's own columns to them. See
+  [Tables a store took over](https://elarion.wimmesberger.dev/docs/reference/commands#tables-a-store-took-over).
 - **`IRoleLease.HoldEnded`: a worker learns that its role ended while it waits** (`Elarion.Abstractions`,
   `Elarion.Coordination.PostgreSql`, spec 0157, ADR-0310). A `CancellationToken` of the current hold. It fires when `IsHeld` turns
   false, by default 5 seconds before another node can take the role, also while the database does not answer; a renewal does not fire
@@ -91,7 +102,7 @@ minor releases may include breaking changes.
   `AspNet*` tables in place with `AspNetTables = AspNetIdentityTables.Rename`; no row is copied. The people directory over them is
   `AddElarionPostgreSqlIdentityPeopleDirectory`, and `ISqlPrincipalDirectory<TKey>` is the principal directory of the SQL tier. The stores
   work with Native AOT; ASP.NET Core's `AddIdentity` does not, so a native host registers its parts, as the page shows.
-  `AddElarionIdentity` with a `DbContext` is unchanged; `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
+  `ElarionIdentityOptions` is now in the assembly `Elarion.AspNetCore`. A hand-written `ISqlRecord<TSelf>` has three more members to
   implement. See [Identity on the SQL session](https://elarion.wimmesberger.dev/docs/capabilities/identity#on-the-sql-session).
 - **Open connections and streams end with their sign-in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, `Elarion.Connections`,
   `Elarion.ClientEvents.AspNetCore`, `Elarion.AspNetCore`, `Elarion.Grpc`, `Elarion.AppPasswords`, `Elarion.Devices`, spec 0141, ADR-0290).
@@ -141,7 +152,7 @@ minor releases may include breaking changes.
   [Key Ring](https://elarion.wimmesberger.dev/docs/capabilities/key-ring).
 - **One transaction per item on the SQL session** (`Elarion.Sql`, spec 0015, ADR-0142).
   `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` runs the work once per item,
-  each in its own transaction, as the method on a `DbContext` does: `true` commits, `false` skips, an exception rolls back
+  each in its own transaction: `true` commits, `false` skips, an exception rolls back
   that item only and is logged with it, a cancellation ends the run, and the result has the counts. Use it in place of a
   hand-written loop over `BeginAsync` and `CommitAsync` in a `[NoTransaction]` job. See
   [One transaction per item](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
@@ -964,15 +975,11 @@ minor releases may include breaking changes.
   MCP and connections do not carry them. Regenerate the schema and the client to get the file; a schema without
   such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
   operations with one client name are reported as `ELHTTP009`.
-- **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
+- **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.EntityFrameworkCore`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
   naming the part, wherever in the application's source the rule is composed; before, the call only threw
   `NotSupportedException` the first time it ran. A test that asserts that refusal suppresses the warning.
-- **`ELEFC005`: a merge of two migration branches is reported at build time** (`Elarion.EntityFrameworkCore`, spec
-  0009 FR-020). With `Elarion.EntityFrameworkCore.Design`, the older of two Designer files that take their model from
-  the snapshot is a warning naming the newer migration, which is added again; before, it threw only when its model was
-  read.
 - **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
   `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
   `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
@@ -1124,7 +1131,7 @@ minor releases may include breaking changes.
   A host that references the package and names a PostgreSQL database gets it in place of the file-system store. With
   more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or
   run agents on one node.
-- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
+- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.Identity.PostgreSql`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that
   asked for groups one person at a time asked once per row. `IPeopleDirectory` (`Elarion.Abstractions.Identity`)
@@ -1135,8 +1142,8 @@ minor releases may include breaking changes.
   that injects it through a constructor, so a host that composes such a module and registers no directory refuses to
   start, `Module Budgets requires IPeopleDirectory, and no implementation is registered.`, and the composition
   document lists it under the module. Elarion registers none by default.
-  `AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>(name?)` registers one over the Identity tables
-  (users are people, named by user name or a selector; roles are groups), and `InMemoryPeopleDirectory` is one a
+  `AddElarionPostgreSqlIdentityPeopleDirectory(name?)` registers one over the Identity tables on the SQL session
+  (users are people, named by user name or an expression; roles are groups), and `InMemoryPeopleDirectory` is one a
   module's tests fill by hand.
 - **The application's public base URL** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`, ADR-0205, spec 0054).
   A module knew its own path but not the address clients reach the application at, so one that shows a client's base
@@ -1911,7 +1918,6 @@ minor releases may include breaking changes.
   framework stores commit and roll back together, several contexts share one database and one transaction, the
   session saves every enlisted context before it commits, and the contexts' transaction interceptors (in-memory
   integration events, settings notifications, the audit trail) observe the session's commit, rollback and savepoints.
-  `RunEachInTransactionAsync` on an enlisted context runs each item in a unit of work on the session.
   `ISqlSessionParticipant` is the seam for anything else that buffers writes. See
   [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#registering-the-session).
 - **`ConfigureElarion` applies the framework's tables** (`Elarion.EntityFrameworkCore`): the method `[GenerateDbSets]`
@@ -2111,6 +2117,34 @@ minor releases may include breaking changes.
   other. `ISignInRelay` and `ISignInRelayListener` are gone; the sign-in checks use the hints. The meter `Elarion.Hints` is new.
 - **The application name of a PostgreSQL connection has a mark behind it** (`Elarion.Sql.PostgreSql`, ADR-0300), ` elarion:{scope}:{node}`, by which nodes find each other in
   `pg_stat_activity`. Search for the beginning of the name where you filter by it.
+- **Everything over `IQueryable` or an expression is in `Elarion.EntityFrameworkCore`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Paging`,
+  spec 0152, ADR-0303) **[BREAKING]**. Reference that package in the project that writes the queries and change the `using` lines; no
+  member changed:
+
+  | Types | Before | Now, all in `Elarion.EntityFrameworkCore` |
+  | --- | --- | --- |
+  | `IQueryAuthorizer<T>`, `IPrincipalQueryAuthorizer<T>`, `QueryAuthorizers`, `WhereAuthorized` and its variants, `QuerySets`, `IPrincipalDirectory<TKey>`, `PrincipalRole<TKey>`, `PrincipalClaim<TKey>` | `Elarion.Abstractions.Authorization` | `using Elarion.EntityFrameworkCore.Authorization;` |
+  | `Rule`, `Expr`, `Expand()` | `Elarion.Expressions` in `Elarion` | `using Elarion.EntityFrameworkCore.Expressions;` |
+  | `ITenantScoped<TTenantId>` | `Elarion.Abstractions.MultiTenancy` | `using Elarion.EntityFrameworkCore.MultiTenancy;` |
+  | `SortMap<T>`, `SortKeySelector<T>`, `SortNulls`, `[Keyset<T>]`, `IKeysetDefinition<T>` | `Elarion.Paging` | the namespace stays `Elarion.Paging` |
+
+  `[ResourceFilter<T>]`, `[RequireResource]`, `[SqlTenantScoped]`, `SqlSortMap<T>` and `ISqlPrincipalDirectory<TKey>` did not move. An
+  application on the SQL session changes nothing.
+- **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152,
+  ADR-0303) **[BREAKING]** for a context registered with `UseDbContext` or `AddElarionDbContext`. `db.Database.BeginTransactionAsync()`
+  throws and names `IUnitOfWork.BeginAsync`: the session, the framework's stores and the other contexts were never in such a transaction.
+  Begin the unit of work, or let the command's own transaction do it. `Database.EnsureCreated()` and `Database.Migrate()` throw as well;
+  the [migration plan](https://elarion.wimmesberger.dev/docs/capabilities/migrations) makes the schema, and a test that wants
+  `EnsureCreated` calls it in a unit of work or on a context built by hand. `SaveChanges`, `ExecuteUpdate`, `ExecuteDelete` and the bulk
+  verbs work as before, and a context registered with `AddDbContext` is not touched.
+- **`RunEachInTransactionAsync` on the unit of work refuses a context with unsaved changes, and the first item reads afresh**
+  (`Elarion.Sql`, spec 0152). The first item would have committed what the job changed before the list. What the contexts on the session
+  track is also forgotten before the first item, not only after each one, so an entity loaded before the list is detached. A participant of
+  your own (`ISqlSessionParticipant`) can name what it holds in the new `PendingChanges`.
+- **`db dump` and `db snapshot` refuse a `--database` that has a migration history** (`Elarion.Migrations`, spec 0152) **[BREAKING]**.
+  The option asks for an empty database. On one where the plan had run, nothing ran again: `db dump` wrote a script of what was there,
+  and `db snapshot` recorded tables without their stream. Both now end with exit code 1. A pipeline that passes the same database each
+  time creates it anew, or leaves the option out where the role may create a database.
 - **An actor consumes no event and no journal** (`Elarion.Actors`, `Elarion.Abstractions`, `Elarion.Messaging.Journals`,
   `Elarion.Journals`, spec 0157, ADR-0309) **[BREAKING]**. A delivery reaches one node, and each node has an actor of its own for a
   key, so the event changed the memory of whichever node ran it. `[ConsumeEvent]` in an `[Actor]` fails the build with `ELACT014`,
@@ -2160,8 +2194,7 @@ minor releases may include breaking changes.
   `Elarion.AppPasswords` now depends on `Elarion`.
 - **Breaking: `EachInTransactionResult` is in the namespace `Elarion.Sql`** (package `Elarion.Sql`; before
   `Elarion.EntityFrameworkCore.UnitOfWork`), because the unit of work's `RunEachInTransactionAsync` answers with it too.
-  Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing. The method on a `DbContext`
-  stays where it was.
+  Code that names the type adds `using Elarion.Sql;`; code that writes `var` changes nothing.
 - **Jobs run on the queues** (`Elarion.Jobs`, `Elarion.Queues`, `Elarion.Abstractions`, ADR-0275) **[BREAKING]** for an
   application that runs a build of `main` from before this change; no release had jobs. Handlers, `[Job]`, `IJobs`,
   `ISchedules`, the operations and the page stay as they are.
@@ -2691,21 +2724,17 @@ minor releases may include breaking changes.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a
-  unit of work (a command, by default) to deliver an event with its writes or not at all. A transaction an EF Core
-  context runs itself, off the session, still holds its events until it commits, when the context carries the
-  interceptor (`AddElarionInMemoryEventBus<TContext>()`). The `SaveChanges` interceptor is gone, and the transaction
-  interceptor remains. New `AddElarionInMemoryEventBus()` overloads register both planes without naming a context, which
-  a context on the session does not need.
+  unit of work (a command, by default) to deliver an event with its writes or not at all. New
+  `AddElarionInMemoryEventBus()` overloads register both planes without naming a context.
 - **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
-  `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
+  `Elarion.EntityFrameworkCore.Generators`, ADR-0217, spec 0064 FR-013 and
   FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
   a role granted a permission by `Grant(role, …)` was refused by the filter that the gate let call. They now ask the new
   `ICurrentUser.HoldsPermission`, which the default current user answers by the grants, permission sets expanded, and
   the permission claims, as the default checker does. Their inverse, and `IPrincipalDirectory.HoldersOf`, list the
   members of the roles the grants give the permission to besides the claim holders, and every principal when every
   authenticated caller is granted it (`HoldersOf` then throws). What to change: `IPrincipalDirectory<TKey>` has a new
-  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it, or pass it to
-  `IdentityPrincipalDirectory`). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
+  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
   `[ResourceFilter].PermissionClaimType` are removed: the claim type is the host's `AuthorizationOptions.PermissionClaimType`.
   An `ICurrentUser` of your own that is not `ClaimsPrincipalCurrentUser` holds a caller to the permission claims only,
   unless it implements `HoldsPermission`.
@@ -3138,13 +3167,11 @@ minor releases may include breaking changes.
   no longer go through the application's EF Core model, so a model-wide value converter no longer applies to them: they
   write the provider's default forms (on SQLite, the id as upper-case text and timestamps as text, as EF Core's SQLite
   provider does without a converter).
-- **BREAKING: the audit trail is written once against the SQL session; `Elarion.Auditing.EntityFrameworkCore` keeps
-  only change capture** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
+- **BREAKING: the audit trail is written once against the SQL session** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
   session (package `Elarion.Auditing.PostgreSql`), and its table comes from the migration stream `Elarion.Auditing`
   instead of the application's EF Core model. The trail learns that its transaction committed from the session, not
   from an EF Core transaction interceptor. Removed, without an alias: `AddElarionAuditingEntityFrameworkCore<TDbContext>()`
-  (now `AddElarionAuditChangeCapture<TDbContext>()`, which registers change capture only and takes no retention
-  options), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
+  (now `AddElarionPostgreSqlAuditing()`; change capture is removed too, see Removed), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
   `Elarion.Auditing.EntityFrameworkCore.Generators`, `UseElarionAuditing()`, `ELAUD001`; `AuditRetentionOptions`
   moved to `Elarion.Auditing.PostgreSql`. The framework no longer maps the table into your model, so an audit screen
   reads it with a statement or an entity of its own.
@@ -3276,6 +3303,54 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **`RunEachInTransactionAsync` and the advisory locks of a `DbContext`** (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0152, ADR-0303)
+  **[BREAKING]**. Put the context on the session first, with `UseDbContext<T>` in place of `AddDbContext<T>`. Without that the replacement
+  below reports its items as committed and the rows of the context are not written. Then:
+
+  | Before | Now |
+  | --- | --- |
+  | `db.RunEachInTransactionAsync(ids, work, logger, ct)` | `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)` on the injected `IUnitOfWork` |
+  | `db.AdvisoryLockAsync(scope, key, ct)`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync` | the same methods on the injected `ISqlSession`, whose transaction is the context's; the keys are the same |
+  | `UseUnenforcedElarionLocks()` on a test's options | nothing: test a handler that locks on PostgreSQL or on a SQLite file |
+
+  `LockRowAsync` and `LockRowsAsync` stay: they lock a row through the entity's query filters.
+- **Elarion's EF Core model of ASP.NET Core Identity** (`Elarion.EntityFrameworkCore.Identity` and `Elarion.AspNetCore.Identity`, both
+  packages; spec 0152, ADR-0303) **[BREAKING]**. **Read this before the next `dotnet ef migrations add`**: the seven account tables leave
+  the context's model, so EF Core writes a `DropTable` for each of them, and running that migration deletes the accounts. End EF Core's
+  migrations in the same change, delete those calls, or keep the tables mapped yourself.
+
+  | Before | Now |
+  | --- | --- |
+  | `AddElarionIdentity<TUser, TRole, TDbContext>()` | `AddElarionIdentity<TUser, TRole>().AddElarionPostgreSqlStores<TUser, TRole, TKey>()` (`Elarion.Identity.PostgreSql`), which [takes over the tables](https://elarion.wimmesberger.dev/docs/capabilities/identity#moving-from-ef-core) and copies nothing |
+  | the same, with accounts that stay on EF Core | `AddElarionIdentity<TUser, TRole>().AddEntityFrameworkStores<TDbContext>()`, Microsoft's package |
+  | `[GenerateElarionIdentity<…>]`, `ApplyElarionIdentity<…>()` | nothing on the SQL session; on EF Core [this mapping of your own](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#accounts-of-aspnet-core-identity), which gives the tables the same names |
+  | `AddElarionIdentityPeopleDirectory<…>()` | `AddElarionPostgreSqlIdentityPeopleDirectory()`; on EF Core an `IPeopleDirectory` of your own |
+  | `AddElarionIdentityPrincipalDirectory<…>()`, `IdentityPrincipalDirectory` | `AddElarionPostgreSqlIdentityPrincipalDirectory<TKey>()`; on EF Core an [`IPrincipalDirectory<TKey>` of your own](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#the-principal-directory) |
+
+  The tables of the old model are taken over in every shape it had: `Guid`, `string` and numbered keys, a schema, a prefix, and the
+  `AspNet*` names of `SnakeCase = false`. The diagnostic `ELIDN001` is gone.
+- **Change capture of EF Core entities** (`Elarion.Auditing.EntityFrameworkCore`, the package, with `[Audited]`, `[AuditIgnore]`,
+  `AddElarionAuditChangeCapture<TDbContext>()` and `IAuditChangeContributor`; spec 0152, ADR-0303) **[BREAKING]**. **Nothing fails when
+  you only delete the attributes: the audit records then lose their changed fields.** In each handler that needs them, load the row,
+  and add what changed with `audit.AddChange(new AuditChange { … })`
+  ([example](https://elarion.wimmesberger.dev/docs/concepts/auditing#usage)). The trail itself, `[Auditable]` and the table are unchanged.
+- **Slim migration Designer files** (`Elarion.EntityFrameworkCore.Design`, the package, with `ELEFC003`, `ELEFC004`, `ELEFC005` and the
+  properties `ElarionSlimMigrationDesigners`, `ElarionNewestMigrationDesignerFromSnapshot`, `ElarionWholeMigrationDesigners`; spec 0152,
+  ADR-0303) **[BREAKING]**. Write schema changes as SQL scripts, for which there is no such file. An application that will still add EF
+  Core migrations does this **before** the upgrade, on the version that has the package: set
+  `ElarionNewestMigrationDesignerFromSnapshot` to `false` and add one more migration, so that the newest Designer file is whole again.
+  Without the package nothing stops `dotnet ef migrations remove` from rebuilding the snapshot from a file without entities.
+- **`HasElarionJsonStringArray()` and `ElarionValueComparers`** (`Elarion.EntityFrameworkCore`, spec 0152, ADR-0303) **[BREAKING]**. On
+  SQLite, delete the call: EF Core maps a `string[]` to the same column with the same JSON. It refuses an empty string, which the
+  method read as an empty array, so run `UPDATE … SET tags = '[]' WHERE tags = ''` once. On PostgreSQL EF Core's own mapping is
+  `text[]`, another column type: keep the column with a value converter and comparer of your own, or change its type in a script. On the
+  SQL session a `[SqlJson] string[]` property reads the old column.
+- **The in-memory integration bus no longer follows a transaction outside the SQL session** (`Elarion.Messaging.InMemory`, spec 0152,
+  ADR-0303) **[BREAKING]** for a host that named a context. Put that context on the session first, with `UseDbContext<T>` in place of
+  `AddDbContext<T>`: an event published in a transaction of a context off the session is now delivered at once, also when that transaction
+  rolls back. Then `AddElarionInMemoryEventBus<TContext>()` becomes `AddElarionInMemoryEventBus()`, and
+  `AddElarionInMemoryIntegrationEventBus<TContext>()` becomes `AddElarionInMemoryIntegrationEventBus()`. The package no longer brings EF
+  Core into an application that does not use it.
 - **BREAKING: the placement and the snapshots of actors, and the package `Elarion.Actors.PostgreSql`** (`Elarion.Actors`,
   `Elarion.Generators`, spec 0157, ADR-0309). An actor is live memory of one process: `Get` answers the one of the process that asks,
   it keeps nothing, and it needs no database. The home, the shards and the snapshots did what a durable object, a role lease and a
@@ -3448,6 +3523,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`db status` compares a table that a context excludes from its migrations only in the columns the context maps**
+  (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`, spec 0152). An entity that refers to a user maps the key and perhaps a
+  name of the accounts' table, with `ExcludeFromMigrations()`, and the command failed with a line for every other column. A mapped column
+  that is missing or has another type is reported as before. `SchemaTable.MappedInPart` says it in the description of a model.
 - **An actor declared as a record** (`Elarion.Generators`, spec 0157): `[Actor]` on a `record` got no facade, no registration and no
   diagnostic. It is an actor like any other class now, and `[ConsumeEvent]` in it fails the build too (`ELACT014`).
 - **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
@@ -3467,10 +3546,6 @@ minor releases may include breaking changes.
   when another node may start the same work, so a handler without a transaction could still run for a moment beside its
   second run. It now cancels them when nine tenths of the lease are over: after 27 of the 30 seconds of
   `Elarion:Queues:LeaseDuration` and `Elarion:Journals:LeaseDuration`. Nothing changes in application code.
-- **`RunEachInTransactionAsync` no longer commits what a failed item left in another context**
-  (`Elarion.EntityFrameworkCore.UnitOfWork`). It cleared only the change tracker of the context it was called on, while the
-  commit saves every context on the session, so an unsaved change of a failed item in a second context was stored with the
-  next item. It now clears every context on the session after each item.
 - **On SQLite, a busy node no longer takes a living one for dead** (`Elarion.Queues`, `Elarion.Jobs`). The renewal of a
   worker's lease waits for the file's one writer in no order, so beside handlers that wrote one after the other it could
   come later than the lease lasts. Other nodes, and even the node itself, then took its running messages over: they ran

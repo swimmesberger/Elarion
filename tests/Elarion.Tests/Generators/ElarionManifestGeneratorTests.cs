@@ -424,6 +424,7 @@ public sealed class ElarionManifestGeneratorTests {
             using System;
             using System.Linq.Expressions;
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
             using Elarion.Abstractions.Identity;
 
             namespace Sample.Manifest;
@@ -457,6 +458,7 @@ public sealed class ElarionManifestGeneratorTests {
             using System;
             using System.Linq.Expressions;
             using Elarion.Abstractions.Authorization;
+            using Elarion.EntityFrameworkCore.Authorization;
             using Elarion.Abstractions.Identity;
 
             namespace Sample.Manifest
@@ -484,7 +486,7 @@ public sealed class ElarionManifestGeneratorTests {
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         generated.Should().Contain("public static class ContactAccessElarionRegistration")
             .And.Contain("global::Sample.Manifest.ContactAccessElarionRegistration")
-            .And.Contain("TryAddSingleton<global::Elarion.Abstractions.Authorization.IQueryAuthorizer<global::Sample.Manifest.Contact>>(services, global::Sample.Manifest.ContactAccess.Specification);")
+            .And.Contain("TryAddSingleton<global::Elarion.EntityFrameworkCore.Authorization.IQueryAuthorizer<global::Sample.Manifest.Contact>>(services, global::Sample.Manifest.ContactAccess.Specification);")
             .And.NotContain("OrderAccessElarionRegistration", "a public filter is registered by name, as before");
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         CSharpCompilation.Create(
