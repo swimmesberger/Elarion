@@ -38,6 +38,14 @@ internal sealed class AuditSealer(
         await using var scope = scopes.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
         var tables = scope.ServiceProvider.GetRequiredService<AuditStores>().Current().Tables;
+        // Most looks find nothing, and then this one statement is all: no transaction, no lock and no read of the chain. A record
+        // that commits right after it waits for the next look, as one that commits during a seal does.
+        await using (var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false))
+            if (!await session
+                    .QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {tables.Log} WHERE seal_no IS NULL)", cancellationToken)
+                    .ConfigureAwait(false))
+                return 0;
+
         while (true) {
             cancellationToken.ThrowIfCancellationRequested();
             await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);

@@ -2189,6 +2189,8 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A sealed audit trail with nothing to seal costs one query a cycle** (`Elarion.Auditing`), and no transaction, lock or read of the last
+  seal. Nothing changes for an application.
 - **A command with an idempotency key sends one round trip less** (`Elarion.Sql.PostgreSql`). The claim of the key and the end of the
   claim's own lock timeout go to PostgreSQL together. Nothing changes for an application.
 - **The validation attributes of a setting are enforced** (`Elarion.Settings`, `Elarion.Generators`, spec 0163) **[BREAKING]**. An
