@@ -3717,6 +3717,10 @@ the upgrade. The second step comes before every other: put each context on the s
   `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
   back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
   tenant entered before.
+- **`ElarionTestFixture.ResetAsync` no longer fails with `40P01: deadlock detected`** (`Elarion.Sql.PostgreSql`). The reset locks the tables by
+  name, and the host under test may write the same ones in another order at that moment: at its start it stores the consumers of its
+  journals in the background, also with its worker off. When the database ended the reset to resolve that, the test failed in its first
+  line. The reset begins again now, up to five times. The same holds for `TenantStoreTestFixture`.
 - **An event is delivered at once after `ElarionTestFixture.ResetAsync` under a running journal worker** (`Elarion.Journals`). When
   the reset met the renewal of the worker's lease, the node registered itself twice and gave half of its slices to the
   registration it did not use, so entries of those waited until that lease ended, 30 seconds by default. Only tests that reset
