@@ -191,7 +191,11 @@ public sealed class UploadLimitsGeneratorTests {
                               """
 
                               namespace Elarion.Paging {
-                                  public sealed class SortMap<T> { }
+                                  public abstract class SortKeySet { }
+                              }
+
+                              namespace Elarion.Sql {
+                                  public sealed class SqlSortMap<T> : Elarion.Paging.SortKeySet { }
                               }
 
                               namespace Sample.App {
@@ -203,8 +207,8 @@ public sealed class UploadLimitsGeneratorTests {
 
                                   [Operation]
                                   public sealed class ListRows : IHandler<ListQuery, Result<int>> {
-                                      private static readonly Elarion.Paging.SortMap<Row> ByDate = new();
-                                      private static readonly Elarion.Paging.SortMap<Row> ByName = new();
+                                      private static readonly Elarion.Sql.SqlSortMap<Row> ByDate = new();
+                                      private static readonly Elarion.Sql.SqlSortMap<Row> ByName = new();
 
                                       public ValueTask<Result<int>> HandleAsync(ListQuery request, CancellationToken ct) =>
                                           ValueTask.FromResult<Result<int>>(1);

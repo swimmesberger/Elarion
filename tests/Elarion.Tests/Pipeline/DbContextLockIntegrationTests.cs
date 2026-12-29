@@ -1,17 +1,18 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Pipeline;
 using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Xunit;
 
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// The transaction-scoped row and advisory locks against real PostgreSQL: a lock is held until the holder's
-/// transaction ends (a second transaction waits, or fails fast under a lock timeout), the advisory key is exactly the
-/// documented <c>hashtextextended('scope:key', 0)</c>, and a lock outside a transaction is refused.
+/// The transaction-scoped row locks of a context on the SQL session against real PostgreSQL: a lock is held until the
+/// holder's unit of work ends (a second one waits, or fails fast under a lock timeout), and a lock outside a transaction
+/// is refused.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fixture)
@@ -27,10 +28,9 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
     }
 
     // A transaction that gives up on a conflicting lock after 200 ms instead of waiting forever.
-    private static async Task<IDbContextTransaction> BeginImpatientAsync(UnitOfWorkDbContext context) {
-        var transaction = await context.Database.BeginTransactionAsync(Ct);
-        await context.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = 200", Ct);
-        return transaction;
+    private static async Task<IUnitOfWorkScope> BeginImpatientAsync(SessionScope<UnitOfWorkDbContext> session) {
+        return await session.UnitOfWork.BeginAsync(
+            new UnitOfWorkOptions { LockTimeout = TimeSpan.FromMilliseconds(200) }, Ct);
     }
 
     [Fact]
@@ -38,13 +38,13 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = await SeedWidgetAsync();
 
-        await using var holder = fixture.CreateContext();
-        await using var held = await holder.Database.BeginTransactionAsync(Ct);
-        (await holder.LockRowAsync<WidgetRow>(id, RowLockMode.Update, Ct)).Should().BeTrue();
+        await using var holder = fixture.CreateSession();
+        await using var held = await holder.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        (await holder.Context.LockRowAsync<WidgetRow>(id, RowLockMode.Update, Ct)).Should().BeTrue();
 
-        await using (var contender = fixture.CreateContext()) {
+        await using (var contender = fixture.CreateSession()) {
             await using var waiting = await BeginImpatientAsync(contender);
-            var blocked = async () => await contender.LockRowAsync<WidgetRow>(id, RowLockMode.NoKeyUpdate, Ct);
+            var blocked = async () => await contender.Context.LockRowAsync<WidgetRow>(id, RowLockMode.NoKeyUpdate, Ct);
             // EF reports the lock timeout (55P03) wrapped as a possibly transient failure.
             (await blocked.Should().ThrowAsync<Exception>()).Which.GetBaseException()
                 .Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03");
@@ -52,9 +52,9 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
 
         await held.CommitAsync(Ct);
 
-        await using var after = fixture.CreateContext();
+        await using var after = fixture.CreateSession();
         await using var next = await BeginImpatientAsync(after);
-        (await after.LockRowAsync<WidgetRow>(id, RowLockMode.NoKeyUpdate, Ct)).Should().BeTrue();
+        (await after.Context.LockRowAsync<WidgetRow>(id, RowLockMode.NoKeyUpdate, Ct)).Should().BeTrue();
     }
 
     [Theory]
@@ -66,8 +66,9 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = await SeedWidgetAsync();
 
-        await using var context = fixture.CreateContext();
-        await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        await using var transaction = await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
         (await context.LockRowAsync<WidgetRow>(id, mode, Ct)).Should().BeTrue();
         (await context.LockRowAsync<WidgetRow>("missing", mode, Ct)).Should().BeFalse();
     }
@@ -81,14 +82,14 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
             await seed.SaveChangesAsync(Ct);
         }
 
-        await using var holder = fixture.CreateContext();
-        await using var held = await holder.Database.BeginTransactionAsync(Ct);
+        await using var holder = fixture.CreateSession();
+        await using var held = await holder.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
         // Another tenant's id: neither its existence is disclosed nor its row locked.
-        (await holder.LockRowAsync<ScopedWidgetRow>(hidden, RowLockMode.Update, Ct)).Should().BeFalse();
+        (await holder.Context.LockRowAsync<ScopedWidgetRow>(hidden, RowLockMode.Update, Ct)).Should().BeFalse();
 
-        await using var contender = fixture.CreateContext();
+        await using var contender = fixture.CreateSession();
         await using var waiting = await BeginImpatientAsync(contender);
-        var locked = await contender.Database
+        var locked = await contender.Context.Database
             .SqlQueryRaw<int>("SELECT 1 AS \"Value\" FROM locks.scoped_widgets WHERE widget_id = {0} FOR UPDATE", hidden)
             .ToListAsync(Ct);
         locked.Should().ContainSingle("the hidden row was never locked, so the contender gets it at once");
@@ -103,15 +104,15 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
             await seed.SaveChangesAsync(Ct);
         }
 
-        await using var holder = fixture.CreateContext();
-        await using var held = await holder.Database.BeginTransactionAsync(Ct);
+        await using var holder = fixture.CreateSession();
+        await using var held = await holder.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
         // A writer that deliberately changes rows its filters hide (an archived tenant) must serialize on them too.
-        (await holder.LockRowAsync<ScopedWidgetRow>(archived,
+        (await holder.Context.LockRowAsync<ScopedWidgetRow>(archived,
             new RowLockOptions { Mode = RowLockMode.NoKeyUpdate, IgnoreQueryFilters = true }, Ct)).Should().BeTrue();
 
-        await using var contender = fixture.CreateContext();
+        await using var contender = fixture.CreateSession();
         await using var waiting = await BeginImpatientAsync(contender);
-        var blocked = async () => await contender.LockRowAsync<ScopedWidgetRow>(archived,
+        var blocked = async () => await contender.Context.LockRowAsync<ScopedWidgetRow>(archived,
             new RowLockOptions { Mode = RowLockMode.NoKeyUpdate, IgnoreQueryFilters = true }, Ct);
         (await blocked.Should().ThrowAsync<Exception>()).Which.GetBaseException()
             .Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03");
@@ -126,45 +127,13 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
             await seed.SaveChangesAsync(Ct);
         }
 
-        await using var context = fixture.CreateContext();
-        await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        await using var transaction = await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
 
         (await context.LockRowAsync<CodedWidgetRow>(code, RowLockMode.Update, Ct)).Should().BeTrue();
         var wrongType = async () => await context.LockRowAsync<CodedWidgetRow>(code.Value, RowLockMode.Update, Ct);
         await wrongType.Should().ThrowAsync<ArgumentException>().WithMessage("*keyed by WidgetCode*");
-    }
-
-    [Fact]
-    public async Task AdvisoryLock_HoldsTheDocumentedKeyUntilTheTransactionEnds() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var key = Guid.CreateVersion7().ToString();
-
-        await using var holder = fixture.CreateContext();
-        await using var held = await holder.Database.BeginTransactionAsync(Ct);
-        await holder.AdvisoryLockAsync("billing-account", key, Ct);
-
-        // The held lock is exactly hashtextextended('scope:key', 0), so any code following the scheme meets it.
-        var expected = await holder.Database
-            .SqlQueryRaw<long>("SELECT hashtextextended({0}, 0) AS \"Value\"", $"billing-account:{key}")
-            .SingleAsync(Ct);
-        var heldKeys = await holder.Database
-            .SqlQueryRaw<long>(
-                "SELECT ((classid::bigint << 32) | objid::bigint) AS \"Value\" FROM pg_locks " +
-                "WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid()")
-            .ToListAsync(Ct);
-        heldKeys.Should().Contain(expected);
-
-        await using (var contender = fixture.CreateContext()) {
-            await using var other = await contender.Database.BeginTransactionAsync(Ct);
-            (await contender.TryAdvisoryLockAsync("billing-account", key, Ct)).Should().BeFalse();
-            (await contender.TryAdvisoryLockAsync("billing-account", key + "-other", Ct)).Should().BeTrue();
-        }
-
-        await held.CommitAsync(Ct);
-
-        await using var after = fixture.CreateContext();
-        await using var next = await after.Database.BeginTransactionAsync(Ct);
-        (await after.TryAdvisoryLockAsync("billing-account", key, Ct)).Should().BeTrue();
     }
 
     [Fact]
@@ -176,14 +145,14 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
 
         // The middle row is held elsewhere, so a contender locking all three in ascending order holds the low row and
         // waits at the middle one — it never reaches the high one, whatever order the request listed them in.
-        await using var holder = fixture.CreateContext();
-        var held = await holder.Database.BeginTransactionAsync(Ct);
-        (await holder.LockRowAsync<WidgetRow>(middle, RowLockMode.Update, Ct)).Should().BeTrue();
+        await using var holder = fixture.CreateSession();
+        var held = await holder.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        (await holder.Context.LockRowAsync<WidgetRow>(middle, RowLockMode.Update, Ct)).Should().BeTrue();
 
-        await using var contender = fixture.CreateContext();
-        await using var contending = await contender.Database.BeginTransactionAsync(Ct);
-        var contenderPid = await BackendPidAsync(contender);
-        var locking = contender.LockRowsAsync<WidgetRow, string>([high, middle, low, high], RowLockMode.Update, Ct);
+        await using var contender = fixture.CreateSession();
+        await using var contending = await contender.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var contenderPid = await BackendPidAsync(contender.Context);
+        var locking = contender.Context.LockRowsAsync<WidgetRow, string>([high, middle, low, high], RowLockMode.Update, Ct);
         await WaitUntilWaitingAsync(contenderPid);
 
         (await IsRowLockedAsync(low)).Should().BeTrue();
@@ -200,39 +169,13 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         var first = await SeedWidgetAsync();
         var second = await SeedWidgetAsync();
 
-        await using var context = fixture.CreateContext();
-        await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        await using var transaction = await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
         var locked = await context.LockRowsAsync<WidgetRow, string>(
             [second, "missing", first, second], new RowLockOptions { Mode = RowLockMode.NoKeyUpdate }, Ct);
 
         locked.Should().Equal(new[] { first, second }.Order(StringComparer.Ordinal));
-    }
-
-    [Fact]
-    public async Task AdvisoryLockAll_TakesEachKeyOnceInOrdinalOrder() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var prefix = Guid.CreateVersion7().ToString("N");
-        var (a, b, c) = (prefix + "-a", prefix + "-b", prefix + "-c");
-
-        await using var holder = fixture.CreateContext();
-        var held = await holder.Database.BeginTransactionAsync(Ct);
-        await holder.AdvisoryLockAsync("invoice-family", b, Ct);
-
-        await using var contender = fixture.CreateContext();
-        await using var contending = await contender.Database.BeginTransactionAsync(Ct);
-        var contenderPid = await BackendPidAsync(contender);
-        var locking = contender.AdvisoryLockAllAsync("invoice-family", [c, b, a, c], Ct);
-        await WaitUntilWaitingAsync(contenderPid);
-
-        await using (var observer = fixture.CreateContext()) {
-            await using var observing = await observer.Database.BeginTransactionAsync(Ct);
-            (await observer.TryAdvisoryLockAsync("invoice-family", a, Ct)).Should().BeFalse();
-            (await observer.TryAdvisoryLockAsync("invoice-family", c, Ct)).Should().BeTrue();
-        }
-
-        await held.CommitAsync(Ct);
-        await held.DisposeAsync();
-        await locking;
     }
 
     private static async Task<int> BackendPidAsync(UnitOfWorkDbContext context) {
@@ -274,28 +217,13 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
     [Fact]
     public async Task Locks_OutsideATransaction_AreRefused() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
 
         var row = async () => await context.LockRowAsync<WidgetRow>("any", RowLockMode.Update, Ct);
-        var advisory = async () => await context.AdvisoryLockAsync("billing-account", "1", Ct);
-
         var rows = async () => await context.LockRowsAsync<WidgetRow, string>([], RowLockMode.Update, Ct);
-        var advisories = async () => await context.AdvisoryLockAllAsync("billing-account", [], Ct);
 
         await row.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a transaction*");
-        await advisory.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a transaction*");
         await rows.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a transaction*");
-        await advisories.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a transaction*");
-    }
-
-    [Fact]
-    public async Task AdvisoryLock_RejectsReservedScopes() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
-        await using var transaction = await context.Database.BeginTransactionAsync(Ct);
-
-        var act = async () => await context.AdvisoryLockAsync("elarion.devices.pairing", "device-7", Ct);
-
-        await act.Should().ThrowAsync<ArgumentException>();
     }
 }

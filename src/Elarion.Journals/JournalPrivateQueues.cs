@@ -4,14 +4,12 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace Elarion.Journals;
 
 /// <summary>
 /// The private queue of each consumer (ADR-0275, point 17): an entry it failed for waits there with the later ones of its
-/// key, and the queue tries it again, in order, and keeps the dead ones. An entry for a role that another node holds goes the
-/// same way, and that node takes it from there.
+/// key, and the queue tries it again, in order, and keeps the dead ones.
 /// </summary>
 internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandlerSource {
     /// <inheritdoc />
@@ -52,27 +50,8 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
         return KeyIn(NameOf(consumer.Name), entry);
     }
 
-    /// <summary>The role whose holder alone may handle an entry of the tenant in which the scope is.</summary>
-    /// <remarks>
-    /// <see langword="null"/> also when it cannot be told, mostly because the entry cannot be read: it then fails like any
-    /// other, and does not hold up the slice.
-    /// </remarks>
-    public static string? RoleOf(IServiceProvider services, JournalConsumerDescriptor consumer, EntryRow entry) {
-        if (consumer.RoleOf is not { } roleOf) return null;
-
-        try {
-            return roleOf(services, entry.ToStored(consumer.Name));
-        }
-        catch (Exception ex) {
-            services.GetService<ILogger<JournalWorker>>()?.LogWarning(ex,
-                "The role of the entry {Number} is unknown to the journal consumer '{Consumer}', so any node may handle it.", entry.Number, consumer.Name);
-            return null;
-        }
-    }
-
     /// <summary>
-    /// Sends entries of one tenant, in which the scope is: those with an error failed, and the others stand behind one that
-    /// did, or are for a role that another node holds.
+    /// Sends entries of one tenant, in which the scope is: those with an error failed, and the others stand behind one that did.
     /// </summary>
     public static async ValueTask SendAsync(IServiceProvider services, JournalConsumerDescriptor consumer, IReadOnlySet<string> failed,
         IReadOnlyList<(EntryRow Entry, AppError? Error, int Attempts)> entries, CancellationToken ct) {
@@ -82,7 +61,7 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
                     return new StoredMessage {
                         Id = JournalHash.MessageId(consumer.Name, entry.Entry.Id), Name = NameOf(consumer.Name), Body = EntryBody.Write(entry.Entry),
                         Key = key, InOrder = key is not null, Failure = entry.Error, FailedAttempts = entry.Attempts,
-                        Role = RoleOf(services, consumer, entry.Entry), TraceParent = entry.Entry.TraceParent
+                        TraceParent = entry.Entry.TraceParent
                     };
                 })
             ], ct)

@@ -449,7 +449,8 @@ using Elarion.Identity;            // ClaimsCurrentUserOptions
 using Microsoft.AspNetCore.Identity;
 
 builder.Services.AddElarionProxyIdentity(builder.Configuration, builder.Environment);  // registers the mapping
-builder.Services.AddElarionIdentity<AppUser, AppRole, AppDbContext>();                 // its mapping is ignored
+builder.Services.AddElarionIdentity<AppUser, AppRole>()                               // its mapping is ignored
+    .AddElarionPostgreSqlStores<AppUser, AppRole, Guid>();
 
 // The factory names claims after IdentityOptions.ClaimsIdentity: use the mapping in effect, whichever call supplied it.
 builder.Services.AddOptions<IdentityOptions>()

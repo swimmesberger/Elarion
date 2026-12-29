@@ -28,11 +28,8 @@
  ELACT004   | Elarion.Generators                 | Error    | Ambiguous actor key
  ELACT005   | Elarion.Generators                 | Error    | Invalid actor constructor
  ELACT006   | Elarion.Generators                 | Warning  | ConfigureAwait(false) inside a [Reentrant] actor
- ELACT008   | Elarion.Generators                 | Error    | Actor event-consumer key cannot be resolved
- ELACT009   | Elarion.Generators                 | Error    | Actor [ConsumeEvent] method must be public
- ELACT010   | Elarion.Generators                 | Error    | Actor [ConsumeEvent] method must take one integration event
  ELACT012   | Elarion.Generators                 | Error    | Invalid actor stream method
- ELACT013   | Elarion.Generators                 | Error    | Virtual-sharded actor must be keyed
+ ELACT014   | Elarion.Generators                 | Error    | An actor cannot consume an event
  ELEVT001   | Elarion.Generators                 | Error    | Event consumer must be declared on a [Service] class
  ELEVT002   | Elarion.Generators                 | Error    | Invalid event consumer signature
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module

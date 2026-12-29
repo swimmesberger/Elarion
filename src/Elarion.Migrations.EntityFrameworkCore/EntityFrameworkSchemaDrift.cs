@@ -43,7 +43,8 @@ public static class EntityFrameworkSchemaDrift {
     /// database: each table's schema and name, its columns with the type the database's catalog names (on PostgreSQL
     /// <c>int4</c> for <c>integer</c>, <c>varchar</c> for <c>character varying(200)</c>, <c>_text</c> for <c>text[]</c>)
     /// and their nullability, its primary key and its unique keys (alternate keys, unique indexes without a filter).
-    /// Views and PostgreSQL's system columns are left out.
+    /// A table excluded from the context's migrations is mapped in part (<see cref="SchemaTable.MappedInPart"/>). Views and
+    /// PostgreSQL's system columns are left out.
     /// </summary>
     /// <param name="context">The context; its connection is never opened.</param>
     public static SchemaSnapshot Describe(DbContext context) {
@@ -56,6 +57,7 @@ public static class EntityFrameworkSchemaDrift {
             .Select(table => new SchemaTable {
                 Schema = table.Schema,
                 Name = table.Name,
+                MappedInPart = table.IsExcludedFromMigrations,
                 Columns = [
                     .. table.Columns
                         .Where(c => !(postgreSql && SystemColumns.Contains(c.Name)))

@@ -8,6 +8,7 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-10-25
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (the advisory locks on an EF Core context are removed; they are taken on the session)
 - Related: [ADR-0015](0015-ef-core-transaction-participation.md) (EF stores enlist in the caller's transaction),
   [ADR-0025](0025-distributed-scheduler-coordination.md) (scheduler claims), [ADR-0049](0049-role-leases.md) (role
   leases are not a lock API), [ADR-0073](0073-leased-work-rows.md) (leased work rows).

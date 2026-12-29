@@ -9,6 +9,9 @@ stale_after: 2027-03-31
 
 # The SQL tier as the main path: what is missing
 
+> Decided since: the SQL session is the one persistence tier and EF Core an adapter with a closed list of features
+> ([ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md)). The text below is the state of 2026-12-05.
+
 [Next generation](next-gen.md) treats EF Core as the outlier and the generated SQL tier as where applications should
 end up, and leaves open what the tier must offer before the documentation can recommend it. This page answers that
 question. Nothing in it is decided or built. Section 5 holds what a survey of nine applications built on the

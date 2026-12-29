@@ -20,34 +20,60 @@ namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
 /// The ADR-0052 SSE leg over a real Kestrel host: elements arrive as SSE events in publish order with
-/// <c>id:</c> = sequence, <c>Last-Event-ID</c> (and <c>?after=</c>) resume from the hub's ring, an
+/// <c>id:</c> = position, <c>Last-Event-ID</c> (and <c>?after=</c>) resume from the hub's ring, an
 /// unknown stream is 404, and completing the hub ends the response.
 /// </summary>
 public sealed class StreamEndpointTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task StreamsRetainedElements_InOrder_WithSequenceIds() {
+    public async Task StreamsRetainedElements_InOrder_WithPositionIds() {
         var hub = new StreamHub<TestQuote>(new StreamHubOptions { ReplayCapacity = 16 });
         await PublishAsync(hub, 100m, 101m, 102m);
         await using var host = await StartAsync(hub);
 
         var events = await ReadEventsAsync(host, "/stream/ELN", 3);
 
-        events.Select(static e => e.Id).Should().Equal("1", "2", "3");
+        events.Select(static e => e.Id).Should().Equal(Id(hub, 1), Id(hub, 2), Id(hub, 3));
         events[0].Data.Should().Contain("\"price\":100").And.Contain("\"symbol\":\"ELN\"");
         events[2].Data.Should().Contain("\"price\":102");
     }
 
     [Fact]
-    public async Task LastEventIdHeader_ResumesAfterTheSequence() {
+    public async Task LastEventIdHeader_ResumesAfterThePosition() {
         var hub = new StreamHub<TestQuote>(new StreamHubOptions { ReplayCapacity = 16 });
         await PublishAsync(hub, 100m, 101m, 102m, 103m, 104m);
         await using var host = await StartAsync(hub);
 
-        var events = await ReadEventsAsync(host, "/stream/ELN", 2, "3");
+        var events = await ReadEventsAsync(host, "/stream/ELN", 2, Id(hub, 3));
 
-        events.Select(static e => e.Id).Should().Equal("4", "5");
+        events.Select(static e => e.Id).Should().Equal(Id(hub, 4), Id(hub, 5));
+    }
+
+    [Fact]
+    public async Task LastEventIdHeader_OfAnotherNodesHub_IsAnsweredAsWithoutOne() {
+        var elsewhere = new StreamHub<TestQuote>(new StreamHubOptions { ReplayCapacity = 16 });
+        await PublishAsync(elsewhere, 90m, 91m, 92m, 93m, 94m);
+        var hub = new StreamHub<TestQuote>(new StreamHubOptions { ReplayCapacity = 16 });
+        await PublishAsync(hub, 100m, 101m);
+        await using var host = await StartAsync(hub);
+
+        var events = await ReadEventsAsync(host, "/stream/ELN", 2, elsewhere.LastPosition.ToString());
+
+        events.Select(static e => e.Id).Should().Equal(Id(hub, 1), Id(hub, 2));
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("not-a-position")]
+    public async Task LastEventIdHeader_ThatIsNoPosition_CountsAsNone(string lastEventId) {
+        var hub = new StreamHub<TestQuote>(new StreamHubOptions { ReplayCapacity = 16 });
+        await PublishAsync(hub, 100m, 101m);
+        await using var host = await StartAsync(hub);
+
+        var events = await ReadEventsAsync(host, "/stream/ELN", 2, lastEventId);
+
+        events.Select(static e => e.Id).Should().Equal(Id(hub, 1), Id(hub, 2));
     }
 
     [Fact]
@@ -56,9 +82,9 @@ public sealed class StreamEndpointTests {
         await PublishAsync(hub, 100m, 101m, 102m);
         await using var host = await StartAsync(hub);
 
-        var events = await ReadEventsAsync(host, "/stream/ELN?after=2", 1);
+        var events = await ReadEventsAsync(host, $"/stream/ELN?after={Id(hub, 2)}", 1);
 
-        events.Select(static e => e.Id).Should().Equal("3");
+        events.Select(static e => e.Id).Should().Equal(Id(hub, 3));
     }
 
     [Fact]
@@ -83,7 +109,7 @@ public sealed class StreamEndpointTests {
             "/stream/ELN", HttpCompletionOption.ResponseHeadersRead, Ct);
         var body = await response.Content.ReadAsStringAsync(Ct);
 
-        body.Should().Contain("id: 1").And.Contain("\"price\":100");
+        body.Should().Contain("id: " + Id(hub, 1)).And.Contain("\"price\":100");
     }
 
     [Fact]
@@ -231,6 +257,10 @@ public sealed class StreamEndpointTests {
         gate.ConcurrentDisposeCount.Should().Be(0);
     }
 
+    private static string Id(StreamHub<TestQuote> hub, long sequence) {
+        return (hub.LastPosition with { Sequence = sequence }).ToString();
+    }
+
     private static async Task PublishAsync(StreamHub<TestQuote> hub, params decimal[] prices) {
         foreach (var price in prices) await hub.PublishAsync(new TestQuote { Symbol = "ELN", Price = price }, Ct);
     }
@@ -248,7 +278,7 @@ public sealed class StreamEndpointTests {
         app.MapElarionStream<TestQuote>("/stream/{symbol}", (context, after) =>
             context.Request.RouteValues["symbol"] as string == "ELN"
                 ? hub.SubscribeSequenced(new StreamSubscribeOptions {
-                    Replay = StreamReplay.Available, ResumeAfterSequence = after
+                    Replay = StreamReplay.Available, ResumeAfter = after
                 })
                 : null);
         await app.StartAsync(Ct);

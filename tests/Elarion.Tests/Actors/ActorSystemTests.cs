@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using AwesomeAssertions;
 using Elarion.Actors;
 using Elarion.Abstractions.Results;
@@ -40,6 +41,28 @@ public sealed class ActorSystemTests {
 
         (await actors.Get<ICounter>("a").Current(TestToken)).Should().Be(2);
         (await actors.Get<ICounter>("b").Current(TestToken)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Spec0157_FR001_EachHost_HasAnActorOfItsOwn_ForTheSameKey() {
+        await using var first = CreateProvider();
+        await using var second = CreateProvider();
+
+        await first.GetRequiredService<IActorSystem>().Get<ICounter>("a").Increment(TestToken);
+        await first.GetRequiredService<IActorSystem>().Get<ICounter>("a").Increment(TestToken);
+        await second.GetRequiredService<IActorSystem>().Get<ICounter>("a").Increment(TestToken);
+
+        (await first.GetRequiredService<IActorSystem>().Get<ICounter>("a").Current(TestToken)).Should().Be(2);
+        (await second.GetRequiredService<IActorSystem>().Get<ICounter>("a").Current(TestToken)).Should().Be(1);
+    }
+
+    [Fact]
+    public void Spec0157_FR002_FR008_AnActor_SaysNothingOnWhereItLives_AndNeedsNoDatabase() {
+        typeof(ActorAttribute).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Select(static property => property.Name).Should().BeEquivalentTo(
+                "Name", "KeyType", "MailboxCapacity", "MailboxFullMode", "IdleTimeoutSeconds", "CallTimeoutSeconds");
+        typeof(ActorAttribute).Assembly.GetReferencedAssemblies().Select(static reference => reference.Name)
+            .Where(static name => name!.StartsWith("Elarion", StringComparison.Ordinal)).Should().BeSubsetOf(["Elarion.Abstractions"]);
     }
 
     [Fact]

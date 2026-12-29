@@ -9,6 +9,7 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-21
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (the bulk verbs are no longer extended, and begin their own transaction on the connection)
 - Supersedes: [ADR-0051](0051-postgresql-bulk-insert.md)
 - Related: [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first),
   [ADR-0038](0038-client-assigned-entity-identity.md) (client-assigned keys),

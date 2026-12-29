@@ -26,9 +26,16 @@ namespace Elarion.Streams;
 /// <see cref="Complete"/> its hubs in <c>OnDeactivateAsync</c>, so subscribers observe the end and
 /// re-subscribe (re-activating the actor) instead of starving on a channel nothing writes to anymore.
 /// </para>
+/// <para>
+/// <b>Reach.</b> The hub is memory of one process. Its positions name it, so a subscriber that comes with a position of
+/// another node's hub or from before a restart is greeted as a new one (ADR-0309). When a reader has to continue there
+/// without a gap, the values belong in a journal.
+/// </para>
 /// </remarks>
 /// <typeparam name="T">The element type.</typeparam>
 public sealed class StreamHub<T> {
+    // Tells the positions of this hub from those of every other one. Never 0, which is no hub's.
+    private readonly ulong _hub = (ulong)Random.Shared.NextInt64(1, long.MaxValue);
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _publishGate = new(1, 1);
     private readonly Queue<StreamItem<T>> _replay;
@@ -51,11 +58,14 @@ public sealed class StreamHub<T> {
         _replay = new Queue<StreamItem<T>>(Math.Min(_replayCapacity, 16));
     }
 
-    /// <summary>The sequence of the most recent publish; <c>0</c> when nothing was published yet.</summary>
-    public long LastSequence {
+    /// <summary>
+    /// The position of the most recent publish; its number is <c>0</c> when nothing was published yet. Handed out with
+    /// a state the owner answers, it is where the caller's subscription continues.
+    /// </summary>
+    public StreamPosition LastPosition {
         get {
             lock (_lock) {
-                return _sequence;
+                return new StreamPosition(_hub, _sequence);
             }
         }
     }
@@ -106,7 +116,7 @@ public sealed class StreamHub<T> {
             lock (_lock) {
                 if (_completed) throw new InvalidOperationException("The stream hub is completed; publishing is over.");
 
-                element = new StreamItem<T>(++_sequence, item);
+                element = new StreamItem<T>(new StreamPosition(_hub, ++_sequence), item);
                 if (_replayCapacity > 0) {
                     _latest = element;
                     _replay.Enqueue(element);
@@ -131,7 +141,7 @@ public sealed class StreamHub<T> {
                     case StreamOverflowMode.Cancel:
                         subscriber.Channel.Writer.TryComplete(new StreamLaggedException(
                             $"The subscriber lagged more than {subscriber.EffectiveCapacity} elements behind the " +
-                            "stream and was cancelled; re-subscribe with ResumeAfterSequence to continue."));
+                            "stream and was cancelled; re-subscribe with ResumeAfter to continue."));
                         Remove(subscriber);
                         break;
                     default:
@@ -225,11 +235,11 @@ public sealed class StreamHub<T> {
     }
 
     private List<StreamItem<T>> ReplayFor(StreamSubscribeOptions options) {
-        if (options.ResumeAfterSequence is { } after) {
+        if (options.ResumeAfter is { } after && after.Hub == _hub) {
             // Everything retained that is newer; a gap that outran the ring shows as a sequence jump.
             List<StreamItem<T>> resumed = [];
             foreach (var item in _replay)
-                if (item.Sequence > after)
+                if (item.Sequence > after.Sequence)
                     resumed.Add(item);
 
             return resumed;

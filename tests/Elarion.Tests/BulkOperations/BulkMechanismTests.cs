@@ -1,6 +1,9 @@
+using System.Data;
 using System.Diagnostics;
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.EntityFrameworkCore.BulkOperations;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -162,6 +165,56 @@ public sealed class BulkMechanismIntegrationTests(BulkOperationsFixture fixture)
         written.Should().Be(1_000);
         collector.Activities.Count(a => a.TraceId == trace).Should().Be(statements);
         (after > before).Should().Be(createsTable);
+    }
+
+    // Spec 0152, FR-006: the verbs begin their own transaction, which a context on the session refuses to begin through
+    // EF Core. A staged insert of more than one statement, whose last one fails on a key that is taken.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Spec0152_FR006_ABulkVerbOnAContextOnTheSession_WritesAllRowsOrNone(bool insideAUnitOfWork, bool open) {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var run = Guid.CreateVersion7().ToString("N");
+        BulkCounter Counter(string name) {
+            return new BulkCounter { Id = Guid.CreateVersion7(), Key = $"fr006-{run}-{name}", Count = 1 };
+        }
+
+        var taken = Counter("taken");
+        await using (var seed = fixture.CreateContext())
+            await seed.Counters.ExecuteInsertAsync([taken], Ct);
+
+        await using (var host = new SqlSessionTestHost<BulkInsertDbContext>(fixture.ConnectionString)) {
+            await using var session = host.CreateScope();
+            var context = session.Context;
+            using var forced = BulkMechanisms.Force(context, "Staged");
+            if (open) await context.Database.OpenConnectionAsync(Ct);
+            var state = context.Database.GetDbConnection().State;
+
+            await using (var scope = insideAUnitOfWork
+                             ? await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+                             : null) {
+                var failing = () => context.Counters.ExecuteInsertAsync(
+                    [Counter("lost"), new BulkCounter { Id = taken.Id, Key = $"fr006-{run}-again", Count = 1 }], Ct);
+                await failing.Should().ThrowAsync<PostgresException>();
+            }
+
+            context.Database.CurrentTransaction.Should().BeNull();
+            context.Database.GetDbConnection().State.Should().Be(insideAUnitOfWork ? ConnectionState.Open : state);
+
+            await using (var scope = insideAUnitOfWork
+                             ? await session.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+                             : null) {
+                (await context.Counters.ExecuteInsertAsync([Counter("one"), Counter("two")], Ct)).Should().Be(2);
+                if (scope is not null) await scope.CommitAsync(Ct);
+            }
+
+            context.Database.CurrentTransaction.Should().BeNull();
+        }
+
+        await using var verify = fixture.CreateContext();
+        (await verify.Counters.Where(c => c.Key.StartsWith("fr006-" + run)).Select(c => c.Key).Order().ToListAsync(Ct))
+            .Should().Equal($"fr006-{run}-one", $"fr006-{run}-taken", $"fr006-{run}-two");
     }
 
     private static async Task<long> CatalogInsertsAsync(BulkInsertDbContext context) {

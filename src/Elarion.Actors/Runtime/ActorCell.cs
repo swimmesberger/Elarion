@@ -36,26 +36,14 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
 
     private readonly Action<ActorCell<TActor>> _onClosed;
 
-    // Routes a snapshot-conflicted item back through the host once this cell has closed, so its
-    // single transparent retry runs on a fresh activation that loaded the winning snapshot.
-    private readonly Func<ActorWorkItem<TActor>, ValueTask> _reEnqueue;
-
     // The previous activation of this key when the host replaced a closed-but-still-deactivating
     // cell (its LifecycleCompletion); null for a key with no live predecessor. Awaited before this
     // activation constructs anything (Orleans-style serialized replacement).
     private readonly Task? _predecessorLifecycle;
 
     // Completed after the full lifecycle — OnDeactivateAsync, DI-scope disposal, and the host
-    // forgetting the cell — so a successor can chain on it. Set before conflicted items re-enqueue:
-    // the re-enqueue may block on the successor's bounded mailbox, which only drains once the
-    // successor (waiting on this very task) activates.
+    // forgetting the cell — so a successor can chain on it.
     private readonly TaskCompletionSource _lifecycleCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    // Items that still owe a run on the fresh activation — turns that conflicted (their one retry)
-    // and items that reached this activation after it went stale (their first run); drained after
-    // _onClosed, in the order they got here. Guarded by its own lock only because reentrant
-    // completions can race (rare path, no hot-path cost).
-    private List<ActorWorkItem<TActor>>? _retryItems;
 
     // Mailbox coordination packed into one word so enqueue, completion, and idle passivation
     // synchronize with a single interlocked op instead of a shared lock (that lock was the hottest
@@ -69,14 +57,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
 
     private int _started;
 
-    // Set when a turn fails with ActorSnapshotConcurrencyException (ADR-0047), by the turn itself
-    // before its caller can observe the outcome: the activation's in-memory state and ETag are stale.
-    // From then on no turn starts here — every item that still reaches this activation moves, unrun,
-    // to the next one — and the cell drain-closes once pending work reaches zero, so the next
-    // activation reloads the latest snapshot (the Orleans deactivate-on-InconsistentState recovery).
-    // Int for Interlocked; only the 0 → 1 transition logs.
-    private int _snapshotConflicted;
-
     private Task? _loop;
 
     // Touched off-lock now: created on the pump thread before the loop, re-armed from
@@ -86,7 +66,7 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
 
     // Live stream enumerations retaining this activation (ADR-0052 refCount lifetime): while > 0 the
     // idle timer's fire is a no-op, and the release back to zero re-arms it. Only the IDLE path
-    // consults this — snapshot-conflict passivation and shutdown are correctness paths and ignore it.
+    // consults this; shutdown ignores it.
     private int _streamRetentions;
 
     private static bool IsClosed(long state) {
@@ -107,7 +87,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         ILogger logger,
         CancellationTokenSource stoppingCts,
         Action<ActorCell<TActor>> onClosed,
-        Func<ActorWorkItem<TActor>, ValueTask> reEnqueue,
         Task? predecessorLifecycle = null) {
         _actorName = actorName;
         _keyText = keyText;
@@ -118,7 +97,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         _logger = logger;
         _stoppingCts = stoppingCts;
         _onClosed = onClosed;
-        _reEnqueue = reEnqueue;
         _predecessorLifecycle = predecessorLifecycle;
         _mailbox = options.MailboxCapacity is { } capacity
             ? Channel.CreateBounded<ActorWorkItem<TActor>>(new BoundedChannelOptions(capacity) {
@@ -236,11 +214,9 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
     private async Task RunAsync() {
         // Serialize activation replacement on the predecessor's drain (Orleans-style): when this
         // cell replaced a closed-but-still-deactivating activation of the same key, nothing here —
-        // not even construction or the snapshot load — may begin until that lifecycle fully
-        // completed. An exclusive resource released in OnDeactivateAsync would otherwise be
-        // briefly double-held, and a last-chance flush there (ADR-0047) could race this
-        // activation's snapshot load into a spurious conflict. Bounded so a hung
-        // OnDeactivateAsync degrades to a warned overlap instead of bricking the key forever.
+        // not even construction — may begin until that lifecycle fully completed. An exclusive
+        // resource released in OnDeactivateAsync would otherwise be briefly double-held. Bounded so
+        // a hung OnDeactivateAsync degrades to a warned overlap instead of bricking the key forever.
         if (_predecessorLifecycle is { IsCompleted: false } predecessor)
             try {
                 await predecessor.WaitAsync(_options.DeactivationTimeout, _timeProvider).ConfigureAwait(false);
@@ -254,16 +230,8 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
 
         var scope = _scopeFactory.CreateAsyncScope();
         TActor instance;
-        ActorStateTracker? states;
         try {
             instance = _activator(scope.ServiceProvider);
-            // Load persisted snapshots (ADR-0047) before OnActivateAsync so the hook and the first
-            // message both observe durable state; a load failure fails the activation like any
-            // other activation error. The tracker is also each turn's snapshot-conflict provenance:
-            // only a conflict raised by THIS activation's own state slots is transparently retried.
-            states = scope.ServiceProvider.GetService<ActorStateTracker>();
-            if (states is { HasStates: true }) await states.LoadAllAsync(_stoppingCts.Token).ConfigureAwait(false);
-
             if (instance is IActorLifecycle activating)
                 await activating.OnActivateAsync(_stoppingCts.Token).ConfigureAwait(false);
 
@@ -281,9 +249,9 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         StartIdleTimer();
         try {
             if (_options.Reentrant)
-                await RunReentrantAsync(instance, states).ConfigureAwait(false);
+                await RunReentrantAsync(instance).ConfigureAwait(false);
             else
-                await RunSequentialAsync(instance, states).ConfigureAwait(false);
+                await RunSequentialAsync(instance).ConfigureAwait(false);
         }
         catch (Exception ex) {
             // The pump must never die leaving a live mailbox behind: close the cell and fail every
@@ -314,56 +282,18 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
             ActorTelemetry.RecordDeactivation(_actorName);
             _logger.LogDebug("Deactivated actor {Actor} ({ActorKey}).", _actorName, _keyText);
             _onClosed(this);
-            // Signal BEFORE re-enqueueing conflicted items: the re-enqueue can block on a bounded
-            // successor mailbox that only drains once the successor — chained on this very task —
-            // activates.
             _lifecycleCompleted.TrySetResult();
-
-            // After the host forgot this cell: conflicted turns (their single retry) and the items that
-            // reached this activation after it went stale (their first run) re-enter the mailbox path
-            // and land on a fresh activation that loads the winning snapshot.
-            await ReEnqueueConflictedItemsAsync().ConfigureAwait(false);
         }
     }
 
-    private async ValueTask ReEnqueueConflictedItemsAsync() {
-        List<ActorWorkItem<TActor>>? items;
-        lock (_mailbox) {
-            items = _retryItems;
-            _retryItems = null;
-        }
-
-        if (items is null) return;
-
-        foreach (var item in items)
-            try {
-                await _reEnqueue(item).ConfigureAwait(false);
-            }
-            catch (Exception ex) {
-                // System stopping or a fail-fast full mailbox: the caller gets the enqueue failure.
-                item.TryFail(ex);
-            }
-    }
-
-    private async Task RunSequentialAsync(TActor instance, ActorStateTracker? states) {
+    private async Task RunSequentialAsync(TActor instance) {
         await foreach (var item in _mailbox.Reader.ReadAllAsync().ConfigureAwait(false)) {
-            OnTurnFinished(item, await RunTurnAsync(item, instance, states).ConfigureAwait(false));
+            await item.RunAsync(instance, this, _stoppingCts.Token).ConfigureAwait(false);
             OnItemCompleted();
         }
     }
 
-    // Checked where the turn would start (on the pump for a sequential cell, on the exclusive
-    // scheduler for a reentrant one), not at dequeue: no turn that starts after a conflicting turn's
-    // mark runs on the stale activation, whose state may hold the failed write's mutation (a dirty
-    // read) and whose ETag, when the store did not move, would even let that mutation commit.
-    private ValueTask<ActorTurnOutcome> RunTurnAsync(
-        ActorWorkItem<TActor> item, TActor instance, ActorStateTracker? states) {
-        return Volatile.Read(ref _snapshotConflicted) != 0
-            ? ValueTask.FromResult(ActorTurnOutcome.NotRunOnStaleActivation)
-            : item.RunAsync(instance, this, states, _stoppingCts.Token);
-    }
-
-    private async Task RunReentrantAsync(TActor instance, ActorStateTracker? states) {
+    private async Task RunReentrantAsync(TActor instance) {
         // Orleans-style turns: the initial segment of every message and each of its await
         // continuations run on the exclusive scheduler, so turns from different messages interleave
         // at await points but never execute in parallel.
@@ -371,7 +301,7 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         var inFlight = new List<Task>();
         await foreach (var item in _mailbox.Reader.ReadAllAsync().ConfigureAwait(false)) {
             var run = Task.Factory.StartNew(
-                () => RunTurnAsync(item, instance, states).AsTask(),
+                () => item.RunAsync(instance, this, _stoppingCts.Token).AsTask(),
                 CancellationToken.None,
                 TaskCreationOptions.DenyChildAttach,
                 schedulerPair.ExclusiveScheduler).Unwrap();
@@ -379,9 +309,7 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
             var tracked = run.ContinueWith(
                 (task, state) => {
                     var cell = (ActorCell<TActor>)state!;
-                    if (task.Status == TaskStatus.RanToCompletion)
-                        cell.OnTurnFinished(currentItem, task.Result);
-                    else
+                    if (task.Status != TaskStatus.RanToCompletion)
                         // A turn task must never fault (RunAsync has its own catch-all), but if a
                         // runtime bug slips through the caller must not hang on a lost turn and the
                         // fault must be observed (reading Exception prevents UnobservedTaskException).
@@ -474,10 +402,9 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         }
     }
 
-    // Closes the cell iff nothing is pending — the shared invariant of idle passivation and
-    // snapshot-conflict passivation: closing only at zero pending means the mailbox is empty and no
-    // enqueue is in flight, so the replacement activation the host creates can never process a
-    // message concurrently with this one.
+    // Closes the cell iff nothing is pending: closing only at zero pending means the mailbox is empty
+    // and no enqueue is in flight, so the replacement activation the host creates can never process
+    // a message concurrently with this one.
     private void TryCloseWhenIdle() {
         var state = Volatile.Read(ref _state);
         while (true) {
@@ -495,35 +422,12 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         _mailbox.Writer.TryComplete();
     }
 
-    void IActorActivation.MarkSnapshotConflicted() {
-        if (Interlocked.Exchange(ref _snapshotConflicted, 1) == 0)
-            _logger.LogWarning(
-                "Actor {Actor} ({ActorKey}) hit a snapshot concurrency conflict; passivating this "
-                + "activation; the conflicted turn's retry and every later call run on a fresh one that "
-                + "reloads the latest snapshot.",
-                _actorName, _keyText);
-    }
-
-    private void OnTurnFinished(ActorWorkItem<TActor> item, ActorTurnOutcome outcome) {
-        if (outcome == ActorTurnOutcome.Completed) return;
-
-        // SnapshotConflictRetry or NotRunOnStaleActivation: the item runs on the fresh activation.
-        lock (_mailbox) {
-            (_retryItems ??= []).Add(item);
-        }
-    }
-
     private void OnItemCompleted() {
         // Pending is >= 1 here (an item was reserved), so decrementing the word never borrows into
-        // the closed bit. On the transition back to zero pending: a snapshot-conflicted activation
-        // passivates immediately (its state/ETag are stale — ADR-0047), otherwise the idle timer
-        // re-arms.
+        // the closed bit. On the transition back to zero pending the idle timer re-arms.
         var state = Interlocked.Decrement(ref _state);
-        if (Pending(state) == 0 && !IsClosed(state)) {
-            if (Volatile.Read(ref _snapshotConflicted) != 0)
-                TryCloseWhenIdle();
-            else if (_options.IdleTimeout is { } idle) _idleTimer?.Change(idle, Timeout.InfiniteTimeSpan);
-        }
+        if (Pending(state) == 0 && !IsClosed(state) && _options.IdleTimeout is { } idle)
+            _idleTimer?.Change(idle, Timeout.InfiniteTimeSpan);
 
         ActorTelemetry.RecordDequeued(_actorName);
     }

@@ -185,9 +185,6 @@ the label is spelled. The member must be static, public or internal, and of a ty
 [`ElarionFile`](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) with the `.xlsx` content
 type. HTTP serves it as a download, and the JSON surfaces carry it as their base64 envelope:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation("contacts.export")]
 [HttpEndpoint("contacts/export")]
@@ -202,28 +199,6 @@ public sealed class ExportContacts(ISqlSession db) : IHandler<ExportContacts.Que
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation("contacts.export")]
-[HttpEndpoint("contacts/export")]
-public sealed class ExportContacts(CrmDbContext db) : IHandler<ExportContacts.Query, Result<ElarionFile>> {
-    public sealed record Query : IQuery;
-
-    public async ValueTask<Result<ElarionFile>> HandleAsync(Query query, CancellationToken ct) {
-        var contacts = await db.Contacts.AsNoTracking()
-            .Select(c => new ContactRow { Name = c.Name, Email = c.Email, Kind = c.Kind })
-            .ToListAsync(ct);
-
-        return await SpreadsheetWorkbook.ToFileAsync(contacts, "contacts.xlsx", cancellationToken: ct);
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 The same one line takes [worksheet options](#columns-a-caller-may-not-see) after the file name, such as footer rows or
 a column filter: `ToFileAsync(contacts, "contacts.xlsx", new SpreadsheetWorksheetOptions { … }, cancellationToken: ct)`.
@@ -404,9 +379,6 @@ A handler takes the uploaded file and injects `SpreadsheetReader`. A small uploa
 one arrives as an [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler), which the handler
 opens through `IUploadedFiles`.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 [Operation("contacts.import")]
 [HttpEndpoint("contacts/import")]
@@ -432,35 +404,6 @@ public sealed class ImportContacts(SpreadsheetReader reader, ISqlSession db)
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-[Operation("contacts.import")]
-[HttpEndpoint("contacts/import")]
-public sealed class ImportContacts(SpreadsheetReader reader, CrmDbContext db)
-    : IHandler<ImportContacts.Command, Result<ImportContacts.Response>> {
-    public sealed record Command : ICommand {
-        public required ElarionFile Workbook { get; init; }
-    }
-
-    public sealed record Response(int Imported);
-
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-        using var content = new MemoryStream(command.Workbook.Bytes.ToArray(), writable: false);
-        var result = await reader.ReadAsync<ContactRow>(content, cancellationToken: ct);
-        if (result.HasErrors) return result.ToAppError("workbook");
-
-        foreach (var contact in result.Records) db.Contacts.Add(new Contact { Name = contact.Name, Email = contact.Email });
-        await db.SaveChangesAsync(ct);
-        return new Response(result.Rows.Count);
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 The reader recognizes the format from the content, not the file name, and reads the first visible worksheet with its
 first non-empty row as the headers. `SpreadsheetWorksheetSelection` names another worksheet (ignoring case) or the

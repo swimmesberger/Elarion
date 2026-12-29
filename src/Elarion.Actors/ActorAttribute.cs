@@ -26,6 +26,11 @@ namespace Elarion.Actors;
 /// (an <c>await</c> inside a method holds the mailbox). Opt into Orleans-style turn interleaving
 /// with <see cref="ReentrantAttribute"/>.
 /// </para>
+/// <para>
+/// An actor lives in one process: every node that is asked has an actor of its own for a key, and what it holds is gone when
+/// the process ends or the activation is passivated (ADR-0309). A fact every node has to agree on belongs in a row or in a
+/// durable object.
+/// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class ActorAttribute : Attribute {
@@ -64,12 +69,4 @@ public sealed class ActorAttribute : Attribute {
     /// <c>0</c> (default) uses the runtime default of 30 seconds; <c>-1</c> disables the timeout.
     /// </summary>
     public double CallTimeoutSeconds { get; init; }
-
-    /// <summary>
-    /// Placement mode for this actor. <see cref="ActorPlacementMode.Local"/> is the default;
-    /// <see cref="ActorPlacementMode.SingleHome"/> uses the actor-home role lease, while
-    /// <see cref="ActorPlacementMode.VirtualShards"/> assigns each key to a fixed virtual-shard
-    /// role lease when a placement provider is registered.
-    /// </summary>
-    public ActorPlacementMode Placement { get; init; }
 }

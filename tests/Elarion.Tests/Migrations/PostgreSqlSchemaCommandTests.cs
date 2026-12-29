@@ -1,8 +1,10 @@
 using AwesomeAssertions;
 using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Identity.PostgreSql;
 using Elarion.Migrations;
 using Elarion.Migrations.EntityFrameworkCore;
 using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -58,7 +60,81 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
     protected override string Table(string schema, string table) => $"{schema}.{table}";
 
     protected override Task<long> CountScratchDatabasesAsync(string connectionString, string output) {
-        return CountAsync(connectionString, "SELECT count(*) FROM pg_database WHERE datname LIKE 'elarion\\_scratch\\_%'");
+        // Only the command's own: the test classes share the server, and others run such commands at the same time.
+        var names = System.Text.RegularExpressions.Regex.Matches(output, "elarion_scratch_[0-9a-f]+").Select(static match => match.Value)
+            .Distinct().ToList();
+        names.Should().NotBeEmpty();
+        return CountAsync(connectionString, $"SELECT count(*) FROM pg_database WHERE datname IN ('{string.Join("', '", names)}')");
+    }
+
+    // The stock Identity tables and the settings table, as EF Core migrations created them, with columns of the
+    // application's own whose types and defaults the script has to define first, a table that references a user, and a
+    // view that reads one of the columns.
+    protected override string AdoptedTablesStep {
+        get {
+            using var stock = new StockIdentityContext(
+                new DbContextOptionsBuilder<StockIdentityContext>().UseNpgsql("Host=unused").Options);
+            return stock.Database.GenerateCreateScript() +
+                   """
+                   CREATE TABLE elarion_settings (
+                       kind character varying(64) NOT NULL,
+                       owner character varying(256) NOT NULL,
+                       key character varying(512) NOT NULL,
+                       value text,
+                       protection character varying(64),
+                       updated_on_utc timestamp with time zone NOT NULL,
+                       version integer NOT NULL,
+                       CONSTRAINT "PK_elarion_settings" PRIMARY KEY (kind, owner, key)
+                   );
+                   CREATE TYPE mood AS ENUM ('fine', 'tired');
+                   CREATE FUNCTION first_mood() RETURNS mood LANGUAGE sql IMMUTABLE AS $$ SELECT 'fine'::public.mood $$;
+                   ALTER TABLE elarion_settings ADD COLUMN "Note" character varying(40) DEFAULT 'it''s new';
+                   ALTER TABLE elarion_settings ADD COLUMN mood mood NOT NULL DEFAULT first_mood();
+                   ALTER TABLE elarion_settings ADD COLUMN key_length integer GENERATED ALWAYS AS (length(key)) STORED;
+                   ALTER TABLE "AspNetUsers" ADD COLUMN "NickName" character varying(30);
+                   COMMENT ON COLUMN "AspNetUsers"."NickName" IS 'the person''s own';
+                   CREATE TABLE orders (
+                       id uuid PRIMARY KEY,
+                       user_id uuid NOT NULL CONSTRAINT fk_orders_user REFERENCES "AspNetUsers" ("Id")
+                   );
+                   CREATE VIEW nicknames AS SELECT "Id" AS id, "NickName" AS nickname FROM "AspNetUsers";
+                   """;
+        }
+    }
+
+    protected override IReadOnlyList<string> AdoptedColumns =>
+        ["elarion_settings.Note", "elarion_settings.mood", "elarion_settings.key_length", "users.NickName"];
+
+    protected override void AddAdoptingStores(IServiceCollection services) {
+        services.AddElarionSqlSettings();
+        PostgreSqlIdentityFixture.AddWebParts(services);
+        services.AddElarionIdentity<SqlUser, SqlRole>()
+            .AddElarionPostgreSqlStores<SqlUser, SqlRole, Guid>(
+                static options => options.AspNetTables = AspNetIdentityTables.Rename);
+    }
+
+    // The description of a schema has no length and no foreign key.
+    protected override async Task<IReadOnlyList<string>> ColumnsAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT a.attrelid::regclass::text || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                   || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END || a.attgenerated::text || a.attidentity::text
+                   || coalesce(' ' || pg_get_expr(d.adbin, d.adrelid), '') || coalesce(' -- ' || col_description(a.attrelid, a.attnum), '')
+            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+            LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND a.attnum > 0 AND NOT a.attisdropped
+            UNION ALL
+            SELECT conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE connamespace = 'public'::regnamespace
+            ORDER BY 1
+            """, connection);
+        await using var reader = await command.ExecuteReaderAsync(TestToken);
+        var lines = new List<string>();
+        while (await reader.ReadAsync(TestToken)) lines.Add(reader.GetString(0));
+        lines.Should().Contain("elarion_settings.Note character varying(40) 'it''s new'::character varying");
+        return lines;
     }
 
     [Fact]

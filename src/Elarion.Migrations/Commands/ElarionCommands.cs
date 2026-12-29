@@ -29,8 +29,10 @@ internal static partial class ElarionCommands {
                                          fixed-text statements described on it (PostgreSQL); report where an
                                          EF Core model differs from it
           db dump [--stream <name>] [--version <v>] [--output <dir or file>] [--database <connection string>]
-                  [--tool "<dump tool command line>"]
-                                         migrate a throwaway database and write a baseline script of one stream
+                  [--tool "<dump tool command line>"] [--adopted]
+                                         migrate a throwaway database and write a baseline script of one stream;
+                                         --adopted leaves out the tables that a store's stream took over from the
+                                         application's own steps
           db reset [--seed] [--force]    drop and recreate the configured database, migrate it, and with --seed
                                          load the seed data (Development only, unless --force)
           db seed [--force]              load the seed data (ISeedData) into the configured database
@@ -265,8 +267,20 @@ internal static partial class ElarionCommands {
         var outputOption = context.Line.Option("output");
         var database = context.Line.Option("database");
         var tool = context.Line.Option("tool") is { } toolLine ? CommandLine.Split(toolLine) : null;
+        var adopted = context.Line.Flag(AdoptedFlag);
         context.Line.ExpectNoOther();
+        if (adopted && database is not null)
+            throw new CommandException(
+                $"db dump --{AdoptedFlag} needs two throwaway databases and creates them itself; it does not take --database.",
+                UsageError);
+        if (adopted && streamName is not null)
+            throw new CommandException(
+                $"db dump --{AdoptedFlag} writes the baseline script of the application's stream; it does not take --stream.",
+                UsageError);
 
+        var besides = adopted ? await DescribeStreamsBesideAsync(context, cancellationToken) : null;
+        List<SchemaObjectName> adoptedTables = [];
+        List<SchemaColumnName> adoptedColumns = [];
         var built = await BuildOnScratchAsync(context, database, cancellationToken, async (provider, plan, snapshot) => {
             var stream = plan.FirstOrDefault(s => s.Name == streamName)
                          ?? throw new CommandException(
@@ -283,6 +297,7 @@ internal static partial class ElarionCommands {
             if (!MigrationVersion.TryParse(newest, out var parsedVersion))
                 throw new CommandException($"Version '{newest}' is malformed.", UsageError);
 
+            if (besides is not null) (adoptedTables, adoptedColumns) = Adopted(snapshot, besides);
             var others = plan.Where(s => s.Name != stream.Name).ToList();
             var options = new SchemaDumpOptions {
                 Schema = stream.Schema,
@@ -296,13 +311,15 @@ internal static partial class ElarionCommands {
                     .. snapshot.Tables
                         .Where(t => t.Stream != stream.Name && !others.Any(o => o.Schema is not null && SchemaNames.Same(o.Schema, t.Schema)))
                         .Select(t => new SchemaObjectName(t.Schema, t.Name))
+                        .Union(adoptedTables)
                 ],
+                AddedColumns = adoptedColumns,
                 ExcludedHistories = [.. plan.Select(s => s.History)],
                 Tool = tool
             };
             var script = await provider.GetRequiredService<IMigrationDatabaseTools>().DumpAsync(options, cancellationToken);
             return (script, parsedVersion.Text.Replace('.', '_'));
-        });
+        }, adopted);
 
         var fileName = $"B{built.Dump!.Value.Version}__baseline.sql";
         var outputPath = outputOption is null
@@ -315,6 +332,7 @@ internal static partial class ElarionCommands {
         await context.Output.WriteLineAsync(
             $"Wrote {outputPath}: the baseline script of {StreamTitle(streamName)}, dumped from {built.DatabaseName}. "
             + "Embed it like the other scripts; it runs only on a database whose history is empty.");
+        if (adopted) await WriteAdoptedAsync(context.Output, adoptedTables, adoptedColumns);
         return Success;
     }
 
@@ -535,11 +553,13 @@ internal static partial class ElarionCommands {
 
     /// <summary>
     /// Migrates a throwaway database with the application's plan, recording which stream created each table, and
-    /// describes it; <paramref name="dump"/> runs on it before it is dropped.
+    /// describes it; <paramref name="dump"/> runs on it before it is dropped. With <paramref name="adopted"/> the
+    /// application's own steps run first, without the streams beside them, and own the tables they create.
     /// </summary>
     private static async Task<ScratchResult> BuildOnScratchAsync(CommandContext context, string? database,
         CancellationToken cancellationToken,
-        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, Task<(string Script, string Version)>>? dump = null) {
+        Func<IServiceProvider, IReadOnlyList<MigrationStreamInfo>, SchemaSnapshot, Task<(string Script, string Version)>>? dump = null,
+        bool adopted = false) {
         await using var configured = context.BuildProvider();
         var tools = configured.GetService<IMigrationDatabaseTools>()
                     ?? throw new CommandException(
@@ -555,6 +575,7 @@ internal static partial class ElarionCommands {
         });
         var runner = provider.GetRequiredService<IMigrationRunner>();
         var scratchTools = provider.GetRequiredService<IMigrationDatabaseTools>();
+        if (database is not null) await RefuseHistoryAsync(context, runner, scratch.Name, cancellationToken);
         var plan = runner.DescribePlan();
         var options = new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] };
 
@@ -568,6 +589,7 @@ internal static partial class ElarionCommands {
             };
 
         try {
+            if (adopted) await RunWithoutStreamsBesideAsync(RequireFrameworkRunner(runner), cancellationToken);
             await runner.MigrateAsync(cancellationToken);
         }
         finally {

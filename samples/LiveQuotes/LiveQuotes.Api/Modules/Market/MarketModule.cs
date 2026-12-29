@@ -7,9 +7,7 @@ namespace LiveQuotes.Api.Modules.Market;
 
 /// <summary>
 /// The market-data module. Everything realtime lives under it — the actors, the feed, the client-event
-/// topic, the query handlers — so the <b>deployment topology is one config switch</b>: on a multi-node
-/// setup, enable the module only on the worker instance (<c>Modules:Market:Enabled=false</c> on web
-/// nodes) and the feed, the actors, and the <c>/quotes</c> endpoints exist only there.
+/// topic, the query handlers — and every node runs all of it.
 /// </summary>
 [AppModule("Market")]
 public static partial class MarketModule {
@@ -30,6 +28,7 @@ public static partial class MarketModule {
         };
 
         services.AddSingleton(options);
+        services.AddSingleton<SimulatedVendor>();
         // The feed is a host-managed hosted service (never a fire-and-forget loop): it owns the
         // upstream connection and pumps ticks into the actors for the process lifetime.
         services.AddHostedService<MarketFeedService>();
