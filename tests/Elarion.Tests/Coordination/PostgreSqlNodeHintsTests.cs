@@ -198,6 +198,43 @@ public sealed class PostgreSqlNodeHintsTests(PostgreSqlMigrationsFixture fixture
         }
     }
 
+    // Npgsql forgets a cancellation that comes while a wait begins. Whoever caught up then waited four seconds, for a no.
+    [Fact]
+    public async Task Spec0150_FR009_AnInterruptionWhileTheWaitBegins_EndsIt() {
+        using var interrupt = new CancellationTokenSource();
+
+        var waiting = PostgreSqlHints.InterruptibleAsync(token => {
+            interrupt.Cancel();
+            return token.IsCancellationRequested ? ForgottenAsync() : UntilCancelledAsync(token);
+        }, interrupt.Token);
+
+        await FluentActions.Awaiting(() => waiting).Should().ThrowAsync<OperationCanceledException>();
+
+        static Task<bool> ForgottenAsync() {
+            return Task.FromResult(false);
+        }
+
+        static async Task<bool> UntilCancelledAsync(CancellationToken token) {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return true;
+        }
+    }
+
+    // What the one above rests on: a wait of Npgsql that has returned its task reads, and a cancellation ends it.
+    [Fact]
+    public async Task Spec0150_FR009_AWaitThatHasBegun_IsEndedByAnInterruption_AndTheConnectionGoesOn() {
+        await using var connection = new NpgsqlConnection(_database);
+        await connection.OpenAsync(Ct);
+        for (var round = 0; round < 20; round++) {
+            var waiting = PostgreSqlHints.InterruptibleAsync(token => connection.WaitAsync(TimeSpan.FromMinutes(5), token),
+                new CancellationToken(true));
+
+            await FluentActions.Awaiting(() => waiting.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Should().ThrowAsync<OperationCanceledException>();
+            await using var command = new NpgsqlCommand("SELECT 1", connection);
+            (await command.ExecuteScalarAsync(Ct)).Should().Be(1);
+        }
+    }
+
     // The loop of the listener that left still runs when the next one comes, and what it takes back as it ends is not the other's.
     [Fact]
     public async Task Spec0150_FR016_AListenerThatComesWhileTheLoopOfTheLastOneIsHeldUp_GoesOnHearing() {
