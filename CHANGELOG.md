@@ -3652,6 +3652,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - **The log and the stored error of work that cannot be read have nothing of its content** (`Elarion.Queues`, `Elarion.Jobs`,
   `Elarion.Journals`, `Elarion.Messaging.Journals`, `Elarion.DurableObjects`, `Elarion.Workflows`, ADR-0315). They held the message of the
   serializer, in which a converter or a constructor may quote the value.
+- **A host that stops while its database is away ends quietly** (`Elarion.Queues`, `Elarion.Journals`, `Elarion.Connections`). When a
+  connection failed just after the stop began, the worker of the queues or journals, or the clean-up of client calls, reported it as its
+  own failure, and `Host.StopAsync` threw it. It is logged at debug level now.
 - **One client command, device command or taken message is found by its key** (`Elarion.ClientCommands`, `Elarion.Devices`,
   `Elarion.Queues`). While PostgreSQL had no statistics of their tables yet, as after the first burst of commands, taking, reporting or
   reading one command could read every command of the queue, and extending or ending one message that a consumer outside the application
