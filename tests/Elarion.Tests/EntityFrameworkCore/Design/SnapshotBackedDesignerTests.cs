@@ -177,7 +177,7 @@ public sealed class SnapshotBackedDesignerTests {
     private static Migration Compile(params string[] sources) {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             "SnapshotBacked" + Guid.NewGuid().ToString("N"),
             sources.Select(source => CSharpSyntaxTree.ParseText(source)),
