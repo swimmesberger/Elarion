@@ -4,9 +4,13 @@ using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Actors;
+using Elarion.Sql.PostgreSql;
+using Elarion.Testing.PostgreSql;
+using Elarion.Testing.Sql;
 using Elarion.Tests.Actors.Blocks;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
+using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -93,6 +97,24 @@ public sealed class ActorBlocksTests(ActorBlocksFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Spec0157_FR015_WithAStorePerTenant_AMethodEntersTheTenant_AfterItGotItsServices() {
+        await using var host = new TenantMachinesHost();
+        await host.InitializeAsync();
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        var press = host.Services.GetRequiredService<IActorSystem>().Get<IMachine>("press");
+
+        await press.Take(1, "acme", Ct);
+        await press.Take(2, "acme", Ct);
+        await press.Take(3, "globex", Ct);
+        (await press.AddToTotalOf("acme", 5, Ct)).Value.Should().Be(5);
+        (await press.AddToTotalOf("globex", 1, Ct)).Value.Should().Be(1);
+        (await press.AddToTotalOf("acme", 2, Ct)).Value.Should().Be(7, "each tenant has a total of its own");
+
+        (await host.QueuesIn("acme").MessagesAsync<ReadingTaken>(Ct)).Should().HaveCount(2);
+        (await host.QueuesIn("globex").MessagesAsync<ReadingTaken>(Ct)).Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task Spec0157_FR009_AnActor_GetsTheServicesOfTheKeysItNames() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         (await Machine(host, "press").Roles(Ct)).Should().Equal("line", "none");
@@ -108,5 +130,25 @@ public sealed class ActorBlocksTests(ActorBlocksFixture fixture) : IClassFixture
 
     private static Task<long> WaitingAsync(StoreTestHost host) {
         return host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages WHERE queue = 'tests.actor-readings'");
+    }
+
+    private sealed class TenantMachinesHost() : TenantStoreTestFixture(PostgreSqlTestServer.Default, "acme", "globex") {
+        private ServiceProvider? _provider;
+
+        protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
+            _provider = TenantHost.Register(services => {
+                services.AddLogging();
+                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionQueues(configure: static options => options.RunWorker = false);
+                services.AddElarionDurableObjects();
+                services.AddKeyedSingleton<IRoleLease>("line", new MutableRoleLease { Role = "line", IsHeld = true });
+                ActorTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+            }).BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+            return ValueTask.FromResult<IServiceProvider>(_provider);
+        }
+
+        protected override async ValueTask StopHostAsync() {
+            if (_provider is not null) await _provider.DisposeAsync();
+        }
     }
 }

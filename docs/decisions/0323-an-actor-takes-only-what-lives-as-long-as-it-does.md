@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0323: An actor takes only what lives as long as it does"
-description: "What an actor takes in its constructor stays with it until it passivates. A service the build knows to be scoped or transient fails the build (ELACT015), because its database session would keep a pooled connection for that long. A method that needs one creates a scope with IServiceScopeFactory. A service is asked for by its key, so an actor can take a role lease."
+description: "What an actor takes in its constructor stays with it until it passivates. A service the build knows to be scoped or transient fails the build (ELACT015), because its database session would keep a pooled connection for that long. A method takes it as a [FromServices] parameter instead, which the facade leaves out and which comes from a scope of the call. A service is asked for by its key, so an actor can take a role lease."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-29T10:45:00Z }
 status: draft
 ---
@@ -13,7 +13,7 @@ status: draft
 - Related: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (what lasts belongs to a durable block),
   [ADR-0310](0310-a-role-lease-elects-a-holder-and-routes-nothing.md) (a role lease is registered by its role),
   [ADR-0066](0066-low-allocation-connection-dispatch.md) (the same rule for a singleton handler),
-  [spec 0157](../../specs/0157-actors-in-one-process.md) FR-009
+  [spec 0157](../../specs/0157-actors-in-one-process.md) FR-009 and FR-015
 
 ## Context
 
@@ -34,32 +34,51 @@ there, and neither showed before the application ran:
 ## Decision
 
 1. **The constructor of an actor takes what lives as long as the actor.** A parameter whose service the build knows to be scoped or
-   transient is the error `ELACT015`. The message names the way out: take `IServiceScopeFactory`, create a scope in the method, and
-   resolve the service from it. `IServiceProvider` counts as scoped, since the one an actor gets is that of its activation, and
-   everything resolved from it stays as long.
+   transient is the error `ELACT015`. The message names the way out, which is the next point. `IServiceProvider` counts as scoped, since
+   the one an actor gets is that of its activation, and everything resolved from it stays as long.
 
-2. **"Knows" is one table, the one of ADR-0066** (`ServiceLifetimeKnowledge`): the framework's own services, an EF Core context, and
+2. **A method takes what one call needs, as a parameter.** `[FromServices]` of `Elarion.Actors` marks it, or `[FromKeyedServices]` for a
+   service with a key. The facade leaves such a parameter out, so a caller neither sees nor passes it. The generated code of the call
+   creates a scope, resolves all of them from it, and ends it before the caller has the answer. A call that interleaves with
+   another in a `[Reentrant]` actor therefore has a scope of its own, and a method without a service pays for none. The scope carries nothing of the
+   caller, as before. A method enters a tenant on its first line, which works because the services look for the tenant when they are
+   used and not when they are created; a test holds that for a store per tenant.
+
+   Where a call has no such scope, the build refuses the parameter with `ELACT016`. A stream is read after the call that attached it.
+   `IActorLifecycle` has defaults, so `OnActivateAsync` with another parameter would compile and never run. Both take
+   `IServiceScopeFactory` and create a scope themselves.
+
+3. **"Knows" is one table, the one of ADR-0066** (`ServiceLifetimeKnowledge`): the framework's own services, an EF Core context, and
    the `[Service]` classes of the compilation. It now has every public service the packages register per scope, and a test compares
    it with the registrations. A store that one provider registers per scope and another as a singleton counts as scoped, so
    an application changes its provider without changing an actor. `ISqlDatabase` is the one exception. It is a singleton that holds
    no connection, and an actor that writes in batches takes it. Only an application with a database per tenant has it per scope, and there the
    scope of an actor has no tenant, so it cannot use it from the constructor.
 
-3. **What the build does not know is allowed.** A singleton handler refuses an unknown service (`ELSG012`), because it has another
+4. **What the build does not know is allowed.** A singleton handler refuses an unknown service (`ELSG012`), because it has another
    choice: to stay scoped. An actor has none, and most of what is unknown is a client or a connection registered by hand as a
    singleton. The same holds for a service with a key: its lifetime cannot be seen, and a role lease is a singleton.
 
-4. **The generated code asks as the container would.** A key is passed on, whatever constant it is. A parameter with the default
+5. **The generated code asks as the container would.** A key is passed on, whatever constant it is. A parameter with the default
    `null` gets the service when it is registered and `null` otherwise. Any other parameter needs its service, and
-   a nullable type alone does not make it optional. Durable objects follow the same rule from the same code.
+   a nullable type alone does not make it optional. The constructor, the parameters of a method and durable objects follow the same rule
+   from the same code.
 
-5. **The scope of the activation stays.** It holds what the application registers as transient or scoped and the build does not know,
+6. **The scope of the activation stays.** It holds what the application registers as transient or scoped and the build does not know,
    and disposes it when the actor passivates.
 
 ## Consequences
 
-- An application whose actor takes a scoped service gets a build error with this release. The change is a few lines per method, and
-  the page on the actor runtime shows them.
+- An application whose actor takes a scoped service gets a build error with this release. The parameter moves from the constructor to
+  the methods that use it.
+- The safe way is now the short one: a scoped service is one parameter, and it cannot be kept by accident unless somebody assigns it to
+  a field. A test of the plain class passes a double as an argument.
+- `Microsoft.AspNetCore.Mvc` has an attribute of the same name. The generator takes either, because the MVC one on an actor's method would
+  otherwise be an ordinary parameter and ask the caller for the service. A file that imports both namespaces, such as an endpoint that takes
+  `[FromServices] IActorSystem`, has to write one of them out. The compiler says so (`CS0104`).
+- A call pays for its scope also when it returns before it uses the service: 0.3 kB for a small service and 1 kB for `IDurableObjects` with the
+  session under it (`ActorCallBenchmarks`; the time was below the noise of the measurement). It takes no connection, since the session does
+  that with its first statement. An actor for which 1 kB per call is too much creates the scope itself, behind its condition.
 - What a method writes through its scope commits on its own and never with the caller, because a turn is a piece of work of its own. Several
   writes commit together only in a unit of work, which a handler sent through `IHandlerSender` brings. The page says both.
 - The connection goes back to the pool at the end of the method, so the number of active keys no longer matters to the pool. The
@@ -75,10 +94,19 @@ there, and neither showed before the application ran:
 - **A scope for each turn, with the services passed in anew.** The constructor runs once, so a field would have to change behind the
   back of the class, or the parameter would be a proxy that finds the current scope, which is ambient state (ADR-0247). Every call
   would pay for a scope, also the many that only read a field, and those are what actors are for.
-- **Services as parameters of a method**, marked with `[FromServices]` and left out of the facade. It is the shortest to write, and
-  it may come later. It adds a second way to inject, needs rules for `[Reentrant]` and for streams, and saves two lines.
-- **An `IActorContext.CreateScope()` or a helper that runs a delegate in a scope.** `IServiceScopeFactory` is what every .NET
-  application uses for the same thing in a hosted service. A name of our own would have to be learned and does no more.
+- **Only `IServiceScopeFactory`, and a scope the method creates.** This was the first version of this record. It is correct and stays
+  possible, but it makes the safe way three lines and the refused one a single parameter, and each method has to get it right
+  again.
+- **The attribute of ASP.NET Core MVC and none of our own.** A module does not reference ASP.NET Core, and an actor is in a module.
+- **No attribute, as in a minimal API,** which asks the container at run time whether a type is a service. The facade is written by the
+  build, which knows only some services. A wrong guess would put a service into the signature callers see, or take a value out of it.
+- **A name of our own**, such as `[FromScope]`. It would avoid the conflict above, and everybody would have to learn it for something
+  .NET already has a word for.
+- **Services as parameters of `OnActivateAsync`.** The runtime calls it through an interface. The generated code would need a second way
+  to start an actor, for one method that few actors have.
+- **`ELACT012` for streams as well.** It is about the token, and spec 0157 says that it refuses nothing else.
+- **An `IActorContext.CreateScope()` or a helper that runs a delegate in a scope.** Where a scope of one's own is needed, `IServiceScopeFactory`
+  is what every .NET application uses for it in a hosted service.
 - **A warning.** The failure appears under load and looks like a database that is too small. A warning that nobody reads costs the
   same afternoon as none, and no application needs the refused form.
 - **An error for unknown services as well.** Half of the actors in the samples and pages take one, and each is right.

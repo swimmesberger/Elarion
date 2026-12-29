@@ -283,13 +283,16 @@ var reply = await device.Send(command, ct);                 // mailbox-serialize
 - **An actor keeps nothing.** To begin warm, load a row of your own in `IActorLifecycle.OnActivateAsync` and upsert it as
   often as you can afford to lose, each in a scope of its own (`IServiceScopeFactory`), or through one
   `WriteBehindBuffer<T>` for many actors.
-- **The constructor takes only what lives as long as the actor** (ELACT015): singletons, `IServiceScopeFactory`, and a role lease with
+- **The constructor takes only what lives as long as the actor** (ELACT015): singletons, and a role lease with
   `[FromKeyedServices("role")] IRoleLease`. `ISqlSession`, a `DbContext`, `IDurableObjects`, `IQueue<T>`, `IJournal<T>`, `IJobs` and
-  `IHandlerSender` are scoped, and one kept in a field would keep a pooled connection until the actor passivates. The method does
-  `await using var scope = scopes.CreateAsyncScope();` and resolves them from `scope.ServiceProvider`. The caller's transaction, user
-  and tenant do not reach a turn: pass what it needs as an argument, put the tenant's id into the key and enter it with
-  `ITenantContext.Scope(id)`, and call the actor after the commit when it must not hear of a command that rolls back. See
-  <https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#use-the-durable-blocks>.
+  `IHandlerSender` are scoped, and one kept in a field would keep a pooled connection until the actor passivates. **A method takes
+  them as parameters:** `Report(double value, [FromServices] IDurableObjects objects, CancellationToken ct)`, with `[FromServices]` of
+  `Elarion.Actors`. The facade leaves them out (`actor.Report(95.2, ct)`), and each call has a scope of its own. Stream methods and
+  `IActorLifecycle` methods cannot (ELACT016): they take `IServiceScopeFactory` in the constructor and create the scope. The caller's
+  transaction, user and tenant do not reach a turn: pass what it needs as an argument, put the tenant's id into the key and enter it
+  with `using var entered = tenants.Scope(id);` (`[FromServices] ITenantContext tenants`), and call the actor after the commit when it
+  must not hear of a command that rolls back. See
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#services-in-a-method>.
 - The `IActorContext<TKey>` constructor parameter makes the actor **keyed** (one activation per key,
   activated on first message, passivated after ~5 min idle — in-memory state drops). No context
   parameter → process singleton.
@@ -327,8 +330,8 @@ var reply = await device.Send(command, ct);                 // mailbox-serialize
 - Default is **non-reentrant** (one message start-to-finish; an actor→actor call cycle fails with a
   `TimeoutException` after ~30 s — that's the deadlock backstop, treat it as a design smell).
   `[Reentrant]` opts into Orleans-style interleaving at await points (never parallel); don't use
-  `ConfigureAwait(false)` inside a reentrant actor, and never keep a scope in a field: interleaved turns would share it, and a
-  scope serves one flow at a time.
+  `ConfigureAwait(false)` inside a reentrant actor, and never keep a scope or a `[FromServices]` parameter in a field: interleaved
+  turns would share it, and a scope serves one flow at a time.
 - Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
   (`IServiceScopeFactory`): a scope serves one flow at a time.
 

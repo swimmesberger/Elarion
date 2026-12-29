@@ -60,17 +60,68 @@ public sealed class MachineActor(
     }
 
     /// <summary>Keeps the value and sends it, inside <paramref name="tenant"/> when there is one.</summary>
-    public async Task Take(int value, string? tenant, CancellationToken ct) {
+    public async Task Take(int value, string? tenant, [FromServices] IQueue<ReadingTaken> readings, CancellationToken ct,
+        [FromServices] ITenantContext? tenants = null) {
         _last = value;
 
-        await using var scope = scopes.CreateAsyncScope();
-        using var entered = tenant is null ? null : scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenant);
-        await scope.ServiceProvider.GetRequiredService<IQueue<ReadingTaken>>().EnqueueAsync(new ReadingTaken(context.Key, value), ct);
+        using var entered = tenant is null ? null : tenants!.Scope(tenant);
+        await readings.EnqueueAsync(new ReadingTaken(context.Key, value), ct);
     }
 
-    /// <summary>Adds the value to the total that all nodes share.</summary>
+    /// <summary>Adds the value to the total that all nodes share, in a scope the method creates.</summary>
     public async Task<Result<int>> AddToTotal(int value, CancellationToken ct) {
         await using var scope = scopes.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IDurableObjects>().Get<IMachineTotal>(context.Key).AddAsync(value, ct);
+    }
+
+    /// <summary>Adds the value to the total of one tenant.</summary>
+    public async Task<Result<int>> AddToTotalOf(string tenant, int value, [FromServices] ITenantContext tenants,
+        [FromServices] IDurableObjects objects, CancellationToken ct) {
+        using var entered = tenants.Scope(tenant);
+        return await objects.Get<IMachineTotal>(context.Key).AddAsync(value, ct);
+    }
+}
+
+/// <summary>A scoped service that knows whether its scope has ended.</summary>
+public sealed class CallScope : IAsyncDisposable {
+    public bool HasEnded { get; private set; }
+
+    public ValueTask DisposeAsync() {
+        HasEnded = true;
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A service the tests do not register.</summary>
+public sealed class NotRegistered;
+
+/// <summary>An actor that answers with the services of its calls.</summary>
+[Actor]
+[Reentrant]
+public sealed class CallScopesActor {
+    private int _calls;
+
+    public Task<CallScope[]> Both([FromServices] CallScope first, [FromServices] CallScope second) {
+        return Task.FromResult(new[] { first, second });
+    }
+
+    /// <summary>Waits, and says whether the scope of the call was still there afterwards.</summary>
+    public async Task<(CallScope Scope, bool HadEnded)> WaitFor(Task until, [FromServices] CallScope scope) {
+        await until;
+        return (scope, scope.HasEnded);
+    }
+
+    public async Task Fail(List<CallScope> seen, [FromServices] CallScope scope) {
+        seen.Add(scope);
+        await Task.Yield();
+        throw new InvalidOperationException("the call failed");
+    }
+
+    public Task<int> Need([FromServices] NotRegistered service) {
+        return Task.FromResult(service.GetHashCode());
+    }
+
+    public Task<int> Count() {
+        return Task.FromResult(++_calls);
     }
 }

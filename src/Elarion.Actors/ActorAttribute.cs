@@ -19,7 +19,8 @@ namespace Elarion.Actors;
 /// activation per key, Orleans grain style — activated on first message, passivated after
 /// <see cref="IdleTimeoutSeconds"/>) or when <see cref="KeyType"/> is set; otherwise it is a
 /// singleton. Constructor parameters other than the context are resolved from a dedicated DI scope
-/// that lives for the activation.
+/// that lives for the activation, so a scoped service belongs into the method that uses it, as a
+/// <see cref="FromServicesAttribute"/> parameter (ADR-0323).
 /// </para>
 /// <para>
 /// Execution is single-threaded per activation: one message runs start-to-finish before the next

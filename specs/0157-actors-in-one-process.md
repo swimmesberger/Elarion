@@ -30,6 +30,10 @@ removed, without a stub.
   connections, **then** each of them works, because none keeps a connection between its calls.
 - **Given** an actor that takes a scoped service in its constructor, **when** the application is built, **then** the build fails and
   says how a method gets the service.
+- **Given** a method that takes a service as a parameter, **when** a caller calls it, **then** the caller sees no such parameter, and
+  each call works with a service of its own, also while another call of the actor waits.
+- **Given** a stream or a lifecycle method that takes a service as a parameter, **when** the application is built, **then** the build
+  fails and says why.
 
 ### A page follows live values from any node (P1)
 
@@ -97,6 +101,10 @@ removed, without a stub.
 - **FR-009**: An actor MUST be able to use the durable blocks from its methods, and an idle actor MUST NOT hold a database connection.
   The build MUST refuse a service in the constructor that it knows to live shorter than the actor, with `ELACT015`, and the message
   MUST name what to do instead. A service that is registered with a key, such as a role lease, MUST be resolved by it.
+- **FR-015**: A method of an actor MUST be able to take services as parameters, marked with `[FromServices]` or `[FromKeyedServices]`.
+  The facade MUST NOT show them. All of one call MUST come from one scope, which no other call shares and which MUST end before the
+  caller has the answer, also when the method fails. A method without such a parameter MUST NOT pay for a scope. Where a call
+  has no such scope, in a stream method and in the methods of `IActorLifecycle`, the build MUST refuse the parameter with `ELACT016`.
 
 ### Roles
 

@@ -26,6 +26,12 @@ the upgrade. The second step comes before every other: put each context on the s
   it. Link it with the stopping token of each cycle, so a call that hangs does not keep the one connection to a vendor open past the
   role. See [Gate every cycle](https://elarion.wimmesberger.dev/docs/capabilities/coordination#gate-every-cycle). An `IRoleLease` of your
   own, such as a fake in a test, has to add the member.
+- **An actor's method takes services as parameters** (`Elarion.Actors`, `Elarion.Generators`, spec 0157, ADR-0323).
+  `Report(double temperature, [FromServices] IDurableObjects objects, CancellationToken ct)` is `Report(double temperature, CancellationToken ct)`
+  in the facade. Each call gets the services from a DI scope of its own, which ends before the caller has the answer;
+  `[FromKeyedServices]` asks by a key. A stream method and the methods of `IActorLifecycle` cannot take one (`ELACT016`). The attribute
+  has the name of the one in `Microsoft.AspNetCore.Mvc`, so a file that imports both namespaces writes one of them out. See
+  [Services in a method](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#services-in-a-method).
 - **Mail** (new package `Elarion.Mail`, spec 0158, ADR-0311). `IMailer.EnqueueAsync(new OutgoingMail { … })` stores a mail in the caller's
   transaction, and the package sends it once: over Resend, over a relay that takes Resend's request shape, or through an `IMailTransport`
   of the host's own. It tries again while the service is away, lets all mails of an account wait when its key is refused, and follows
@@ -2090,10 +2096,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - **BREAKING: an actor takes no scoped service in its constructor** (`Elarion.Generators`, spec 0157, ADR-0323). `ISqlSession`, a
   `DbContext`, `IDurableObjects`, `IQueue<T>`, `IJobs`, `IHandlerSender`, `IServiceProvider` and every other service the build knows to be scoped or
   transient are the error `ELACT015` there. Such a service stayed with the actor until it passivated, and its database session kept a
-  pooled connection for that long, so as many active actors as the pool has connections stopped the application. Take
-  `IServiceScopeFactory` instead, write `await using var scope = scopes.CreateAsyncScope();` in the method, and resolve the service from
-  `scope.ServiceProvider`. A `[Service]` of your own without state becomes `[Service(Scope = ServiceScope.Singleton)]`. See
-  [Use the durable blocks](https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#use-the-durable-blocks).
+  pooled connection for that long, so as many active actors as the pool has connections stopped the application. Move the parameter to
+  the methods that use the service and mark it with `[FromServices]` (see Added). A `[Service]` of your own without state becomes
+  `[Service(Scope = ServiceScope.Singleton)]`.
 - **A singleton handler that takes a scoped service of a package is told so** (`Elarion.Generators`). The build knows the lifetime of
   every public service the packages register per scope, so `IJobs` or `IQueue<T>` in a `[HandlerScope(ServiceScope.Singleton)]` handler is
   `ELSG011` (it is scoped) and no longer `ELSG012` (its lifetime is unknown). Both are errors.

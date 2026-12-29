@@ -245,7 +245,58 @@ public sealed class ActorRegistrationGeneratorTests {
         diagnostic.Id.Should().Be("ELACT015");
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         diagnostic.GetMessage().Should().StartWith($"Actor 'Sample.Orders.PrinterActor' takes '{service}' in its constructor")
-            .And.Contain("IServiceScopeFactory");
+            .And.Contain("[FromServices]").And.Contain("IServiceScopeFactory");
+        diagnostic.Location.GetLineSpan().StartLinePosition.Line.Should().BePositive("it points at the parameter");
+    }
+
+    [Fact]
+    public void Spec0157_FR015_AMethod_TakesServicesTheFacadeDoesNotShow() {
+        var generated = AllGenerated(Generate(ActorWith("IClock clock", """
+            public Task<int> Count(string shelf, [Elarion.Actors.FromServices] IPrices prices, System.Threading.CancellationToken ct,
+                [FromKeyedServices("night")] IClock? night = null) => Task.FromResult(0);
+            """)));
+
+        generated.Should().Contain(
+            "global::System.Threading.Tasks.Task<int> Count(string shelf, global::System.Threading.CancellationToken ct = default);",
+            "the token is the last parameter a caller sees");
+        generated.Should().Contain("CountWorkItem.Rent(shelf), ct)");
+        generated.Should().Contain("await using var scope = CreateScope();");
+        generated.Should().Contain("return await actor.Count(_shelf, "
+                                   + Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider), cancellationToken, "
+                                   + Keyed + "GetKeyedService<global::Sample.Orders.IClock>(scope.ServiceProvider, \"night\")).ConfigureAwait(false);");
+    }
+
+    [Theory]
+    [InlineData("[Elarion.Actors.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
+    [InlineData("[Elarion.Actors.FromServices] IPrices? service = null", Provider + "GetService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
+    [InlineData("[Elarion.Actors.FromServices] IServiceProvider service", Provider + "GetRequiredService<global::System.IServiceProvider>(scope.ServiceProvider)")]
+    [InlineData("[FromKeyedServices(Shift.Night)] IClock service", Keyed + "GetRequiredKeyedService<global::Sample.Orders.IClock>(scope.ServiceProvider, (global::Sample.Orders.Shift)(1))")]
+    [InlineData("[Microsoft.AspNetCore.Mvc.FromServices] IPrices service", Provider + "GetRequiredService<global::Sample.Orders.IPrices>(scope.ServiceProvider)")]
+    public void Spec0157_FR015_AMethod_GetsTheServiceItsParameterNames(string parameter, string expected) {
+        var generated = AllGenerated(Generate(ActorWith("IClock clock", $"public Task Reprint({parameter}) => Task.CompletedTask;")));
+
+        generated.Should().Contain("Task Reprint(global::System.Threading.CancellationToken cancellationToken = default);");
+        generated.Should().Contain($"await actor.Reprint({expected}).ConfigureAwait(false);");
+    }
+
+    [Fact]
+    public void Spec0157_FR015_AMethodWithoutAService_CreatesNoScope() {
+        AllGenerated(Generate(ActorWith("IClock clock"))).Should().NotContain("CreateScope");
+    }
+
+    [Theory]
+    [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> Watch([Elarion.Actors.FromServices] IPrices prices) => null!;", "Watch", "the stream is read")]
+    [InlineData("public System.Collections.Generic.IAsyncEnumerable<int> Watch([FromKeyedServices(\"a\")] IPrices prices) => null!;", "Watch", "the stream is read")]
+    [InlineData("public ValueTask OnActivateAsync([Elarion.Actors.FromServices] IPrices prices, System.Threading.CancellationToken ct) => default;", "OnActivateAsync", "IActorLifecycle")]
+    [InlineData("public ValueTask OnDeactivateAsync([Microsoft.AspNetCore.Mvc.FromServices] IPrices prices, System.Threading.CancellationToken ct) => default;", "OnDeactivateAsync", "IActorLifecycle")]
+    public void Spec0157_FR015_AServiceWhereNoCallCouldHaveAScope_FailsTheBuild(string method, string name, string reason) {
+        var diagnostic = Generate(ActorWith("IClock clock", method, "Elarion.Actors.IActorLifecycle"), allowedDiagnosticIds: ["ELACT016"]).Diagnostics
+            .Should().ContainSingle().Which;
+
+        diagnostic.Id.Should().Be("ELACT016");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().StartWith($"Method '{name}' of actor 'Sample.Orders.PrinterActor' cannot take the service 'IPrices'")
+            .And.Contain(reason).And.Contain("IServiceScopeFactory");
         diagnostic.Location.GetLineSpan().StartLinePosition.Line.Should().BePositive("it points at the parameter");
     }
 
@@ -265,7 +316,7 @@ public sealed class ActorRegistrationGeneratorTests {
     private const string Provider = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.";
     private const string Keyed = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.";
 
-    private static string ActorWith(string parameter) {
+    private static string ActorWith(string parameter, string method = "", string implements = "") {
         return $$"""
                  #nullable enable
                  using System;
@@ -290,8 +341,10 @@ public sealed class ActorRegistrationGeneratorTests {
                      [Service(Scope = ServiceScope.Singleton)] public sealed class Tariffs : ITariffs { }
 
                      [Elarion.Actors.Actor]
-                     public sealed class PrinterActor({{parameter}}) {
+                     public sealed class PrinterActor({{parameter}}) {{(implements.Length > 0 ? ": " + implements : "")}} {
                          public Task Print() => Task.CompletedTask;
+
+                         {{method}}
                      }
                  }
                  """;
@@ -454,7 +507,7 @@ public sealed class ActorRegistrationGeneratorTests {
                 public sealed class OrderFulfillmentActor {
                     public OrderFulfillmentActor(Elarion.Actors.IActorContext<System.Guid> context) { }
 
-                    public System.Threading.Tasks.Task<int> Count() =>
+                    public System.Threading.Tasks.Task<int> Count(string shelf, [Elarion.Actors.FromServices] System.TimeProvider time) =>
                         System.Threading.Tasks.Task.FromResult(0);
                 }
             }
