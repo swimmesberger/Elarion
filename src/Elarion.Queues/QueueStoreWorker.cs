@@ -47,8 +47,9 @@ internal sealed class QueueStoreWorker(
     // needs it for a millisecond. Those of this node ask one after the other.
     private readonly SemaphoreSlim _writer = new(1);
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellable = new();
-    // The messages it claimed whose run has not ended, with the queue and the call of each.
-    private readonly ConcurrentDictionary<Guid, (string Queue, int? CallNo)> _held = new();
+    // The messages it claimed whose run has not ended, with the queue and the call of each, and the registration it claimed them under:
+    // a run of a lost one may end after the worker has its message again.
+    private readonly ConcurrentDictionary<Guid, (string Queue, int? CallNo, Guid? Worker)> _held = new();
     private HashSet<Guid> _withoutRun = [];
     private volatile WorkerLease? _lease;
     private Task _renewing = Task.CompletedTask;
@@ -289,7 +290,7 @@ internal sealed class QueueStoreWorker(
         }
 
         // UPDATE answers in no order.
-        foreach (var row in claim.Messages) _held[row.Id] = (row.Queue, row.CallNo);
+        foreach (var row in claim.Messages) _held[row.Id] = (row.Queue, row.CallNo, row.WorkerId);
         claim.Messages.Sort(static (a, b) => a.DueOnUtc != b.DueOnUtc ? a.DueOnUtc.CompareTo(b.DueOnUtc) : a.Id.CompareTo(b.Id));
         QueueTelemetry.RecordStarted(claim.Messages, now);
         return (claim.Messages, claim.More, lease);
@@ -391,7 +392,7 @@ internal sealed class QueueStoreWorker(
     /// <summary>The run of claimed messages ended, however it did.</summary>
     public void LetGo(IReadOnlyList<MessageRow> messages) {
         foreach (var row in messages) {
-            _held.TryRemove(row.Id, out _);
+            _held.TryRemove(new KeyValuePair<Guid, (string, int?, Guid?)>(row.Id, (row.Queue, row.CallNo, row.WorkerId)));
             // One that waits again may expire, which its run kept it from.
             if (row.ExpiresOnUtc is { } expires) NextOver.At(expires);
         }
@@ -555,7 +556,7 @@ internal sealed class QueueStoreWorker(
     /// <summary>Lets <see cref="Cancel"/> stop the call of a message until the answer is disposed.</summary>
     public Cancellable MayCancel(Guid message, CancellationTokenSource call) {
         _cancellable[message] = call;
-        return new Cancellable(this, message);
+        return new Cancellable(this, message, call);
     }
 
     /// <summary>Stops the call of a message that runs here.</summary>
@@ -572,9 +573,9 @@ internal sealed class QueueStoreWorker(
         return true;
     }
 
-    internal readonly struct Cancellable(QueueStoreWorker store, Guid message) : IDisposable {
+    internal readonly struct Cancellable(QueueStoreWorker store, Guid message, CancellationTokenSource call) : IDisposable {
         public void Dispose() {
-            store?._cancellable.TryRemove(message, out _);
+            store?._cancellable.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(message, call));
         }
     }
 

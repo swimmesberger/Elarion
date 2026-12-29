@@ -337,6 +337,39 @@ public abstract class JobLeaseTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await host.WaitForStateAsync(job.Id, JobState.Succeeded)).Attempts.Should().Be(1);
     }
 
+    [Fact]
+    public async Task Spec0068_FR034_ARunOfALostLeaseThatEndsLate_LeavesTheNextRunOfItsJobAlone() {
+        Assert.SkipUnless(IsPostgreSql, StartsAnewOnPostgreSqlOnly);
+        var host = await ShortLeaseHostAsync();
+        var tag = Tag();
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            // The first call does not listen to its token.
+            if (Script.CallsOf(tag).Count == 1) await Script.GateAsync(tag, CancellationToken.None);
+            else {
+                await Task.Delay(Timeout.Infinite, call.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                cancelled.TrySetResult();
+                call.Token.ThrowIfCancellationRequested();
+            }
+
+            return Result.Success();
+        });
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+        await host.WaitForStateAsync(job.Id, JobState.Running);
+        using var gates = await WorkerGates.OfAsync(host);
+        using (SqlCommandListeners.Add(gates)) await StartAnewAsync(host, gates);
+        await Wait.UntilAsync(() => Script.CallsOf(tag).Count == 2, describe: Diagnostics);
+
+        Script.Release(tag);
+        await Wait.UntilAsync(() => host.Worker.RunningCount == 1, describe: Diagnostics);
+
+        // The rounds that give back what was claimed and never got here come five times within a lease.
+        await Task.Delay(ShortLease, Ct);
+        Script.CallsOf(tag).Should().HaveCount(2, "the job runs already");
+        await using (var scope = host.CreateScope()) await scope.Get<IJobs>().CancelAsync(job.Id, Ct);
+        await cancelled.Task.WaitAsync(Wait.Default, Ct);
+    }
+
     private const string StartsAnewOnPostgreSqlOnly = "On SQLite a renewal that waits is a busy database, which ends no lease (FR-036).";
 
     private static readonly TimeSpan ShortLease = TimeSpan.FromSeconds(1);
