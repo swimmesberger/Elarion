@@ -205,6 +205,37 @@ contributes a provider to the shell's extension point
 does not ask a module whose permission the person lacks. The shell asks the providers side by side and shows the hits of each in a
 group, so a module that fails leaves the others standing.
 
+The provider calls the module's own operation with the client that is generated for the module:
+
+```ts title="Clients/web/src/search.ts"
+import { isId, isTraceId } from "@swimmesberger/elarion-ui-headless"
+import type { SearchContext, SearchResult } from "@swimmesberger/elarion-ui-headless/react"
+import { createClientsClient } from "./generated/module-client.js"
+import { Modules } from "./generated/vocabulary.js"
+
+export async function searchClients(text: string, { signal, transport }: SearchContext): Promise<readonly SearchResult[]> {
+  // An id and a trace belong to other providers, and the operation refuses a longer text.
+  if (isId(text) || isTraceId(text) || text.length > 100) return []
+  const found = await createClientsClient(transport).call("clients.search", { search: text, size: 5 }, { signal })
+  if (found.similar) return []                                   // the field cannot say so; the clients page can
+  return found.items.map(({ id, name, number }) => ({
+    id, title: name, description: number, to: "~/$clientId", module: Modules.Clients, params: { clientId: id },
+  }))
+}
+```
+
+```ts title="Clients/web/src/index.ts"
+contribute(shellSearchProviders, [{
+  id: "clients.search", label: "clients.nav.clients", search: searchClients, order: 10,
+  when: { permission: Permissions.clients.list },                // the permission of the operation
+}])
+```
+
+`params` fill the segments of a path only. A hit whose page takes a query writes it into the address:
+`` to: `~/?${new URLSearchParams({ number })}` ``. In the shell, `useShellSearch(text)` asks the providers once typing pauses, and answers a
+group for each that found something or failed. The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
+finds clients and invoices in one field.
+
 Do not build one view over several modules for it. A [read surface](/docs/concepts/modules#reading-across-modules) carries no permission
 rule, so such a view is right only for records that everybody who may search may see.
 

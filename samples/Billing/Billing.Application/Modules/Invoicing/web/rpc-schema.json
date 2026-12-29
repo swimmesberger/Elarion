@@ -503,6 +503,147 @@
         ]
       }
     },
+    "invoices.search": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "status",
+                "position"
+              ]
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          },
+          "similar": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total",
+          "hasNext",
+          "hasPrevious",
+          "similar"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "paging.sort_key_unknown": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.list"
+        ]
+      },
+      "readOnly": true,
+      "sortKeys": [
+        {
+          "key": "relevance",
+          "direction": "ascending",
+          "default": true
+        }
+      ],
+      "maxSortLevels": 3
+    },
     "invoices.sendStatus": {
       "params": {
         "type": "object",

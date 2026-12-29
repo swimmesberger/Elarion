@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo"
+  },
+  "include": ["src", "tests", "vitest.config.ts"],
+  "references": [
+    {
+      "path": "../Billing.Application/Modules/Clients/web"
+    },
+    {
+      "path": "../Billing.Application/Modules/Invoicing/web"
+    }
+  ]
+}

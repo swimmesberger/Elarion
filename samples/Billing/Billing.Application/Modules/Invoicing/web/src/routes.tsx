@@ -18,7 +18,18 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "i
     staticData: {elarion: {module: Modules.Invoicing}},
     beforeLoad: redirectUnless({module: Modules.Invoicing, permission: Permissions.invoices.list}, "/"),
   })
-  const list = createRoute({getParentRoute: () => invoices, path: "/", component: () => <InvoicesPage/>})
+  const list = createRoute({
+    getParentRoute: () => invoices,
+    path: "/",
+    // A hit of the shell's search names one invoice by its number. The router reads a text of digits as a number.
+    validateSearch: ({number}: Record<string, unknown>): { readonly number?: string } =>
+      typeof number === "string" || typeof number === "number" ? {number: String(number)} : {},
+    component: function InvoicesRoute() {
+      const {number} = list.useSearch()
+      const navigate = list.useNavigate()
+      return <InvoicesPage number={number} onShowAll={() => void navigate({search: {} as never})}/>
+    },
+  })
   return [invoices.addChildren([list])] as const
 }
 

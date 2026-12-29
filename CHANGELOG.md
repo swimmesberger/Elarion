@@ -22,7 +22,7 @@ the upgrade. The second step comes before every other: put each context on the s
   record's table, and answers a `SearchPage<T>`, a page with its total. `AddElarionPostgreSqlSearch()` registers the function
   `elarion_search_text` that a migration of yours uses for the column. It needs no extension. With `pg_trgm` a larger table gets an index, and
   `SqlSearchOptions.SimilarWords` answers records that resemble a mistyped word and says so in `Similar`. PostgreSQL only. The new page also has
-  a recipe for search in texts, by words and by meaning. See [Search](https://elarion.wimmesberger.dev/docs/capabilities/search).
+  a recipe for search in texts, by words and by meaning, and shows how several modules answer one search field. See [Search](https://elarion.wimmesberger.dev/docs/capabilities/search).
 - **A search field's hits in the browser** (`@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-ui`, spec 0166).
   `matchedParts(text, typed)` answers which parts of a text a search matched, as text and never as markup. `list.page.similar` tells whether
   a page holds similar hits only, and `ComboboxField` says so above its options. A `PageView` you build yourself needs the member `similar`.

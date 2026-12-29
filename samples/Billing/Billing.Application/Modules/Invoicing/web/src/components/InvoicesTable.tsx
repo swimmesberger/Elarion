@@ -16,9 +16,9 @@ const columns = defineColumns<InvoiceRow>((c) => [
   c.date("dueDate", {label: "Due"}),
 ])
 
-export function InvoicesTable() {
+export function InvoicesTable({number}: { readonly number?: string | undefined }) {
   // `invoices.list` is not paged: the whole result is one page, its rows under `invoices`.
   const client = useInvoicingClient()
-  const list = useList(client, "invoices.list", {paging: "none", rows: (result) => result.invoices})
+  const list = useList(client, "invoices.list", {paging: "none", rows: ({invoices}) => number === undefined ? invoices : invoices.filter((invoice) => invoice.number === number)})
   return <DataTable list={list} columns={columns} label="Invoices" empty="No invoices yet."/>
 }

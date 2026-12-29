@@ -72,6 +72,9 @@ for when each would graduate to its own assembly.
   ones that resemble a mistyped name, marked as similar. It is one generated column, one index and one call,
   `SearchPageAsync`, whose statement holds the account's rule. The clients page marks what was found, and the invoice form's client field
   searches with the same operation. See [Search](../../docs/capabilities/search.mdx).
+- **One search field for several modules**: Clients and Invoicing each contribute a provider (`web/src/search.ts`) that calls the
+  module's own search, `clients.search` and `invoices.search`. `Billing.Web/src/platform/ShellSearch.tsx` shows the hits in a group per
+  module; a module whose permission the person lacks is not asked, and one that fails leaves the others.
 - **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **A packaged module, adopted** — see [The packaged module](#the-packaged-module).
@@ -230,11 +233,12 @@ Query, Zod and their types for all of them
 ([ADR-0199](../../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)). An
 application outside this repository installs the published packages and gets one copy the same way.
 
-The web app's `dev` and `build` scripts build the UI module packages first (`npm run build:modules`). The tests need a
+The web app's `dev` and `build` scripts build the UI module packages first (`npm run build:modules`). The .NET tests need a
 container runtime as well:
 
 ```bash
 dotnet test --project samples/Billing/Billing.Tests
+npm test --workspace samples/Billing/Billing.Web
 dotnet test --project samples/Billing/suite/time-tracking/tests/Acme.TimeTracking.Tests
 ```
 

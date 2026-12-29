@@ -8,6 +8,7 @@
     "build": "npm run build:modules && tsc -b && vite build",
     "build:modules": "tsc -p module-packages/help/tsconfig.json && npm --prefix ../suite/time-tracking/web run build && npm --prefix ../../../src/Elarion.Jobs/web run build && npm --prefix ../../../src/Elarion.Auditing/web run build && npm --prefix ../../../src/Elarion.Settings/web run build && npm --prefix ../../../src/Elarion.Workflows/web run build && npm run gen:rpc --workspace @billing/clients --workspace @billing/invoicing",
     "preview": "vite preview",
+    "test": "tsc -b tsconfig.test.json && vitest run",
     "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
   },
   "dependencies": {
@@ -32,12 +33,16 @@
   "devDependencies": {
     "@swimmesberger/elarion-client-generator": "file:../../../src/elarion-client-generator",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/node": "^25.9.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "jsdom": "^29.1.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vite": "^8.3.1"
+    "vite": "^8.3.1",
+    "vitest": "^5.1.2"
   }
 }
