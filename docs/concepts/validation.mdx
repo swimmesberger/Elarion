@@ -225,7 +225,7 @@ reflection), registered through the module's gated `ConfigureDefaultServices` �
 The framework-owned `ValidationDecorator<TRequest, TResponse>` (`Elarion.Pipeline`) is
 auto-attached by the handler generator **just inside the feature gate** — the pipeline runs
 observability → audit → your `Outer` decorators → authorization → feature gate → **validation** → your `Admitted`
-decorators → cache invalidation → resilience → idempotency → transaction → your `Inner` decorators → handler (the
+decorators → resilience → idempotency → transaction → cache invalidation → your `Inner` decorators → handler (the
 full order is in [Decorator pipelines](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)) — for any
 handler whose request type graph carries validation attributes. Two consequences:
 

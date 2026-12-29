@@ -402,8 +402,8 @@ jobs:
 
       - name: Run the Elarion.AotHost binary
         # Against PostgreSQL: people signed in with a JWT of a proxy, API tokens over Bearer, HTTP Basic and a header,
-        # service accounts, a staged upload completed with its digest, whole and ranged downloads, and an account that
-        # signs up, signs in and is locked out.
+        # service accounts, a staged upload completed with its digest, whole and ranged downloads, an account that
+        # signs up, signs in and is locked out, and a cached query that a command on another node evicts.
         env:
           ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
         run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost

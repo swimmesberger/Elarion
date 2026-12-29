@@ -14,8 +14,7 @@ public enum ElarionCapability {
     /// <summary>A request carries validation attributes: an <c>IRequestValidator</c> (Elarion.Validation).</summary>
     Validation = 0,
 
-    /// <summary>A handler is <c>[Cacheable]</c> or invalidates a cache: an <c>IHandlerCache</c> (Elarion.Caching).</summary>
-    Caching = 1,
+    // 1 was the handler cache's (removed, spec 0150), which every host has, and is not reused.
 
     /// <summary>A handler is <c>[Resilient]</c>: an <c>IResiliencePipelineRunner</c> (Elarion.Resilience).</summary>
     Resilience = 2,

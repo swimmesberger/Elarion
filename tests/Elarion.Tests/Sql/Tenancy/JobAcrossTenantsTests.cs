@@ -440,8 +440,8 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
 
     [Fact]
     public async Task Spec0070_TheHintOfAJobAcrossTenants_NamesTheApplicationsOwnStore() {
-        var hints = new RecordingHints();
-        var host = await ProvisionedAsync(services => services.AddSingleton<ISqlHints>(hints), false, "acme");
+        var hints = new LostHints();
+        var host = await ProvisionedAsync(services => services.ReplaceNodeHints(hints), false, "acme");
 
         await EnqueueAsync(host, "acme", new AcrossJob(Tag()));
         await EnqueueAsync(host, "acme", new NoTransactionJob(Tag()));
@@ -452,8 +452,9 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
 
     [Fact]
     public async Task Spec0070_AWorkerWokenForTheApplicationsOwnStore_LooksIntoThatStoreOnly() {
-        // No poll by the clock, and no listening for hints, whose start would look into every store once more.
-        var host = await ProvisionedAsync(services => services.PostConfigure<QueuesOptions>(static options => {
+        // No poll by the clock, and no listening for hints, whose start would look into every store once more: the only node listens,
+        // and one of several does not when its workers are not to be woken.
+        var host = await ProvisionedAsync(services => services.ReplaceNodeHints(new LostHints()).PostConfigure<QueuesOptions>(static options => {
             options.PollingInterval = TimeSpan.FromHours(1);
             options.WakeOtherNodes = false;
         }), false, "acme", "globex");
@@ -678,26 +679,6 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
         await using var scope = host.Enter(tenant);
         return await scope.ServiceProvider.GetRequiredService<ISqlSession>()
             .QueryValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE name = {name}", Ct);
-    }
-
-    private sealed class RecordingHints : ISqlHints {
-        private readonly ConcurrentQueue<string> _sent = new();
-
-        public IReadOnlyList<string> Sent => [.. _sent];
-
-        public void Send(string channel, string name) {
-            _sent.Enqueue(channel + ":" + name);
-        }
-
-        public IAsyncDisposable Listen(string channel, ISqlHintListener listener) {
-            return new Nothing();
-        }
-
-        private sealed class Nothing : IAsyncDisposable {
-            public ValueTask DisposeAsync() {
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }
 

@@ -34,7 +34,6 @@ public sealed partial class HandlerRegistrationGenerator {
     // The capabilities a handler's pipeline needs a provider for, in the order of ElarionCapability.
     private static IEnumerable<string> CapabilitiesOf(HandlerInfo handler) {
         if (handler.HasValidation) yield return "Validation";
-        if (handler.Cacheable is not null) yield return "Caching";
         if (handler.ResiliencePolicyName is not null) yield return "Resilience";
         if (handler.Idempotent is not null) yield return handler.Idempotent.Owner is null ? "Idempotency" : "EventConsumers";
         if (handler.Audit is not null) yield return "Auditing";

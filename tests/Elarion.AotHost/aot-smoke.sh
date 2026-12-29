@@ -2,8 +2,9 @@
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
 # queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a
-# password, a mail to a relay the script plays, a webhook to a server it plays, and one from a shop, a search field and embeddings. It
-# proves that the packages the host combines work without a JIT compiler and without reflection:
+# password, a cached query on two nodes, a mail to a relay the script plays, a webhook to a server it plays, and one from a
+# shop, a search field and embeddings. It proves that the packages the host combines work without a JIT compiler and without
+# reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
 #   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
@@ -20,6 +21,7 @@ port=${PORT:-5241}
 keys_port=${KEYS_PORT:-5242}
 mail_port=${MAIL_PORT:-5243}
 webhook_port=${WEBHOOK_PORT:-5244}
+other_port=${OTHER_PORT:-5245}
 base="http://127.0.0.1:$port"
 issuer="https://proxy.test"
 work=$(mktemp -d)
@@ -138,6 +140,8 @@ if "$binary" key-ring new-master-key >"$work/piped" 2>/dev/null; then fail "a ma
 "$binary" key-ring new-master-key --output "$work/other-master-key" >/dev/null || fail "no second master key was made"
 Elarion__KeyRing__MasterKey=$(cat "$work/master-key")
 export Elarion__KeyRing__MasterKey
+# One of several nodes, so that what they tell each other goes over the channel in the database; the second starts below.
+export Elarion__SeveralNodes=true
 env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' "$binary" >"$log" 2>&1 &
 host=$!
 pids+=("$host")
@@ -617,6 +621,40 @@ call 200 GET "/places/search?search=strassenbua" "${person[@]}"
 equal "the similar words" '[["Müller Straßenbau GmbH"],1,true]' "$(jq -c '[[.items[].name], .total, .similar]' "$work/body")"
 call 200 POST /places/near "${person[@]}" "${as_json[@]}" --data '{"embedding":[0,1,0]}'
 equal "the neighbours" '[["Jäger AG",[0,1,0.5]],["Müller Straßenbau GmbH",[1,0,0]]]' "$(jq -c 'map([.name, .embedding])' "$work/body")"
+# A cached query (spec 0150): the answer is read once, and again when the command that changes it has committed, on this node and on a
+# second one that kept it as well. That one is asked for a current answer, which waits for everything that was committed before.
+price() { # price CENTS [ADDRESS] [curl options...]: sets $reading, which run of the handler the answer comes from
+  local cents=$1 address=${2:-$base}
+  shift; [[ $# -gt 0 ]] && shift
+  curl -fsS "$address/prices/tea" -o "$work/body" "${person[@]}" "$@" || fail "the price at $address"
+  equal "the price at $address" "$cents" "$(json .cents)"
+  reading=$(json .reading)
+}
+# A node keeps answers once it hears the others, and it begins to listen with the first cached query: a moment later on a slow machine.
+kept_price() { # kept_price CENTS [ADDRESS]: sets $reading, which run of the handler the kept answer comes from
+  local first
+  for _ in $(seq 1 100); do
+    price "$@"; first=$reading
+    price "$@"; [[ $reading == "$first" ]] && return
+    sleep 0.1
+  done
+  fail "the node at ${2:-$base} keeps no answer"
+}
+set_price() { call 204 POST /prices "${person[@]}" "${as_json[@]}" --data "{\"item\":\"tea\",\"cents\":$1}"; }
+set_price 300
+kept_price 300; first=$reading
+set_price 350
+price 350; [[ $reading != "$first" ]] || fail "the changed price comes from the old answer"
+other="http://127.0.0.1:$other_port"
+env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' ASPNETCORE_URLS="$other" "$binary" >"$work/other.log" 2>&1 &
+second=$!
+pids+=("$second")
+for _ in $(seq 1 100); do curl -fsS "$other/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
+kept_price 350 "$other"
+set_price 400
+price 400 "$other" -H 'Cache-Control: no-cache'
+kill "$second" && wait "$second" || fail "the second node did not stop cleanly: $(tail -5 "$work/other.log")"
+if grep -E '^(fail|crit):|Exception' "$work/other.log" >&2; then fail "the second node logged an error"; fi
 
 # The rate limit of an operation: whoever tries codes is refused after twenty calls, before the request is read.
 for _ in $(seq 1 21); do

@@ -24,6 +24,7 @@
     "durable-objects",
     "events",
     "coordination",
+    "node-hints",
     "connections",
     "agents",
     "devices",

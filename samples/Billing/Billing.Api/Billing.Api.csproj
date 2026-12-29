@@ -29,13 +29,10 @@
     <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>
     <!-- Workflows (ADR-0241): the store of the Invoicing module's InvoiceDunning runs, on the job store. -->
     <ProjectReference Include="..\..\..\src\Elarion.Workflows\Elarion.Workflows.csproj"/>
-    <!-- Client events: the stream the Jobs page follows (jobs.changed), and their fan-out across nodes over the database. -->
+    <!-- Client events: the stream the Jobs page follows (jobs.changed). -->
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.AspNetCore\Elarion.ClientEvents.AspNetCore.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.PostgreSql\Elarion.ClientEvents.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Caching\Elarion.Caching.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Caching.PostgreSql\Elarion.Caching.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Resilience\Elarion.Resilience.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
     <ProjectReference Include="..\Billing.Application\Billing.Application.csproj"/>

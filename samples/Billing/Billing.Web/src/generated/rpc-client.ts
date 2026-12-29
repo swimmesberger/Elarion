@@ -828,6 +828,7 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
     requestOptions?: RpcRequestOptions,
     span?: RpcClientSpan
   ): Promise<unknown> {
+    const readOnly = rpcMethodInfo[method]?.readOnly === true
     const timeout = resolveTimeout(method, requestOptions)
     const timer = timeout === undefined ? undefined : new AbortController()
     const handle = timer === undefined
@@ -837,10 +838,11 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       const headers = await buildHeaders(options.headers, context, requestOptions?.headers, span?.headers)
       if (idempotencyKey !== undefined) headers.set('Idempotency-Key', idempotencyKey)
       const response = await fetchImpl(operationUrl(baseUrl, method), {
-        method: rpcMethodInfo[method]?.readOnly ? queryMethod : 'POST',
+        method: readOnly ? queryMethod : 'POST',
         headers,
         body: JSON.stringify(params ?? {}),
         signal: anySignal(requestOptions?.signal, timer?.signal) ?? null,
+        ...currentAnswerInit(readOnly),
       })
       const body = await response.text()
 
@@ -865,6 +867,8 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       if (timer?.signal.aborted && !requestOptions?.signal?.aborted) throw timer.signal.reason
       throw error
     } finally {
+      // Also when it failed: a command that timed out may have changed something.
+      if (!readOnly) askForCurrentAnswers()
       if (handle !== undefined) clearTimeout(handle)
     }
   }
@@ -935,6 +939,23 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
       throw mapped(error, { methods: [method] })
     }),
   }
+}
+
+// After a command, a client event or a (re)connect, queries ask the server for a current answer for a moment: a node
+// that keeps results in memory then makes sure that it has heard of every change. One value for all generated
+// clients of the page, because the one that is told is often not the one that queries.
+const CURRENT_ANSWERS_MS = 5_000
+const currentAnswersUntil = Symbol.for('elarion.currentAnswersUntil')
+const sharedByClients = globalThis as unknown as Record<symbol, number | undefined>
+
+function askForCurrentAnswers(): void {
+  sharedByClients[currentAnswersUntil] = Date.now() + CURRENT_ANSWERS_MS
+}
+
+// The cache mode of a query, or nothing: fetch then sends `Cache-Control: max-age=0`, without a CORS preflight.
+function currentAnswerInit(readOnly: boolean): { cache?: 'no-cache' } {
+  const left = (sharedByClients[currentAnswersUntil] ?? 0) - Date.now()
+  return readOnly && left > 0 && left <= CURRENT_ANSWERS_MS ? { cache: 'no-cache' } : {}
 }
 
 // A [ClientTag("timeout", ...)] value in milliseconds: "1500ms", "30s", "3m", or a bare number of seconds, above

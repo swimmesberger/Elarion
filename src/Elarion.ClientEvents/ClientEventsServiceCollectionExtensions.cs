@@ -1,18 +1,22 @@
 using Elarion.Abstractions.ClientEvents;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Serialization;
 using Elarion.ClientEvents;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the client-event runtime: topic catalog, publisher, and the in-process fan-out default.</summary>
+/// <summary>Registers the client-event runtime: topic catalog, publisher, and the subscriptions of the node.</summary>
 public static class ClientEventsServiceCollectionExtensions {
     /// <summary>
     /// Adds the client-event services and declares topics. Additive: call once per module (a future
     /// generator emits these per-module calls); the runtime registrations are idempotent and the declared
-    /// topics compose into one catalog.
+    /// topics compose into one catalog. On a host that is set up for several nodes (<c>Elarion:SeveralNodes</c>) an event
+    /// reaches the subscribers of every node.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Declares this call's topics.</param>
@@ -27,6 +31,7 @@ public static class ClientEventsServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddElarionJson();
+        services.AddElarionNodeHints();
 
         if (configure is not null) {
             var builder = new ClientEventsBuilder();
@@ -50,16 +55,22 @@ public static class ClientEventsServiceCollectionExtensions {
         services.TryAddSingleton<ClientEventSubscriptionLifecycle>();
         services.TryAddSingleton<IClientEventInterest>(static sp =>
             sp.GetRequiredService<ClientEventSubscriptionLifecycle>());
-        services.TryAddSingleton<ClientEventSubscriberRegistry>();
-        services.TryAddSingleton<IClientEventLocalDelivery>(static sp =>
-            sp.GetRequiredService<ClientEventSubscriberRegistry>());
+        services.TryAddSingleton(static sp => new ClientEventSubscriberRegistry(
+            sp.GetRequiredService<ClientEventSubscriptionLifecycle>(), sp.GetRequiredService<INodeHints>(),
+            LoggerOf<ClientEventSubscriberRegistry>(sp)));
         services.TryAddSingleton<IClientEventSubscriptionSource>(static sp =>
             sp.GetRequiredService<ClientEventSubscriberRegistry>());
-        services.TryAddSingleton<IClientEventBroadcaster, InProcessClientEventBroadcaster>();
-        services.TryAddSingleton<IClientEventPublisher, ClientEventPublisher>();
+        services.TryAddSingleton<IClientEventPublisher>(static sp => new ClientEventPublisher(
+            sp.GetRequiredService<ClientEventTopicCatalog>(), sp.GetRequiredService<IElarionJsonSerialization>(),
+            sp.GetRequiredService<ClientEventSubscriberRegistry>(), sp.GetRequiredService<INodeHints>(),
+            LoggerOf<ClientEventPublisher>(sp)));
         // Scoped: reads the caller from the scope's ICurrentUser (the HTTP request scope, or a dispatch
         // scope a connection adapter seeds with the connection's principal).
         services.TryAddScoped<ClientEventSubscriptionResolver>();
         return services;
+    }
+
+    private static ILogger<T> LoggerOf<T>(IServiceProvider services) {
+        return services.GetService<ILogger<T>>() ?? NullLogger<T>.Instance;
     }
 }

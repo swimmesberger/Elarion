@@ -2,7 +2,7 @@ namespace Elarion.Abstractions.ClientEvents;
 
 /// <summary>The audience kind of a <see cref="ClientEventScope"/>.</summary>
 /// <remarks>
-/// The numeric values are the wire form a cross-node broadcaster carries; a node that receives a kind it does
+/// The numeric values are the form in which nodes tell each other; a node that receives a kind it does
 /// not know drops the event. Never renumber a member.
 /// </remarks>
 public enum ClientEventScopeKind {

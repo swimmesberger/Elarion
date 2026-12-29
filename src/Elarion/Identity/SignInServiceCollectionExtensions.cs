@@ -47,6 +47,7 @@ public static class SignInServiceCollectionExtensions {
     /// <returns>The same service collection for chaining.</returns>
     public static IServiceCollection AddElarionSignIns(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddElarionNodeHints();
         services.TryAddSingleton<OpenSignIns>();
         services.TryAddSingleton<IOpenSignIns>(static provider => provider.GetRequiredService<OpenSignIns>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, OpenSignIns>(
