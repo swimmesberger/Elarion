@@ -56,6 +56,7 @@ public sealed class VectorFixture : IAsyncLifetime {
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddCodeMigration<EmbeddedTables>();
+        services.AddCodeMigration<ArticleTables>();
         return services.BuildServiceProvider();
     }
 

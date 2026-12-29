@@ -1,0 +1,410 @@
+---
+title: Search
+description: A search field over an application's records on the PostgreSQL you already run. One column, one call, hits by parts of words, similar words for typing errors, and a recipe for texts and meaning.
+---
+
+A person who types into a search field remembers a part of something: `mueller` for Müller, `00017` for
+`INV-2026-00017`, `strassenb` while still typing. They look for a record, not for a document about a subject.
+`SearchPageAsync` answers that question. It runs the statement you write, with its joins and its permission rule, over a text
+column that PostgreSQL keeps for you
+([ADR-0319](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md)).
+
+| Typed | Finds "C-2026-00017 Müller Straßenbau GmbH, hans.mueller@example.com" |
+| --- | --- |
+| `mueller`, `muller`, `MÜLLER` | yes: case and accents make no difference, and `ü` is also `ue` |
+| `strassenb`, `bau` | yes: a part of a word is enough |
+| `00017`, `2026-00017` | yes |
+| `gmbh muller` | yes: every word must be there, in any order |
+| `hans.mueller@exa` | yes |
+| `muller tiefbau` | no: `tiefbau` is missing |
+
+This is not PostgreSQL's full-text search, which reads prose in one language and finds neither `00017` nor a part of a compound.
+For prose and for meaning, see [Texts and meaning](#texts-and-meaning).
+
+<Callout type="info">
+  The search belongs to the [SQL session](/docs/capabilities/sql-mapping) (`Elarion.Sql`) and needs PostgreSQL. An application on
+  [EF Core](/docs/capabilities/entity-framework) uses it too: a handler injects `ISqlSession`, which shares the connection and the
+  transaction with the context. There is no counterpart as a LINQ query.
+</Callout>
+
+## The column and the handler
+
+Register the search once in the host. It brings a [migration stream](/docs/capabilities/migrations#module-migration-streams) with one
+function, `elarion_search_text`, which runs before every other stream:
+
+```csharp title="Program.cs"
+builder.Services.AddElarionPostgreSqlSearch();
+```
+
+A migration of the application or of a module adds the column. You choose the fields and their order:
+
+```sql title="Migrations/V20261229090000__client_search.sql"
+ALTER TABLE clients ADD COLUMN search text NOT NULL
+    GENERATED ALWAYS AS (elarion_search_text(number || ' ' || name || ' ' || email)) STORED;
+```
+
+PostgreSQL computes it for every row and every writer, a `COPY` and a hand-written `UPDATE` included. The record does not map it.
+
+- **A field that may be null** makes the whole text null, and the insert fails. Write `coalesce(email, '')`. `concat_ws` is
+  refused, because PostgreSQL does not call it immutable.
+- **A [record from the schema](/docs/capabilities/sql-mapping#records-from-the-schema)** gets a property for the column unless
+  it says `Omit = ["search"]`.
+- **The migration rewrites the table** and locks it meanwhile: 5 s for 100,000 rows of 650 characters. Run it when that is acceptable
+  ([When a table is in use](/docs/capabilities/migrations#when-a-table-is-in-use)).
+
+The handler writes its statement as for any [page](/docs/capabilities/sql-mapping#pages) and places two parts in it: `Matches`, the
+condition, and `Position`, the number to order by.
+
+```csharp
+[Operation("clients.search")]
+[RequirePermission("clients", Verbs.List)]                       // a hit shows nothing the list does not
+[ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
+public sealed class SearchClients(ISqlSession db, ICurrentUser user)
+    : IHandler<SearchClients.Query, Result<SearchPage<ClientHit>>> {
+    public sealed record Query : IQuery, IOffsetPageRequest {
+        [StringLength(100)]                                      // each word adds a condition
+        public string? Search { get; init; }
+        public int Page { get; init; } = 1;
+        public int Size { get; init; } = 20;
+        public string? Sort { get; init; }
+    }
+
+    private static readonly SqlSortMap<ClientHit> Sort = SqlSortMap<ClientHit>
+        .CreateBuilder("relevance", ClientHit.SortBy.Position).ThenBy(ClientHit.SortBy.Name).ThenBy(ClientHit.SortBy.Id)
+        .Add("name", ClientHit.SortBy.Name).ThenBy(ClientHit.SortBy.Id)
+        .Build();
+
+    public async ValueTask<Result<SearchPage<ClientHit>>> HandleAsync(Query query, CancellationToken ct) {
+        if (Sort.Validate(query.Sort) is { } badSort) return badSort;
+
+        return await db.SearchPageAsync<ClientHit>(query.Search, $"c.search", s => $"""
+            SELECT c.id, c.number, c.name, c.email, {s.Position} AS position
+            FROM clients c
+            WHERE {ClientAccess.Allows(user, ResourceOperation.Read, "c")} AND {s.Matches}
+            """, query, Sort, cancellationToken: ct);
+    }
+}
+
+[SqlRecord]
+public sealed partial record ClientHit {
+    public required Guid Id { get; init; }
+    public required string Number { get; init; }
+    public required string Name { get; init; }
+    public required string Email { get; init; }
+    public required int Position { get; init; }
+}
+```
+
+- **What a person types is a parameter,** never SQL and never a pattern: `%`, `\` and `[x` are read as signs, which separate words.
+- **Blank text** answers what the statement answers without a search, so one operation serves the list and its search field.
+- **One or two characters** count at the start of a word only: `ag` finds "Jäger AG" and not "Lager".
+- **Words of a joined record** need no copy. Name both columns, `$"i.search || c.search"`, and an invoice is found by its client's name.
+  No index serves such a comparison.
+- **Test it on PostgreSQL.** The statement is put together when it runs, so
+  [`db snapshot`](/docs/capabilities/sql-mapping#described-statements) does not check it.
+
+`SearchPage<T>` is an [`OffsetPage<T>`](/docs/capabilities/pagination) with one member more, `Similar` (see
+[Similar words](#a-larger-table-and-similar-words)).
+
+## Permissions and tenants
+
+The permission rule stands in the statement, once. The page, its total and the question for similar words all read it, so no number
+tells of a record the caller may not see. `ClientAccess.Allows` above is a
+[resource filter](/docs/concepts/resource-authorization#on-elarionsql); a list of the caller's own records says
+`c.owner_id = {user.UserId}`.
+
+A record with `[SqlTenantScoped]` needs its own line:
+
+```sql
+WHERE c.tenant_id = {db.TenantId<Guid>()} AND {ClientAccess.Allows(user, ResourceOperation.Read, "c")} AND {s.Matches}
+```
+
+<Callout type="warn">
+  No diagnostic asks for the tenant's line here: the build reads fixed text only, and this statement is not. A record that a user of
+  another tenant shared with the caller appears without it. [Row-level security](/docs/capabilities/multi-tenancy#row-level-security)
+  holds without the line, and a [store per tenant](/docs/capabilities/tenant-stores) needs none.
+</Callout>
+
+## Order and pages
+
+`Position` is where the first typed word stands in the column, and smaller is better: a hit in the first field of the column comes
+before one in the second. Put the field that names a record first. It is an ordinary column of the hit, so the
+[sort map](/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names) decides what else a person may sort by.
+
+The pages are numbered. A search over a rank has no stable place to go on from, and nobody reads the tenth page of hits.
+
+## A larger table and similar words
+
+Without an index PostgreSQL reads the rows the rule leaves. That is enough for a long time:
+
+| Read by one search | Page or total, without an index |
+| --- | ---: |
+| 10,000 rows of 60 characters | 5 ms |
+| 100,000 rows of 60 characters | 20 ms |
+| 10,000 rows of 650 characters | 15 ms |
+| 100,000 rows of 650 characters | 90 to 170 ms |
+
+Measured on a developer's machine. A page with its total, over 100,000 short records with an owner and shares, took 70 to 100 ms. As a rule, add the index when a search reads more than about 100,000 rows of short fields, or
+25,000 rows of some hundred characters:
+
+```sql title="Migrations/V20261229090100__similar_clients.sql"
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX ix_clients_search ON clients USING gin (search gin_trgm_ops);
+```
+
+`pg_trgm` is part of PostgreSQL: the images and the large managed services have it, and the owner of the database may create it. No code
+changes, and the hits stay the same. The page with its total from above takes 1 to 2 ms for a rare word then and up to 40 ms for one that
+thousands of records hold. The index costs 10 MB there and makes a copy of many rows about three times slower.
+
+**Row-level security** switches the index off. PostgreSQL evaluates a policy before these comparisons, so it reads the tenant's rows:
+26 ms for a tenant of 10,000.
+
+With the extension, one option forgives typing errors and other forms of a word:
+
+```csharp
+new SqlSearchOptions { SimilarWords = true }
+```
+
+When nothing holds the typed words, the call asks once more for words that resemble them: `Strassenbua` finds "Straßenbau", and
+`Bäckereien` finds "Bäckerei". The page says so in `Similar`, and the interface has to say it too.
+
+- It is the second question and never the first, because a similar number is another record. A word with a digit, or with fewer than four
+  letters, must always match.
+- A single typing error is forgiven in 96 of 100 words of ten letters and more, in 85 of seven to nine, and in 37 of four to six.
+- Turn it on together with the index. Without the extension the first search fails, whatever is typed, and names `pg_trgm`.
+
+## The search field
+
+`useListSearch` holds what a person types and asks again when typing pauses; an answer that comes late for an older text is never
+shown. `matchedParts` says which parts of a text were found. It folds as the server does, and it answers text, never markup, so a client
+named `<img src=x>` stays a name.
+
+```tsx
+const list = useList(client, "clients.search")
+const search = useListSearch(list, "search")
+const searched = String(list.state.filters.search ?? "")
+
+<Input type="search" value={search.text} onChange={(event) => search.setText(event.target.value)} />
+{list.page.similar && <p role="status">Nothing found for “{searched}”. Similar clients:</p>}
+
+function Marked({ text, typed }: { text: string; typed: string }) {
+  return matchedParts(text, typed).map((part, index) =>
+    part.match ? <mark key={index}>{part.text}</mark> : part.text)
+}
+```
+
+A [`ComboboxField`](/docs/concepts/frontend-modules/ui-packages) over the same operation, `list={list} search="search"`, picks one record in
+a form and says by itself when its options are only similar. The
+[Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) has both.
+
+## Several kinds of record
+
+A field that finds clients and invoices is two searches, one in each module, under that module's permission and rule. Each module
+contributes a provider to the shell's extension point
+[`shellSearchProviders`](/docs/concepts/frontend-modules/ui-packages#the-shells-extension-points), with the permission in its `when`: the shell
+does not ask a module whose permission the person lacks. The shell asks the providers side by side and shows the hits of each in a
+group, so a module that fails leaves the others standing.
+
+Do not build one view over several modules for it. A [read surface](/docs/concepts/modules#reading-across-modules) carries no permission
+rule, so such a view is right only for records that everybody who may search may see.
+
+## Texts and meaning
+
+Articles, notes and tickets are prose. People ask for them in other words than they are written in, and what is a good hit depends on
+your texts: the language, the weights, the model. So this part is a recipe you own and not a call. It needs
+[pgvector](/docs/capabilities/postgres-extensions) for the meaning; the words alone need nothing.
+
+```sql title="Migrations/V20261229100000__article_search.sql"
+CREATE EXTENSION IF NOT EXISTS vector;
+ALTER TABLE articles
+    ADD COLUMN words tsvector NOT NULL GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', title), 'A') || setweight(to_tsvector('english', body), 'B')) STORED,
+    ADD COLUMN text_hash text NOT NULL GENERATED ALWAYS AS (md5(title || E'\n' || body)) STORED,
+    ADD COLUMN embedding vector(768),
+    ADD COLUMN embedding_model text;
+CREATE INDEX ix_articles_words ON articles USING gin (words);
+```
+
+**By words.** PostgreSQL's full-text search finds other forms of a word in the language you name:
+
+```csharp
+[SqlQuery("""
+    SELECT a.id, a.title, ts_rank_cd(a.words, q)::float8 AS score
+    FROM articles a, websearch_to_tsquery('english', @text) AS q
+    WHERE a.owner_id = @userId AND a.words @@ q
+    ORDER BY score DESC, a.id
+    LIMIT 20
+    """)]
+internal static partial SqlQuery<List<ArticleHit>> ByWords(string userId, string text);
+```
+
+**By meaning.** An embedding is a list of numbers that a model computes from a text; texts of similar meaning get numbers that are near
+each other. The nearest come first:
+
+```csharp
+[SqlQuery("""
+    SELECT a.id, a.title, a.embedding <=> @embedding::vector AS score
+    FROM articles a
+    WHERE a.owner_id = @userId AND a.embedding IS NOT NULL
+    ORDER BY score, a.id
+    LIMIT 20
+    """)]
+internal static partial SqlQuery<List<ArticleHit>> ByMeaning(string userId, float[] embedding);
+```
+
+**By both.** Each part finds its best 50, and an article's places in the two lists make its score. Places can be added; a rank and a
+distance cannot.
+
+```csharp
+[SqlQuery("""
+    WITH visible AS NOT MATERIALIZED (
+      SELECT * FROM articles a WHERE a.owner_id = @userId),
+    by_words AS (
+      SELECT id, row_number() OVER (ORDER BY ts_rank_cd(words, q) DESC, id) AS place
+      FROM visible, websearch_to_tsquery('english', @text) AS q
+      WHERE words @@ q
+      ORDER BY place LIMIT 50),
+    by_meaning AS (
+      SELECT id, row_number() OVER (ORDER BY distance, id) AS place
+      FROM (SELECT id, embedding <=> @embedding::vector AS distance FROM visible
+            WHERE embedding IS NOT NULL AND @embedding::vector IS NOT NULL
+            ORDER BY distance LIMIT 50) AS nearest)
+    SELECT a.id, a.title, sum(1.0 / (60 + hit.place))::float8 AS score
+    FROM (SELECT * FROM by_words UNION ALL SELECT * FROM by_meaning) AS hit
+    JOIN visible a ON a.id = hit.id
+    GROUP BY a.id, a.title
+    ORDER BY score DESC, a.id
+    LIMIT 20
+    """)]
+internal static partial SqlQuery<List<ArticleHit>> ByWordsAndMeaning(string userId, string text, float[]? embedding);
+```
+
+- **The rule stands in `visible`,** which both parts read before they cut their 50. A rule after the cut would let hidden articles take the
+  places of visible ones.
+- **The nearest 50 are always 50,** however far they are: a search for a refrigerator also answers the rules for invoices, at the end.
+  [Judge it with real queries](#judge-a-search-with-real-queries) to find a largest distance for your model, and add it to `by_meaning`.
+- **60 is a convention** of this way to merge, and not a number to tune first.
+
+### Embeddings
+
+A [job](/docs/capabilities/jobs) computes them, enqueued in the transaction that writes the text:
+
+```csharp
+await db.InsertAsync(article, ct);
+await jobs.EnqueueAsync(new EmbedArticle.Command(article.Id), ct);
+```
+
+```csharp
+[Job("articles.embed", WhenWaiting = WhenWaiting.Keep)]
+[JobKey("article", nameof(Command.ArticleId))]
+[NoTransaction]   // no transaction is open while the service computes
+public sealed class EmbedArticle(ISqlSession db, IEmbeddingGenerator<string, Embedding<float>> embeddings)
+    : IHandler<EmbedArticle.Command> {
+    private const string Model = "example-embed-3";
+
+    public sealed record Command(Guid ArticleId) : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var text = await db.QuerySingleOrDefaultAsync<ArticleText>(
+            $"SELECT title, body, text_hash FROM articles WHERE id = {command.ArticleId}", ct);
+        if (text is null) return Result.Success(); // deleted while the job waited
+
+        var embedding = await embeddings.GenerateVectorAsync($"{text.Title}\n{text.Body}", cancellationToken: ct);
+        await db.ExecuteAsync(
+            $"""
+             UPDATE articles SET embedding = {SqlArray.Of(embedding.ToArray())}, embedding_model = {Model}
+             WHERE id = {command.ArticleId} AND text_hash = {text.TextHash}
+             """, ct);
+        return Result.Success();
+    }
+}
+```
+
+- **The hash in the `WHERE`** keeps the embedding of an old text away from a new one. The change that made it old enqueued a job of its own.
+- **`IEmbeddingGenerator`** comes from `Microsoft.Extensions.AI.Abstractions`; the application brings the service or a model that runs
+  on its own server. A service receives every text you embed and every search a person types: check that you may send them.
+- **The model's name is stored,** because numbers of two models cannot be compared. For a new model add a second column, fill it with jobs
+  and switch the search when it is full.
+
+The search gives the service one second and answers from the words when it is late or down:
+
+```csharp
+private async Task<float[]?> EmbedAsync(string text, CancellationToken ct) {
+    try {
+        var embedding = await embeddings.GenerateVectorAsync(text, cancellationToken: ct).WaitAsync(TimeSpan.FromSeconds(1), ct);
+        return embedding.ToArray();
+    }
+    catch (Exception ex) when (!ct.IsCancellationRequested) {
+        logger.LogWarning(ex, "The search answers without meaning");
+        return null;
+    }
+}
+```
+
+### An index on the vectors
+
+Start without one. The nearest ten of 30,000 vectors of 768 numbers took 160 to 190 ms, and 3 ms when the rule left 150 rows. Add it when a
+person's own rows are too many for that:
+
+```sql
+CREATE INDEX ix_articles_embedding ON articles USING hnsw (embedding vector_cosine_ops);
+```
+
+The index answers approximately: it looks at the nearest rows first and applies your rule afterwards, so a filtered search can come back
+with too few hits. `SET LOCAL hnsw.iterative_scan = strict_order` in the transaction of the search lets it go on until it has enough
+(pgvector 0.8 or later).
+
+### Judge a search with real queries
+
+Write down 30 to 100 queries that people really typed, each with the record it should find. Count how many find theirs on the first page, and
+run the count again after every change: weights, model, a largest distance. A change that feels better for one query often costs three others.
+
+## What it does not find
+
+- `C202600017` for `C-2026-00017`: a sign is read as a space, so these are other words.
+- Synonyms, names that only sound alike (`Meyer` for `Maier`), and irregular forms of a word.
+- Most single errors in words of four to six letters, and any error in a number.
+
+It also finds a little more than typed: `mue` finds "Kommunal", because the `e` after `a`, `o` and `u` is optional.
+
+The function needs a UTF-8 database. In a database with the locale `C`, German text is folded correctly and Cyrillic text becomes empty.
+
+## Stored texts that are outdated
+
+The column holds what the function answered when the row was written. A new version of PostgreSQL, of ICU or of the server's C library
+can fold a letter differently. PostgreSQL then reads a typed word in the new way and the stored text in the old one, and the search
+misses records **without an error**. After such an upgrade compute the column again; it locks the table as the first migration did:
+
+```sql
+-- PostgreSQL 17 and later: the column and its index
+ALTER TABLE clients ALTER COLUMN search SET EXPRESSION AS (elarion_search_text(number || ' ' || name || ' ' || email));
+```
+
+On PostgreSQL 16 drop the column, add it again and create its index again. A dump that is restored computes everything anew. The stored
+`words` of [Texts and meaning](#texts-and-meaning) age the same way, because a new version of PostgreSQL can also change the word stems.
+
+The framework never changes `elarion_search_text`. Another folding would be another function, which you choose in a migration.
+
+## When a search extension is the better choice
+
+Look at one when the search is mainly over prose, in many languages, and its order matters more than anything else on the page. It stays in
+[the one PostgreSQL](/docs/capabilities/postgres-extensions), with the permission rule in the same statement.
+
+| Extension | What it adds | What it asks for |
+| --- | --- | --- |
+| `pg_trgm` | An index for parts of words, typing errors, other forms of a word | Nothing |
+| [ParadeDB `pg_search`](https://github.com/paradedb/paradedb) | Order by BM25, stemming, typing errors, in an index of its own | AGPL-3.0; the free edition has the index on the primary only, so failover needs the commercial one; a server image |
+| [PGroonga](https://pgroonga.github.io) | Parts of words in any language, Chinese and Japanese included | A server image; an index that a crash can break unless its experimental safe mode is on |
+| [`pg_textsearch`](https://github.com/timescale/pg_textsearch) | Order by BM25 for PostgreSQL's full-text search | PostgreSQL 17 and a preloaded library; it finds the same words as `tsvector` |
+
+Read in December 2026. Check the license and your provider's list of extensions before you decide.
+
+Beyond the scale Elarion is made for, take a search engine beside PostgreSQL and feed it from a [journal](/docs/capabilities/journals) or from
+[integration events](/docs/capabilities/events). Then the permission rule has to go with the data.
+
+SQLite is refused by name: it has neither the function nor these comparisons.
+
+## Vectors in records
+
+`[SqlColumn(TypeName = "vector")] public float[]? Embedding` maps a vector column in a record, in every statement of the SQL tier. See
+[Types only PostgreSQL has](/docs/capabilities/sql-mapping#types-only-postgresql-has).

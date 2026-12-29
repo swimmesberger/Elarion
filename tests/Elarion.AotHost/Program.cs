@@ -3,6 +3,7 @@ using Elarion;
 using Elarion.AotHost;
 using Elarion.AotHost.Members;
 using Elarion.AotHost.Notes;
+using Elarion.AotHost.Places;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore.ProxyIdentity;
@@ -10,7 +11,7 @@ using Elarion.Devices.AspNetCore;
 
 // The host the Native AOT check publishes and aot-smoke.sh calls: people sign in at a reverse proxy, which forwards a JWT;
 // scripts and machines sign in with an API token over Bearer, HTTP Basic or X-Api-Key, devices with the token they paired
-// with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal, the integration events and the key ring. The
+// with; blobs live in PostgreSQL, and so do the messages of a queue, the entries of a journal, the integration events and the key ring. Places are found by a search field and by an embedding. The
 // script sets everything it configures (the ConnectionStrings, ProxyIdentity, AppPasswords and Elarion:KeyRing sections) through
 // the environment.
 
@@ -32,6 +33,7 @@ builder.AddElarion(elarion => elarion
 
 builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection(AppPasswordOptions.SectionName));
 MembersModule.AddMembers(builder.Services);
+PlacesModule.AddPlaces(builder.Services);
 builder.Services.AddElarionPostgreSqlDevices();
 builder.Services.AddElarionDeviceUpdates(options =>
     options.PublicKeys.Add(builder.Configuration["DeviceUpdates:PublicKey"] ?? throw new InvalidOperationException("Set DeviceUpdates:PublicKey.")));

@@ -311,10 +311,10 @@ jobs:
     permissions:
       contents: read
 
-    # The database of the Elarion.AotHost smoke test.
+    # The database of the Elarion.AotHost smoke test, which needs pgvector. The job pulls this image for EdgeTelemetry anyway.
     services:
       postgres:
-        image: postgres:17-alpine
+        image: timescale/timescaledb:latest-pg17
         env:
           POSTGRES_PASSWORD: postgres
         ports:

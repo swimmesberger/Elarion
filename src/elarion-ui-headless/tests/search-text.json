@@ -1,0 +1,39 @@
+{
+  "folded": [
+    ["Müller Straßenbau GmbH", " muller strassenbau gmbh"],
+    ["C-2026-00017", " c 2026 00017"],
+    ["hans.mueller@example.com", " hans mueller example com"],
+    ["Søren Æther", " soren aether"],
+    ["Łódź  Transport", " lodz transport"],
+    ["Đorđević", " dordevic"],
+    ["Œuvre þing ð ı", " oeuvre thing d i"],
+    ["ΟΔΟΣ", " οδοσ"],
+    ["Жданов", " жданов"],
+    ["Mu\u0308ller", " muller"],
+    ["", " "],
+    ["--- 😎 ---", " "]
+  ],
+  "found": [
+    ["Müller Straßenbau GmbH", "mueller"],
+    ["Müller Straßenbau GmbH", "muller"],
+    ["Müller Straßenbau GmbH", "MÜLLER"],
+    ["Müller Straßenbau GmbH", "strassenb"],
+    ["Müller Straßenbau GmbH", "bau"],
+    ["Müller Straßenbau GmbH", "gmbh muller"],
+    ["Mueller Bau", "müller"],
+    ["C-2026-00017", "00017"],
+    ["C-2026-00017", "2026-00017"],
+    ["hans.mueller@example.com", "example.com"],
+    ["hans.mueller@example.com", "hans.mueller@exa"],
+    ["Büroeinrichtung Huber", "Einrichtung"],
+    ["Søren Æther", "soren aether"],
+    ["Łódź Transport", "lodz"],
+    ["Jäger AG", "ag"],
+    ["Koch", "koch 😎"]
+  ],
+  "missed": [
+    ["Müller Straßenbau GmbH", "muller tiefbau"],
+    ["Lager Wien", "ag"],
+    ["Hofmann", "Hofman Druckrei"]
+  ]
+}

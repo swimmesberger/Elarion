@@ -37,6 +37,7 @@
     "tenant-stores",
     "bulk-operations",
     "pagination",
+    "search",
     "archive-restore",
     "migrations",
     "sql-mapping",

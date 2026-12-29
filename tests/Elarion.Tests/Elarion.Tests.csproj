@@ -54,6 +54,9 @@
          checks the export still writes it. -->
     <None Include="../../src/elarion-client-generator/tests/polymorphic-member-schema.json"
           Link="JsonRpc/Fixtures/polymorphic-member-schema.json" CopyToOutputDirectory="PreserveNewest"/>
+    <!-- The texts and typed words matchedParts of the headless UI package is tested with; SqlSearchTests reads the same. -->
+    <None Include="../../src/elarion-ui-headless/tests/search-text.json"
+          Link="Sql/Search/search-text.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion.Abstractions/Elarion.Abstractions.csproj"/>

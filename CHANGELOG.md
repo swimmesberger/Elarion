@@ -9,11 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Search over an application's records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Abstractions`, spec 0166, ADR-0319).
+  `db.SearchPageAsync` finds records by parts of what a person typed: `mueller` finds "Müller Straßenbau GmbH", and so do `strassenb` and
+  the end of its number. It runs the statement you write, with its joins, its permission rule and its tenant, over a stored text column of the
+  record's table, and answers a `SearchPage<T>`, a page with its total. `AddElarionPostgreSqlSearch()` registers the function
+  `elarion_search_text` that a migration of yours uses for the column. It needs no extension. With `pg_trgm` a larger table gets an index, and
+  `SqlSearchOptions.SimilarWords` answers records that resemble a mistyped word and says so in `Similar`. PostgreSQL only. The new page also has
+  a recipe for search in texts, by words and by meaning. See [Search](https://elarion.wimmesberger.dev/docs/capabilities/search).
 - **Vector columns in SQL records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, spec 0166, ADR-0319). `[SqlColumn(TypeName = "vector")]` or
   `"halfvec"` on a `float[]` property maps a column of pgvector in every generated statement, the copy included, and a record from the schema
   gets the property by itself. No package and no setting is needed; a data source you build yourself calls `EnableVectors()`. Another property
   type is the new error `ELSQL081`. See
   [Types only PostgreSQL has](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#types-only-postgresql-has).
+- **A migration stream that runs before every other one** (`Elarion.Migrations`, ADR-0319): `MigrationStream.RunsFirst`, for what the
+  migrations of any module may use.
 - **Client commands** (new package `Elarion.ClientCommands`, spec 0144, ADR-0293). Tell one client, such as a kiosk or an edge agent, to
   do something once, also when it is away now. `[ClientCommand("kiosk.update", Expires = "12h")]` on a record declares it, and
   `IClientCommands.SendAsync(principalId, command)` stores it in the caller's transaction. The client gets its commands one at a time in the

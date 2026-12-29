@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
 # forwards a JWT, scripts and machines with API tokens, a device with its own, uploads and downloads of blobs, messages of a
-# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password. It proves that the packages the
-# host combines work without a JIT compiler and without reflection:
+# queue, also for a consumer outside the application, commands for a client, entries of a journal, accounts with a password, a
+# search field and embeddings. It proves that the packages the host combines work without a JIT compiler and without reflection:
 #
 #   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
 #   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
 #     tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
 #
-# The database needs no preparation: the host creates its tables. The script leaves its rows, so give it a database of its
-# own. It makes a signing key of its own and serves its public half, the proxy's key set, on a local port. Needs curl, jq,
-# openssl and python3. Fails on the first answer that differs, or when the binary logs an error.
+# The database needs no preparation: the host creates its tables. The server needs pgvector, as the image
+# timescale/timescaledb has it. The script leaves its rows, so give it a database of its own. It makes a signing key of its
+# own and serves its public half, the proxy's key set, on a local port. Needs curl, jq, openssl and python3. Fails on the first answer that differs, or when the binary logs an error.
 set -euo pipefail
 
 binary=${1:?usage: aot-smoke.sh <path to the published Elarion.AotHost>}
@@ -456,6 +456,16 @@ equal "the right password of a locked account" LockedOut "$(json .outcome)"
 page='{"items":[{"id":"0199a1c4-0000-7000-8000-000000000001","name":"North"}],"page":2,"size":1,"total":3,"hasNext":true,"hasPrevious":true}'
 call 200 POST /pages/echo "${person[@]}" "${as_json[@]}" --data "{\"page\":$page}"
 equal "the page" "$(jq -cS . <<<"$page")" "$(jq -cS . "$work/body")"
+
+# A search field and a vector column: a place is found by a part of its name, by a similar word, and by its neighbours.
+call 204 POST /places "${person[@]}" "${as_json[@]}" --data '{"name":"Müller Straßenbau GmbH","embedding":[1,0,0]}'
+call 204 POST /places "${person[@]}" "${as_json[@]}" --data '{"name":"Jäger AG","embedding":[0,1,0.5]}'
+call 200 GET "/places/search?search=strassenb+mueller" "${person[@]}"
+equal "the search" '[["Müller Straßenbau GmbH"],1,false]' "$(jq -c '[[.items[].name], .total, .similar]' "$work/body")"
+call 200 GET "/places/search?search=strassenbua" "${person[@]}"
+equal "the similar words" '[["Müller Straßenbau GmbH"],1,true]' "$(jq -c '[[.items[].name], .total, .similar]' "$work/body")"
+call 200 POST /places/near "${person[@]}" "${as_json[@]}" --data '{"embedding":[0,1,0]}'
+equal "the neighbours" '[["Jäger AG",[0,1,0.5]],["Müller Straßenbau GmbH",[1,0,0]]]' "$(jq -c 'map([.name, .embedding])' "$work/body")"
 
 # The rate limit of an operation: whoever tries codes is refused after twenty calls, before the request is read.
 for _ in $(seq 1 21); do

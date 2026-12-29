@@ -8,8 +8,8 @@ status: stable
 # Plan 0166: Search over an application's records
 
 Creates [ADR-0319](../docs/decisions/0319-search-over-records-is-one-call-over-a-folded-text-column.md). Relies on ADR-0056, ADR-0143,
-ADR-0144, ADR-0145, ADR-0158, ADR-0190, ADR-0226 and ADR-0287. Nothing is built. The code below ran in a prototype outside `src/`,
-through the packages of this branch, unless a line says otherwise.
+ADR-0144, ADR-0145, ADR-0158, ADR-0190, ADR-0226 and ADR-0287. Slices 1 to 5 are built; slice 6 waits for other designs
+(see [Slices](#slices)). The measurements and the checks below come from a prototype outside `src/`; what holds now is in the tests.
 
 ## What a developer writes
 
@@ -256,7 +256,7 @@ It is somewhat faster on long texts and does not find what people type; ADR-0319
 - **Odd input,** through the handler: a no-break space, NUL, `[x`, `\`, `*`, `%`, `a+b (c`, an emoji, a quote with a statement behind it. None
   failed.
 - **The order of the streams.** A stream `Billing` whose step uses the function failed on an empty database with `42883` and the host
-  did not start; with `DependsOn = ["Elarion.Search"]` it migrated. `RunsFirst` itself is not built.
+  did not start; with `DependsOn = ["Elarion.Search"]` it migrated. `RunsFirst` makes the order without that line.
 - **PostgreSQL 17.12 and 18.7** answered 10,000 rows alike: totals, the mark for similar hits, the messages. Names sort differently, by the
   server's collation.
 - **Dump and restore** ran without an error, and the restored table answered the same number of hits. `db snapshot` lists the column.
@@ -297,52 +297,17 @@ collection becomes an `IN` list; `migrations.mdx` the stream in its table; `reso
 `time-series.mdx` and `ui-packages.mdx` one link each; `reference/packages.mdx`, `reference/diagnostics.mdx`, `CHANGELOG.md`,
 `samples/Billing/README.md`, and one line in `.agents/skills/elarion/SKILL.md`.
 
-`matchedParts`, for `@swimmesberger/elarion-ui-headless`:
-
-```ts
-/** The parts of a text that a search matched, folded as the server folds them. It answers pieces of the text, never markup. */
-export function matchedParts(text: string, typed: string): { readonly text: string; readonly match: boolean }[] {
-  // Each character of the text folded to letters and digits, with the index it came from.
-  const letters: string[] = [], from: number[] = []
-  let index = 0
-  for (const char of text) {
-    for (const c of fold(char)) { letters.push(c); from.push(index) }
-    index += char.length
-  }
-  from.push(text.length)
-  const folded = letters.join("")
-  const marked = new Array<boolean>(text.length).fill(false)
-  for (const word of fold(typed).split(" ")) {
-    if (word === "") continue
-    // As the server does: a word of one or two characters counts at the start of a word only, and an e after a, o, u is optional.
-    const pattern = new RegExp((word.length < 3 ? "(?<![^ ])" : "") + word.replace(/([aou])e?/g, "$1e?"), "g")
-    for (const match of folded.matchAll(pattern)) marked.fill(true, from[match.index]!, from[match.index + match[0].length]!)
-  }
-  const parts: { text: string; match: boolean }[] = []
-  for (let i = 0; i < text.length; i++) {
-    if (parts.length === 0 || parts.at(-1)!.match !== marked[i]) parts.push({ text: "", match: marked[i]! })
-    parts.at(-1)!.text += text[i]
-  }
-  return parts
-}
-
-const alike: Record<string, string> = { ß: "ss", ø: "o", ł: "l", đ: "d", ð: "d", ı: "i", ς: "σ", æ: "ae", œ: "oe", þ: "th" }
-
-/** As `elarion_search_text`: lower case, no accents, a space for whatever is no letter or digit. */
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .replace(/[ßøłđðıςæœþ]/g, (c) => alike[c]!).replace(/[^\p{L}\p{N}]/gu, " ")
-}
-```
-
-It marks `Müller` for `muller`, `mueller` and `müller`, and `<img src=x onerror=…>` stays text. An address typed in full is marked word by word.
+`matchedParts` is in `src/elarion-ui-headless/src/search-text.ts`. It folds the text character by character, keeps the index each folded
+letter came from, and marks what the pattern of each typed word finds. It marks `Müller` for `muller`, `mueller` and `müller`, and
+`<img src=x onerror=…>` stays text. A typed word with signs in it, such as `example.com`, is matched as a whole, as on the server; the
+prototype split it into its words and marked more than was found.
 
 ## The Billing sample
 
 - The registration, a migration with the column on `clients`, and a second one with `pg_trgm` and the index.
 - `Modules/Clients/Handlers/SearchClients.cs`: `clients.search`, `[RequirePermission("clients", Verbs.List)]` because a hit shows nothing the
   list does not. Its rule is the account, `c.owner_id = {user.UserId}`; the page shows the resource filter in that place.
-- In slice 3 `ListClients` loses `Search`, `Prefix` and the optional filter of its declared query. It stays the unpaged list that
+- `ListClients` loses `Search`, `Prefix` and the optional filter of its declared query. It stays the unpaged list that
   `ClientLink` reads its names from.
 - `ClientBookingTargets.SearchAsync` uses the same statement with the limit it is given.
 - `ClientField` searches `clients.search`; `ClientsTable` lists it with a search field over `useListSearch`, an `Input` and the marks. Both say
@@ -384,9 +349,10 @@ which contains pgvector.
 4. **Vector columns** (FR-020 to FR-025): the resolver, the reload of types, the diagnostic. It needs none of the others.
 5. **Texts and meaning** (FR-030 to FR-033, FR-035): that part of the page and its tests. It needs slice 4.
 6. **Several kinds** (FR-034): `invoices.search`, one provider each from Clients and Invoicing, a field in Billing's shell. It needs the payload
-   of ADR-0317, point 10, and FR-028 of spec 0164 (`search(text, context)`).
+   of ADR-0317, point 10, and FR-028 of spec 0164 (`search(text, context)`), and neither is built. Until then the page says how several
+   kinds are searched and shows no provider.
 
-Slices 1 to 5 wait for no other design.
+Slices 1 to 5 waited for no other design.
 
 ## What it shares with other designs
 

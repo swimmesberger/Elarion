@@ -491,7 +491,9 @@ TimeTracking/Migrations/V2__add_billable.sql
 - **In module order, the application last.** Streams run in the modules' dependency order, ties by name, one
   stream after another, never interleaved. A module that reads another module's
   [read surface](/docs/concepts/modules#reading-across-modules) depends on it too (`MigrationStream.DependsOn`), so
-  a view over another module's view is created after it; the application's own steps run after every module's. Every stream is
+  a view over another module's view is created after it; the application's own steps run after every module's. A stream with
+  `RunsFirst` comes before all of them: it creates what any migration may use, as the function of
+  [search](/docs/capabilities/search#the-column-and-the-handler) is. Every stream is
   read and validated before any step runs; a failing step stops the run, and the streams before it stay complete.
 - **On the application's one connection, under one lock.** A module's handler and the application's share
   transactions, and one migration lock serializes everything.
@@ -547,6 +549,7 @@ their packages are referenced and the host names its database; the others are ho
 | `AddElarionPostgreSqlWebDav()` | `Elarion.WebDav` | `elarion_webdav_schema_history` | `elarion_dav_collections`, `elarion_dav_objects`, `elarion_dav_changes` |
 | `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
 | `AddElarionPostgreSqlStagedUploads()` | `Elarion.Blobs.StagedUploads` | `elarion_staged_uploads_schema_history` | `staged_uploads`, and the foreign key of its content rows on `blob_contents`; runs after `Elarion.Blobs` |
+| `AddElarionPostgreSqlSearch()` | `Elarion.Search`, before every other stream | `elarion_search_schema_history` | none: the function `elarion_search_text` ([Search](/docs/capabilities/search)) |
 | `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |

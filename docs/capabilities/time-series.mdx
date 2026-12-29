@@ -359,8 +359,8 @@ per *batch* (not per sample) keeps the browser tier light no matter the ingest r
 TimescaleDB comfortably holds far more data than the 1–10 node tier Elarion targets ever produces, so
 outgrowing it is rare. If a workload genuinely needs a dedicated time-series cluster, that is an
 infrastructure decision above the framework — the table, handlers, and events here stay; only the
-storage SQL moves. And the recipe *shape* generalizes to other extensions — pgvector, PostGIS, Apache
-AGE — see [PostgreSQL extensions](/docs/capabilities/postgres-extensions).
+storage SQL moves. And the recipe *shape* generalizes to other extensions —
+[pgvector](/docs/capabilities/search#texts-and-meaning), PostGIS, Apache AGE — see [PostgreSQL extensions](/docs/capabilities/postgres-extensions).
 
 ## A runnable sample
 

@@ -3,7 +3,7 @@
   <!-- The Native AOT check of the packages no sample uses: the PostgreSQL blob store and its endpoints, app passwords with
        service accounts and their schemes, devices and theirs, the client event a page follows them with, a durable object with
        an alarm, the job store, proxy identity, the accounts of ASP.NET Core Identity on the SQL session, the key ring in the database,
-       and the queues and journals, which carry the devices' events, together in one
+       the queues and journals, which carry the devices' events, and a search column and a vector column, together in one
        host as an application composes them. CI
        publishes it, fails on a trimming or AOT warning, and runs aot-smoke.sh against the binary and a PostgreSQL. It is no
        sample: it shows nobody how to build an application, it proves that these packages work in a native one. -->

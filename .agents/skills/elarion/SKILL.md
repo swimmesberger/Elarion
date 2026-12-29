@@ -1030,6 +1030,7 @@ High-value pages (`<path>` in the URLs above):
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
 | SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
+| A search field, search by meaning, vectors (`SearchPageAsync`; not full-text search, not a search engine) | `capabilities/search` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
 | Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |

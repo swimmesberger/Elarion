@@ -14,8 +14,8 @@ internal sealed record PlannedStreamDefinition(
 }
 
 /// <summary>
-/// The streams of a plan, checked and in run order (ADR-0143): the declared streams in dependency order, ties by
-/// ordinal name, then the application's stream. Decides which stream a step belongs to.
+/// The streams of a plan, checked and in run order (ADR-0143): the streams that run first (ADR-0319), then the other
+/// declared ones, each group in dependency order, ties by ordinal name, then the application's stream. Decides which stream a step belongs to.
 /// </summary>
 internal sealed class MigrationStreamSet {
     private readonly Dictionary<string, PlannedStreamDefinition> _byName;
@@ -179,8 +179,16 @@ internal sealed class MigrationStreamSet {
         }
     }
 
+    // Those that run first, then the others. A dependency across the two groups needs no look: it already ran, or the
+    // stream asked to run before it.
+    private static IEnumerable<MigrationStream> Order(Dictionary<string, MigrationStream> streams) {
+        var groups = streams.Values.ToLookup(static stream => stream.RunsFirst);
+        return OrderByDependency(groups[true]).Concat(OrderByDependency(groups[false]));
+    }
+
     // Dependency order, ties by ordinal name; a cycle runs its members by name, starting with the first not yet run.
-    private static List<MigrationStream> Order(Dictionary<string, MigrationStream> streams) {
+    private static List<MigrationStream> OrderByDependency(IEnumerable<MigrationStream> group) {
+        var streams = group.ToDictionary(static stream => stream.Name, StringComparer.Ordinal);
         var remaining = new SortedDictionary<string, MigrationStream>(streams, StringComparer.Ordinal);
         var done = new HashSet<string>(StringComparer.Ordinal);
         var ordered = new List<MigrationStream>(streams.Count);

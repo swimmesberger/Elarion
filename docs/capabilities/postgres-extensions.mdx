@@ -15,10 +15,11 @@ not scale-out
 That posture has a corollary in both directions:
 
 - **Recipes may assume extensions.** The [time-series recipe](/docs/capabilities/time-series) freely
-  assumes TimescaleDB; a vector-search recipe would assume pgvector the same way.
+  assumes TimescaleDB, and the [search by meaning](/docs/capabilities/search#texts-and-meaning) assumes pgvector the same way.
 - **Packages may not.** There is deliberately no `Elarion.TimeSeries` package, and no Elarion package
   silently requires an extension. Every Elarion package keeps working on a stock `postgres` image; an
-  extension is always a *recipe's* documented prerequisite.
+  extension is always a *recipe's* documented prerequisite. An option may ask for one that comes with PostgreSQL itself, as
+  [similar words](/docs/capabilities/search#a-larger-table-and-similar-words) do for `pg_trgm`, and then fails by name without it.
 
 The one real friction is the server image, so that is what this page covers.
 
@@ -64,6 +65,10 @@ migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
 
 </Tab>
 </DataAccessTabs>
+
+A host can use a type of the extension as soon as its own migration created it: after the migrations at start the data source reads the
+database's types again ([Types a migration creates](/docs/capabilities/migrations#types-a-migration-creates)). The SQL tier maps
+[pgvector's columns](/docs/capabilities/sql-mapping#types-only-postgresql-has) as `float[]`, without a further package.
 
 ## Combining extensions
 
@@ -128,5 +133,6 @@ Whatever the workload, the recipe structure repeats: the record or entity and it
 extension-specific column or conversion, queries use the extension's operators through raw SQL or a
 provider plugin, and the surrounding Elarion machinery (handlers, paging, jobs, events) neither knows
 nor cares. The worked example is the [time-series recipe](/docs/capabilities/time-series) —
-TimescaleDB composed with bulk insert, keyset paging, scheduled retention, and client events; pgvector
-for similarity search or PostGIS for geospatial follow the same shape.
+TimescaleDB composed with bulk insert, keyset paging, scheduled retention, and client events.
+[Search by meaning](/docs/capabilities/search#texts-and-meaning) does it with pgvector, a job and one statement; PostGIS for
+geospatial follows the same shape.

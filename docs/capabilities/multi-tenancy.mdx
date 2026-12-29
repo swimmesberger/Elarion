@@ -290,7 +290,8 @@ var open = await db.QueryAsync<Contact>(
 
 The build warns with `ELSQL068` when a fixed-text statement, a row record's included, reads or writes a scoped table
 and never names its tenant column; work in the system scope suppresses it on its member with
-`[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]`. It warns with `ELSQL067` when a `[SqlUnique]` of a
+`[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]`. It says nothing about a statement that is put together when it
+runs, such as a [search](/docs/capabilities/search#permissions-and-tenants): name the tenant there yourself. It warns with `ELSQL067` when a `[SqlUnique]` of a
 scoped record maps a constraint without the tenant column: a value one tenant holds would be taken in every tenant.
 
 An integration event records the tenant it was published in, and the [durable bus](/docs/capabilities/events/backends)
