@@ -20,10 +20,9 @@ namespace Billing.Application.Modules.Invoicing.Objects;
 /// undone. Nothing is in memory between calls and nothing has to be kept alive.
 /// </para>
 /// <para>
-/// <b>Why not an actor.</b> An actor keeps its state in memory and writes a snapshot in a commit of its own, so the count
-/// could be ahead of, or behind, the invoices' status after a crash. That is right for live values that may be lost, such
-/// as the quotes the LiveQuotes sample keeps in its <c>StockQuoteActor</c>, and wrong for a decision the application owes
-/// somebody.
+/// <b>Why not an actor.</b> An actor is the memory of one process: each node would count for itself, and a restart would
+/// begin at zero. That is right for live values that may be lost, such as the quotes the LiveQuotes sample keeps in its
+/// <c>StockQuoteActor</c>, and wrong for a decision the application owes somebody.
 /// </para>
 /// <para>
 /// <b>Why not the workflow.</b> <see cref="Workflows.InvoiceDunning"/> is the process of one invoice over weeks: remind,

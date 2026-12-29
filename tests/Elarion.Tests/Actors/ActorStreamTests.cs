@@ -40,18 +40,50 @@ public sealed class ActorStreamTests {
     }
 
     [Fact]
-    public async Task StreamMethod_ResumesAfterASequence() {
+    public async Task StreamMethod_ResumesAfterAPosition() {
         await using var provider = CreateProvider();
         var ticker = provider.GetRequiredService<IActorSystem>().Get<ITicker>("ELN");
 
         for (var i = 1; i <= 5; i++) await ticker.Apply(i, TestToken);
 
+        var latest = await FirstAsync(ticker);
         await ticker.Close(TestToken);
 
         var observed = new List<long>();
-        await foreach (var item in ticker.Watch(3, TestToken).WithCancellation(TestToken)) observed.Add(item.Sequence);
+        await foreach (var item in ticker.Watch(latest.Position with { Sequence = 3 }, TestToken).WithCancellation(TestToken))
+            observed.Add(item.Sequence);
 
         observed.Should().Equal(4, 5);
+    }
+
+    [Fact]
+    public async Task StreamMethod_WithAPositionOfAnotherActivation_GreetsAsANewReader() {
+        // Two providers stand for two nodes, or for one before and after a restart: each has an actor of its own for the key.
+        await using var before = CreateProvider();
+        await using var after = CreateProvider();
+        var old = before.GetRequiredService<IActorSystem>().Get<ITicker>("ELN");
+        var current = after.GetRequiredService<IActorSystem>().Get<ITicker>("ELN");
+        for (var i = 1; i <= 5; i++) await old.Apply(i, TestToken);
+        await current.Apply(17, TestToken);
+        var seen = await FirstAsync(old);
+
+        var observed = new List<StreamItem<int>>();
+        await foreach (var item in current.Watch(seen.Position, TestToken).WithCancellation(TestToken)) {
+            observed.Add(item);
+            if (observed.Count == 1) {
+                await current.Apply(18, TestToken);
+                await current.Close(TestToken);
+            }
+        }
+
+        observed.Select(static i => i.Value).Should().Equal(17, 18);
+        observed[0].Position.Hub.Should().NotBe(seen.Position.Hub);
+    }
+
+    private static async Task<StreamItem<int>> FirstAsync(ITicker ticker) {
+        await foreach (var item in ticker.Watch(null, TestToken).WithCancellation(TestToken)) return item;
+
+        throw new InvalidOperationException("The stream ended before its first element.");
     }
 
     [Fact]
@@ -157,7 +189,7 @@ public sealed class ActorStreamTests {
     public interface ITicker : IActorFacade<string> {
         Task Apply(int value, CancellationToken cancellationToken = default);
         Task Close(CancellationToken cancellationToken = default);
-        IAsyncEnumerable<StreamItem<int>> Watch(long? resumeAfter, CancellationToken cancellationToken = default);
+        IAsyncEnumerable<StreamItem<int>> Watch(StreamPosition? resumeAfter, CancellationToken cancellationToken = default);
     }
 
     public sealed class TickerActor(DeactivationCounter? deactivations = null) : IActorLifecycle {
@@ -182,8 +214,8 @@ public sealed class ActorStreamTests {
             return Task.CompletedTask;
         }
 
-        public IAsyncEnumerable<StreamItem<int>> Watch(long? resumeAfter) {
-            return _hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfterSequence = resumeAfter });
+        public IAsyncEnumerable<StreamItem<int>> Watch(StreamPosition? resumeAfter) {
+            return _hub.SubscribeSequenced(new StreamSubscribeOptions { ResumeAfter = resumeAfter });
         }
     }
 
@@ -199,7 +231,7 @@ public sealed class ActorStreamTests {
         }
 
         public IAsyncEnumerable<StreamItem<int>>
-            Watch(long? resumeAfter, CancellationToken cancellationToken = default) {
+            Watch(StreamPosition? resumeAfter, CancellationToken cancellationToken = default) {
             return ActorStreams.Defer<StreamItem<int>>(
                 elarionAttachToken => handle.InvokeAsync(new WatchItem(resumeAfter), elarionAttachToken),
                 cancellationToken);
@@ -225,7 +257,7 @@ public sealed class ActorStreamTests {
             }
         }
 
-        private sealed class WatchItem(long? resumeAfter)
+        private sealed class WatchItem(StreamPosition? resumeAfter)
             : ActorWorkItem<TickerActor, IAsyncEnumerable<StreamItem<int>>> {
             public override string MethodName => "Watch";
 

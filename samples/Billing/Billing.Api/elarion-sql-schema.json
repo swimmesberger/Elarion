@@ -26,6 +26,17 @@
       ]
     },
     {
+      "name": "Elarion.DataProtection",
+      "history": "elarion_data_protection_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "KeyRingTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.DurableObjects",
       "history": "elarion_durable_objects_schema_history",
       "steps": [
@@ -59,6 +70,17 @@
       ]
     },
     {
+      "name": "Elarion.Mail",
+      "history": "elarion_mail_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "MailTablesMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Queues",
       "history": "elarion_queues_schema_history",
       "steps": [
@@ -71,6 +93,22 @@
           "kind": "code",
           "version": "2",
           "name": "QueueExpiryMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "QueueKeysMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Webhooks",
+      "history": "elarion_webhooks_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "WebhookTablesMigration"
         }
       ]
     },
@@ -143,6 +181,12 @@
           "version": "20261220090300",
           "name": "V20261220090300__invoice_exports.sql",
           "checksum": "b3aa6316bd168437bf791b734058f73d33ee2156a2d11881c2848c711122791a"
+        },
+        {
+          "kind": "sql",
+          "version": "20261228100000",
+          "name": "V20261228100000__invoice_mails.sql",
+          "checksum": "32b466d78bdc9428ff9dcd36392d33ca3d596359b24579f1ca16d91b0e0059f5"
         },
         {
           "kind": "sql",
@@ -1112,6 +1156,329 @@
     },
     {
       "schema": "public",
+      "name": "elarion_key_ring",
+      "stream": "Elarion.DataProtection",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "master_key_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "application_name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "bytea",
+          "nullable": false
+        },
+        {
+          "name": "stored_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "name",
+        "master_key_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_key_ring",
+          "columns": [
+            "name",
+            "master_key_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_mail_attachments",
+      "stream": "Elarion.Mail",
+      "columns": [
+        {
+          "name": "mail_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "position",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "file_name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "content_type",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "content_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "size",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "sha256",
+          "type": "bpchar",
+          "nullable": false
+        },
+        {
+          "name": "content",
+          "type": "bytea",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "mail_id",
+        "position"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_mail_attachments",
+          "columns": [
+            "mail_id",
+            "position"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_mails",
+      "stream": "Elarion.Mail",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "recipient",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "sender",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "reply_to",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "subject",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "text",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "html",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "protected_content",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "confidential",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "unsubscribe",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "once_key",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "again_of",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "service",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "service_address",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "service_account",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "service_mail_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "in_doubt_since",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "failure_code",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "failure_message",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "follow_ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "follow_problem",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "complained_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "trace_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "accepted_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_mails",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_mails_again_of",
+          "columns": [
+            "again_of"
+          ],
+          "partial": true
+        },
+        {
+          "name": "ux_elarion_mails_once_key",
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_queue_keys",
+      "stream": "Elarion.Queues",
+      "columns": [
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "held_until",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "hold_reason",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "queue",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_queue_keys",
+          "columns": [
+            "queue",
+            "key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "elarion_queue_messages",
       "stream": "Elarion.Queues",
       "columns": [
@@ -1355,6 +1722,261 @@
       "uniqueConstraints": [
         {
           "name": "pk_elarion_queue_workers",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_deliveries",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "event_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "attempts",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "last_attempt_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "last_status",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "last_problem",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "last_duration_ms",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "delivered_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "replays",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueKeys": [
+        [
+          "event_id",
+          "endpoint_id"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_deliveries",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_webhook_deliveries_event",
+          "columns": [
+            "event_id",
+            "endpoint_id"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_endpoints",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "url",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "event_types",
+          "type": "_text",
+          "nullable": false
+        },
+        {
+          "name": "secret",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "previous_secret",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "previous_until",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state_reason",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "state_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "failing_since",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "last_failure_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "failures",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "last_success_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_endpoints",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_webhook_events",
+      "stream": "Elarion.Webhooks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "type",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "trace_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_webhook_events",
           "columns": [
             "id"
           ],
@@ -1703,41 +2325,6 @@
     },
     {
       "schema": "public",
-      "name": "invoice_reminders",
-      "columns": [
-        {
-          "name": "invoice_id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "number",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "sent_at",
-          "type": "timestamptz",
-          "nullable": false
-        }
-      ],
-      "primaryKey": [
-        "invoice_id",
-        "number"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "invoice_reminders_pkey",
-          "columns": [
-            "invoice_id",
-            "number"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
       "name": "invoices",
       "columns": [
         {
@@ -1793,6 +2380,11 @@
         {
           "name": "overdue_notice_sent_at",
           "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "mail_id",
+          "type": "uuid",
           "nullable": true
         }
       ],
@@ -2325,7 +2917,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices\nWHERE client_id = @p0 AND created_at >= @p1 AND created_at < @p2 AND id > @p3\nORDER BY id\nLIMIT @p4",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id\nFROM invoices\nWHERE client_id = @p0 AND created_at >= @p1 AND created_at < @p2 AND id > @p3\nORDER BY id\nLIMIT @p4",
       "parameters": [
         "uuid",
         "timestamptz",
@@ -2410,11 +3002,18 @@
           "nullable": true,
           "table": "public.invoices",
           "column": "overdue_notice_sent_at"
+        },
+        {
+          "name": "mail_id",
+          "type": "uuid",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "mail_id"
         }
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id\nFROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
       "parameters": [
         "text"
       ],
@@ -2495,11 +3094,18 @@
           "nullable": true,
           "table": "public.invoices",
           "column": "overdue_notice_sent_at"
+        },
+        {
+          "name": "mail_id",
+          "type": "uuid",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "mail_id"
         }
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at, mail_id\nFROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
       "parameters": [
         "text",
         "date"
@@ -2581,6 +3187,13 @@
           "nullable": true,
           "table": "public.invoices",
           "column": "overdue_notice_sent_at"
+        },
+        {
+          "name": "mail_id",
+          "type": "uuid",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "mail_id"
         }
       ]
     },

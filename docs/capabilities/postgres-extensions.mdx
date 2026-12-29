@@ -49,25 +49,12 @@ var container = new PostgreSqlBuilder()
 
 Activation is schema, so it belongs in the same migration history as everything else:
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```sql title="Migrations/V20260713090000__timescaledb.sql"
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 ```
 
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-migrationBuilder.Sql("CREATE EXTENSION IF NOT EXISTS timescaledb;");
-```
-
-</Tab>
-</DataAccessTabs>
-
 A host can use a type of the extension as soon as its own migration created it: after the migrations at start the data source reads the
-database's types again ([Types a migration creates](/docs/capabilities/migrations#types-a-migration-creates)). The SQL tier maps
+database's types again ([Types a migration creates](/docs/capabilities/migrations#types-a-migration-creates)). A SQL record maps
 [pgvector's columns](/docs/capabilities/sql-mapping#types-only-postgresql-has) as `float[]`, without a further package.
 
 ## Combining extensions

@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted (2026-12-27)
 - Date: 2026-12-27
+- Amended by: [ADR-0309](0309-an-actor-is-live-memory-of-one-process.md) (no home "stays right for a client with state of its
+  own": that state is rows, or the memory of the node with the connection)
 - Amends: [ADR-0053](0053-bidirectional-client-connections.md), "node-local port, home-routed composition";
   [ADR-0280](0280-a-device-is-told-by-rows-over-one-address.md), points 1 and 4
 - Related: [spec 0133](../../specs/0133-client-calls.md), [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md)

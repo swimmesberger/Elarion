@@ -21,7 +21,8 @@ The rules for everything under `tests/`. This file is their source; `AGENTS.md` 
   bytes: the runtime charges occasional one-off work (tiering, GC bookkeeping) to the measuring thread.
 - Generator changes require generator tests, inspectable deterministic output, and the incremental cache test
   described above. Run the affected generator suite after each change.
-- Test database behavior against **real PostgreSQL through Testcontainers**, never EF Core InMemory. InMemory
+- Test database behavior against **real PostgreSQL through Testcontainers**, on the SQL session first; a kept feature of
+  the EF Core adapter (ADR-0303) is tested on a context that is on the session. Never use EF Core InMemory: it
   diverges from PostgreSQL semantics and produces false confidence. Use Docker-gated fixtures: start a real
   container when Docker is available and **skip**, rather than fail, when it is not. Tag integration tests
   `[Trait("Category", "Integration")]`. `Microsoft.EntityFrameworkCore.InMemory` is deliberately absent from

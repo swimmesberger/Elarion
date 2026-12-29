@@ -90,6 +90,19 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
     }
 
     [Fact]
+    public void Spec0152_FR021_ATableExcludedFromTheMigrations_IsComparedInTheColumnsTheModelMaps() {
+        // The customers are somebody else's table, of which the context maps the key and one column.
+        using var context = new BorrowingDbContext(
+            new DbContextOptionsBuilder<BorrowingDbContext>().UseNpgsql(Unreachable).Options);
+
+        EntityFrameworkSchemaDrift.Compare(context, ShopSnapshot()).Should().BeEmpty();
+
+        var renamed = ShopSnapshot(customers: columns => [.. columns.Select(c => c.Name == "Name" ? c with { Name = "FullName" } : c)]);
+        Messages(EntityFrameworkSchemaDrift.Compare(context, renamed)).Should().Equal(
+            "column public.shop_customers.\"Name\" of BorrowingDbContext is missing from the snapshot.");
+    }
+
+    [Fact]
     public void ATableOnlyOneSideKnows_IsANote_NotADifference() {
         // The SQL tier's own table is in the snapshot alone; shop_orders moved off the plan and the model still maps it.
         var snapshot = ShopSnapshot() with {
@@ -406,6 +419,23 @@ public sealed class DriftedShopDbContext(DbContextOptions<DriftedShopDbContext> 
             order.HasOne<ShopCustomer>().WithMany().HasForeignKey(o => o.CustomerId);
         });
     }
+}
+
+/// <summary>A context that reads the name of a customer whose table another part of the application keeps.</summary>
+public sealed class BorrowingDbContext(DbContextOptions<BorrowingDbContext> options) : DbContext(options) {
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<BorrowedCustomer>(customer => {
+            customer.ToTable("shop_customers", static table => table.ExcludeFromMigrations());
+            customer.Property(c => c.Name).HasMaxLength(200);
+        });
+    }
+}
+
+/// <summary>What <see cref="BorrowingDbContext"/> needs of a customer.</summary>
+public sealed class BorrowedCustomer {
+    public Guid Id { get; init; }
+
+    public required string Name { get; init; }
 }
 
 /// <summary>A table as EF Core names it on Npgsql: a PascalCase table in a PascalCase schema, quoted wherever it is written.</summary>

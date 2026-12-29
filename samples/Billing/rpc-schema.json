@@ -1050,8 +1050,20 @@
       "result": {
         "type": "object",
         "properties": {
-          "status": {
-            "type": "string"
+          "mail": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured",
+              null
+            ]
           },
           "sentAt": {
             "type": [
@@ -1060,10 +1072,7 @@
             ],
             "format": "date-time"
           }
-        },
-        "required": [
-          "status"
-        ]
+        }
       },
       "module": "Invoicing",
       "errors": {
@@ -3378,6 +3387,785 @@
         ]
       }
     },
+    "mail.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mail\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "wasCancelled": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          }
+        },
+        "required": [
+          "wasCancelled",
+          "state"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.cancel"
+        ]
+      }
+    },
+    "mail.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mail\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "mail": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Accepted",
+                  "Sent",
+                  "Delivered",
+                  "Bounced",
+                  "Failed",
+                  "Expired",
+                  "Uncertain",
+                  "Cancelled",
+                  "Captured"
+                ]
+              },
+              "recipient": {
+                "type": "string"
+              },
+              "subject": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "confidential": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "acceptedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "complainedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "failureCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "failureMessage": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "until": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "attempts": {
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ofAccount": {
+                    "type": "boolean"
+                  },
+                  "inDoubtSince": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "until",
+                  "attempts",
+                  "ofAccount"
+                ]
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "recipient",
+              "confidential",
+              "createdAt",
+              "expiresAt"
+            ]
+          },
+          "sender": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replyTo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "html": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "contentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isDeleted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "fileName",
+                "contentType",
+                "size",
+                "sha256",
+                "isDeleted"
+              ]
+            }
+          },
+          "unsubscribe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onceKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "againOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sentAgainAs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "service": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "serviceAccount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceMailId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isFollowed": {
+            "type": "boolean"
+          },
+          "followProblem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canBeSentAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mail",
+          "files",
+          "isFollowed",
+          "canBeSentAgain"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "mail.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Accepted",
+                  "Sent",
+                  "Delivered",
+                  "Bounced",
+                  "Failed",
+                  "Expired",
+                  "Uncertain",
+                  "Cancelled",
+                  "Captured",
+                  null
+                ],
+                "description": "The mails in one state, such as Failed or Uncertain."
+              },
+              "recipient": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The mails to one address."
+              },
+              "createdFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The mails enqueued at or after this time."
+              },
+              "createdBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The mails enqueued before this time."
+              }
+            },
+            "description": "Which mails; leave it out for every mail."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many mails a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Accepted",
+                    "Sent",
+                    "Delivered",
+                    "Bounced",
+                    "Failed",
+                    "Expired",
+                    "Uncertain",
+                    "Cancelled",
+                    "Captured"
+                  ]
+                },
+                "recipient": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidential": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "acceptedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "complainedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failureCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failureMessage": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wait": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "until": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ofAccount": {
+                      "type": "boolean"
+                    },
+                    "inDoubtSince": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "until",
+                    "attempts",
+                    "ofAccount"
+                  ]
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "recipient",
+                "confidential",
+                "createdAt",
+                "expiresAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.malformed_cursor": {
+          "kind": "validation"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "mail.sendAgain": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of a mail that is Failed, Expired or Bounced."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "Added",
+              "AlreadyEnqueued"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "outcome"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.content_gone": {
+          "kind": "business_rule"
+        },
+        "mail.invalid_account": {
+          "kind": "business_rule"
+        },
+        "mail.no_account": {
+          "kind": "business_rule"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.not_undelivered": {
+          "kind": "business_rule"
+        },
+        "mail.receipt_unknown": {
+          "kind": "business_rule"
+        },
+        "mail.sent_meanwhile": {
+          "kind": "business_rule"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "mail.uncertain": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.sendAgain"
+        ]
+      }
+    },
+    "mail.settle": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of a mail that is Uncertain."
+          },
+          "wasSent": {
+            "type": "boolean",
+            "description": "Whether the mail was sent, as the mail service\u0027s own list or the recipient says."
+          }
+        },
+        "required": [
+          "id",
+          "wasSent"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "Waiting",
+              "Accepted",
+              "Sent",
+              "Delivered",
+              "Bounced",
+              "Failed",
+              "Expired",
+              "Uncertain",
+              "Cancelled",
+              "Captured"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "module": "Mail",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mail.not_found": {
+          "kind": "not_found"
+        },
+        "mail.not_uncertain": {
+          "kind": "business_rule"
+        },
+        "mail.tenant_required": {
+          "kind": "business_rule"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mail.settle"
+        ]
+      }
+    },
     "receipts.get": {
       "params": {
         "type": "object",
@@ -4174,6 +4962,1841 @@
         "authenticated": true,
         "permissions": [
           "timeTracking.searchTargets"
+        ]
+      },
+      "readOnly": true
+    },
+    "webhooks.deliveries.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The delivery\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "delivery": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "endpointId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventType": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Delivered",
+                  "Failed",
+                  "Skipped"
+                ]
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "replays": {
+                "type": "integer"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastAttemptAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastStatus": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastProblem": {
+                "enum": [
+                  "Address",
+                  "Connection",
+                  "Certificate",
+                  "Time",
+                  null
+                ]
+              },
+              "lastDurationMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "nextAttemptAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deliveredAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "eventId",
+              "endpointId",
+              "eventType",
+              "state",
+              "attempts",
+              "replays",
+              "createdAt"
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isBodyHidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "delivery",
+          "isBodyHidden"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.delivery_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.deliveries.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "webhooks.deliveries.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "endpointId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The deliveries to one endpoint, by its id."
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Delivered",
+                  "Failed",
+                  "Skipped",
+                  null
+                ],
+                "description": "The deliveries in one state: Waiting, Delivered, Failed or Skipped."
+              },
+              "eventType": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The deliveries of one event type, by its name."
+              },
+              "createdFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The deliveries of events published at or after this time."
+              },
+              "createdBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The deliveries of events published before this time."
+              }
+            },
+            "description": "Which deliveries; leave it out for all of them."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many deliveries a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "eventId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "endpointId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "eventType": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Delivered",
+                    "Failed",
+                    "Skipped"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "replays": {
+                  "type": "integer"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastAttemptAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastStatus": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastProblem": {
+                  "enum": [
+                    "Address",
+                    "Connection",
+                    "Certificate",
+                    "Time",
+                    null
+                  ]
+                },
+                "lastDurationMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "nextAttemptAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "deliveredAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "eventId",
+                "endpointId",
+                "eventType",
+                "state",
+                "attempts",
+                "replays",
+                "createdAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.malformed_cursor": {
+          "kind": "validation"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.deliveries.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "webhooks.deliveries.replay": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The delivery\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "wasStarted": {
+            "type": "boolean"
+          },
+          "delivery": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "endpointId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventType": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Delivered",
+                  "Failed",
+                  "Skipped"
+                ]
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "replays": {
+                "type": "integer"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastAttemptAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastStatus": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastProblem": {
+                "enum": [
+                  "Address",
+                  "Connection",
+                  "Certificate",
+                  "Time",
+                  null
+                ]
+              },
+              "lastDurationMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "nextAttemptAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deliveredAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "eventId",
+              "endpointId",
+              "eventType",
+              "state",
+              "attempts",
+              "replays",
+              "createdAt"
+            ]
+          }
+        },
+        "required": [
+          "wasStarted",
+          "delivery"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.delivery_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.endpoint_off": {
+          "kind": "business_rule"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.event_type_gone": {
+          "kind": "business_rule"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.deliveries.replay"
+        ]
+      }
+    },
+    "webhooks.endpoints.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Where its events go: https, on port 443, with the name of a server and no address."
+          },
+          "description": {
+            "type": "string",
+            "description": "What a person calls it, in at most 200 characters."
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the event types it gets, from webhooks.eventTypes.list."
+          }
+        },
+        "required": [
+          "url",
+          "description",
+          "eventTypes"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "url": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "eventTypes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "state": {
+                "enum": [
+                  "Enabled",
+                  "Disabled"
+                ]
+              },
+              "disabledReason": {
+                "enum": [
+                  "Person",
+                  "Gone",
+                  "Failing",
+                  null
+                ]
+              },
+              "stateAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "failingSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastSuccessAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "restsUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "restReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "previousSecretUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "description",
+              "eventTypes",
+              "state",
+              "stateAt",
+              "createdAt"
+            ]
+          },
+          "secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "secret"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.address": {
+          "kind": "validation"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.invalid_description": {
+          "kind": "validation"
+        },
+        "webhooks.invalid_event_type": {
+          "kind": "validation"
+        },
+        "webhooks.invalid_url": {
+          "kind": "validation"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        },
+        "webhooks.too_many_endpoints": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.create"
+        ]
+      }
+    },
+    "webhooks.endpoints.delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.delete"
+        ]
+      }
+    },
+    "webhooks.endpoints.disable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "Enabled",
+              "Disabled"
+            ]
+          },
+          "disabledReason": {
+            "enum": [
+              "Person",
+              "Gone",
+              "Failing",
+              null
+            ]
+          },
+          "stateAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restsUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousSecretUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "eventTypes",
+          "state",
+          "stateAt",
+          "createdAt"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.disable"
+        ]
+      }
+    },
+    "webhooks.endpoints.enable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "Enabled",
+              "Disabled"
+            ]
+          },
+          "disabledReason": {
+            "enum": [
+              "Person",
+              "Gone",
+              "Failing",
+              null
+            ]
+          },
+          "stateAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restsUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousSecretUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "eventTypes",
+          "state",
+          "stateAt",
+          "createdAt"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "concurrency.webhook_endpoint": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.event_type_gone": {
+          "kind": "business_rule"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.enable"
+        ]
+      }
+    },
+    "webhooks.endpoints.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "Enabled",
+              "Disabled"
+            ]
+          },
+          "disabledReason": {
+            "enum": [
+              "Person",
+              "Gone",
+              "Failing",
+              null
+            ]
+          },
+          "stateAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restsUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousSecretUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "eventTypes",
+          "state",
+          "stateAt",
+          "createdAt"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "webhooks.endpoints.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many endpoints a page holds: 100 unless set, which is the most."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "eventTypes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "state": {
+                  "enum": [
+                    "Enabled",
+                    "Disabled"
+                  ]
+                },
+                "disabledReason": {
+                  "enum": [
+                    "Person",
+                    "Gone",
+                    "Failing",
+                    null
+                  ]
+                },
+                "stateAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "failingSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastSuccessAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "restsUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "restReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "previousSecretUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "url",
+                "description",
+                "eventTypes",
+                "state",
+                "stateAt",
+                "createdAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.malformed_cursor": {
+          "kind": "validation"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "webhooks.endpoints.replay": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when: the events published at or after this time that never arrived are sent again."
+          }
+        },
+        "required": [
+          "id",
+          "since"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "remaining": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "remaining"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.endpoint_off": {
+          "kind": "business_rule"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.event_type_gone": {
+          "kind": "business_rule"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.replay"
+        ]
+      }
+    },
+    "webhooks.endpoints.rotateSecret": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "url": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "eventTypes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "state": {
+                "enum": [
+                  "Enabled",
+                  "Disabled"
+                ]
+              },
+              "disabledReason": {
+                "enum": [
+                  "Person",
+                  "Gone",
+                  "Failing",
+                  null
+                ]
+              },
+              "stateAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "failingSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastSuccessAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "restsUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "restReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "previousSecretUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "description",
+              "eventTypes",
+              "state",
+              "stateAt",
+              "createdAt"
+            ]
+          },
+          "secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "secret"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "concurrency.webhook_endpoint": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.event_type_gone": {
+          "kind": "business_rule"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.rotateSecret"
+        ]
+      }
+    },
+    "webhooks.endpoints.test": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "wasTaken": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "enum": [
+              "Address",
+              "Connection",
+              "Certificate",
+              "Time",
+              null
+            ]
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "wasTaken"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.test"
+        ]
+      }
+    },
+    "webhooks.endpoints.update": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The endpoint\u0027s id."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where its events go from now on, also those that wait: https, on port 443, with the name of a server and no address."
+          },
+          "description": {
+            "type": "string",
+            "description": "What a person calls it, in at most 200 characters."
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of all event types it gets from now on. A waiting event of another type is not sent."
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "eventTypes"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "eventTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "Enabled",
+              "Disabled"
+            ]
+          },
+          "disabledReason": {
+            "enum": [
+              "Person",
+              "Gone",
+              "Failing",
+              null
+            ]
+          },
+          "stateAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restsUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "restReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousSecretUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "eventTypes",
+          "state",
+          "stateAt",
+          "createdAt"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "concurrency.webhook_endpoint": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "webhooks.address": {
+          "kind": "validation"
+        },
+        "webhooks.endpoint_not_found": {
+          "kind": "not_found"
+        },
+        "webhooks.event_type_forbidden": {
+          "kind": "forbidden"
+        },
+        "webhooks.invalid_description": {
+          "kind": "validation"
+        },
+        "webhooks.invalid_event_type": {
+          "kind": "validation"
+        },
+        "webhooks.invalid_url": {
+          "kind": "validation"
+        },
+        "webhooks.tenant_required": {
+          "kind": "business_rule"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.endpoints.update"
+        ]
+      }
+    },
+    "webhooks.eventTypes.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "module": {
+                  "type": "string"
+                },
+                "canBeChosen": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "module",
+                "canBeChosen"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "module": "Webhooks",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "webhooks.eventTypes.list"
         ]
       },
       "readOnly": true
@@ -5020,7 +7643,13 @@
       "Jobs": {
         "features": []
       },
+      "Mail": {
+        "features": []
+      },
       "TimeTracking": {
+        "features": []
+      },
+      "Webhooks": {
         "features": []
       }
     },
@@ -5176,6 +7805,31 @@
         "verb": "runNow"
       },
       {
+        "permission": "mail.cancel",
+        "resource": "mail",
+        "verb": "cancel"
+      },
+      {
+        "permission": "mail.get",
+        "resource": "mail",
+        "verb": "get"
+      },
+      {
+        "permission": "mail.list",
+        "resource": "mail",
+        "verb": "list"
+      },
+      {
+        "permission": "mail.sendAgain",
+        "resource": "mail",
+        "verb": "sendAgain"
+      },
+      {
+        "permission": "mail.settle",
+        "resource": "mail",
+        "verb": "settle"
+      },
+      {
         "permission": "receipts.get",
         "resource": "receipts",
         "verb": "get"
@@ -5209,6 +7863,76 @@
         "permission": "timeTracking.searchTargets",
         "resource": "timeTracking",
         "verb": "searchTargets"
+      },
+      {
+        "permission": "webhooks.deliveries.get",
+        "resource": "webhooks.deliveries",
+        "verb": "get"
+      },
+      {
+        "permission": "webhooks.deliveries.list",
+        "resource": "webhooks.deliveries",
+        "verb": "list"
+      },
+      {
+        "permission": "webhooks.deliveries.replay",
+        "resource": "webhooks.deliveries",
+        "verb": "replay"
+      },
+      {
+        "permission": "webhooks.endpoints.create",
+        "resource": "webhooks.endpoints",
+        "verb": "create"
+      },
+      {
+        "permission": "webhooks.endpoints.delete",
+        "resource": "webhooks.endpoints",
+        "verb": "delete"
+      },
+      {
+        "permission": "webhooks.endpoints.disable",
+        "resource": "webhooks.endpoints",
+        "verb": "disable"
+      },
+      {
+        "permission": "webhooks.endpoints.enable",
+        "resource": "webhooks.endpoints",
+        "verb": "enable"
+      },
+      {
+        "permission": "webhooks.endpoints.get",
+        "resource": "webhooks.endpoints",
+        "verb": "get"
+      },
+      {
+        "permission": "webhooks.endpoints.list",
+        "resource": "webhooks.endpoints",
+        "verb": "list"
+      },
+      {
+        "permission": "webhooks.endpoints.replay",
+        "resource": "webhooks.endpoints",
+        "verb": "replay"
+      },
+      {
+        "permission": "webhooks.endpoints.rotateSecret",
+        "resource": "webhooks.endpoints",
+        "verb": "rotateSecret"
+      },
+      {
+        "permission": "webhooks.endpoints.test",
+        "resource": "webhooks.endpoints",
+        "verb": "test"
+      },
+      {
+        "permission": "webhooks.endpoints.update",
+        "resource": "webhooks.endpoints",
+        "verb": "update"
+      },
+      {
+        "permission": "webhooks.eventTypes.list",
+        "resource": "webhooks.eventTypes",
+        "verb": "list"
       },
       {
         "permission": "workflows.runs.acceptChange",
@@ -5293,6 +8017,31 @@
         ]
       },
       {
+        "id": "mail:operate",
+        "module": "Mail",
+        "name": "operate",
+        "label": "Operate mails",
+        "description": "Look at the mails, send one again that did not arrive, say of an uncertain one whether it was sent, and cancel one that waits.",
+        "permissions": [
+          "mail.cancel",
+          "mail.get",
+          "mail.list",
+          "mail.sendAgain",
+          "mail.settle"
+        ]
+      },
+      {
+        "id": "mail:read",
+        "module": "Mail",
+        "name": "read",
+        "label": "Look at mails",
+        "description": "List the mails of the application and read one with its text, unless it is confidential. Changes nothing.",
+        "permissions": [
+          "mail.get",
+          "mail.list"
+        ]
+      },
+      {
         "id": "timeTracking:bookTime",
         "module": "TimeTracking",
         "name": "bookTime",
@@ -5314,6 +8063,43 @@
         "permissions": [
           "timeTracking.addTask",
           "timeTracking.listTasks"
+        ]
+      },
+      {
+        "id": "webhooks:operate",
+        "module": "Webhooks",
+        "name": "operate",
+        "label": "Operate webhooks",
+        "description": "Look at the webhooks, create, change, switch, test and delete endpoints, and send events again. An endpoint gets only events whose permissions the caller has.",
+        "permissions": [
+          "webhooks.deliveries.get",
+          "webhooks.deliveries.list",
+          "webhooks.deliveries.replay",
+          "webhooks.endpoints.create",
+          "webhooks.endpoints.delete",
+          "webhooks.endpoints.disable",
+          "webhooks.endpoints.enable",
+          "webhooks.endpoints.get",
+          "webhooks.endpoints.list",
+          "webhooks.endpoints.replay",
+          "webhooks.endpoints.rotateSecret",
+          "webhooks.endpoints.test",
+          "webhooks.endpoints.update",
+          "webhooks.eventTypes.list"
+        ]
+      },
+      {
+        "id": "webhooks:read",
+        "module": "Webhooks",
+        "name": "read",
+        "label": "Look at webhooks",
+        "description": "List the event types, the endpoints and what each of them got. The content of an event needs the permissions of the event as well.",
+        "permissions": [
+          "webhooks.deliveries.get",
+          "webhooks.deliveries.list",
+          "webhooks.endpoints.get",
+          "webhooks.endpoints.list",
+          "webhooks.eventTypes.list"
         ]
       }
     ]

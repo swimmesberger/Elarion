@@ -127,11 +127,11 @@ public sealed class ClientCallGenerator : IIncrementalGenerator {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.TypeParameters.Length > 0)
             return "it is not on a record or class that can be created and has no type parameters";
         if (!DeviceKindGenerator.IsNameable(type))
-            return "its class is private or protected; make it public or internal, so the generated registration can name it";
+            return "its class is private, protected or file-local; make it public or internal, so the generated registration can name it";
         return contracts.Count switch {
             0 => "it does not implement IClientCall<TResult>, which says what the client answers",
             1 => contracts[0].TypeArguments[0] is INamedTypeSymbol result && !DeviceKindGenerator.IsNameable(result)
-                ? $"{result.Name} is private or protected; make it public or internal, so the generated registration can name it"
+                ? $"{result.Name} is private, protected or file-local; make it public or internal, so the generated registration can name it"
                 : null,
             _ => "it implements IClientCall<TResult> more than once; a call has one type of answer"
         };

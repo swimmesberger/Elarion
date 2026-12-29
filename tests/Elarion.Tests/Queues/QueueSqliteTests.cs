@@ -7,7 +7,9 @@ using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Queues;
@@ -168,7 +170,9 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
 
     [Fact]
     public async Task AMessageThatWaitedForAnotherWriter_StartsWhenItWasClaimed_NotWhenTheClaimBeganToWait() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        // It stands still, so that the message is due only once this test is the writer, however long that takes.
+        var clock = new FakeTimeProvider(new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero));
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, services => services.AddSingleton<TimeProvider>(clock));
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Script(host).Behavior = async call => {
             await gate.Task.WaitAsync(call.Token);
@@ -181,12 +185,14 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
             Guid id;
             await using (var scope = host.CreateScope()) {
                 id = (await scope.Get<IQueue<SingleMessage>>().EnqueueAsync(new SingleMessage("late", 1),
-                    new EnqueueOptions { DueAt = DateTimeOffset.UtcNow.AddMilliseconds(200) }, Ct)).Id;
+                    new EnqueueOptions { DueAt = clock.GetUtcNow().AddSeconds(1) }, Ct)).Id;
                 // The one writer of the file is this transaction while the message becomes due.
                 await using var unit = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
                 await scope.WriteBusinessRowAsync("writer", Ct);
+                clock.Advance(TimeSpan.FromSeconds(1));
                 await Task.Delay(600, Ct);
-                released = DateTimeOffset.UtcNow;
+                clock.Advance(TimeSpan.FromSeconds(1));
+                released = clock.GetUtcNow();
                 await unit.CommitAsync(Ct);
             }
 
@@ -201,6 +207,31 @@ public sealed class QueueSqliteTests(QueueSqliteFixture fixture) : IClassFixture
             gate.TrySetResult();
             await worker.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task Adr0314_AHeldKey_Waits_UntilItsHoldEnds_AndTheOthersGoOn() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        await using (var scope = host.CreateScope()) {
+            var control = scope.Get<IQueueControl>();
+            await control.HoldKeyAsync("tests.ordered", "away", DateTimeOffset.UtcNow.AddHours(1), "away", Ct);
+            await control.HoldKeyAsync("tests.ordered", "away", DateTimeOffset.UtcNow.AddMinutes(1), "shorter", Ct);
+            await control.HoldKeyAsync("tests.ordered", "soon", DateTimeOffset.UtcNow.AddMilliseconds(400), ct: Ct);
+        }
+
+        foreach (var key in new[] { "away", "soon", "here" }) await SendAsync(host, new OrderedMessage(key, 1));
+        await RunAsync(host, async () => await CountAsync(host) == 1);
+
+        Assert.Equal(["here", "soon"], Script(host).Calls.Select(static call => call.Tag));
+        await using var after = host.CreateScope();
+        Assert.Equal("away", Assert.Single(await after.Get<IQueueControl>().FindHeldKeysAsync("tests.ordered", ["away", "soon"], Ct)).Reason);
+        Assert.Equal(1, (await after.Get<IQueueControl>().ListAsync(Ct)).Single(static queue => queue.Queue == "tests.ordered").HeldKeys);
+        var worker = new QueueStoreWorker("", host.Services.GetRequiredService<IServiceScopeFactory>(),
+            await host.Services.GetRequiredService<QueueDatabase>().DialectAsync(after.Session, Ct), QueueTables.Default,
+            host.Services.GetRequiredService<QueueCatalog>(), host.Services.GetRequiredService<IOptionsMonitor<QueuesOptions>>(), TimeProvider.System,
+            host.Services.GetRequiredService<QueueHints>(), NullLogger.Instance, []);
+        Assert.Equal((1, 0), (await worker.ForgetHoldsAsync(), await worker.ForgetHoldsAsync()));
+        Assert.True(await after.Get<IQueueControl>().ResumeKeyAsync("tests.ordered", "away", Ct));
     }
 
     [Fact]

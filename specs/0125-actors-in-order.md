@@ -3,13 +3,17 @@ type: Specification
 title: "Spec 0125: actors get their events in order"
 description: "A method of an actor consumes a journal, so the entries of its key reach it one after another in the order of their commits, on the node where the actor lives."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-26T21:40:00Z }
-status: stable
+status: deprecated
 ---
 # Spec 0125: actors get their events in order
 
+> Replaced by [spec 0157](0157-actors-in-one-process.md): an actor consumes neither events nor a journal, because a delivery
+> reaches one node and each node has an actor of its own for the key. A `[ConsumeJournal]` handler that calls a durable object
+> takes the place of the method.
+
 ## Intent
 
-A method of an [actor](../docs/concepts/actors/integrations.mdx) with `[ConsumeEvent]` gets each event as a delivery of its
+A method of an [actor](../docs/concepts/actors/index.mdx) with `[ConsumeEvent]` gets each event as a delivery of its
 own. Deliveries run beside each other and are retried alone, so an order can hear that it was paid before it hears that it
 was placed. A [journal](0113-journals.md) gives its consumers the entries of a key in order, but only handlers can consume
 one. After this change a method of an actor consumes a journal with the attribute a handler uses. The actor's key is the

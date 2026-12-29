@@ -16,7 +16,7 @@ namespace Elarion.Abstractions.Pipeline;
 public enum ConcurrencyFailureKind {
     /// <summary>
     /// The row a command read was changed or removed by another command before it saved: EF Core's
-    /// <c>DbUpdateConcurrencyException</c>. On the EF tier a missing row looks the same.
+    /// <c>DbUpdateConcurrencyException</c>. In EF Core a missing row looks the same.
     /// </summary>
     StaleRow,
 

@@ -69,8 +69,7 @@ reason only where the route checks its caller itself (a webhook that verifies a 
 with `scope.SendAsync(request)` and as the application with `scope.SendAsApplicationAsync(request)`. See
 <https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts>. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
 `[McpTool("name")]` names an operation's MCP tool. New code reads and
-writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
-already uses EF Core injects its context instead, and both commit in the same transaction:
+writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers:
 
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
@@ -115,7 +114,7 @@ module that injects another module's contract depends on it; there is no `Depend
 by what they inject, and the host refuses to start when an enabled module depends on one that is switched off.
 
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
-generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
+generators write the metadata of its handlers' requests and responses, stream items, events, durable object states and
 `[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
 and classes over primitives, enums, collections and nested records are covered, closed generic ones such as
 `OffsetPage<Item>` included. Only a shape the generator does not describe (a struct, a field, extension data) needs a context under the module's namespace;
@@ -173,7 +172,7 @@ waits at its start up to a minute by itself (`elarion.WaitForDatabase(limit)`, `
 without its database).
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
-PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
+PostgreSQL idempotency/auditing stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
 `UseMcp(mcp => mcp.Module("Clients").Except("clients.purge"))`, without which a host that references the MCP package
@@ -215,7 +214,7 @@ migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
-For routes `[HttpEndpoint]` can't express (streaming, SSE, file download, third-party webhooks),
+For routes `[HttpEndpoint]` can't express (streaming, SSE, file download; not webhooks, which `[WebhookReceiver]` takes),
 the **module** declares hooks — never the host, so the routes stay module-owned and feature-gated:
 
 ```csharp
@@ -254,72 +253,60 @@ user-defined conversion from an interface type. See
 Handlers are stateless. **Default to the database for concurrency** — optimistic concurrency (version
 column), constraints, `[Idempotent]`/inbox, and jobs solve classical web-app races; most apps
 need zero actors, and an actor is never the fix for "two requests raced on a row". An actor is justified
-only when the unit of consistency is a **live in-memory thing**, in exactly three shapes: (1) it owns a
-stateful external resource that must be accessed single-flight/ordered (a TCP device session, a
-per-tenant API client, an OAuth token refresh); (2) hot, ephemeral, loss-tolerant state where DB
-round-trips are pure overhead (live telemetry/device data, presence, live progress, write-behind
-buffers — no snapshot needed); (3) a long-lived event-driven coordinator that must act exactly once
-(the snapshot + single-homing shape). Rule of thumb: if the solution sketches as a table with a version
-column, use the table. When one of those shapes fits, don't hand-roll a `Channel` + loop or a
+only when what it guards is **alive in memory**, and two uses remain: (1) it owns a live resource of this process
+(the TCP session a device opened to this node, the socket of a browser); (2) it holds hot values that may be
+lost, where a database round trip per value is pure overhead (live telemetry, presence, progress, write-behind buffers).
+State, rules and a deadline per key that must not be lost are a **durable object**; a decision after a series of events is a
+durable object the events' consumer calls. When one of the two uses fits, don't hand-roll a `Channel` + loop or a
 lock-guarded singleton — that's `Elarion.Actors`:
 
 ```csharp
 [Actor]                              // generated in every assembly that references Elarion
-public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSender email) {
-    private FulfillmentState _state;                        // plain fields, never locked
+public sealed class DeviceSessionActor(IActorContext<Guid> context, IDeviceConnection connection) {
+    private DeviceReading? _last;                           // plain fields, never locked
 
-    public async Task<Result<Unit>> Ship(ShipmentInfo info, CancellationToken ct) { ... }
+    public async Task<Result<DeviceReply>> Send(DeviceCommand command, CancellationToken ct) { ... }
 }
 
 // callers — usually an operation, which stays the way in and the authorization gate (a turn is the application's code):
-var order = actors.Get<IOrderFulfillment>(orderId);         // IActorSystem; facade is generated
-var result = await order.Ship(info, ct);                    // mailbox-serialized, no locks
+var device = actors.Get<IDeviceSession>(deviceId);          // IActorSystem; facade is generated
+var reply = await device.Send(command, ct);                 // mailbox-serialized, no locks
 ```
 
+- **An actor lives in one process** (ADR-0309). `Get` answers the actor of the process that asks, on three nodes there are
+  three for a key, and no setting changes that. Nothing warns where that is wrong: an actor that watches a mailbox or refreshes a
+  token does it once per node. A resource that allows one owner in the whole
+  application belongs to a worker that asks a role lease (`IRoleLease.IsHeld`) in every cycle and links `lease.HoldEnded` into that
+  cycle's token, so a call that hangs stops with the role; a command for that node is a
+  message or a job with `Role`. Calls to another system in order per tenant are a `[Queue(…, Key = …, InOrder = true)]`. State every node reads is a table or a durable object. One actor per key for the callers of all
+  nodes, or more memory than one node has: Orleans, Akka.NET or Proto.Actor.
+- **An actor keeps nothing.** To begin warm, load a row of your own in `IActorLifecycle.OnActivateAsync` and upsert it as
+  often as you can afford to lose, each in a scope of its own (`IServiceScopeFactory`), or through one
+  `WriteBehindBuffer<T>` for many actors.
 - The `IActorContext<TKey>` constructor parameter makes the actor **keyed** (one activation per key,
   activated on first message, passivated after ~5 min idle — in-memory state drops). No context
   parameter → process singleton.
-- **Durable state**: declare an `IActorState<TState>` constructor parameter — the snapshot loads before
-  `OnActivateAsync`, `state.State` is the in-memory copy (`null` until assigned when no snapshot exists),
-  and only explicit `state.WriteStateAsync(ct)` persists (passivation never flushes; `ClearStateAsync`
-  deletes, `RecordExists` reports — the members mirror Orleans' `IPersistentState<T>`).
-  **Design `TState` as the query contract (mandatory)**: constants, derived flags, and pure transition
-  methods live ON the record (it's shared — the actor, `IActorStateReader` queries on other instances,
-  and SQL all deserialize the same type); actor methods only apply a transition, `WriteStateAsync`, then
-  side effects (after the write — the write is the commit point). Evolve the shape with
-  optional/defaulted properties on the record, never by migrating in `OnActivateAsync`.
-  **Write cadence decides query meaning**: write-through → the reader is DB-fresh (the only cadence where
-  it's a first-class query path); periodic checkpointing → the reader is bounded-stale (warm-restart
-  mechanism, never a "live" view). Real-time views of hot in-memory state are **push** — the actor
-  publishes client events from its home and the Postgres fan-out reaches every instance's browsers —
-  never `IActorStateReader` polling. On a concurrent
-  snapshot change the stale activation passivates and the turn transparently re-runs once on the
-  reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are
-  at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
-  `Elarion.Actors.PostgreSql` (the host's `builder.AddElarion(…)` registers the store when it names PostgreSQL) and
-  register `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
-  without EF Core); `TState`'s JSON metadata is generated with the module's, like every contract type. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
-  remains the escape hatch for storage the seam doesn't fit.
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
   module-scoped like handlers — outside a module they warn (ELACT003) and are not registered.
-- **Events into an actor**: `[ConsumeEvent]` on a public method that takes one integration event; the event's property of the
-  key type, or `[ActorKey(nameof(Event.Prop))]`, picks the actor. Each event is delivered on its own, in no order. When the
-  order matters, the event derives from a type with `[Journal("orders", Key = nameof(OrderId))]` and the method has
-  `[ConsumeJournal("name")]` instead: the actor of that key gets its entries one after another. Return
-  `Task<Result>` to answer an error; a turn may run again after a crash. See
-  <https://elarion.wimmesberger.dev/docs/concepts/actors/integrations>.
+- **An actor consumes no event** (ELACT014): a delivery reaches one node, and each node has an actor of its own for the key.
+  Consume the event in a handler that writes a row or calls a durable object; work for the one node that owns something live is a
+  message the handler sends with `EnqueueOptions { Role = "…" }`. See
+  <https://elarion.wimmesberger.dev/docs/concepts/actors/runtime#events>.
 - **Ordered streams (ADR-0052)** — when a consumer needs *every element in order with completion/resume*
   (not latest-wins): the actor owns an `Elarion.Streams.StreamHub<T>` field, publishes inside turns, and
-  exposes `IAsyncEnumerable<StreamItem<T>> Watch(long? resumeAfter) => _hub.SubscribeSequenced(new() {
-  ResumeAfterSequence = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
-  off-mailbox). No `CancellationToken` param, no `[ConsumeEvent]` or `[ConsumeJournal]` on stream methods (ELACT012). A live
-  enumeration retains the activation against idle passivation (refCount lifetime); snapshot-conflict
-  and shutdown passivations ignore retention — so still complete the hub in `OnDeactivateAsync`
-  (re-activation = new hub = new sequence epoch). Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` —
-  SSE with `id:` = sequence, `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
-  a stream needs a single live producer per key (route it to the actor home). Facts that are written anyway need no actor:
-  read them from a journal.
+  exposes `IAsyncEnumerable<StreamItem<T>> Watch(StreamPosition? resumeAfter) => _hub.SubscribeSequenced(new() {
+  ResumeAfter = resumeAfter })` — a facade stream (attach = mailbox turn, enumeration
+  off-mailbox). No `CancellationToken` param on stream methods (ELACT012). A live
+  enumeration retains the activation against idle passivation (refCount lifetime); shutdown does not wait for
+  it — so still complete the hub in `OnDeactivateAsync` (re-activation = a new hub). A position names its hub: one of another node or from before a restart is answered as for a new
+  reader. Serve it with `app.MapElarionStream<T>(route, (ctx, after) => …)` — SSE with `id:` = position,
+  `Last-Event-ID`/`?after=` resume. Client events stay the default push tier;
+  a hub ends at its process, so ask whether each node can read the source of the values. Yes: each node reads it and serves its
+  own browsers. No (one licence, one serial line): the holder of a role lease reads it and appends what each key did in 250 ms as
+  one journal entry, which every node streams
+  (<https://elarion.wimmesberger.dev/docs/capabilities/events/streams#live-values-on-every-node>). Facts that are written
+  anyway need no actor: read them from a journal.
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally
@@ -336,22 +323,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `ConfigureAwait(false)` inside a reentrant actor. Interleaved turns share the activation's one scope, so its unit of
   work, after-commit work and durable-object call chain: a turn that needs its own creates a scope with
   `IServiceScopeFactory`.
-- **Single-node by design**: in-memory activations on N nodes are N independent states (with
-  `IActorState` they share one ETag-guarded snapshot row — safe, but optimistic). For one
-  authoritative activation app-wide, mark it `[Actor(Placement = ActorPlacementMode.SingleHome)]` and register the home
-  lease (`AddElarionPostgreSqlActorHome()` after `AddElarionMigrations()` — the home is the `"actors"` role of the
-  generic `IRoleLease` leader-election primitive in `Elarion.Coordination.PostgreSql`, written on the SQL session
-  with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
-  `ActorNotHomedException` (for HTTP endpoints, SSE and WebSockets, bridge with the role-holder proxy —
-  `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
-  on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
-  event delivery follows the lease automatically: the delivery of an event to such an actor is a message bound to the
-  `"actors"` role, so only the holder runs it (no gate to wire).
-  Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
-  `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
-  Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
-  For true placement/forwarding move to Orleans/Akka.NET/Proto.Actor instead of bending this.
-  Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
+- Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
   (`IServiceScopeFactory`): a scope serves one flow at a time.
 
 ## Long-lived connections — device gateways and interactive clients
@@ -559,8 +531,8 @@ who sees which address book, and the handler that changes the data calls
 Apple clients use one address book per account: publish one per user for them, with groups (`ContactKind.Group`, `Members = [ContactMember.FromUid(uid)]`) for subsets. No feeds or client.
 When which contacts a person sees depends on row rules that change without the contacts changing, don't publish one
 book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TBooks>()`, whose scoped
-`ICardDavLiveAddressBooks` lists (name, ETag) and returns `Contact`s (or the card's own property list) per request with
-`WhereAuthorized` (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
+`ICardDavLiveAddressBooks` lists (name, ETag) and returns `Contact`s (or the card's own property list) per request, with
+the filter's `Allows` in the statement (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
 
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
 `AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
@@ -665,14 +637,13 @@ the Vite dev server and proxy the operations to the host.
   assemblies too. A decorator of a referenced library is not picked up; compose it inside one of yours.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
-  data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
+  data that belongs to a record (notes, files) splices its owner's `Allows` in an `Allow` method; extra rules are
   static members of the filter class named in `Allow` (grants) and `Require` (scopes, which a bypass does not lift):
-  an `IQueryAuthorizer<T>` made with `QueryAuthorizers` on EF Core; a hidden record's point check is
+  `static SqlStatement Name(SqlResourceRequest<T> request)`; a hidden record's point check is
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
   Over a `[SqlRecord]` the same attribute gives a predicate: splice
   `ContactAccess.Allows(user, ResourceOperation.Read)` into every list statement (nothing adds it for you); the point
-  check of `[RequireResource]` is registered with the module. `Allow` and `Require` name methods there,
-  `static SqlStatement Name(SqlResourceRequest<T> request)`. Who may see a row is
+  check of `[RequireResource]` is registered with the module. Who may see a row is
   `ContactAccess.AllowsPrincipal(principals, "u.id", operation)`, for a filter without those two and `TenantProperty`.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
@@ -694,15 +665,24 @@ the Vite dev server and proxy the operations to the host.
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank
   pattern), not a custom attribute.
-- **Inject the session or the concrete `DbContext`, nothing in between.** The SQL tier (`ISqlSession`, `[SqlRecord]`)
-  is where new code goes and is the only tier for NativeAOT; EF Core stays for an application built on it. No
-  repository layer, no `IAppDbContext`. On EF, entities pair an `IEntityTypeConfiguration<T>` marked
-  `[EntityConfiguration]` with `[GenerateDbSets]` on the DbContext. Commands already run in a framework transaction —
-  don't open your own. When a rule needs a lock,
-  use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
+- **Inject the session, nothing in between.** `ISqlSession` with `[SqlRecord]` types is the way to data. No
+  repository layer. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
+  find the row with a mode, `db.FindAsync(Order.ByKey(id), RowLockMode…, ct)`, or take
+  `db.AdvisoryLockAsync(scope, key, ct)` inside that transaction,
   never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
   write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
-  and SQLite. A command that reads to keep a rule (the next number from a count, no overlap) or checks before it
+  and SQLite.
+- **EF Core is an adapter, for an application that has a `DbContext`.** It has a closed list of features and gets no new
+  ones: <https://elarion.wimmesberger.dev/docs/capabilities/entity-framework>. Write new tables on the session, and move
+  the old ones by <https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core>. Until then handlers inject the
+  concrete context (no `IAppDbContext`), registered with `UseDbContext`, never with `AddDbContext` or a pool; entities pair
+  an `IEntityTypeConfiguration<T>` marked `[EntityConfiguration]` with `[GenerateDbSets]` on the context, and
+  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`. A context begins no transaction of its own, and
+  a statement of the session does not see its unsaved changes: call `SaveChangesAsync` first. Hold a row with
+  `context.LockRowAsync<TEntity>(id, RowLockMode…)`; row rules there are `IQueryAuthorizer<T>`s made with
+  `QueryAuthorizers`.
+- **A command that must not run beside another says so.** One that reads to keep a rule (the next number from a count, no
+  overlap) or checks before it
   inserts declares what excludes it instead of locking by hand: `[Exclusive("settlement", nameof(Command.SettlementId))]`
   on the handler (several members are several keys; no member is one constant key). Commands with the same scope and
   key run one after another, the lock is taken before the handler runs, and a wait past the lock timeout answers
@@ -716,30 +696,25 @@ the Vite dev server and proxy the operations to the host.
   and runs are declared with `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` on the
   outermost command; `[TransactionIsolation]` no longer exists.
 - **One unit of work per request: the SQL session.** Name the database once in the composition entry
-  (`UsePostgreSql`, `UseSqlite`), and each context on it with
-  `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
-  `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
-  When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
-  with `db.Database.BeginTransactionAsync()`; when a job walks a list and each row needs its own, call
+  (`UsePostgreSql`, `UseSqlite`). When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the
+  injected `IUnitOfWork`; when a job walks a list and each row needs its own, call
   `unitOfWork.RunEachInTransactionAsync(ids, work, logger, ct)`, not a loop of your own.
-  `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`; Identity's tables come from
-  `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
-- **ASP.NET Core Identity needs no EF Core.** On the SQL session, declare `[SqlRecord("users")] public sealed partial class
+- **ASP.NET Core Identity needs no EF Core.** Declare `[SqlRecord("users")] public sealed partial class
   ApplicationUser : IdentityUser<Guid>` with `[SqlKey] public override Guid Id { get; set; }` (the role likewise on `roles`), and call
   `services.AddElarionIdentity<ApplicationUser, ApplicationRole>().AddElarionPostgreSqlStores<ApplicationUser, ApplicationRole, Guid>()`
   (`Elarion.Identity.PostgreSql`). Its migration stream creates the tables; a property of yours is a column you add in a migration.
   `UserManager.Users` is not supported: query the record. A handler that signs in answers a wrong password with a successful
   `Result`, because a failed one rolls the lockout count back.
 - **The framework's stores are written on the SQL session and are not in your model.** The idempotency
-  keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
+  keys and the audit trail (registered by the composition entry when their package is
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
-  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and devices name
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, app passwords and devices name
   no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
   register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
-  PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
-  `AddElarionAuditChangeCapture<AppDbContext>()`.
+  PostgreSQL or SQLite, the others on PostgreSQL. A handler adds the changed fields to the audit record with
+  `IAuditScope.AddChange`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a
@@ -819,6 +794,10 @@ the Vite dev server and proxy the operations to the host.
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A job with a
   `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **Add tenancy only when one instance serves several tenants.** Most applications run an instance per tenant: each
+  deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add a
+  tenant column, `AddElarionTenantScoping()` or `UsePostgreSqlTenantStores`
+  ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
@@ -895,7 +874,7 @@ the Vite dev server and proxy the operations to the host.
   With `Elarion.Messaging.Journals` referenced and the database named, an integration event is one entry of a journal,
   written in the publisher's transaction, and each consumer gets it as a message of its own (queue `events`), retried
   alone and kept as a dead message when it fails for good. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
-  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]`, method or actor
+  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]` or method
   consumer runs at least once. For a call to another system pass `IMessageContext.Id` as its idempotency key. Before you rename or
   move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: its position and waiting
   deliveries are kept under the name. Events whose order matters derive from a `[Journal]` type with a key; a
@@ -907,8 +886,8 @@ the Vite dev server and proxy the operations to the host.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
   integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
   writing any of them.
-  `[Job("invoices.sendEmail")]` on a command handler, then
-  `await jobs.EnqueueAsync(new SendInvoiceEmail.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
+  `[Job("invoices.handOver")]` on a command handler, then
+  `await jobs.EnqueueAsync(new HandOverInvoice.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
   the job commits with it or not at all, and a worker of any node runs it through the handler's pipeline, retries it
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
@@ -936,6 +915,29 @@ the Vite dev server and proxy the operations to the host.
   `IMessageContext.Id` as idempotency key. Work with a state, progress, history or schedule somebody looks at is a job
   instead. In tests: `host.Queues.MessagesAsync<T>()` and `host.Queues.RunDueAsync()`, with `Elarion:Queues:RunWorker`
   off, which also runs the alarms of durable objects. See <https://elarion.wimmesberger.dev/docs/capabilities/queues>.
+- **Mail is `Elarion.Mail`, never an email sender, an SMTP client or a mail job of your own.**
+  `await mailer.EnqueueAsync(new OutgoingMail { To = …, Subject = …, Text = … }, new MailSendOptions { OnceKey = $"invoice/{id}" }, ct)`
+  (`IMailer`) in the command's transaction, and return its error when it is not a success. It is sent once, over Resend or a relay
+  (`Elarion:Mail:Service`, `ApiKey`, `From`), and tried again while that is away. One mail has one recipient. A link or code others must not
+  read is `Confidential = true` with an `ExpiresAt`. A mail that did not arrive is the event `MailUndelivered`; `mailer.FindAsync([id])`
+  answers the state. A spam complaint is `MailComplained`, which comes only with `Elarion:Mail:Receipts` set to `Webhook` and the package
+  `Elarion.WebhookReceivers.AspNetCore`; write no receiver for Resend yourself. `AddElarionIdentity` sends the mails of ASP.NET Core Identity this way, so write no `IEmailSender` for them. Operators
+  get `mail.list`, `mail.sendAgain` and `mail.settle` with `ElarionPermissionSets.Mail`. In Development nothing is sent and the text is in the log. In tests set `Elarion:Mail:Service` to `Capture`, then
+  `host.Queues.RunDueAsync()` and `host.Mail.ListAsync()`. See <https://elarion.wimmesberger.dev/docs/capabilities/mail>.
+- **The servers of other companies get webhooks from `Elarion.Webhooks`, never from an `HttpClient` in a job or a consumer.** Declare
+  `[WebhookEvent("invoice.paid", Description = …)]` with `[RequirePermission(…)]` on a record of its own that implements `IWebhookEvent`, never
+  on an integration event, and call `await webhooks.PublishAsync(new InvoicePaidWebhook { … }, ct)` (`IWebhookPublisher`) in the command or in
+  a consumer. Users enter the endpoints with `webhooks.endpoints.create` (`ElarionPermissionSets.Webhooks`). Signature, retries, replay and the
+  check of the address are the package's. It needs PostgreSQL and `Elarion.DataProtection`. In tests `host.Webhooks.ListAsync("invoice.paid")`
+  lists what was published, without an endpoint. See <https://elarion.wimmesberger.dev/docs/capabilities/webhooks>.
+- **The webhooks of others are taken by a receiver of `Elarion.WebhookReceivers.AspNetCore`, never by a route of your own.** Declare
+  `[WebhookReceiver("payments")] public sealed record PaymentWebhook : ReceivedWebhook;` and write `IHandler<PaymentWebhook>`, which reads
+  `webhook.Type` and deserializes `webhook.Body`. The package maps `POST /webhooks/payments`, checks the signature, takes each webhook once,
+  answers at once and runs the handler from the queue `webhooks.payments`. Set the secret in `Elarion:WebhookReceivers:payments:Secrets`. Let the
+  handler work under a key of the business, such as the payment's id. A sender that does not follow Standard Webhooks needs a class with
+  `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.Of(key, content).MatchesHex(…)`, made once per secret; several accounts need an `IWebhookSources`. It needs
+  PostgreSQL. In tests `host.SendWebhookAsync<PaymentWebhook>(json)` sends a signed one. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.
@@ -1028,11 +1030,11 @@ High-value pages (`<path>` in the URLs above):
 | Modules, hooks, gating | `concepts/modules`, `capabilities/hosting` |
 | REST / operations / MCP / OpenAPI | `capabilities/transports/` (the operation wire: `capabilities/transports/operations`) |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
-| EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
-| SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
+| Data: records, statements, rows by key, inserting and upserting many rows, the drift check, records from the schema | `capabilities/sql-mapping` |
 | A search field, search by meaning, vectors (`SearchPageAsync`; not full-text search, not a search engine) | `capabilities/search` |
+| Transactions, pagination | `concepts/persistence-and-transactions`, `capabilities/pagination` |
+| An application on EF Core: the adapter, the way off it, row rules, business rules in queries, bulk verbs | `capabilities/entity-framework`, `capabilities/moving-from-ef-core`, `capabilities/row-rules-on-ef-core`, `concepts/rules`, `capabilities/bulk-operations` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
-| Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events and their delivery, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Durable jobs (work that runs later and must not get lost) | `capabilities/jobs` |

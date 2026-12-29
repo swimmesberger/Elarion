@@ -182,7 +182,7 @@ What to use when the server has something to say or to give:
 - **SC-002**: The rules of a command, which is next, when it expires, how it ends and how long it is kept, exist once.
 - **SC-003**: The existing tests of what an application, a device, its firmware and an operator see of device commands pass with no other change
   than the names of FR-024.
-- **SC-004**: 5,000 commands sent within 1.3 seconds to 5,000 linked devices of one node arrive within half a second, half of them within 0.3
+- **SC-004**: 5,000 commands sent 16 at a time to 5,000 linked devices of one node arrive within half a second, half of them within 0.3
   seconds, measured as the [published numbers](../docs/capabilities/devices.mdx) are.
 - **SC-005**: A command to a device costs no round trip to the database more than today, except where FR-027 has to look twice, and an idle fleet of
   linked devices no statement more.

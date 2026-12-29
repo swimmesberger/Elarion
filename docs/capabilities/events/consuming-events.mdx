@@ -27,16 +27,16 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
 
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreated> {
+public sealed class UpdateCustomerIndex(ICustomerIndex index) : IHandler<InvoiceCreated> {
     public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        await email.SendAsync(e.ClientEmail, ct);
+        await index.AddInvoiceAsync(e.InvoiceId, ct);
         return Result.Success();
     }
 }
 ```
 
 <Callout type="info">
-  This consumer and a [durable job](/docs/capabilities/jobs) both send the mail after the commit, and both survive a
+  This consumer and a [durable job](/docs/capabilities/jobs) both do the work after the commit, and both survive a
   crash. Consume the event when the publisher should not know who reacts, or when several modules react. Enqueue a job
   when the sending code knows this one piece of work, or when the work needs a delay, a key, a limit, a run of minutes
   or a way to follow and cancel it. See
@@ -87,9 +87,6 @@ The framework gets the transaction right on its own: the pipeline's
 handler and wraps an integration consumer, whose delivery by the durable bus ends in the same transaction. On another bus
 the [inbox](#the-inbox-on-another-bus) owns that unit of work. Nothing is declared per handler.
 
-<DataAccessTabs>
-<Tab value="Elarion.Sql">
-
 ```csharp
 // Domain-event handler: shares the publisher's session and transaction. The transaction stage
 // does not wrap it, so it needs no annotation at all.
@@ -103,27 +100,6 @@ public sealed class RecalculateTotals(ISqlSession db) : IHandler<InvoiceLineAdde
     }
 }
 ```
-
-</Tab>
-<Tab value="EF Core">
-
-```csharp
-// Domain-event handler: shares the publisher's DbContext and transaction. The transaction stage
-// does not wrap it, so it needs no annotation at all.
-[ConsumeEvent]
-public sealed class RecalculateTotals(AppDbContext db) : IHandler<InvoiceLineAdded> {
-    public async ValueTask<Result> HandleAsync(InvoiceLineAdded e, CancellationToken ct) {
-        // Shares the publisher's DbContext; this write commits atomically with the command.
-        await db.Invoices
-            .Where(i => i.Id == e.InvoiceId)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Total, i => i.Total + e.Amount), ct);
-        return Result.Success();
-    }
-}
-```
-
-</Tab>
-</DataAccessTabs>
 
 ## Method form (alternative)
 
@@ -185,7 +161,7 @@ with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handler
 
 A consumer's position in the journal and its deliveries are stored under its name, and the worker finds the consumer by it
 when a delivery runs. The name also stands in the telemetry. Unless you declare one
-it is `events.` and the consumer's full type name, with the method's name for a method form or an actor:
+it is `events.` and the consumer's full type name, with the method's name for a method form:
 `events.Billing.Invoicing.Events.ProjectInvoice`.
 
 ```csharp
@@ -217,7 +193,7 @@ transaction:
 | Consumer | Its database work | What you do |
 |---|---|---|
 | Handler form (the default) | takes effect **once** | Nothing. The end of the delivery commits with the consumer's writes, so after a crash either both are there or neither is. |
-| Handler form with `[NoTransaction]`, method form, a method of an actor | **at least once** | Make a repeated run harmless, or turn the consumer into a handler. |
+| Handler form with `[NoTransaction]`, method form | **at least once** | Make a repeated run harmless, or turn the consumer into a handler. |
 
 A failed `Result` rolls the consumer's writes back, and the retry starts from nothing. The consumers that succeeded do not
 run again when another one fails.
@@ -304,17 +280,21 @@ public sealed class CreateInvoiceHandler(ISqlSession db, IIntegrationEventBus ev
 [ConsumeEvent]
 public sealed class GenerateInvoicePdf(ISqlSession db, IBlobStore blobs) : IHandler<InvoiceCreated> { … }
 
-// A provider that takes a key gets the delivery's id, so a mail sent right before a crash is not sent again.
+// The mail commits with the end of the delivery, and the mailer sends it once.
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email, IMessageContext message) : IHandler<InvoiceCreated> { … }
+public sealed class SendInvoice(ISqlSession db, IMailer mailer) : IHandler<InvoiceCreated> { … }
+
+// Another system that takes a key gets the delivery's id, so a call made right before a crash is recognised as a repeat.
+[ConsumeEvent]
+public sealed class TellTheLedger(ILedgerClient ledger, IMessageContext message) : IHandler<InvoiceCreated> { … }
 
 // An increment ("stats.Total += e.Amount") is safe too: it commits with the end of the delivery.
 [ConsumeEvent]
 public sealed class UpdateStatistics(ISqlSession db) : IHandler<InvoiceCreated> { … }
 ```
 
-When the mail provider is down, `SendInvoiceEmail` alone is retried and ends as a dead message if it stays down; the
-PDF and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
+When the ledger is down, `TellTheLedger` alone is retried and ends as a dead message if it stays down; the
+PDF, the mail and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
 escalate to `[Idempotent]` only for a named reason — no natural key, replay-beats-rejection, money, or
 increments (see [when does a command need it](/docs/concepts/idempotency#when-does-a-command-need-it)).
 

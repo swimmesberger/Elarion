@@ -8,10 +8,8 @@ generators rely on. This page is the **decision behind that layout**: given that
 module-boundary analyzer ([`ELMOD002`](/docs/concepts/cross-module-communication)) treats everything
 inside an `[AppModule]` as module-internal, where do shared things like the records of your tables go?
 
-The page is written for the SQL tier, where a table's row is a [SQL record](/docs/capabilities/sql-mapping)
-(`[SqlRecord]`) and the schema is a set of [migration scripts](/docs/capabilities/migrations). An application on
-EF Core follows the same rules with entities, `[EntityConfiguration]` classes and a `DbContext`; the callouts
-say where it differs.
+A table's row is a [SQL record](/docs/capabilities/sql-mapping) (`[SqlRecord]`), and the schema is a set of
+[migration scripts](/docs/capabilities/migrations). The entities of an EF Core context follow the same rules.
 
 ## The rule that drives everything
 
@@ -64,7 +62,7 @@ outside every module. The shared kernel exists **because** modules are boundarie
 | --- | --- | --- |
 | Pure data or a value: no behavior, no DI | the **shared kernel** (`Domain`) | a `Money` value type, the `Client` SQL record, an enum |
 | How the database is shaped | the application's **migration scripts** (`Migrations`), checked by the schema snapshot | `V1__create_schema.sql` |
-| An intent-only **mechanism**: you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `IEmailSender`, `IBlobStore` |
+| An intent-only **mechanism**: you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `ICollectionsAgency`; Elarion's own `IMailer` and `IBlobStore` |
 | **Behavior**: logic, a DI participant, perhaps endpoints | a **module** | a feature; the audit capability |
 | …used by one area, and the application can run without it | a module the host names **switchable** | `Invoicing` |
 | …a foundation every module assumes is present, always on | a **foundation module** (always on) | recording an audit event |
@@ -119,7 +117,7 @@ src/
         InvoicingModule.cs     [AppModule("Invoicing")]
         Handlers/ …
         web/                   its UI package @myapp/invoicing
-  MyApp.Infrastructure/      ← intent-only mechanism adapters: IEmailSender (SMTP), external clients
+  MyApp.Infrastructure/      ← intent-only mechanism adapters: the clients of other systems' APIs
   MyApp.Api/                 ← host: builder.AddElarion(…), UsePostgreSql + connection, AddElarionMigrations
     elarion-sql-schema.json    the schema snapshot, written by `db snapshot`
   MyApp.Web/                 ← the web application: the shell, and one route line per module's UI package
@@ -146,10 +144,8 @@ until then its contract is the `[ModuleContract]` interfaces in its namespace, h
 in the application's test project.
 
 <Callout type="info">
-  **With EF Core instead**, the shared kernel holds entities, and a `Persistence` folder beside it holds the
-  `[EntityConfiguration]` classes, the concrete `DbContext` and the EF Core migrations. Reference other aggregates
-  by id there too: a navigation property between entities of two features creates an EF relationship that couples
-  them. See [Entity Framework Core](/docs/capabilities/entity-framework).
+  An application that already has an EF Core model puts its context on the same session and moves table by table:
+  [Moving from EF Core](/docs/capabilities/moving-from-ef-core).
 </Callout>
 
 ### One module writes a shared entity
@@ -213,7 +209,7 @@ A record and a script never cross the module boundary, for two reasons:
 
 <Callout type="info">
   `Infrastructure` is **not** where the database lives. It holds only intent-only mechanism adapters (the
-  SMTP `IEmailSender`, external API clients): the things you depend on by intent ("send an email") and
+  clients of other systems' APIs): the things you depend on by intent ("hand this over to the agency") and
   could swap without changing your application's meaning. The database, which you depend on by specifics,
   is application logic and stays in the application.
 </Callout>
@@ -231,9 +227,8 @@ and reference.
   because NuGet hands the compiler the analyzers of a project's whole restore graph, but the direct reference states
   the dependency where it is used and stays when the other project changes its references. A build property does not
   travel with a reference: if you *do* split the records into their own project, the `ElarionSqlSchemaSnapshot`
-  property that turns on the drift check goes into that project. With EF
-  Core, the same holds for `Elarion.EntityFrameworkCore` and the assembly that declares
-  `[EntityConfiguration]`/`[GenerateDbSets]` types; see [Installation](/docs/getting-started/installation).
+  property that turns on the drift check goes into that project. See
+  [Installation](/docs/getting-started/installation).
 </Callout>
 
 ## The delete-the-module test
@@ -283,12 +278,6 @@ surface and integration events, exactly as modules already do, so promoting one 
 files and moving its tables into the new schema. Stage 3 adds a boundary enforced by the compiler
 (separate assemblies) rather than the analyzer, which is the heavier guarantee real data separation deserves.
 
-<Callout type="info">
-  **With EF Core**, the middle stage is a separate `DbContext` per scope (`[GenerateDbSets("ctx")]` /
-  `[EntityConfiguration("ctx")]`, one `Persistence` folder per scope), and a module's EF Core migrations join its
-  stream by their `DbContext`.
-</Callout>
-
 ## See also
 
 - [Why Elarion](/docs/why-elarion): the principles behind this layout, with features as plugins over the
@@ -301,7 +290,7 @@ files and moving its tables into the new schema. Stage 3 adds a boundary enforce
   SQL session, the scripts and the schema snapshot.
 - The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
   app follows this layout: the shared SQL records (`[SqlRecord]`) in `Billing.Application.Domain`, the schema as
-  migration scripts in `Billing.Application/Migrations`, and the SMTP adapter in `Billing.Infrastructure`.
+  migration scripts in `Billing.Application/Migrations`, and the adapters of a collections agency and an OCR engine in `Billing.Infrastructure`.
   Its Clients and Invoicing modules keep their UI packages in `Billing.Application/Modules/*/web`, and its
   `suite/time-tracking` is a packaged module at stage 4.
   [`samples/TimeTracking`](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows modules

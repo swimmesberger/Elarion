@@ -114,6 +114,12 @@ broker, cache, or actor system; do not grow a default's complexity or configurat
 default with: “does it cover ten nodes on one Postgres?” (ADR-0025). PostgreSQL extensions are composition,
 not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
 
+**Most applications have no tenants.** They run one instance per tenant: a process, a configuration and a database each, and
+no tenant in the code. One instance that serves many tenants is supported as well, and only that is what the tenancy features
+are for (`docs/capabilities/multi-tenancy.mdx`). Design and document every feature for the application without tenants first:
+it needs no tenant, no setting for one, and says so in plain words. Then make it hold with rows per tenant and with a store
+per tenant. Test both; a unique key that includes a null `tenant_id` is the usual mistake.
+
 **PostgreSQL first.** Design for PostgreSQL and use what it offers; never build for the lowest common denominator.
 SQLite is a second-class database: it must not shape, weaken or delay a feature, nor add a setting, an abstraction or a
 package for PostgreSQL applications. Ship when it works on PostgreSQL; add SQLite support only when it is cheap or an
@@ -148,11 +154,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   leak OpenAPI into the base HTTP transport or the build-time export, and do not introduce an OpenAPI-specific
   MSBuild package or an OpenAPI client generator. The build-time export writes the OpenAPI documents through
   `IBuildTimeDocument`, which the OpenAPI package fills (ADR-0236).
-  Identity's web-free model stays in `Elarion.EntityFrameworkCore.Identity`; the ASP.NET package owns only
-  host wiring.
-- EF packages own EF mapping, EF generation, and EF-specific runtime behavior. Provider-neutral contracts
-  such as results, pagination requests, and unit-of-work seams stay outside the EF layer. NativeAOT SQL stays
-  EF-free; do not blur the two host tiers.
+- The SQL session (`Elarion.Sql`) is the way to data. EF Core is an adapter with a closed list of features (ADR-0303): it
+  puts a context on the session and gives a table that has not moved the guarantees of a moved one. Build new features on
+  the session only. A new member, option, attribute or diagnostic of the adapter, and a reference to EF Core or to LINQ's
+  expression trees in any other package, is an extension, and an extension needs a decision record that changes the list.
 - Design every seam for its strongest intended implementation, never for pre-1.0 compatibility or a weak
   test/single-node implementation. A weaker implementation provides the closest semantics and documents the
   difference. Prefer an optional options bag to repeatedly widening signatures.

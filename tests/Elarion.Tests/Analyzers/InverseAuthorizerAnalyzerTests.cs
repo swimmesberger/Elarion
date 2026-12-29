@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using AwesomeAssertions;
-using Elarion.Abstractions.Generators;
+using Elarion.EntityFrameworkCore.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -21,6 +21,7 @@ public sealed class InverseAuthorizerAnalyzerTests {
         using System.Linq;
         using System.Linq.Expressions;
         using Elarion.Abstractions.Authorization;
+        using Elarion.EntityFrameworkCore.Authorization;
         using Elarion.Abstractions.Identity;
 
         namespace Sample;

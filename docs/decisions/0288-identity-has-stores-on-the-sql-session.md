@@ -9,6 +9,7 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-27
+- Amended by: [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (Elarion's EF Core model of Identity is removed; its tables are still adopted in place)
 - Related: [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (stores on the SQL session),
   [ADR-0143](0143-module-migration-streams.md) (migration streams), [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md)
   (tenant and catalog), [ADR-0204](0204-modules-ask-the-people-directory-for-names-and-groups.md) (people directory),

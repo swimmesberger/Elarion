@@ -29,6 +29,12 @@ All three targets are designed for PostgreSQL. What SQLite lacks is no argument 
 
 ## 1. One persistence tier, with EF Core as an adapter
 
+> Taken up since: [ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (accepted) decides the list, with
+> [spec 0152](../specs/0152-ef-core-is-an-adapter.md) and its [plan](../specs/0152-ef-core-is-an-adapter.plan.md). It goes further than 1.4 in
+> four points: Identity leaves EF Core, because the session has its stores since
+> [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md); change capture is removed; the slim Designer files, which
+> 1.4 does not name, are removed; and the bulk verbs are no longer extended. The text below is the proposal of 2026-12-17.
+
 ### 1.1 What is already one
 
 The hard part is done. Both tiers share the unit of work
@@ -253,7 +259,7 @@ because it is referenced. Some defaults also ask whether a module uses the capab
 | Audit trail | a handler is `[Auditable]` and the database is PostgreSQL |
 | Jobs | the package is referenced and a SQL database is named |
 | Idempotency | the package is referenced and the database is PostgreSQL |
-| Actor snapshots, agent sessions | the same |
+| Agent sessions | the same |
 | Role leases, resource grants, app passwords, WebDAV, Web Push, settings | the host calls `Add…` |
 
 The outbox, which stood in this table when the page was written, is gone. `Elarion.Messaging.Journals` keeps the events in a journal and delivers them through a queue
@@ -261,7 +267,7 @@ The outbox, which stood in this table when the page was written, is gone. `Elari
 
 Merged as it is, idempotency would give every application a table and a purge worker it did not ask for. So the gate comes first: **a store registers when the application uses it.** The
 idempotency capability exists and its default does not read it. The delivery of events needs a new one, recorded for a
-type that publishes or consumes integration events, the way `ProtectedColumnUseGenerator` records a type that injects
+type that publishes or consumes integration events, the way `InjectedCapabilityGenerator` records a type that injects
 `IColumnProtector`. With the gate, a host without a bus is also refused at start with a sentence that names the
 handler.
 
@@ -288,8 +294,9 @@ What stays apart, and why:
 - `Elarion.Devices.PostgreSql` stayed apart at first, so that a device written in .NET did not get a database layer. It moved
   into `Elarion.Devices` when devices got a package of their own
   ([ADR-0280](decisions/0280-a-device-is-told-by-rows-over-one-address.md)).
-- `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
-  an application that uses actors without a database.
+- `Elarion.Actors.PostgreSql` stayed apart at first, so that actors need no database. It went with what was in it, the
+  snapshots and the home of an actor
+  ([ADR-0309](decisions/0309-an-actor-is-live-memory-of-one-process.md)).
 - `Elarion.EntityFrameworkCore.Identity` and `.Design`: each has a dependency of its own.
 - `Elarion.EntityFrameworkCore.BulkOperations`: it references no other Elarion package, so that any EF Core
   application can use it.
