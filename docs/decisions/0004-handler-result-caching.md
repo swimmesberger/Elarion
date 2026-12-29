@@ -11,6 +11,7 @@ status: stable
 - Related: [decorator pipelines](../concepts/decorator-pipelines.mdx),
   [ADR-0003](0003-decorator-attachment-predicates.md) (decorators are composed by the same generator),
   the [caching concept doc](../capabilities/caching.mdx) (usage).
+- Amended by: [ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md) (the cache is Elarion's own, an eviction is part of the commit)
 
 ## Context
 

@@ -179,7 +179,7 @@ public sealed class DurableObjectUnitTests {
                 Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused"
             }),
             // The module's generated registration, which records the use of the capability for each of its objects.
-            static elarion => DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services),
+            static elarion => DurableObjectTestsModuleElarionModuleServices.RecordUses(elarion.Services, false),
             static (services, validate) =>
                 services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
 
@@ -198,7 +198,7 @@ public sealed class DurableObjectUnitTests {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
         ElarionComposition.Compose(builder,
             elarion => elarion.UseDatabase(new ElarionDatabase { Kind = kind, ConnectionString = "Data Source=unused" }),
-            static elarion => DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services),
+            static elarion => DurableObjectTestsModuleElarionModuleServices.RecordUses(elarion.Services, false),
             static (services, validate) =>
                 services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
 

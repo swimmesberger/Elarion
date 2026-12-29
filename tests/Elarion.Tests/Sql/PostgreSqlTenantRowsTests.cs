@@ -10,14 +10,13 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>Docker-gated PostgreSQL fixture for spec 0042: creates the tables of the tenant-scoped records once.</summary>
 public sealed class PostgreSqlTenantRowsFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -26,15 +25,13 @@ public sealed class PostgreSqlTenantRowsFixture : IAsyncLifetime {
 
     public NpgsqlDataSource DataSource => _dataSource ?? throw new InvalidOperationException("Fixture unavailable.");
 
-    public string ConnectionString =>
-        _container?.GetConnectionString() ?? throw new InvalidOperationException("Fixture unavailable.");
+    public string ConnectionString { get; private set; } = "";
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            _dataSource = NpgsqlDataSource.Create(container.GetConnectionString());
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            ConnectionString = await _databases.CreateAsync();
+            _dataSource = NpgsqlDataSource.Create(ConnectionString);
             await using var command = _dataSource.CreateCommand(SqlTenantRowsTests.Schema);
             await command.ExecuteNonQueryAsync();
             IsAvailable = true;
@@ -46,7 +43,7 @@ public sealed class PostgreSqlTenantRowsFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 }
 

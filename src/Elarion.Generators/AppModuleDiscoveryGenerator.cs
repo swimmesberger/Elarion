@@ -150,7 +150,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         string? Schema,
         string? Database,
         EquatableArray<ElarionManifest.DatabasePart> DatabaseParts,
-        string? HttpApi = null
+        string? HttpApi = null,
+        // The module's generated services class has the method that records its uses (ADR-0306); one compiled before it
+        // existed records them in its registration.
+        bool RecordsUses = false
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -342,7 +345,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(context.CompilationProvider)
             .Select(static (source, _) => ProbeReferencedSiblings(source.Left, source.Right))
             .WithTrackingName("BootstrapperSiblings");
-        // Whether the host can register migration streams (ADR-0143): Elarion.Migrations is referenced.
+        // Whether the host can register migration streams (ADR-0143): Elarion.Sql is referenced.
         var hasMigrationStreams = context.CompilationProvider
             .Select(static (compilation, _) =>
                 compilation.GetTypeByMetadataName(MigrationStreamMetadataName) is not null);
@@ -446,7 +449,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         EquatableArray<HttpEndpointEmission.Model> currentHttpEndpoints,
         EquatableArray<RpcMethodEmission.Model> currentRpcMethods,
         EquatableArray<ElarionManifest.ResourceFilter> currentResourceFilters,
-        EquatableArray<string> referencedSiblings,
+        ReferencedSiblings referencedSiblings,
         bool hasTrigger,
         string rootNs,
         CurrentModuleModel current,
@@ -464,13 +467,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 diagnostics.Add(manifestDiagnostic);
 
         var manifest = ElarionManifest.Data.Combine(manifests.Select(static r => r.Data));
-        var siblingSet = new HashSet<string>(referencedSiblings.AsImmutableArray, StringComparer.Ordinal);
+        var recordingUses = new HashSet<string>(referencedSiblings.RecordingUses.AsImmutableArray, StringComparer.Ordinal);
         var currentEntries = currentModules
             .Select(entry => entry with {
                 DependsOn = ModuleDependencyDiscovery.Of(current.Dependencies, entry.ModuleName)
             })
             .ToEquatableArray();
-        var entries = CollectModuleEntries(currentEntries, manifest.Modules, siblingSet, diagnostics);
+        var entries = CollectModuleEntries(currentEntries, manifest.Modules,
+            new HashSet<string>(referencedSiblings.Modules.AsImmutableArray, StringComparer.Ordinal), recordingUses, diagnostics);
         var parts = CollectModuleParts(manifest.ModuleParts, current, entries, diagnostics);
         var switchable = CollectSwitchable(current.Switchable, entries, diagnostics);
         var dependencies = CollectDependencies(entries, parts, diagnostics);
@@ -500,7 +504,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var composed = sorted
             .Select(entry => entry with { Switchable = switchable.Contains(entry.ModuleName) })
             .ToList();
-        var composition = new Composition(composed, switchable, dependencies, order, reads, parts, hasMigrationStreams);
+        // The part this assembly is gets the method in the same pass.
+        if (current.Part is not null)
+            recordingUses.Add(PartRegistrar(current.Part));
+        var composition = new Composition(
+            composed, switchable, dependencies, order, reads, parts, recordingUses, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
         var code = BuildSource(target, composition, transport, contributors, hostPipeline, inputs);
         return new BootstrapperOutput(code, BuildEntry(target), diagnostics.ToEquatableArray());
@@ -515,8 +523,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// <summary>
     /// The composed modules in initialization order, which of them the host lets configuration switch off, the
     /// modules each depends on through the types it injects, the modules each comes after (those and the sources it
-    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, and whether the host can register
-    /// migration streams.
+    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, the registrars of parts that record
+    /// what the part uses (ADR-0306), and whether the host can register migration streams.
     /// </summary>
     private sealed record Composition(
         List<ModuleEntry> Modules,
@@ -525,6 +533,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         Dictionary<string, List<string>> Order,
         ModuleReadDiscovery.ReadComposition Reads,
         Dictionary<string, List<ElarionManifest.ModulePart>> Parts,
+        HashSet<string> RecordingUses,
         bool HasMigrationStreams);
 
     // The modules each module comes after: those it injects, the sources it reads, and the optional sources it reads
@@ -580,8 +589,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         if (current.Part is { } part)
             all.Add(new ElarionManifest.ModulePart(
                 part.Name,
-                "global::" + (part.Namespace.Length > 0 ? part.Namespace + "." : string.Empty)
-                           + ModuleDefaultsEmitter.SiblingClassName(part.TypeName),
+                PartRegistrar(part),
                 ModuleDependencyDiscovery.Of(current.Dependencies, part.Name)));
         all.AddRange(manifestParts);
 
@@ -604,6 +612,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             list.Sort(static (a, b) => string.Compare(a.RegistrarFqn, b.RegistrarFqn, StringComparison.Ordinal));
 
         return byModule;
+    }
+
+    private static string PartRegistrar(ModuleScanner.Module part) {
+        return "global::" + (part.Namespace.Length > 0 ? part.Namespace + "." : string.Empty)
+                          + ModuleDefaultsEmitter.SiblingClassName(part.TypeName);
     }
 
     private static HashSet<string> CollectSwitchable(
@@ -694,19 +707,37 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         return typeFqn.StartsWith("global::", StringComparison.Ordinal) ? typeFqn.Substring(8) : typeFqn;
     }
 
-    private static EquatableArray<string> ProbeReferencedSiblings(
+    /// <summary>What the generated services classes of the referenced modules and parts have.</summary>
+    /// <param name="Modules">The module types whose class exists.</param>
+    /// <param name="RecordingUses">The classes, of modules and of parts, that record what the module uses (ADR-0306).</param>
+    private sealed record ReferencedSiblings(EquatableArray<string> Modules, EquatableArray<string> RecordingUses);
+
+    private static ReferencedSiblings ProbeReferencedSiblings(
         ImmutableArray<ManifestReadResult> manifests,
         Compilation compilation) {
-        var existing = new List<string>();
-        foreach (var result in manifests)
-        foreach (var module in result.Data.Modules)
-            if (SiblingExists(compilation, module.TypeFqn))
-                existing.Add(module.TypeFqn);
+        var modules = new SortedSet<string>(StringComparer.Ordinal);
+        var recording = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var result in manifests) {
+            foreach (var module in result.Data.Modules) {
+                var fqn = module.TypeFqn + ModuleDefaultsEmitter.ClassSuffix;
+                if (compilation.GetTypeByMetadataName(DisplayTypeName(fqn)) is not { } sibling)
+                    continue;
 
-        return existing
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static fqn => fqn, StringComparer.Ordinal)
-            .ToEquatableArray();
+                modules.Add(module.TypeFqn);
+                if (RecordsUses(sibling))
+                    recording.Add(fqn);
+            }
+
+            foreach (var part in result.Data.ModuleParts)
+                if (compilation.GetTypeByMetadataName(DisplayTypeName(part.RegistrarFqn)) is { } registrar && RecordsUses(registrar))
+                    recording.Add(part.RegistrarFqn);
+        }
+
+        return new ReferencedSiblings(modules.ToEquatableArray(), recording.ToEquatableArray());
+
+        static bool RecordsUses(INamedTypeSymbol type) {
+            return !type.GetMembers(ModuleDefaultsEmitter.RecordUsesMethod).IsEmpty;
+        }
     }
 
     private static TransportMaps CollectTransportMaps(
@@ -998,6 +1029,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         EquatableArray<ModuleEntry> currentModules,
         IReadOnlyList<ElarionManifest.Module> manifestModules,
         HashSet<string> referencedSiblings,
+        HashSet<string> recordingUses,
         List<DiagnosticInfo> diagnostics) {
         // Current-compilation modules first: when the same module appears in the manifest too, deduplication
         // keeps the first entry, so the current-compilation one (EmitDefaultServices: true) wins.
@@ -1006,7 +1038,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             entries.Add(entry);
 
         foreach (var module in manifestModules)
-            entries.Add(ToModuleEntry(module, referencedSiblings.Contains(module.TypeFqn)));
+            entries.Add(ToModuleEntry(module, referencedSiblings.Contains(module.TypeFqn),
+                recordingUses.Contains(module.TypeFqn + ModuleDefaultsEmitter.ClassSuffix)));
 
         entries = DeduplicateModules(entries);
 
@@ -1025,7 +1058,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         return entries;
     }
 
-    private static ModuleEntry ToModuleEntry(ElarionManifest.Module module, bool emitDefaultServices) {
+    private static ModuleEntry ToModuleEntry(ElarionManifest.Module module, bool emitDefaultServices, bool recordsUses) {
         return new ModuleEntry(
             module.ModuleName,
             module.Namespace,
@@ -1038,19 +1071,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.Schema,
             module.Database,
             module.DatabaseParts,
-            module.HttpApi);
-    }
-
-    /// <summary>
-    /// Whether the module's generated <c>ConfigureDefaultServices</c> sibling exists for a referenced module.
-    /// Current-compilation modules always emit it (the skeleton runs in the same pass); for referenced modules
-    /// the public sibling type is visible in metadata only when that assembly was built with the skeleton generator.
-    /// </summary>
-    private static bool SiblingExists(Compilation compilation, string typeFqn) {
-        var metadataName =
-            (typeFqn.StartsWith("global::", StringComparison.Ordinal) ? typeFqn.Substring(8) : typeFqn)
-            + ModuleDefaultsEmitter.ClassSuffix;
-        return compilation.GetTypeByMetadataName(metadataName) is not null;
+            module.HttpApi,
+            recordsUses);
     }
 
     private static List<ModuleEntry> DeduplicateModules(IEnumerable<ModuleEntry> entries) {
@@ -1089,7 +1111,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             return null;
 
         // Current-compilation modules: the ConfigureDefaultServices skeleton is generated in the same pass.
-        return ToModuleEntry(module, true);
+        return ToModuleEntry(module, true, true);
     }
 
     // The per-node [ModuleEndpoints] transform (cached per tree), sharing the read with the manifest generator.
@@ -1511,13 +1533,25 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionHttpApiMap(new string[] { "
                 + string.Join(", ", transport.HttpApis.Select(SourceString)) + " }, MapElarionHttpApi));");
 
+        // What every composed module uses (ADR-0306), switched off or not: the tables follow the build, and two nodes of one
+        // database may be configured differently. A module compiled before the method existed recorded its uses above.
+        foreach (var module in composition.Modules) {
+            var sibling = module.TypeFqn + ModuleDefaultsEmitter.ClassSuffix;
+            if (module.RecordsUses)
+                sb.AppendLine($"        {sibling}.{ModuleDefaultsEmitter.RecordUsesMethod}(services, {SwitchedOff(module)});");
+            if (composition.Parts.TryGetValue(module.ModuleName, out var parts))
+                foreach (var part in parts.Where(part => composition.RecordingUses.Contains(part.RegistrarFqn)))
+                    sb.AppendLine(
+                        $"        {part.RegistrarFqn}.{ModuleDefaultsEmitter.RecordUsesMethod}(services, {SwitchedOff(module)});");
+        }
+
         // The modules with an operation on the operation wire, so a web host maps /rpc only when an operation is on it.
         foreach (var module in composition.Modules)
             if (transport.RpcByModule.TryGetValue(module.ModuleName, out var methods)
                 && methods.FirstOrDefault(static m => m.OnRpc) is { } method)
-                EmitModuleCall(sb, module, CapabilityUse("Rpc", module.ModuleName, method.MethodName));
+                sb.AppendLine($"        {CapabilityUseEmission.OfModule("Rpc", module.ModuleName, method.MethodName, switchedOff: SwitchedOff(module))}");
         if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnRpc) is { } unmatched)
-            sb.AppendLine($"        {CapabilityUse("Rpc", UnmatchedModuleName, unmatched.MethodName)}");
+            sb.AppendLine($"        {CapabilityUseEmission.OfModule("Rpc", UnmatchedModuleName, unmatched.MethodName, switchedOff: "false")}");
 
         // The ports of every composed module (ADR-0153), gated with the module: a switched-off module requires nothing.
         var modules = composition.Modules.ToDictionary(static m => m.ModuleName, StringComparer.Ordinal);
@@ -1651,11 +1685,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                + $"Assembly = {SourceString(part.Assembly)} }}";
     }
 
-    private static string CapabilityUse(string capability, string module, string handler) {
-        return "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, "
-               + "new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
-               + $"Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.{capability}, "
-               + $"Module = {SourceString(module)}, Handler = {SourceString(handler)} }});";
+    // The expression that says whether configuration switches the module off.
+    private static string SwitchedOff(ModuleEntry module) {
+        return module.Switchable ? $"!IsModuleEnabled(configuration, {SourceString(module.ModuleName)})" : "false";
     }
 
     /// <summary>
@@ -1709,7 +1741,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// module switches: a switched-off module's steps still run and its tables stay. A stream's scopes are the
     /// module's own assembly under its namespace and each of its parts as a whole (ADR-0140's membership); it depends
     /// on the streams of the modules it depends on or reads (ADR-0171), directly or through modules without a stream,
-    /// and carries the module's read surface. Emitted only when the host references Elarion.Migrations.
+    /// and carries the module's read surface. Emitted only when the host references Elarion.Sql.
     /// </summary>
     private static void AppendMigrationStreams(StringBuilder sb, Composition composition) {
         if (!composition.HasMigrationStreams)

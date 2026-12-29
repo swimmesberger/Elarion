@@ -31,8 +31,8 @@ If the handler fails, no mail is sent. If it commits, the mail is sent once, als
 
 ## Setting it up
 
-Reference `Elarion.Mail`. A host composed with `builder.AddElarion(…)` on PostgreSQL or SQLite then has `IMailer`, and any
-other calls `services.AddElarionMail(configuration)`. The [migration plan](/docs/capabilities/migrations) creates the
+Reference `Elarion.Mail`. A host composed with `builder.AddElarion(…)` on PostgreSQL or SQLite then has `IMailer`, because the module
+`Mail` of the package or a type that injects it [uses it](/docs/capabilities/hosting#what-a-reference-does-and-what-a-use-does), and any other calls `services.AddElarionMail(configuration)`. The [migration plan](/docs/capabilities/migrations) creates the
 tables. The rest is configuration:
 
 ```json

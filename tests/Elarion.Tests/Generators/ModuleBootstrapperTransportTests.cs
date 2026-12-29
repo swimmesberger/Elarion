@@ -304,6 +304,36 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(".MapGet(\"invoices\",");
     }
 
+    // A module compiled before RecordUses existed records its uses in its default services, as one that is on.
+    [Fact]
+    public void Spec0155_FR007_AModuleOfAnEarlierVersion_IsStillComposed_WithoutTheCallItDoesNotKnow() {
+        const string siblings =
+            """
+
+            namespace Sample.Billing {
+                public static class BillingModuleElarionModuleServices {
+                    public static void ConfigureDefaultServices(Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+                }
+            }
+
+            namespace Sample.Shipping {
+                public static class ShippingModuleElarionModuleServices {
+                    public static void ConfigureDefaultServices(Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+                    public static void RecordUses(Microsoft.Extensions.DependencyInjection.IServiceCollection services, bool isSwitchedOff) { }
+                }
+            }
+            """;
+
+        var generated = RunGenerator(Host("Shipping"), [CompileToImage(ModulesSource + siblings, "Sample.Modules")], out var output);
+
+        generated.Should().Contain("global::Sample.Billing.BillingModuleElarionModuleServices.ConfigureDefaultServices(services);");
+        generated.Should().NotContain("BillingModuleElarionModuleServices.RecordUses(");
+        generated.Should().Contain("global::Sample.Shipping.ShippingModuleElarionModuleServices.RecordUses(services, ");
+        output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
     // Spec 0079 (ADR-0235): every generated route attaches its handler's error contract, so OpenAPI lists the statuses it
     // maps to; a handler the operation wire serves declares the same codes on its REST route as on the operation, and its
     // route carries no client contract, since the client calls the operation.
@@ -687,12 +717,12 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var generated = RunGenerator(modulesSource, out _);
 
-        // The [Idempotent] POST endpoint carries the inert marker the OpenAPI package reads; the plain GET does not,
-        // so the marker appears exactly once across both mapped endpoints.
+        // The [Idempotent] POST endpoint carries the inert marker the OpenAPI package reads, with the request type that leads
+        // to its handler; the plain GET does not, so the marker appears exactly once across both mapped endpoints.
         generated.Should().Contain("app.MapPost(\"payments\",");
         generated.Should().Contain("app.MapGet(\"payments/{id}\",");
-        generated.Should()
-            .Contain(".WithMetadata(global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata.Instance)");
+        generated.Should().Contain(".WithMetadata(new global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata("
+                                   + "typeof(global::Sample.Payments.CreatePayment.Command)))");
         generated.Should().Contain(".WithTags(\"Payments\")");
         generated.Split("ElarionIdempotentEndpointMetadata").Length.Should().Be(2);
     }

@@ -67,7 +67,7 @@ is home, an open socket does not follow when the role moves, and all actors of t
 
    | The source | Who reads it | How the other nodes see it |
    |---|---|---|
-   | gives every node the same (a multicast feed, a broker's fan-out, a table) | each node | they read it themselves. Actors and `StreamHub` stay inside the process; client events do only in an application without `Elarion.ClientEvents.PostgreSql`, which sends every topic to all nodes |
+   | gives every node the same (a multicast feed, a broker's fan-out, a table) | each node | they read it themselves. Actors and `StreamHub` stay inside the process; client events do when the contract says `[PublishedOnEveryNode]`, because a host of several nodes sends every other topic to all of them |
    | allows one reader (a licence for one connection, a serial line, one account) | the holder of a role lease | through the database |
 
    With one reader, the kind of value decides what crosses the database:
@@ -141,10 +141,9 @@ is not: there each node reads the source, or the application takes a system for 
   (`Get<TFacade>(Guid key) where TFacade : IActorFacade<Guid>`), and `IDurableObjects.Get<TInterface>(Guid key)` throws at run
   time. This is point 3 of the [review of durable work](../durable-work-review-2026-12.md), a requirement here and no design. The
   actors were built without it, so until it is there the changelog and this record are what tells an author.
-- **A client event that every node publishes for itself must stay in its node.** With `Elarion.ClientEvents.PostgreSql` three nodes
-  that read one feed would send each value three times to every browser, and the package is chosen for a host, not for a topic.
-  Until a topic can say that its publisher is on every node, which spec 0150 (hints between nodes) brings, such an application gives
-  the values out as a `StreamHub` behind `MapElarionStream`, which never leaves the process.
+- **A client event that every node publishes for itself must stay in its node.** With `Elarion:SeveralNodes` three nodes
+  that read one feed would send each value three times to every browser, and the setting is made for a host, not for a topic. So the
+  contract says `[PublishedOnEveryNode]`, which [spec 0150](../../specs/0150-cached-answers-are-coherent-across-nodes.md) brought.
 
 ## Rejected alternatives
 

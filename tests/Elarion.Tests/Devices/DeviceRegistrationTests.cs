@@ -76,8 +76,10 @@ public sealed class DeviceRegistrationTests {
         if (!queuesFirst) AddQueues();
 
         using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IOptions<QueuesOptions>>().Value.LeaseDuration.Should().Be(TimeSpan.FromSeconds(47));
-        services.Should().NotContain(static descriptor => descriptor.ServiceType == typeof(QueueWorker), "the host runs none here");
+        var options = provider.GetRequiredService<IOptions<QueuesOptions>>().Value;
+        options.LeaseDuration.Should().Be(TimeSpan.FromSeconds(47));
+        options.RunWorker.Should().BeFalse("the host runs none here");
+        services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueWorker));
 
         void AddQueues() {
             services.AddElarionQueues(configure: static options => {

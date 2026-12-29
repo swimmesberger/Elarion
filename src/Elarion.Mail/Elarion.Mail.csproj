@@ -11,10 +11,9 @@
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <!-- A mail is sent by a message of the queue, which tries it again and holds an account that is away (ADR-0311, ADR-0314). -->
     <ProjectReference Include="..\Elarion.Queues\Elarion.Queues.csproj"/>
-    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
+    <!-- The records are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers, and their tables are a stream of the
+         host's migration plan (ADR-0143). -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <!-- Their tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

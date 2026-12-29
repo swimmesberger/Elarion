@@ -2,7 +2,6 @@ using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Webhooks;
 using Elarion.Webhooks;
-using Elarion.Webhooks.Operations;
 using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Webhooks.WebhooksPackageDefaults")]
@@ -11,34 +10,22 @@ namespace Elarion.Webhooks;
 
 /// <summary>
 /// The default registration of <c>Elarion.Webhooks</c> (spec 0159): a host on PostgreSQL gets <see cref="IWebhookPublisher"/> with the options
-/// of <c>Elarion:Webhooks</c>. Any other registers nothing, and a composed module that injects the publisher then refuses the start, as the
-/// package's own module does.
+/// of <c>Elarion:Webhooks</c> as soon as something sends webhooks, or the module <c>Webhooks</c> is composed. Any other host registers nothing,
+/// and a use then refuses the start.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
 /// call it.</remarks>
 public sealed class WebhooksPackageDefaults : IElarionPackageDefaults {
-    // As the module's generated registration registers them: only when the host composes the module and has it switched on.
-    private static readonly Type[] Operations = [
-        typeof(ListWebhookEventTypesHandler), typeof(ListWebhookEndpointsHandler), typeof(GetWebhookEndpointHandler),
-        typeof(CreateWebhookEndpointHandler), typeof(UpdateWebhookEndpointHandler), typeof(EnableWebhookEndpointHandler),
-        typeof(DisableWebhookEndpointHandler), typeof(DeleteWebhookEndpointHandler), typeof(RotateWebhookSecretHandler),
-        typeof(TestWebhookEndpointHandler), typeof(ReplayWebhookEndpointHandler), typeof(ListWebhookDeliveriesHandler),
-        typeof(GetWebhookDeliveryHandler), typeof(ReplayWebhookDeliveryHandler)
-    ];
-
     /// <inheritdoc />
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
-            && elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(IWebhookPublisher)))
+        if (elarion.Uses(ElarionCapability.Webhooks) && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
+            && (!Has(elarion.Services, typeof(IWebhookPublisher)) || Has(elarion.Services, typeof(WebhooksOptions))))
             elarion.Services.AddElarionWebhooks(elarion.Configuration);
+    }
 
-        // Without PostgreSQL the module's operations have nothing to read: the start says so, and not the first call.
-        if (elarion.Services.All(static descriptor => descriptor.IsKeyedService || descriptor.ServiceType != typeof(WebhookRecords)))
-            foreach (var operation in Operations)
-                if (elarion.Services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == operation))
-                    elarion.Services.AddSingleton(new ElarionCapabilityUse {
-                        Capability = ElarionCapability.Webhooks, Module = "Webhooks", Handler = operation.Name
-                    });
+    // A publisher of the host's own stays. A host that called AddElarionWebhooks itself said some options in code, and its settings count too.
+    private static bool Has(IServiceCollection services, Type type) {
+        return services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == type);
     }
 }

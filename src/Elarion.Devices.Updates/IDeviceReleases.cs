@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Results;
 
@@ -13,6 +14,7 @@ namespace Elarion.Devices.Updates;
 /// await releases.StartAsync(release.Value.Id, new DeviceRolloutOptions { FirstDevices = [onMyDesk], AtOnce = 20 }, ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.DeviceUpdates)]
 public interface IDeviceReleases {
     /// <summary>Adds a release after its signature, size and digest were checked. No device is offered it yet.</summary>
     ValueTask<Result<DeviceRelease>> AddAsync(DeviceReleaseUpload upload, CancellationToken cancellationToken = default);

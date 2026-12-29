@@ -5,6 +5,7 @@ using AGUI.Abstractions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Agents;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
 using Microsoft.Extensions.Hosting;
@@ -16,6 +17,7 @@ namespace Elarion.Agents;
 /// call checks first that the session belongs to the user and the tenant; another user's session is not found.
 /// </summary>
 /// <remarks>The <c>agents.*</c> operations call it; an application may inject it in its own handlers.</remarks>
+[UsesCapability(ElarionCapability.Agents)]
 public sealed class AgentSessions(
     IAgentSessionStore store,
     AgentTurnHost host,

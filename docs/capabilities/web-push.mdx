@@ -14,8 +14,7 @@ store, the send loop with cleanup, the subscribe endpoints, and the browser and 
 
 | Package | Role |
 | --- | --- |
-| `Elarion.WebPush` | `IWebPushQueue`, `IWebPushSender`, `WebPushSubscriptionService`, VAPID keys, the store seams, in-memory defaults. |
-| `Elarion.WebPush.Sql` | Durable `elarion_push_subscriptions` and `elarion_vapid_keys` tables on the SQL session (PostgreSQL or SQLite), and the delivery per device over a [queue](/docs/capabilities/queues). |
+| `Elarion.WebPush` | `IWebPushQueue`, `IWebPushSender`, `WebPushSubscriptionService`, VAPID keys; the tables `elarion_push_subscriptions` and `elarion_vapid_keys` on the SQL session (PostgreSQL or SQLite) and the delivery per device over a [queue](/docs/capabilities/queues); the store seams, with stores in memory for tests. |
 | `Elarion.WebPush.AspNetCore` | `MapElarionWebPush()` — HTTP bindings for the three subscription handlers your application declares. |
 | `@swimmesberger/elarion-webpush` | Availability detection, permission and subscription helpers, and the service-worker module. |
 

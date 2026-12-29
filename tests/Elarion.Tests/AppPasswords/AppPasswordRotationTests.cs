@@ -228,8 +228,8 @@ public sealed class AppPasswordRotationTests {
     public void Spec0094_FR011_TheOverlap_BindsFromConfiguration() {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["AppPasswords:RotationOverlap"] = "2.00:00:00" }).Build();
-        var services = new ServiceCollection()
-            .AddElarionAppPasswords(configuration.GetSection(AppPasswordOptions.SectionName)).BuildServiceProvider();
+        var services = new ServiceCollection().AddSingleton<IConfiguration>(configuration)
+            .AddElarionAppPasswords().BuildServiceProvider();
 
         services.GetRequiredService<IOptions<AppPasswordOptions>>().Value.RotationOverlap
             .Should().Be(TimeSpan.FromDays(2));

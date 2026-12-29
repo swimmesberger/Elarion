@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -19,6 +20,10 @@ namespace Elarion.Pipeline;
 /// Work is the application's code (ADR-0246): a handler it sends through <see cref="Abstractions.IHandlerSender"/> is not
 /// asked who may call, whoever enqueued the work.
 /// </para>
+/// <para>
+/// The members beside <see cref="Enqueue"/> are for an owner of a unit of work, which opens a queue, discards what a run
+/// that is repeated enqueued, and restores the queue before it: the pipeline, a workflow's step, a durable object's turn.
+/// </para>
 /// </remarks>
 public sealed class AfterCommitWork : IAfterCommit {
     private Frame? _open;
@@ -34,10 +39,12 @@ public sealed class AfterCommitWork : IAfterCommit {
     }
 
     /// <summary>The queue that is open in this scope, or <see langword="null"/>.</summary>
-    internal Frame? OpenFrame => _open;
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Frame? OpenFrame => _open;
 
     /// <summary>Opens a new queue in this scope and returns the one it replaces, to restore later.</summary>
-    internal Frame? Open(out Frame opened) {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Frame? Open(out Frame opened) {
         var previous = _open;
         opened = new Frame();
         _open = opened;
@@ -45,7 +52,8 @@ public sealed class AfterCommitWork : IAfterCommit {
     }
 
     /// <summary>Restores the queue that was open before <see cref="Open"/>.</summary>
-    internal void Restore(Frame? previous) {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void Restore(Frame? previous) {
         _open = previous;
     }
 
@@ -53,7 +61,8 @@ public sealed class AfterCommitWork : IAfterCommit {
     /// The length of the open queue, for a stage that may have to discard what is enqueued under it
     /// (<see cref="DiscardTo"/>); 0 when no queue is open.
     /// </summary>
-    internal int Mark() {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public int Mark() {
         return _open?.Count ?? 0;
     }
 
@@ -61,20 +70,25 @@ public sealed class AfterCommitWork : IAfterCommit {
     /// Discards the work enqueued since <paramref name="mark"/> in the open queue: a rolled-back preview runs none of
     /// the work its handler enqueued.
     /// </summary>
-    internal void DiscardTo(int mark) {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void DiscardTo(int mark) {
         _open?.TruncateTo(mark);
     }
 
     /// <summary>One open queue; the list is allocated on the first enqueue.</summary>
-    internal sealed class Frame {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public sealed class Frame {
         private List<Func<CancellationToken, ValueTask>>? _work;
 
+        /// <summary>How much is enqueued.</summary>
         public int Count => _work?.Count ?? 0;
 
+        /// <summary>Enqueues work.</summary>
         public void Add(Func<CancellationToken, ValueTask> work) {
             (_work ??= []).Add(work);
         }
 
+        /// <summary>Discards what was enqueued since the queue had <paramref name="mark"/> entries.</summary>
         public void TruncateTo(int mark) {
             if (_work is { } work && work.Count > mark)
                 work.RemoveRange(mark, work.Count - mark);

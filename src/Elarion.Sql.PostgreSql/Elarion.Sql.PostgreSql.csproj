@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL provider for the Elarion SQL session (ADR-0057/ADR-0058): the single AddElarionPostgreSql(connectionString) picks PostgreSQL for every subsystem — it registers one central NpgsqlDataSource (the shared core, EF Core's DbContext analogue), the IElarionSqlDataSourceProvider the scoped ISqlSession opens from, and the IMigrationDatabaseFactory the neutral AddElarionMigrations resolves. Command logging is wired from DI. Contains the PostgreSQL migration engine (session advisory lock, history table, statement splitter). The neutral Elarion.Sql and Elarion.Migrations packages stay Npgsql-free. NativeAOT-friendly via the Npgsql slim builder.</Description>
+    <Description>Elarion on PostgreSQL (ADR-0057/ADR-0058): UsePostgreSql(connectionString), or AddElarionPostgreSql, names the database once for every subsystem — one central NpgsqlDataSource, the scoped SQL session, the migration engine (session advisory lock, history table, statement splitter), a database per tenant — and brings the PostgreSQL stores of what the core declares: idempotency keys, resource grants, role leases and row locks. A module needs Elarion.Sql only, which stays free of Npgsql. NativeAOT-friendly via the Npgsql slim builder.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The tenant context of a store per tenant (AddElarionTenantScoping), and the core whose stores are here. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
-    <!-- A store per tenant (ADR-0160): this provider's half of it, AddElarion…TenantStores. -->
-    <ProjectReference Include="..\Elarion.Sql.Tenancy\Elarion.Sql.Tenancy.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -20,6 +20,21 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The worker runs its work in every store (ADR-0164). -->
+    <Compile Include="..\Shared\HostRegistrations\**\*.cs" LinkBase="HostRegistrations"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
   </ItemGroup>
 
 </Project>

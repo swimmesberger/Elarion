@@ -1,5 +1,5 @@
 using Elarion;
-using Elarion.Abstractions.Identity;
+using Elarion.Coordination;
 using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Elarion.Sql;
@@ -24,7 +24,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// scope (ADR-0142), and the <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c>
 /// resolves. An EF Core context joins the same session with <c>AddElarionDbContext</c>, so swapping databases is a
 /// one-line change here. Keeps <c>Elarion.Sql</c> and
-/// <c>Elarion.Migrations</c> free of any Npgsql reference (ADR-0058).
+/// <c>Elarion.Sql</c> free of any Npgsql reference (ADR-0058).
 /// </summary>
 public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>
@@ -74,7 +74,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
-        services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure, isNode: true));
         // What db migrate connects with on a host that runs as a module: the login, without the start-up role.
         services.TryAddSingleton(new PostgreSqlLoginConnection(resolvedConnectionString, configure));
         // The data source logs through the application's logger factory: a line per statement in Development, Npgsql's
@@ -90,10 +90,11 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
     /// <summary>
     /// The central data source over <paramref name="connectionString"/>, as the registration builds it; with
-    /// <paramref name="asLogin"/> its connections stay the login's on a host that runs as a module.
+    /// <paramref name="asLogin"/> its connections stay the login's on a host that runs as a module, and with
+    /// <paramref name="isNode"/> they carry the mark by which another node finds this one.
     /// </summary>
     internal static NpgsqlDataSource BuildDataSource(IServiceProvider services, string connectionString,
-        Action<NpgsqlSlimDataSourceBuilder>? configure, bool asLogin = false) {
+        Action<NpgsqlSlimDataSourceBuilder>? configure, bool asLogin = false, bool isNode = false) {
         var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
         if (!SetsAutoPrepare(connectionString)) builder.ConnectionStringBuilder.MaxAutoPrepare = DefaultMaxAutoPrepare;
         builder.UseLoggerFactory(services.GetService<ILoggerFactory>());
@@ -103,6 +104,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         builder.EnableRanges();
         builder.EnableNetworkTypes();
         configure?.Invoke(builder);
+        if (isNode) NodeMark.Apply(NodeMark.OptionsOf(services), builder.ConnectionStringBuilder);
         // A host that runs as a module (spec 0089, FR-011): after the application's own configuration, so the options it
         // set stay and the role is the last word.
         if (!asLogin) RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
@@ -196,7 +198,11 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services;
     }
 
-    internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
+    /// <param name="services">The service collection.</param>
+    /// <param name="advisoryLockKey">The migration advisory-lock key.</param>
+    /// <param name="isNamed">Whether the host named a connection string. Without one it is built and never started.</param>
+    internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey,
+        bool isNamed = true) {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
@@ -220,14 +226,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
-        // The hints between the nodes of the database (spec 0073, FR-012): LISTEN and pg_notify on the same data source,
-        // under a store per tenant the catalog's. Nothing connects before the first hint or the first listener.
-        services.TryAddSingleton<ISqlHints>(sp => new PostgreSqlHints(
-            () => sp.GetRequiredService<NpgsqlDataSource>(),
-            sp.GetService<PostgreSqlHintTimings>() ?? PostgreSqlHintTimings.Default,
-            sp.GetService<ILogger<PostgreSqlHints>>() ?? NullLogger<PostgreSqlHints>.Instance));
-        // Whose sign-in changed, told to every node over the same hints (spec 0141).
-        services.TryAddSingleton<ISignInRelay, SqlSignInRelay>();
+        // The hints between the nodes of a host that says it has several, and who else uses the database (ADR-0300).
+        services.AddElarionNodeHintsProvider(sp => new PostgreSqlNodeHintsProvider(sp, isNamed));
         return services;
     }
 }

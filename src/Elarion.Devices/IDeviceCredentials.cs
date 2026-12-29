@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Devices;
 
 /// <summary>
@@ -5,6 +7,7 @@ namespace Elarion.Devices;
 /// <see cref="HmacChallengeVerifier"/> ask it; a store of an application's own implements it beside <see cref="IDevices"/>.
 /// </summary>
 /// <remarks>Every call reads the device's row, outside any unit of work and without a cache, so that a block holds at once.</remarks>
+[UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceCredentials {
     /// <summary>
     /// The device a token belongs to, or <see langword="null"/> when the device is unknown, not paired or retired, or the

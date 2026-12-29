@@ -51,7 +51,6 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger,
         IReadOnlyList<string>? modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(options);
-        MigrationTableName.Validate(options.HistoryTableName);
         _options = options;
         _modulesWithoutSchema = modulesWithoutSchema ?? [];
         _advisoryLockKey = advisoryLockKey;

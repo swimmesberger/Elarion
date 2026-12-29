@@ -1,7 +1,6 @@
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
@@ -12,7 +11,7 @@ namespace Elarion.Tests.SqlMapping;
 /// widget table once; tests use unique ids so they never collide.
 /// </summary>
 public sealed class PostgreSqlSqlSessionFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
+    private PostgreSqlTestDatabases? _databases;
     private NpgsqlDataSource? _dataSource;
 
     public bool IsAvailable { get; private set; }
@@ -25,10 +24,8 @@ public sealed class PostgreSqlSqlSessionFixture : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         try {
-            var container = await TestContainerLifecycle.Shared.StartAsync(() =>
-                new PostgreSqlBuilder("postgres:17-alpine").Build());
-            _container = container;
-            ConnectionString = container.GetConnectionString();
+            _databases = await PostgreSqlTestDatabases.OpenAsync();
+            ConnectionString = await _databases.CreateAsync();
 
             await using var connection = new NpgsqlConnection(ConnectionString);
             await connection.OpenAsync();
@@ -51,7 +48,7 @@ public sealed class PostgreSqlSqlSessionFixture : IAsyncLifetime {
 
     public async ValueTask DisposeAsync() {
         if (_dataSource is not null) await _dataSource.DisposeAsync();
-        await TestContainerLifecycle.Shared.DisposeAsync(_container);
+        if (_databases is not null) await _databases.DisposeAsync();
     }
 
     public NpgsqlConnection CreateConnection() {

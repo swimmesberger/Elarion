@@ -19,6 +19,7 @@ status: stable
   enumeration; UX projection is never security), [ADR-0031](0031-imperative-handler-transport-mapping.md)
   (concrete `MapElarionX(route)` per REST surface), the
   [events](../capabilities/events/index.mdx) capability docs.
+- Amended by: [ADR-0300](0300-the-nodes-of-a-host-share-one-channel.md) (events reach the other nodes as hints, without a broadcaster and a package)
 
 ## Context
 

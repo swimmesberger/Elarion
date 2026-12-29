@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Primitives;
 
@@ -15,6 +16,7 @@ namespace Elarion.Settings;
 /// <see cref="SettingsOptions.EmptyConfigurationValuesPin"/> is set — neither empty nor whitespace. Only
 /// non-projection configuration providers are consulted (see <see cref="ISettingsProjectionProvider"/>).
 /// </remarks>
+[UsesCapability(ElarionCapability.Settings)]
 public interface ISettingPins {
     /// <summary>Whether deployment configuration currently pins <paramref name="definition"/> in <paramref name="scope"/>.</summary>
     /// <exception cref="InvalidOperationException">The definition is not registered.</exception>

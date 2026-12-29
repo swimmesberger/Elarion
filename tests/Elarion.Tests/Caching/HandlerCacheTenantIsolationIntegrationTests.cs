@@ -2,7 +2,6 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Caching;
 using Elarion.EntityFrameworkCore.MultiTenancy;
 using Elarion.MultiTenancy;
 using Elarion.Tests.MultiTenancy;
@@ -67,7 +66,7 @@ public sealed class HandlerCacheTenantIsolationIntegrationTests(TenantScopingFix
         var cache = request.ServiceProvider.GetRequiredService<IHandlerCache>();
 
         return await cache.GetOrCreateAsync(
-            new NotesByNamePolicy(scope),
+            new TestCachePolicy<string, string>("notes-by-name", scope, "notes"),
             name,
             async token => {
                 var owners = await db.Notes
@@ -101,17 +100,6 @@ public sealed class HandlerCacheTenantIsolationIntegrationTests(TenantScopingFix
         services.AddSingleton<ICurrentUser>(new FixedCurrentUser(userId));
         services.AddElarionHandlerCaching();
         return services.BuildServiceProvider();
-    }
-
-    private sealed class NotesByNamePolicy(HandlerCacheScope scope) : IHandlerCachePolicy<string> {
-        public string KeyPrefix => "notes-by-name";
-        public TimeSpan Expiration => TimeSpan.FromMinutes(1);
-        public HandlerCacheScope Scope => scope;
-        public IReadOnlyList<string> Tags { get; } = ["notes"];
-
-        public string CreateKey(string request) {
-            return request;
-        }
     }
 
     private sealed class FixedCurrentUser(string userId) : ICurrentUser {

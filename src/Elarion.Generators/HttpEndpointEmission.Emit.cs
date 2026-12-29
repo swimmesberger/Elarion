@@ -9,8 +9,7 @@ internal static partial class HttpEndpointEmission {
     private const string ProducesMetadataFqn = "global::Microsoft.AspNetCore.Http.ProducesResponseTypeMetadata";
     private const string TaskOfResultFqn =
         "global::System.Threading.Tasks.Task<global::Microsoft.AspNetCore.Http.IResult>";
-    private const string IdempotentMarkerFqn =
-        "global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata.Instance";
+    private const string IdempotentMarkerFqn = "global::Elarion.AspNetCore.ElarionIdempotentEndpointMetadata";
     private const string FileMarkerFqn =
         "global::Elarion.AspNetCore.ElarionFileEndpointMetadata.Instance";
 
@@ -92,7 +91,7 @@ internal static partial class HttpEndpointEmission {
         if (entry.ResponseIsBinary)
             chain.Add($".WithMetadata({FileMarkerFqn})");
         if (entry.IsIdempotent)
-            chain.Add($".WithMetadata({IdempotentMarkerFqn})");
+            chain.Add($".WithMetadata(new {IdempotentMarkerFqn}(typeof({entry.RequestTypeFqn})))");
         // The client calls a handler the operation wire serves as an operation; only another one needs the contract.
         if (entry.ClientContract is { OnRpc: false } clientContract)
             chain.Add($".WithMetadata({ContractExpression(entry, clientContract, moduleTag)})");

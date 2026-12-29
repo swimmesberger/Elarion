@@ -73,7 +73,8 @@ methods should await the call under test the way application code does: returnin
 BenchmarkDotNet's harness measures the harness's own continuation. A change on the request path of a web application
 (transport, pipeline, SQL tier) also runs the end-to-end web benchmark, which compares the idiomatic application with
 ASP.NET Core alone and with the same operations written by hand: `--filter "*WebEndToEnd*"` for one request at a time,
-`-- web-load` for throughput under concurrency (`tests/Elarion.Benchmarks/Web/`).
+`-- web-load` for throughput under concurrency, there with `--postgres` for one node beside one of several
+(`tests/Elarion.Benchmarks/Web/`).
 When changing the TypeScript generator, generate from a representative `rpc-schema.json` and type-check
 `rpc-types.ts`, `rpc-schemas.ts`, and `rpc-client.ts` under `moduleResolution: NodeNext`.
 
@@ -107,12 +108,15 @@ Other commands:
 - Never commit secrets. `.env` files are ignored; do not paste their contents into prompts.
 - Do not use harness memory; it is off in the committed settings. See [Repository memory](#repository-memory).
 
-**Scale positioning.** Elarion targets small-to-mid apps: roughly **1–10 nodes, vertical-first, on the
-one PostgreSQL the application already runs**. Shipped defaults must work at that tier, but need not scale
-past it. If a concern appears only beyond that tier, replace the relevant seam with a dedicated job engine,
-broker, cache, or actor system; do not grow a default's complexity or configuration surface. Test every new
-default with: “does it cover ten nodes on one Postgres?” (ADR-0025). PostgreSQL extensions are composition,
-not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
+**Scale positioning.** Elarion targets small-to-mid apps: roughly **1–10 nodes, vertical-first, on the one PostgreSQL
+the application already runs**. A default is built for the host of one node, and what only other nodes need (a
+connection, a statement, a lock, a wait) is opt-in, with the one setting that says a host has several
+(`Elarion:SeveralNodes`, ADR-0300). What protects stored data (claims, leases, version checks) is always on: a deployment that overlaps runs
+two nodes for a moment. Shipped features must work at that tier, but need not scale past it. If a concern appears only
+beyond that tier, replace the relevant seam with a dedicated job engine, broker, cache, or actor system; do not grow a
+default's complexity or configuration surface. Test every new feature with: “what does one node pay for the others?”
+and “does it cover ten nodes on one Postgres, once the setting is on?” (ADR-0025). PostgreSQL extensions are
+composition, not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
 
 **Most applications have no tenants.** They run one instance per tenant: a process, a configuration and a database each, and
 no tenant in the code. One instance that serves many tenants is supported as well, and only that is what the tenancy features
@@ -133,6 +137,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
 - `Elarion.Abstractions` holds implementation-neutral contracts: interfaces, attributes, markers, and data
   records. It has no runtime-integration dependencies. Concrete behavior, defaults, pipeline decorators, and
   telemetry live in dependency-light `Elarion` core or an opt-in sibling (ADR-0034).
+- A package is a battery with its store, or one of core; it is split only for a dependency or a referencer that others
+  should not carry, and "it is a store" is neither (ADR-0305). No package opens its internals to another one. A reference
+  makes a default available and a use registers it, so a referenced package alone brings no table, worker or connection
+  (ADR-0306).
 - `Elarion` core remains dependency-light and transport-neutral: it depends on Abstractions and
   `Microsoft.Extensions.*` abstractions, not ASP.NET, EF, a protocol package, or a concrete third-party
   runtime provider. Heavy defaults belong in opt-in siblings; keep their seam in Abstractions and their
@@ -171,6 +179,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   it; when its name is what hides it, rename it in the same change. A feature for one kind of thing (a device, an agent, a job) is
   built from the general blocks and keeps only what is its own. A new block's ADR names the closest existing ones and says what
   each cannot do; "it is called differently" is no reason.
+- A new battery comes in when a second real application needs it (ADR-0307). Its ADR describes both needs without naming an
+  application, says what each of the closest existing blocks cannot do, and names the package ADR-0305 gives it. The maintainer can
+  admit one for a single application; the ADR then says why. Until 1.0 no package promises anything about its shape: change
+  what a better design needs, and write the changelog entry for a reader who has only the old code and the compiler's error.
 - Remove, do not deprecate. A replaced attribute, type, option or diagnostic is deleted in the change that replaces
   it. `CHANGELOG.md` names what went and what to write instead, and the published page shows the new form: a person
   or an agent migrates from those. No `[Obsolete]` stub, transitional warning or compatibility switch stays behind

@@ -36,6 +36,7 @@ internal static class DeviceRegistration {
         services.RemoveAll<IDeviceCredentials>();
         services.AddSingleton<IDeviceCredentials, DeviceCredentialService>();
         services.RemoveAll<IDeviceStore>();
+        services.RemoveAll<IDeviceNotes>();
         services.RemoveAll<IDeviceCredentialStore>();
         services.RemoveAll<IDevicePresenceStore>();
         services.RemoveAll<IDeviceOpenWorkStore>();
@@ -53,6 +54,7 @@ internal static class DeviceRegistration {
         services.TryAddScoped<DeviceOpenWorkReader>();
         AddDeclarations(services);
         services.TryAddSingleton<DeviceCommandLayer>();
+        services.AddElarionNodeHints();
         services.TryAddSingleton<DeviceLinkWakes>();
         services.TryAddSingleton<DeviceLinks>();
         services.TryAddSingleton<IDeviceLinks>(static provider => provider.GetRequiredService<DeviceLinks>());

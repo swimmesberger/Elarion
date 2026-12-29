@@ -60,7 +60,11 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
     protected override string Table(string schema, string table) => $"{schema}.{table}";
 
     protected override Task<long> CountScratchDatabasesAsync(string connectionString, string output) {
-        return CountAsync(connectionString, "SELECT count(*) FROM pg_database WHERE datname LIKE 'elarion\\_scratch\\_%'");
+        // Only the command's own: the test classes share the server, and others run such commands at the same time.
+        var names = System.Text.RegularExpressions.Regex.Matches(output, "elarion_scratch_[0-9a-f]+").Select(static match => match.Value)
+            .Distinct().ToList();
+        names.Should().NotBeEmpty();
+        return CountAsync(connectionString, $"SELECT count(*) FROM pg_database WHERE datname IN ('{string.Join("', '", names)}')");
     }
 
     // The stock Identity tables and the settings table, as EF Core migrations created them, with columns of the

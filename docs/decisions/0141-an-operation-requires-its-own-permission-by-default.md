@@ -15,6 +15,7 @@ status: stable
   [spec 0014](../../specs/0014-handler-defaults.md)
 - Amends: [ADR-0124](0124-commands-invalidate-the-queries-that-read-what-they-write.md) (its resources become the
   default cache tags, where it kept the two apart)
+- Amended by: [ADR-0301](0301-cached-results-leave-every-node-with-the-commit.md) (a command's default eviction is part of the commit when a query caches the resource, and follows it otherwise)
 
 ## Context
 

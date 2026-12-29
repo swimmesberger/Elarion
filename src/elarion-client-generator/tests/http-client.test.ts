@@ -49,6 +49,29 @@ describe('HTTP endpoint client (ADR-0219)', () => {
     }
   })
 
+  it('spec 0150, FR-011: a query asks for a current answer after a command, whichever client sent it', async () => {
+    const key = Symbol.for('elarion.currentAnswersUntil')
+    const page = globalThis as unknown as Record<symbol, unknown>
+    delete page[key]
+    const http = await load(httpSchema())
+    const sent: (RequestCache | undefined)[] = []
+    const api = http.createHttpApi({
+      fetch: async (_url: string, init: RequestInit) => {
+        sent.push(init.cache)
+        return json(init.method === 'GET' ? {statements: []} : {id: 'r-1'})
+      },
+      validateResults: false,
+      validateParams: false,
+    }).banking
+
+    await api.findStatements({})
+    await api.attach({id: '7', payload: {}})
+    await api.findStatements({})
+    delete page[key]
+
+    expect(sent).toEqual([undefined, undefined, 'no-cache'])
+  })
+
   it('type-checks under NodeNext, with the stricter flags and with no operation at all', () => {
     const stricter = {exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, noUnusedLocals: true}
 

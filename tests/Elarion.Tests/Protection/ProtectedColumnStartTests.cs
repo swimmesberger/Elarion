@@ -98,6 +98,51 @@ public sealed class ProtectedColumnStartTests : IDisposable {
     }
 
     [Fact]
+    public async Task Spec0155_FR004_AModuleThatIsSwitchedOff_ProtectsNothingHere_AndAsksForNoKeyRing() {
+        var builder = Builder(Environments.Production);
+        Compose(builder, static elarion => {
+            UseProtectedColumns(elarion, static use => use with { IsModuleSwitchedOff = true });
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+
+        host.Services.GetRequiredService<IColumnProtector>().Should().BeOfType<DataProtectionColumnProtector>();
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task AUseThatMayGoWithoutAProtector_StillAsksForAKeyRing_ForThereIsOne() {
+        // What it encrypted would be lost with the keys.
+        var builder = Builder(Environments.Production);
+        Compose(builder, static elarion => {
+            UseProtectedColumns(elarion, static use => use with { IsOptional = true });
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        var act = () => host.StartAsync(Ct);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*need a persisted Data Protection key ring*");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AProtectorTheHostRegisteredItself_AsksForAKeyRing_WhoeverUsesIt(bool before) {
+        var builder = Builder(Environments.Production);
+        if (before) builder.Services.AddElarionColumnProtection();
+        Compose(builder, DataProtectionPackageDefaults.Register);
+        if (!before) builder.Services.AddElarionColumnProtection();
+
+        using var host = builder.Build();
+        var act = () => host.StartAsync(Ct);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*need a persisted Data Protection key ring*");
+    }
+
+    [Fact]
     public async Task OutsideDevelopment_AKeyRingInAStore_WithoutAnEncryptor_RefusesToStart() {
         var builder = Builder(Environments.Production);
         PersistKeysToAStore(builder.Services);
@@ -226,9 +271,13 @@ public sealed class ProtectedColumnStartTests : IDisposable {
 
     // What a module's generated registration records for a type that injects the protector.
     private static void UseProtectedColumns(IElarionBuilder elarion) {
-        elarion.Services.AddSingleton(new ElarionCapabilityUse {
+        UseProtectedColumns(elarion, static use => use);
+    }
+
+    private static void UseProtectedColumns(IElarionBuilder elarion, Func<ElarionCapabilityUse, ElarionCapabilityUse> how) {
+        elarion.Services.AddSingleton(how(new ElarionCapabilityUse {
             Capability = ElarionCapability.ProtectedColumns, Module = "AiGateway", Handler = "UpstreamSecrets"
-        });
+        }));
     }
 
     private sealed class StoreKeyRing : IXmlRepository {

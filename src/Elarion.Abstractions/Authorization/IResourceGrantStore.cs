@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Authorization;
 
 /// <summary>
@@ -23,6 +25,7 @@ namespace Elarion.Abstractions.Authorization;
 /// <c>[RequireResource].ResourceTypeName</c>.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.ResourceGrants)]
 public interface IResourceGrantStore {
     /// <summary>Shares the resource with the principal for the operation (idempotent).</summary>
     ValueTask GrantAsync(ResourceGrant grant, CancellationToken ct);

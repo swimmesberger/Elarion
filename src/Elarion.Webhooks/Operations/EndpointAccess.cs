@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -10,6 +11,7 @@ namespace Elarion.Webhooks.Operations;
 /// same way as those of a client event somebody subscribes to.
 /// </summary>
 /// <remarks>Without an authorizer an event that requires something is refused.</remarks>
+[UsesCapability(ElarionCapability.Webhooks)]
 internal sealed class EndpointAccess(WebhookCatalog catalog, IServiceProvider services) {
     /// <summary>Whether the caller meets the requirements of the event type.</summary>
     public async ValueTask<bool> AllowsAsync(WebhookEventType type, CancellationToken ct) {

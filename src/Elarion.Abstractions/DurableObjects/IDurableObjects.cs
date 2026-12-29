@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.DurableObjects;
 
 /// <summary>
@@ -20,6 +22,7 @@ namespace Elarion.Abstractions.DurableObjects;
 /// var outcome = await objects.Get&lt;IPairing&gt;(command.DeviceId).RedeemAsync(command.Code, ct);
 /// </code>
 /// </example>
+[UsesCapability(ElarionCapability.DurableObjects)]
 public interface IDurableObjects {
     /// <summary>The handle of the object of <typeparamref name="TInterface"/> with the text key <paramref name="key"/>.</summary>
     /// <exception cref="InvalidOperationException">

@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
@@ -26,6 +27,7 @@ namespace Elarion.Jobs;
 /// knows: the filter takes the running ones from it, which are few. The other parts of a filter narrow the rows.
 /// </para>
 /// </remarks>
+[UsesCapability(ElarionCapability.Jobs)]
 internal sealed class JobBrowser(JobCatalog catalog, IServiceProvider services) {
     // Newest first, by the id alone: unique, so a keyset page visits every row once.
     private static readonly SqlSortMap<JobRow> NewestFirst = SqlSortMap<JobRow>

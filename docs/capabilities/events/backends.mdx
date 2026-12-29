@@ -56,8 +56,7 @@ builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-An EF Core context maps nothing of it. The consumers need no inbox here, so a host needs `Elarion.Idempotency.PostgreSql`
-only for its `[Idempotent]` commands. A host without `builder.AddElarion(…)` calls `AddElarionDurableEvents(configuration)`.
+An EF Core context maps nothing of it. The consumers need no inbox here. A host without `builder.AddElarion(…)` calls `AddElarionDurableEvents()`.
 
 </Step>
 

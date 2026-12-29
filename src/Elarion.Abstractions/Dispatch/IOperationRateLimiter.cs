@@ -1,4 +1,5 @@
 using System.Net;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 
 namespace Elarion.Abstractions.Dispatch;
@@ -8,6 +9,7 @@ namespace Elarion.Abstractions.Dispatch;
 /// <c>Elarion.RateLimiting</c> has the default. An own implementation replaces the counting as a whole; to count in Redis
 /// or the like, giving a policy a limiter that does is enough.
 /// </summary>
+[UsesCapability(ElarionCapability.RateLimiting)]
 public interface IOperationRateLimiter {
     /// <summary>Counts <paramref name="call"/>.</summary>
     /// <returns>

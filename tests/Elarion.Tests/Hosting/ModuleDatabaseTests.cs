@@ -41,7 +41,7 @@ public sealed class ModuleDatabaseTests {
             Reason = "written for PostgreSQL", Remedy = "compose it into a host on PostgreSQL",
             Implementations = new[] { "PostgreSQL" }, IsProvided = true
         });
-        requirement.Service.Should().Be<ElarionDatabase>();
+        requirement.Service.Should().Be(nameof(ElarionDatabase));
         builder.Build().Dispose();
     }
 

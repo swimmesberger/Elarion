@@ -57,6 +57,17 @@
       ]
     },
     {
+      "name": "Elarion.Devices.Updates",
+      "history": "elarion_device_updates_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "DeviceUpdateTablesMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Devices.Work",
       "history": "elarion_device_work_schema_history",
       "steps": [
@@ -64,6 +75,17 @@
           "kind": "code",
           "version": "1",
           "name": "DeviceConfigurationTableMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Idempotency",
+      "history": "elarion_idempotency_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "IdempotencyKeysTableMigration"
         }
       ]
     },
@@ -572,6 +594,195 @@
     },
     {
       "schema": "public",
+      "name": "elarion_device_releases",
+      "stream": "Elarion.Devices.Updates",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "number",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "models",
+          "type": "_text",
+          "nullable": false
+        },
+        {
+          "name": "size",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "sha256",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "manifest",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "signature",
+          "type": "bytea",
+          "nullable": false
+        },
+        {
+          "name": "image",
+          "type": "bytea",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueKeys": [
+        [
+          "kind",
+          "number"
+        ],
+        [
+          "kind",
+          "version"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_releases",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "UX_elarion_device_releases_kind_number",
+          "columns": [
+            "kind",
+            "number"
+          ]
+        },
+        {
+          "name": "UX_elarion_device_releases_kind_version",
+          "columns": [
+            "kind",
+            "version"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_rollouts",
+      "stream": "Elarion.Devices.Updates",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "release_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "first_count",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "first_devices",
+          "type": "_text",
+          "nullable": false
+        },
+        {
+          "name": "at_once",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "stop_after",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "window_from",
+          "type": "int2",
+          "nullable": true
+        },
+        {
+          "name": "window_to",
+          "type": "int2",
+          "nullable": true
+        },
+        {
+          "name": "time_zone",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "changed_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_rollouts",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "UX_elarion_device_rollouts_release",
+          "columns": [
+            "release_id"
+          ],
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "elarion_device_status",
       "stream": "Elarion.Devices",
       "columns": [
@@ -649,6 +860,67 @@
         {
           "name": "PK_elarion_device_status",
           "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_device_updates",
+      "stream": "Elarion.Devices.Updates",
+      "columns": [
+        {
+          "name": "rollout_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "device_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "int2",
+          "nullable": false
+        },
+        {
+          "name": "starts",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "started_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "offered_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "ended_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "rollout_id",
+        "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_device_updates",
+          "columns": [
+            "rollout_id",
             "device_id"
           ],
           "primary": true
@@ -745,6 +1017,91 @@
         {
           "name": "UX_elarion_devices_hardware_id",
           "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_idempotency_keys",
+      "stream": "Elarion.Idempotency",
+      "columns": [
+        {
+          "name": "operation",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "scope",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "fingerprint",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "completed",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "is_failure",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "completed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "operation",
+        "scope",
+        "owner",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_idempotency_keys",
+          "columns": [
+            "operation",
+            "scope",
+            "owner",
+            "key"
+          ],
+          "primary": true
         }
       ]
     },

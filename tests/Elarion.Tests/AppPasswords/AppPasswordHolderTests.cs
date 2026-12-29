@@ -214,8 +214,8 @@ public sealed class AppPasswordHolderTests {
         new AppPasswordOptions().MaxHeldPerUser.Should().Be(100);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["AppPasswords:MaxHeldPerUser"] = "7" }).Build();
-        var bound = new ServiceCollection()
-            .AddElarionAppPasswords(configuration.GetSection(AppPasswordOptions.SectionName)).BuildServiceProvider();
+        var bound = new ServiceCollection().AddSingleton<IConfiguration>(configuration)
+            .AddElarionAppPasswords().BuildServiceProvider();
         var none = new ServiceCollection()
             .AddElarionAppPasswords(configure: static options => options.MaxHeldPerUser = 0).BuildServiceProvider();
 

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
@@ -13,7 +14,8 @@ namespace Elarion.ClientCommands.PostgreSql;
 /// A command is a record here and a message of the queue with the same id (ADR-0291). Each change goes to the message first,
 /// then to the record, in one transaction: the queue ends messages in that order too, so the two never wait for each other.
 /// </remarks>
-internal sealed class PostgreSqlCommandLedger<TLayer>(
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class PostgreSqlCommandLedger<TLayer>(
     TLayer layer,
     ISqlSession session,
     IQueueStore queue,
@@ -21,6 +23,9 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
     IServiceProvider services) : ICommandLedger<TLayer> where TLayer : class, ICommandLayer {
     // Another reader may send a command between two looks at it.
     private const int Attempts = 10;
+
+    // How soon a command follows that waits in a paused queue, once that goes on.
+    private static readonly TimeSpan WhilePaused = TimeSpan.FromSeconds(30);
 
     // What one statement deletes, so that none holds its locks for long.
     private const int PurgeBatch = 5000;
@@ -152,12 +157,12 @@ internal sealed class PostgreSqlCommandLedger<TLayer>(
         if (await TakeNextAsync(principal, now, (open.Id, open.OverdueAt), cancellationToken).ConfigureAwait(false) is { } next)
             return new NextCommand(next);
 
-        // No hint tells anybody of these two. A send in a transaction above read committed cannot see that nothing is before its
+        // No hint tells anybody of these. A send in a transaction above read committed cannot see that nothing is before its
         // command, which is blocked until the queue finds it; and what a node sent whose clock is ahead is not due on this one yet.
-        // Any other that waits is in a queue that is paused.
+        // Any other that waits is in a queue that is paused or held, or its key is held.
         return await queue.PeekAsync(layer.Queue, [layer.KeyOf(principal)], cancellationToken).ConfigureAwait(false) switch {
             [{ State: MessageState.Blocked }] => new NextCommand(null, now),
-            [{ State: MessageState.Waiting } waiting] when waiting.DueAt > now => new NextCommand(null, waiting.DueAt),
+            [{ State: MessageState.Waiting } waiting] => new NextCommand(null, waiting.DueAt > now ? waiting.DueAt : now + WhilePaused),
             _ => default
         };
     }

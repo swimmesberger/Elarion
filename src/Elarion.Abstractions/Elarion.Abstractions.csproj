@@ -7,13 +7,6 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- Elarion core is the reference implementation of these contracts: the framework pipeline decorators
-         (moved out of this package, ADR-0034) and other runtime primitives may use internal helpers here. -->
-    <InternalsVisibleTo Include="Elarion"/>
-    <InternalsVisibleTo Include="Elarion.Connections"/>
-  </ItemGroup>
-
   <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210), is bundled into
        this package as an analyzer, so a contract assembly, which references the contracts only, gets it. It is
        bundled here and nowhere else: an assembly that references Elarion gets it through that package's dependency on

@@ -6,7 +6,7 @@ namespace Microsoft.Extensions.Hosting;
 
 /// <summary>
 /// The application's command line (ADR-0150, ADR-0163): <c>dotnet run -- composition</c>, and the database commands
-/// <c>Elarion.Migrations</c> adds (<c>db migrate</c>, <c>db status</c>, <c>db snapshot</c>, …). The commands live in
+/// <c>Elarion.Sql</c> adds (<c>db migrate</c>, <c>db status</c>, <c>db snapshot</c>, …). The commands live in
 /// the application, as in Rails, Laravel and Django: the application is never searched for, and its registrations are
 /// at hand. The host calls <see cref="RunElarionCommandAsync"/> after its registrations and before it builds:
 /// <code>
@@ -20,7 +20,7 @@ namespace Microsoft.Extensions.Hosting;
 public static class ElarionCommandHostApplicationBuilderExtensions {
     /// <summary>
     /// Runs the command <paramref name="args"/> name, when their first argument is one a registered command answers
-    /// (<c>composition</c>, and with <c>Elarion.Migrations</c> <c>db</c> and <c>migration</c>), and returns its exit
+    /// (<c>composition</c>, and with <c>Elarion.Sql</c> <c>db</c> and <c>migration</c>), and returns its exit
     /// code; returns <see langword="null"/> for any other arguments, so that the application starts as usual. A
     /// command starts no hosted service. <c>db help</c> lists the database commands.
     /// </summary>

@@ -30,7 +30,7 @@ namespace Elarion.Abstractions.Identity;
 /// It is a <b>shared port</b>: a required port no module owns. Every module that injects it requires it, and the host
 /// refuses to start without exactly one implementation, naming each such module (ADR-0153). The host implements it
 /// over its own accounts, or registers the one over the ASP.NET Core Identity tables with
-/// <c>AddElarionPostgreSqlIdentityPeopleDirectory</c> (<c>Elarion.Identity.PostgreSql</c>). Elarion registers none by
+/// <c>AddElarionPostgreSqlIdentityPeopleDirectory</c> (<c>Elarion.Identity</c>). Elarion registers none by
 /// default.
 /// </para>
 /// </remarks>

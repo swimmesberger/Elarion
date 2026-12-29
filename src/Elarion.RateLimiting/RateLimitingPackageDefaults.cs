@@ -30,7 +30,8 @@ public sealed class RateLimitingPackageDefaults : IElarionPackageDefaults {
         if (services.GetService<IOperationRateLimiter>() is not PlatformOperationRateLimiter limiter) return null;
 
         var missing = services.GetServices<ElarionCapabilityUse>()
-            .Where(use => use is { Capability: ElarionCapability.RateLimiting, Detail: { } policy } && !limiter.Knows(policy))
+            .Where(use => use is { Capability: ElarionCapability.RateLimiting, IsRequired: true, Detail: { } policy }
+                                 && !limiter.Knows(policy))
             .Select(static use => Missing(use.Detail!, $"Handler {use.Handler} of module {use.Module}"))
             .ToList();
         return missing.Count == 0 ? null : string.Join(Environment.NewLine, missing);

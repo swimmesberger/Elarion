@@ -105,7 +105,7 @@ entities on an EF Core context scopes them [there](/docs/capabilities/entity-fra
 ### Cached reads — keyed by tenant
 
 A [`[Cacheable]`](/docs/capabilities/caching) hit returns a stored result without running the handler,
-so the read filter never sees it. `Elarion.Caching` closes that gap itself: when `ITenantContext` is
+so the read filter never sees it. The cache closes that gap itself: when `ITenantContext` is
 registered, the tenant in scope is part of every cache key and tag, for `Global` and `CurrentUser`
 scope alike.
 

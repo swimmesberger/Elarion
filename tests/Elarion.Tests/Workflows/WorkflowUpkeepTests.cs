@@ -185,7 +185,8 @@ public sealed class WorkflowsOptionsTests {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings.ToDictionary(static s => s.Key, static string? (s) => s.Value)).Build();
         var services = new ServiceCollection();
-        services.AddElarionWorkflows(configuration, configure);
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddElarionWorkflows(configure);
         using var provider = services.BuildServiceProvider();
         return provider.GetRequiredService<IOptions<WorkflowsOptions>>().Value;
     }

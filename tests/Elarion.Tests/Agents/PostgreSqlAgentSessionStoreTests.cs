@@ -7,7 +7,7 @@ using Xunit;
 namespace Elarion.Tests.Agents;
 
 /// <summary>
-/// The agent session store of <c>Elarion.Agents.PostgreSql</c> on real PostgreSQL (ADR-0207): the store contract, its
+/// The agent session store of <c>Elarion.Agents</c> on real PostgreSQL (ADR-0207): the store contract, its
 /// tables from the package's migration stream, and a session's files going with it.
 /// </summary>
 [Trait("Category", "Integration")]
