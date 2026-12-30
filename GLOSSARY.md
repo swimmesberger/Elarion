@@ -771,7 +771,7 @@ _Avoid_: global job, system job, host job
 **Schedule**:
 A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
 enqueues; what runs is a job (ADR-0221). An independent agent can have one as well, set by an administrator while the
-application runs, which gives the agent a task (ADR-0328, not built yet).
+application runs, which gives the agent a task (ADR-0328).
 _Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
 
 **Planned time**:
@@ -2043,7 +2043,7 @@ _Avoid_: bot, assistant (for the definition), copilot
 **Independent agent**:
 The other kind of agent, which acts as itself when nobody talks to it: a service account that refuses app passwords, to which
 an administrator gives instructions. Its calls are authorized as those of every caller, and its rights also decide which
-occasions it hears. An administrator can also give it a schedule (not built yet). ADR-0328.
+occasions it hears. An administrator can also give it a schedule. ADR-0328.
 _Avoid_: autonomous agent, background agent (elsewhere one that works for a person), bot, teammate, worker, agent account
 
 **Occasion**:
@@ -2053,9 +2053,9 @@ the permission, and no administrator muted the occasion for it. ADR-0328.
 _Avoid_: trigger, agent event, topic, subscription, webhook event (one sent to a server outside)
 
 **Agent task**:
-One piece of work an independent agent gets, from an occasion (what happened, and the key of what it is about) or from its
-schedule (then without a key; not built yet). It is a trace of its own, starts without a memory of earlier ones and records each operation the agent
-called. ADR-0328.
+One piece of work an independent agent gets: from an occasion (what happened, and the key of what it is about), from its
+schedule, or from a person who runs it once (the last two without a key). It is a trace of its own, starts without a memory
+of earlier ones and records each operation the agent called. ADR-0328.
 _Avoid_: agent run (an AG-UI run on a session), assignment (a column and its value), job (it is none), ticket
 
 **Agent session**:

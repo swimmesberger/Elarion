@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Slices 1 to 3 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. Slices 1 to 4 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -263,9 +263,7 @@ the tests with two stores and two nodes.
 
 1. Whether the Copilot runtime counts tokens read from the endpoint's cache in `InputTokens`. The code hands the numbers of
    the SDK on, so it has to be measured. The limit has to mean the same for each runtime, and 500,000 is a guess until then.
-2. Whether .NET finds every time zone a browser names on each image an application runs on. Some small images have no time
-   zone data; the form must then say so and not fall back to UTC.
-3. How the upkeep reaches the store of each tenant, for an open task or a schedule whose message is gone.
+2. How the upkeep reaches the store of each tenant, for an open task or a schedule whose message is gone.
 
 ## Answered while building
 
@@ -289,6 +287,11 @@ the tests with two stores and two nodes.
 - The tokens and the time of a task count all its attempts, so the row keeps what the ended ones used. An attempt whose process
   died is not in it: nobody was left to write it down.
 - A limit that a turn reaches decides over how the turn ended, also when its last answer completed it.
+- A time zone the server does not know is refused by its name, and never read as UTC. So an image without time zone data says so when
+  somebody saves the schedule.
+- A purpose that is saved with the same schedule keeps the next time, which may have come already while no node ran.
+- Running an agent once is refused with `independent_agents.caused_by_itself` in what follows from its own work: the operation of the
+  module is no tool of an agent, but the application's own code can call the service from one.
 - The upkeep sends a message for each task that has been open for an hour, without looking whether one waits: the queue keeps one.
 
 ## Answered by the reviews

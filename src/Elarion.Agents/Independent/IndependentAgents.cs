@@ -19,6 +19,9 @@ public sealed record AgentPurpose {
 
     /// <summary>The occasions that do not wake it although its account may know of them.</summary>
     public IReadOnlyList<string> MutedOccasions { get; init; } = [];
+
+    /// <summary>When it wakes by the clock, or <see langword="null"/> for never.</summary>
+    public AgentSchedule? Schedule { get; init; }
 }
 
 /// <summary>An independent agent as it is kept: a service account with a purpose.</summary>
@@ -37,6 +40,9 @@ public sealed record IndependentAgent {
 
     /// <summary>Who turned it on last.</summary>
     public string? ResponsibleUserId { get; init; }
+
+    /// <summary>The next time its schedule comes, or <see langword="null"/> while it is off or has none.</summary>
+    public DateTimeOffset? NextRunAt { get; init; }
 }
 
 /// <summary>The error codes of the independent agents.</summary>
@@ -49,6 +55,12 @@ public static class IndependentAgentErrorCodes {
 
     /// <summary>There is no such task in this store.</summary>
     public const string TaskNotFound = "independent_agents.task_not_found";
+
+    /// <summary>An agent that is off gets no task.</summary>
+    public const string Off = "independent_agents.off";
+
+    /// <summary>An agent gets no task from what follows from its own work.</summary>
+    public const string CausedByItself = "independent_agents.caused_by_itself";
 
     /// <summary>An agent without instructions cannot be turned on.</summary>
     public const string NoInstructions = "independent_agents.no_instructions";
@@ -63,16 +75,18 @@ public sealed class IndependentAgents {
     private readonly ISqlSession _session;
     private readonly IUnitOfWork _unitOfWork;
     private readonly AgentTaskStore _tasks;
+    private readonly AgentTaskMessages _messages;
     private readonly IServiceAccounts _accounts;
     private readonly TimeProvider _time;
     private readonly ICurrentUser? _user;
     private readonly IAuditScope? _audit;
 
-    internal IndependentAgents(ISqlSession session, IUnitOfWork unitOfWork, AgentTaskStore tasks, IServiceAccounts accounts,
-        TimeProvider time, ICurrentUser? user, IAuditScope? audit) {
+    internal IndependentAgents(ISqlSession session, IUnitOfWork unitOfWork, AgentTaskStore tasks, AgentTaskMessages messages,
+        IServiceAccounts accounts, TimeProvider time, ICurrentUser? user, IAuditScope? audit) {
         _session = session;
         _unitOfWork = unitOfWork;
         _tasks = tasks;
+        _messages = messages;
         _accounts = accounts;
         _time = time;
         _user = user;
@@ -105,6 +119,9 @@ public sealed class IndependentAgents {
             return AppError.Validation("The instructions are too long.", new Dictionary<string, string[]> {
                 ["instructions"] = [$"The instructions have up to {AgentPurpose.MaxInstructionsLength} characters."]
             });
+        var now = _time.GetUtcNow();
+        if (purpose.Schedule?.Check(now) is { } wrong)
+            return AppError.Validation(wrong, new Dictionary<string, string[]> { ["schedule"] = [wrong] });
         if (!await CanBeAgentAsync(serviceAccountId, ct).ConfigureAwait(false)) return NoSuchAgent();
 
         var muted = purpose.MutedOccasions.Distinct(StringComparer.Ordinal).ToArray();
@@ -112,25 +129,33 @@ public sealed class IndependentAgents {
         var before = await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false);
         if ((before?.Version ?? 0) != version) return Changed();
 
+        // It counts from now when it is another one; one that stays keeps its time, which may have come already.
+        var next = before is not { IsOn: true } ? null
+            : before.Schedule == purpose.Schedule ? before.NextAt
+            : purpose.Schedule?.NextAfter(now);
         var written = before is null
             ? await _session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
                     $"""
                      INSERT INTO elarion_independent_agents (service_account_id, is_on, instructions, muted_occasions,
-                         times_turned_off, version)
-                     VALUES ({serviceAccountId}, false, {purpose.Instructions}, {SqlArray.Of(muted)}, 0, 1)
+                         cron, time_zone, times_turned_off, version)
+                     VALUES ({serviceAccountId}, false, {purpose.Instructions}, {SqlArray.Of(muted)}, {purpose.Schedule?.Cron},
+                         {purpose.Schedule?.TimeZone}, 0, 1)
                      ON CONFLICT (service_account_id) DO NOTHING
                      RETURNING {IndependentAgentRow.Columns}
                      """, ct).ConfigureAwait(false)
             : await _session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
                     $"""
                      UPDATE elarion_independent_agents
-                     SET instructions = {purpose.Instructions}, muted_occasions = {SqlArray.Of(muted)}, version = version + 1
+                     SET instructions = {purpose.Instructions}, muted_occasions = {SqlArray.Of(muted)}, cron = {purpose.Schedule?.Cron},
+                         time_zone = {purpose.Schedule?.TimeZone}, next_at = {next}, version = version + 1
                      WHERE service_account_id = {serviceAccountId}
                      RETURNING {IndependentAgentRow.Columns}
                      """, ct).ConfigureAwait(false);
         // Two first purposes at once: the second waited for the first one's row and found it.
         if (written is null) return Changed();
 
+        if (next is { } at) await _messages.SendScheduleAsync(serviceAccountId, at, ct).ConfigureAwait(false);
+        Audit(serviceAccountId, "schedule", Text(before?.Schedule), Text(written.Schedule));
         Audit(serviceAccountId, "instructions", before?.Instructions, written.Instructions);
         Audit(serviceAccountId, "mutedOccasions", before is null ? null : string.Join(", ", before.MutedOccasions),
             string.Join(", ", written.MutedOccasions));
@@ -151,16 +176,20 @@ public sealed class IndependentAgents {
         if (string.IsNullOrWhiteSpace(before?.Instructions))
             return AppError.BusinessRule("Write instructions before you turn the agent on.", IndependentAgentErrorCodes.NoInstructions);
 
+        // A schedule counts from the moment the agent is turned on (FR-022).
+        var now = _time.GetUtcNow();
+        var next = before.IsOn ? before.NextAt : before.Schedule?.NextAfter(now);
         var responsible = _user is { IsAuthenticated: true } user ? user.UserId : null;
         var written = await _session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
                 $"""
                  UPDATE elarion_independent_agents
                  SET is_on = true, responsible_user_id = {responsible},
-                     on_since = CASE WHEN is_on THEN on_since ELSE {_time.GetUtcNow()} END
+                     on_since = CASE WHEN is_on THEN on_since ELSE {now} END, next_at = {next}
                  WHERE service_account_id = {serviceAccountId}
                  RETURNING {IndependentAgentRow.Columns}
                  """, ct)
             .ConfigureAwait(false);
+        if (next is { } at) await _messages.SendScheduleAsync(serviceAccountId, at, ct).ConfigureAwait(false);
         Audit(serviceAccountId, "on", before.IsOn ? "true" : "false", "true");
         Audit(serviceAccountId, "responsible", before.ResponsibleUserId, responsible);
         await unit.CommitAsync(ct).ConfigureAwait(false);
@@ -180,7 +209,8 @@ public sealed class IndependentAgents {
 
         var written = await _session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
                 $"""
-                 UPDATE elarion_independent_agents SET is_on = false, on_since = NULL, times_turned_off = times_turned_off + 1
+                 UPDATE elarion_independent_agents SET is_on = false, on_since = NULL, next_at = NULL,
+                     times_turned_off = times_turned_off + 1
                  WHERE service_account_id = {serviceAccountId}
                  RETURNING {IndependentAgentRow.Columns}
                  """, ct)
@@ -189,6 +219,29 @@ public sealed class IndependentAgents {
         Audit(serviceAccountId, "on", "true", "false");
         await unit.CommitAsync(ct).ConfigureAwait(false);
         return ToAgent(written!);
+    }
+
+    /// <summary>
+    /// Gives an agent that is on a task now, also when a task of its schedule waits, and leaves the next time of its schedule as it is.
+    /// It counts for the limits and answers the id of the task.
+    /// </summary>
+    /// <param name="serviceAccountId">The agent.</param>
+    /// <param name="ct">A cancellation token.</param>
+    public async ValueTask<Result<Guid>> RunNowAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+        if (await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false) is not { } agent) return NoSuchAgent();
+        if (!agent.IsOn) return AppError.BusinessRule("The agent is off. Turn it on first.", IndependentAgentErrorCodes.Off);
+
+        // Code of the application may call this too, from an operation the agent itself called.
+        var cause = await _tasks.FindCauseAsync(ct).ConfigureAwait(false);
+        if (cause?.Chain.Contains(serviceAccountId) == true)
+            return AppError.BusinessRule("An agent does not give itself a task.", IndependentAgentErrorCodes.CausedByItself);
+
+        var ranBy = _user is { IsAuthenticated: true } user ? user.UserId : null;
+        var task = await _tasks.AddAsync(serviceAccountId, AgentWokenBy.Person, ranBy, null,
+            "Somebody asked you to look now, without a particular reason.", cause, ct).ConfigureAwait(false);
+        await unit.CommitAsync(ct).ConfigureAwait(false);
+        return task!.Value;
     }
 
     /// <summary>
@@ -224,11 +277,15 @@ public sealed class IndependentAgents {
         });
     }
 
+    private static string? Text(AgentSchedule? schedule) => schedule is null ? null : $"{schedule.Cron} ({schedule.TimeZone})";
+
     private static IndependentAgent ToAgent(IndependentAgentRow row) {
         return new IndependentAgent {
             ServiceAccountId = row.ServiceAccountId, Version = row.Version, IsOn = row.IsOn,
-            ResponsibleUserId = row.ResponsibleUserId,
-            Purpose = new AgentPurpose { Instructions = row.Instructions, MutedOccasions = row.MutedOccasions }
+            ResponsibleUserId = row.ResponsibleUserId, NextRunAt = row.NextAt,
+            Purpose = new AgentPurpose {
+                Instructions = row.Instructions, MutedOccasions = row.MutedOccasions, Schedule = row.Schedule
+            }
         };
     }
 

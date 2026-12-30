@@ -326,6 +326,16 @@ public sealed class IndependentAgentApp(StoreTestHost host, FakeTimeProvider? cl
         return await AnnounceAsync(key, text);
     }
 
+    public Task<Result<Guid>> RunNowAsync(Guid agent) {
+        return InAsync(async services => await services.GetRequiredService<IndependentAgents>().RunNowAsync(agent, Ct));
+    }
+
+    /// <summary>Runs an agent as the request of a person does, also when it is called while a task runs.</summary>
+    public async Task<Result<Guid>> RunNowFromOutsideAsync(Guid agent) {
+        System.Diagnostics.Activity.Current = null;
+        return await RunNowAsync(agent);
+    }
+
     public Task ChangeAccountAsync(Guid id, params string[] permissions) {
         return InAsync(async services => {
             var accounts = services.GetRequiredService<IServiceAccounts>();

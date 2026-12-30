@@ -14,7 +14,7 @@ namespace Elarion.Agents.Independent;
 /// <summary>
 /// What a node that runs messages does for the tasks when it starts and once an hour, in each store it serves: it deletes the
 /// conversations a dead process left, the ended tasks past their time and the purpose of an account that is gone (FR-058), and
-/// sends a message for each task that has been open for an hour, so none stays without one for good.
+/// sends a message for each task that has been open for an hour and for each schedule, so none stays without one for good.
 /// </summary>
 internal sealed class AgentTaskUpkeep(
     IServiceScopeFactory scopes,
@@ -124,5 +124,11 @@ internal sealed class AgentTaskUpkeep(
         var messages = scope.ServiceProvider.GetRequiredService<AgentTaskMessages>();
         // Nothing where one waits already, but for a start that finds the same limit once more.
         foreach (var id in open) await messages.SendAsync(id, now, ct).ConfigureAwait(false);
+
+        var scheduled = await scope.ServiceProvider.GetRequiredService<ISqlSession>().QueryAsync<IndependentAgentRow>(
+                $"SELECT {IndependentAgentRow.Columns} FROM elarion_independent_agents WHERE next_at IS NOT NULL", ct)
+            .ConfigureAwait(false);
+        foreach (var agent in scheduled)
+            await messages.SendScheduleAsync(agent.ServiceAccountId, agent.NextAt!.Value, ct).ConfigureAwait(false);
     }
 }

@@ -40,6 +40,9 @@ internal sealed class AgentTaskTablesMigration : ICodeMigration {
                 on_since timestamp with time zone,
                 instructions text NOT NULL,
                 muted_occasions text[] NOT NULL,
+                cron text,
+                time_zone text,
+                next_at timestamp with time zone,
                 times_turned_off bigint NOT NULL,
                 version bigint NOT NULL,
                 CONSTRAINT pk_elarion_independent_agents PRIMARY KEY (service_account_id)
@@ -48,6 +51,7 @@ internal sealed class AgentTaskTablesMigration : ICodeMigration {
                 id uuid NOT NULL,
                 service_account_id uuid NOT NULL,
                 woken_by text NOT NULL,
+                ran_by text,
                 task_key character varying(200),
                 texts jsonb NOT NULL,
                 texts_left_out integer NOT NULL,
