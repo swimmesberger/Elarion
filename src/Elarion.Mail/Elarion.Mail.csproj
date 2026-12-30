@@ -41,6 +41,7 @@
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
     <Compile Include="..\Shared\CommitNotice\**\*.cs" LinkBase="CommitNotice"/>
   </ItemGroup>
 

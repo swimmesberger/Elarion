@@ -14,10 +14,6 @@ internal sealed class InMemoryDeviceOpenWorkStore(
     private readonly Dictionary<string, DeviceConfigurationEntry> _configurations = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
 
-    public bool Serves(string? tenantId) {
-        return true;
-    }
-
     public ValueTask RaiseAsync(IReadOnlyCollection<string> deviceIds, CancellationToken cancellationToken) {
         lock (_lock) {
             foreach (var id in deviceIds) {
@@ -34,22 +30,22 @@ internal sealed class InMemoryDeviceOpenWorkStore(
         lock (_lock) return ValueTask.FromResult(Configuration(deviceId));
     }
 
-    public ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration, string? tenantId,
+    public ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration,
         CancellationToken cancellationToken) {
         lock (_lock)
             _configurations[configuration.DeviceId] = configuration with {
                 Wanted = Math.Max(configuration.Wanted, Configuration(configuration.DeviceId).Wanted)
             };
-        feed.Changed(DeviceChange.OfWork(configuration.DeviceId, tenantId));
+        feed.Changed(DeviceChange.OfWork(configuration.DeviceId));
         wakes.Wake(configuration.DeviceId);
         return ValueTask.CompletedTask;
     }
 
-    public async ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(CommandPrincipal device, DateTimeOffset now,
+    public async ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now,
         CancellationToken cancellationToken) {
         // The command first, so that the version is not older than it.
-        var command = await commands.TakeAsync(device, now, cancellationToken).ConfigureAwait(false);
-        return new DeviceOpenWorkEntry(await FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false), command);
+        var command = await commands.TakeAsync(deviceId, now, cancellationToken).ConfigureAwait(false);
+        return new DeviceOpenWorkEntry(await FindConfigurationAsync(deviceId, cancellationToken).ConfigureAwait(false), command);
     }
 
     public ValueTask<long> NextLinkAsync(string deviceId, CancellationToken cancellationToken) {
@@ -64,11 +60,11 @@ internal sealed class InMemoryDeviceOpenWorkStore(
 
     public async ValueTask<IReadOnlyCollection<DeviceLinkPeek>> PeekAsync(IReadOnlyCollection<DeviceIdentity> devices,
         CancellationToken cancellationToken) {
-        var next = await commands.PeekAsync([.. devices.Select(static device => device.ToPrincipal())], cancellationToken)
+        var next = await commands.PeekAsync([.. devices.Select(static device => device.Id)], cancellationToken)
             .ConfigureAwait(false);
         lock (_lock)
             return devices.Select(device => new DeviceLinkPeek(device.Id, Configuration(device.Id).Wanted,
-                next.TryGetValue(device.ToPrincipal(), out var command) ? command : null)).ToArray();
+                next.TryGetValue(device.Id, out var command) ? command : null)).ToArray();
     }
 
     public ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken) {

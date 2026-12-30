@@ -21,6 +21,7 @@
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
     <Compile Include="..\Shared\WorkerStores\**\*.cs" LinkBase="WorkerStores"/>
     <Compile Include="..\Shared\SectionOptions\**\*.cs" LinkBase="SectionOptions"/>
     <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>

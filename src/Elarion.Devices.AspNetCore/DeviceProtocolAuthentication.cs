@@ -12,27 +12,22 @@ namespace Elarion.Devices.AspNetCore;
 /// are (spec 0121, FR-024, FR-025, FR-038).
 /// </summary>
 internal sealed class DeviceProtocolAuthentication(IOptions<AuthenticationOptions> authentication) {
-    private static readonly TimeSpan StoreRetry = TimeSpan.FromSeconds(30);
-
     /// <summary>The name <c>AddElarionDevices</c> gave the scheme; null when nobody added it.</summary>
     public string? Scheme { get; } = authentication.Value.Schemes
         .FirstOrDefault(static scheme => scheme.HandlerType == typeof(DeviceAuthenticationHandler))?.Name;
 
     /// <summary>Answers the device that calls, or the status it is refused with; it has set the headers of that.</summary>
-    public async ValueTask<Caller> SignInAsync(HttpContext context, CancellationToken cancellationToken) {
+    public async ValueTask<Caller> SignInAsync(HttpContext context) {
         // Without a credential of this form the scheme may forward to the one of people, who have no business here.
         if (!DeviceBearer.TryRead(context.Request, out _, out _)) return Unauthorized(context, "Bearer");
 
         var result = await context.AuthenticateAsync(Scheme).ConfigureAwait(false);
         if (ReferenceEquals(result.Failure, DeviceAuthenticationHandler.Blocked.Failure))
             return new Caller { Status = StatusCodes.Status403Forbidden };
+        if (ReferenceEquals(result.Failure, DeviceAuthenticationHandler.Closed.Failure))
+            return new Caller { Status = StatusCodes.Status503ServiceUnavailable, RetryAfter = DeviceAuthenticationHandler.StoreRetry };
         if (!result.Succeeded || result.Properties.GetParameter<DeviceIdentity>(DeviceAuthenticationHandler.DeviceParameter) is not { } device)
             return Unauthorized(context, "Bearer error=\"invalid_token\"");
-        // Of the request, not of the constructor: the host asks for the scheme while it maps its endpoints.
-        var links = context.RequestServices.GetRequiredService<IDeviceLinks>();
-        if (!await links.CanServeAsync(device, cancellationToken).ConfigureAwait(false))
-            return new Caller { Status = StatusCodes.Status503ServiceUnavailable, RetryAfter = StoreRetry };
-
         return new Caller { Principal = result.Principal, Device = device };
     }
 

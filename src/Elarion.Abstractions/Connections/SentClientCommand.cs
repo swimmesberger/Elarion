@@ -10,9 +10,6 @@ public sealed record SentClientCommand {
     /// <summary>The principal it is for.</summary>
     public required string PrincipalId { get; init; }
 
-    /// <summary>The tenant the principal is in, or <see langword="null"/> for one in none.</summary>
-    public string? TenantId { get; init; }
-
     /// <summary>The name it was declared with.</summary>
     public required string Name { get; init; }
 

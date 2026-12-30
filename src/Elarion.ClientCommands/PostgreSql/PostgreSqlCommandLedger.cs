@@ -55,10 +55,10 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
         var row = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                 $"""
                  INSERT INTO {ClientCommandRow.Table}
-                     (id, queue, principal_id, tenant_id, label, name, arguments, state, runs_for, created_at, expires_at)
-                 SELECT {command.Id}, {layer.Queue}, {command.Principal.Id}, {command.Principal.TenantId}, {command.Label},
+                     (id, queue, principal_id, label, name, arguments, state, runs_for, created_at, expires_at)
+                 SELECT {command.Id}, {layer.Queue}, {command.PrincipalId}, {command.Label},
                      {command.Name}, {command.Arguments}::json, 0, {command.RunsFor}, {command.CreatedAt}, {command.ExpiresAt}
-                 WHERE (SELECT count(*) FROM {ClientCommandRow.Table} WHERE {IsOf(command.Principal)} AND state < 3
+                 WHERE (SELECT count(*) FROM {ClientCommandRow.Table} WHERE {IsOf(command.PrincipalId)} AND state < 3
                          AND NOT ({replace} AND name = {command.Name} AND state = 0))
                      < {ClientCommandLimits.MaxOpen}
                  RETURNING *
@@ -73,7 +73,7 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
             var replaced = await session.QueryValuesAsync<Guid>(
                     $"""
                      SELECT id FROM {ClientCommandRow.Table}
-                     WHERE {IsOf(command.Principal)} AND name = {command.Name} AND state = 0 AND id <> {command.Id} ORDER BY seq
+                     WHERE {IsOf(command.PrincipalId)} AND name = {command.Name} AND state = 0 AND id <> {command.Id} ORDER BY seq
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -93,14 +93,13 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, string? tenantId, long? before, int limit,
+    public async ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, long? before, int limit,
         CancellationToken cancellationToken) {
         var end = before ?? long.MaxValue;
-        var ofTenant = tenantId is null ? SqlStatement.Empty : new SqlStatement($" AND tenant_id = {tenantId}");
         var rows = await session.QueryAsync<ClientCommandRow>(
                 $"""
                  {ClientCommandRow.Select}
-                 WHERE queue = {layer.Queue} AND principal_id = {principalId}{ofTenant} AND seq < {end} ORDER BY seq DESC LIMIT {limit}
+                 WHERE queue = {layer.Queue} AND principal_id = {principalId} AND seq < {end} ORDER BY seq DESC LIMIT {limit}
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -117,9 +116,9 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     /// <inheritdoc />
-    public async ValueTask<NextCommand> TakeAsync(CommandPrincipal principal, DateTimeOffset now,
+    public async ValueTask<NextCommand> TakeAsync(string principalId, DateTimeOffset now,
         CancellationToken cancellationToken) {
-        return (await TakeAsync(principal, now, null, cancellationToken).ConfigureAwait(false)).Next;
+        return (await TakeAsync(principalId, now, null, cancellationToken).ConfigureAwait(false)).Next;
     }
 
     /// <summary>
@@ -130,37 +129,37 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     /// What is next, and whether the look saw that command. If it did not, the command can be newer than what
     /// <paramref name="alongside"/> read.
     /// </returns>
-    public async ValueTask<(NextCommand Next, bool WasSeen)> TakeAsync(CommandPrincipal principal, DateTimeOffset now,
+    public async ValueTask<(NextCommand Next, bool WasSeen)> TakeAsync(string principalId, DateTimeOffset now,
         Action<SqlBatch>? alongside, CancellationToken cancellationToken) {
         await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
         // Two statements, so that the second one sees what whoever had the turn before did.
         var look = session.CreateBatch();
-        look.Execute($"SELECT {Turn(principal)}");
+        look.Execute($"SELECT {Turn(principalId)}");
         var open = look.QueryFirstOrDefault<ClientCommandRow>(
             $"""
-             {ClientCommandRow.Select} WHERE {IsOf(principal)} AND state < 3 ORDER BY state = 0, seq LIMIT 1
+             {ClientCommandRow.Select} WHERE {IsOf(principalId)} AND state < 3 ORDER BY state = 0, seq LIMIT 1
              """);
         alongside?.Invoke(look);
         await look.RunAsync(cancellationToken).ConfigureAwait(false);
         // Where nothing is open the queue is not asked, since a send that commits now wakes whoever watches after this.
         var next = open.Value?.ToCommand() is { } has
-            ? await NextAsync(principal, has, now, cancellationToken).ConfigureAwait(false)
+            ? await NextAsync(principalId, has, now, cancellationToken).ConfigureAwait(false)
             : default;
         if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
         return (next, next.Command is null || next.Command.Id == open.Value?.Id);
     }
 
-    private async ValueTask<NextCommand> NextAsync(CommandPrincipal principal, LedgerCommand open, DateTimeOffset now,
+    private async ValueTask<NextCommand> NextAsync(string principalId, LedgerCommand open, DateTimeOffset now,
         CancellationToken cancellationToken) {
         if (open.State != ClientCommandState.Waiting && now < open.OverdueAt) return new NextCommand(open);
 
-        if (await TakeNextAsync(principal, now, (open.Id, open.OverdueAt), cancellationToken).ConfigureAwait(false) is { } next)
+        if (await TakeNextAsync(principalId, now, (open.Id, open.OverdueAt), cancellationToken).ConfigureAwait(false) is { } next)
             return new NextCommand(next);
 
         // No hint tells anybody of these. A send in a transaction above read committed cannot see that nothing is before its
         // command, which is blocked until the queue finds it; and what a node sent whose clock is ahead is not due on this one yet.
         // Any other that waits is in a queue that is paused or held, or its key is held.
-        return await queue.PeekAsync(layer.Queue, [layer.KeyOf(principal)], cancellationToken).ConfigureAwait(false) switch {
+        return await queue.PeekAsync(layer.Queue, [layer.KeyOf(principalId)], cancellationToken).ConfigureAwait(false) switch {
             [{ State: MessageState.Blocked }] => new NextCommand(null, now),
             [{ State: MessageState.Waiting } waiting] => new NextCommand(null, waiting.DueAt > now ? waiting.DueAt : now + WhilePaused),
             _ => default
@@ -168,9 +167,9 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     // In the turn of the principal. How long a command has is in its record alone, and the caller knows it of the one it expects.
-    private async ValueTask<LedgerCommand?> TakeNextAsync(CommandPrincipal principal, DateTimeOffset now,
+    private async ValueTask<LedgerCommand?> TakeNextAsync(string principalId, DateTimeOffset now,
         (Guid Id, DateTimeOffset OverdueAt) expected, CancellationToken cancellationToken) {
-        var (key, taker) = (layer.KeyOf(principal), layer.TakerOf(principal));
+        var (key, taker) = (layer.KeyOf(principalId), layer.TakerOf(principalId));
         var left = expected.OverdueAt - now;
         var options = new TakeOptions { Key = key, For = left > LedgerCommand.Grace ? left : LedgerCommand.Grace };
         while (await queue.TakeAsync(layer.Queue, taker, options, cancellationToken).ConfigureAwait(false) is [var message]) {
@@ -199,10 +198,10 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     /// <inheritdoc />
-    public async ValueTask<LedgerCommand?> RunAsync(Guid id, CommandPrincipal principal, DateTimeOffset now,
+    public async ValueTask<LedgerCommand?> RunAsync(Guid id, string principalId, DateTimeOffset now,
         CancellationToken cancellationToken) {
         var command = await FindAsync(id, cancellationToken).ConfigureAwait(false);
-        if (command is not { State: ClientCommandState.Waiting or ClientCommandState.Sent } || command.Principal != principal)
+        if (command is not { State: ClientCommandState.Waiting or ClientCommandState.Sent } || command.PrincipalId != principalId)
             return null;
 
         await using var own = await BeginOwnAsync(cancellationToken).ConfigureAwait(false);
@@ -212,16 +211,16 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     private async ValueTask<LedgerCommand?> RunAsync(LedgerCommand command, DateTimeOffset now, CancellationToken cancellationToken) {
-        var (id, principal) = (command.Id, command.Principal);
+        var (id, principalId) = (command.Id, command.PrincipalId);
         // What sent it was rolled back, and the client has it all the same.
         if (command.State == ClientCommandState.Waiting) {
-            await session.ExecuteAsync($"SELECT {Turn(principal)}", cancellationToken).ConfigureAwait(false);
-            if ((await TakeNextAsync(principal, now, (id, command.OverdueAt), cancellationToken).ConfigureAwait(false))?.Id != id)
+            await session.ExecuteAsync($"SELECT {Turn(principalId)}", cancellationToken).ConfigureAwait(false);
+            if ((await TakeNextAsync(principalId, now, (id, command.OverdueAt), cancellationToken).ConfigureAwait(false))?.Id != id)
                 return null;
         }
 
         var has = command.RunsFor + LedgerCommand.Grace;
-        if (!(await queue.ExtendAsync(id, layer.TakerOf(principal), has, cancellationToken).ConfigureAwait(false)).IsSuccess) return null;
+        if (!(await queue.ExtendAsync(id, layer.TakerOf(principalId), has, cancellationToken).ConfigureAwait(false)).IsSuccess) return null;
 
         var row = await session.QueryFirstOrDefaultAsync<ClientCommandRow>(
                 $"""
@@ -238,19 +237,19 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     /// <inheritdoc />
-    public async ValueTask<LedgerCommand?> EndAsync(Guid id, CommandPrincipal principal, ClientCommandState state, string? result,
+    public async ValueTask<LedgerCommand?> EndAsync(Guid id, string principalId, ClientCommandState state, string? result,
         string? error, DateTimeOffset now, CancellationToken cancellationToken) {
         _reported = new Reported(id, state, result, error, now);
         _ended = null;
         try {
             var failure = state == ClientCommandState.Failed ? ClientCommandErrors.Unsuccessful(state, error) : null;
             for (var attempt = 0; attempt < Attempts; attempt++) {
-                if ((await queue.EndTakenAsync(id, layer.TakerOf(principal), failure, cancellationToken).ConfigureAwait(false)).IsSuccess)
+                if ((await queue.EndTakenAsync(id, layer.TakerOf(principalId), failure, cancellationToken).ConfigureAwait(false)).IsSuccess)
                     return _ended;
 
                 // What sent it was rolled back, and the client did it all the same: the message goes, the outcome counts.
                 var command = await FindAsync(id, cancellationToken).ConfigureAwait(false);
-                if (command is not { State: ClientCommandState.Waiting } || command.Principal != principal) return null;
+                if (command is not { State: ClientCommandState.Waiting } || command.PrincipalId != principalId) return null;
                 if (await queue.CancelWaitingAsync(id, cancellationToken).ConfigureAwait(false) != MessageChange.Running)
                     return _ended;
             }
@@ -285,9 +284,9 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyDictionary<CommandPrincipal, Guid>> PeekAsync(IReadOnlyCollection<CommandPrincipal> principals,
+    public async ValueTask<IReadOnlyDictionary<string, Guid>> PeekAsync(IReadOnlyCollection<string> principalIds,
         CancellationToken cancellationToken) {
-        var byKey = principals.Distinct().ToDictionary(layer.KeyOf, StringComparer.Ordinal);
+        var byKey = principalIds.Distinct().ToDictionary(layer.KeyOf, StringComparer.Ordinal);
         var next = await queue.PeekAsync(layer.Queue, byKey.Keys, cancellationToken).ConfigureAwait(false);
         return next.ToDictionary(message => byKey[message.Key!], static message => message.Id);
     }
@@ -314,26 +313,21 @@ public sealed class PostgreSqlCommandLedger<TLayer>(
         return new SqlStatement($"id = {id} AND queue || '' = {layer.Queue}");
     }
 
-    // Never the label of the caller, for which no tenant means every one (FR-012).
-    private SqlStatement IsOf(CommandPrincipal principal) {
-        // Not IS NOT DISTINCT FROM, for which PostgreSQL uses no index.
-        var ofTenant = principal.TenantId is { } tenant ? new SqlStatement($"tenant_id = {tenant}") : new SqlStatement($"tenant_id IS NULL");
-        return new SqlStatement(
-            $"queue = {layer.Queue} AND principal_id = {principal.Id} AND {ofTenant}");
+    private SqlStatement IsOf(string principalId) {
+        return new SqlStatement($"queue = {layer.Queue} AND principal_id = {principalId}");
     }
 
     // The queue gives a message to one taker and tells the others nothing; they wait here, so that all get the same command.
-    private SqlStatement Turn(CommandPrincipal principal) {
-        var turn = "elarion.commands:" + layer.KeyOf(principal);
+    private SqlStatement Turn(string principalId) {
+        var turn = "elarion.commands:" + layer.KeyOf(principalId);
         return new SqlStatement($"pg_advisory_xact_lock(hashtextextended({turn}, 0))");
     }
 
     private StoredMessage MessageOf(LedgerCommand command) {
         return new StoredMessage {
-            Id = command.Id, Name = layer.Queue, Body = "{}", Key = layer.KeyOf(command.Principal), InOrder = true,
+            Id = command.Id, Name = layer.Queue, Body = "{}", Key = layer.KeyOf(command.PrincipalId), InOrder = true,
             ContinueAfterFailure = true,
-            // Whichever scope the caller of the ledger is in.
-            TenantId = command.Principal.TenantId, DueAt = command.CreatedAt,
+            DueAt = command.CreatedAt,
             // A message may begin until just before it expires, a command up to and with this moment.
             ExpiresAt = command.SendableUntil + TimeSpan.FromMicroseconds(1)
         };

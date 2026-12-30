@@ -111,19 +111,8 @@ public abstract class DeviceChangedTests {
     }
 
     [Fact]
-    public async Task TheStoreOfTheDevice_IsTold() {
-        await using var page = await StartAsync("acme");
-
-        var id = (await page.Caller.CreateAsync()).Id;
-        await page.OfAsync(id);
-
-        page.Events.Published.Where(change => change.Event.Id == id).Select(static change => change.Scope)
-            .Should().Equal(ClientEventScope.Store("acme"));
-    }
-
-    [Fact]
     public async Task MoreThanFiftyDevicesAtOnce_AreOneEventThatTellsToReadAgain() {
-        await using var page = await StartAsync("many");
+        await using var page = await StartAsync();
         await page.FlushAsync();
         page.Events.Published.Clear();
 

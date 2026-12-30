@@ -50,37 +50,31 @@ internal sealed record DeviceConfigurationEntry {
 internal sealed record DeviceOpenWorkEntry(DeviceConfigurationEntry Configuration, NextCommand Command);
 
 /// <summary>
-/// The versions of devices, and what is open for one, in the caller's unit of work and in the store of the device's tenant. After
+/// The versions of devices, and what is open for one, in the caller's unit of work and in the store of the device. After
 /// the commit of a change it wakes the device's link, on whichever node, and tells <c>devices.changed</c>. The commands are in
 /// the ledger of <see cref="DeviceCommandLayer"/>.
 /// </summary>
 internal interface IDeviceOpenWorkStore {
-    /// <summary>
-    /// Whether there is a store for devices of this tenant: under a store per tenant a device in no tenant has neither
-    /// configuration nor commands.
-    /// </summary>
-    bool Serves(string? tenantId);
-
     /// <summary>Raises the version wanted of each device.</summary>
     ValueTask RaiseAsync(IReadOnlyCollection<string> deviceIds, CancellationToken cancellationToken);
 
     ValueTask<DeviceConfigurationEntry> FindConfigurationAsync(string deviceId, CancellationToken cancellationToken);
 
     /// <summary>Writes what the device said of its configuration; never lowers the version wanted.</summary>
-    ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration, string? tenantId,
+    ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration,
         CancellationToken cancellationToken);
 
     /// <summary>
     /// Reads the versions, and answers the command the device has or else gives it the next one, as the ledger does. The versions
     /// are never older than what was committed before the command (FR-027).
     /// </summary>
-    ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(CommandPrincipal device, DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>A device with a link on this node, and what the node knows of it.</summary>
 internal sealed record DeviceLinkPeek(string DeviceId, long Wanted, Guid? NextCommand);
 
-/// <summary>What <see cref="DeviceLinks"/> asks, each call apart from any unit of work and for every tenant.</summary>
+/// <summary>What <see cref="DeviceLinks"/> asks, each call apart from any unit of work and for every store.</summary>
 internal interface IDeviceLinkStore {
     /// <summary>Counts a new link of the device and answers its number.</summary>
     ValueTask<long> NextLinkAsync(string deviceId, CancellationToken cancellationToken);

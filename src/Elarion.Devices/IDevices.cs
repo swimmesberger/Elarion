@@ -9,12 +9,11 @@ namespace Elarion.Devices;
 /// </summary>
 /// <remarks>
 /// <para>
-/// On a host with one database every call writes in the caller's unit of work, and commits when it returns if there is
-/// none. Under a store per tenant the devices are in the catalog, so each call is a transaction of its own.
+/// Every call writes in the caller's unit of work, and commits when it returns if there is none.
 /// </para>
 /// <para>
-/// A device belongs to the tenant it was created in. A caller in a tenant sees and changes only that tenant's devices; a
-/// caller in none, such as a device that is about to be paired, or in the system scope sees all of them.
+/// A device is in the store it was created in. On a host with several, a caller sees and changes the devices of its own store
+/// only; a device that is about to be paired is found by its code, whatever store it is in.
 /// </para>
 /// <para>
 /// Who may call is the application's decision: these are services for its handlers, not operations. Expected failures are

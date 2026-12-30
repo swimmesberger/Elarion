@@ -191,6 +191,8 @@ internal sealed class SqlTenantCatalog(ISqlOwnStoreDatabase catalog, TimeProvide
             .ConfigureAwait(false);
         await transaction.ExecuteAsync($"DELETE FROM elarion_tenant_logins WHERE tenant_id = {tenantId}", cancellationToken)
             .ConfigureAwait(false);
+        await transaction.ExecuteAsync($"DELETE FROM elarion_store_names WHERE tenant_id = {tenantId}", cancellationToken)
+            .ConfigureAwait(false);
         await transaction.ExecuteAsync(
                 $"""
                  UPDATE elarion_tenants SET location = {(string?)null}, display_name = {(string?)null}

@@ -59,8 +59,8 @@ public sealed class DeviceRegistrationTests {
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(DeviceIdentityTablesMigration), "1"), (typeof(DeviceKeyProtectionMigration), "2"),
             (typeof(DevicesTableMigration), "3"), (typeof(DeviceStatusTablesMigration), "4"),
-            (typeof(DeviceLinkNumberMigration), "5"), (typeof(DeviceConfigurationTableMigration), "1"),
-            (typeof(ClientCommandTableMigration), "1"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
+            (typeof(DeviceLinkNumberMigration), "5"), (typeof(DevicesWithoutTenantMigration), "6"), (typeof(DeviceConfigurationTableMigration), "1"),
+            (typeof(ClientCommandTableMigration), "1"), (typeof(ClientCommandsWithoutTenantMigration), "2"), (typeof(QueueTablesMigration), "1"), (typeof(QueueExpiryMigration), "2"),
             (typeof(QueueUnreadableMigration), "3"), (typeof(QueueKeysMigration), "4"), (typeof(ClientCallTableMigration), "1"));
         services.Should().ContainSingle(static descriptor => descriptor.ImplementationType == typeof(DeviceKeyProtectionStart));
         services.Should().ContainSingle(static descriptor => descriptor.ServiceType == typeof(QueueHandlerDescriptor));

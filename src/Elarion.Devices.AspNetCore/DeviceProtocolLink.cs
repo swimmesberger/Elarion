@@ -22,7 +22,7 @@ internal sealed class DeviceLinkHandler(
     IServiceScopeFactory scopeFactory) : WebSocketConnectionHandler {
     /// <inheritdoc />
     public override async ValueTask<WebSocketConnectionAdmission> CreateSessionAsync(HttpContext context, CancellationToken ct) {
-        var caller = await authentication.SignInAsync(context, ct).ConfigureAwait(false);
+        var caller = await authentication.SignInAsync(context).ConfigureAwait(false);
         if (caller.Device is not { } device || caller.Principal is not { } principal)
             return WebSocketConnectionAdmission.Refuse(caller.Status, caller.RetryAfter);
 

@@ -18,9 +18,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class DevicesPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IDevices"/>, <see cref="IDeviceCredentials"/> and <see cref="HmacChallengeVerifier"/> on the
-    /// host's PostgreSQL database, and the migration streams that create their tables: <c>Elarion.Devices</c>, and in the store of
-    /// the tenant under a store per tenant <c>Elarion.Devices.Work</c> with the configuration versions and
-    /// <c>Elarion.ClientCommands</c> with the commands.
+    /// host's PostgreSQL database, and the migration streams that create their tables: <c>Elarion.Devices</c>,
+    /// <c>Elarion.Devices.Work</c> with the configuration versions and <c>Elarion.ClientCommands</c> with the commands.
     /// </summary>
     /// <remarks>
     /// The host registers its database (<c>UsePostgreSql</c>), with or without EF Core contexts on it, and runs the migration
@@ -47,6 +46,8 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
     public static IServiceCollection AddElarionPostgreSqlDevices(
         this IServiceCollection services, Action<DeviceOptions>? configure = null) {
         DeviceRegistration.AddCore(services, configure);
+        services.TryAddSingleton<DeviceStores>();
+        services.TryAddSingleton<IDeviceStores>(static provider => provider.GetRequiredService<DeviceStores>());
         services.AddScoped<IDeviceStore, PostgreSqlDeviceStore>();
         services.AddScoped<IDeviceNotes, PostgreSqlDeviceNotes>();
         services.AddSingleton<IDeviceCredentialStore, PostgreSqlDeviceCredentialStore>();
@@ -64,6 +65,7 @@ public static class DevicesPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<DevicesTableMigration>();
         services.AddCodeMigration<DeviceStatusTablesMigration>();
         services.AddCodeMigration<DeviceLinkNumberMigration>();
+        services.AddCodeMigration<DevicesWithoutTenantMigration>();
         StoreDatabase.AddStream(services, DeviceWorkMigrations.Stream);
         services.AddCodeMigration<DeviceConfigurationTableMigration>();
         // The commands, whatever the host has for client commands (FR-028).

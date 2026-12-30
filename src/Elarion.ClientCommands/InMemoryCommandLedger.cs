@@ -16,7 +16,7 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
         EndOverdue();
         LedgerCommand[] cancelled;
         lock (_lock) {
-            var open = _commands.Values.Where(other => other.Principal == command.Principal && other.IsOpen).ToArray();
+            var open = _commands.Values.Where(other => other.PrincipalId == command.PrincipalId && other.IsOpen).ToArray();
             cancelled = [
                 .. open.Where(other => replace && other.State == ClientCommandState.Waiting && other.Name == command.Name)
                     .Select(other => other with { State = ClientCommandState.Cancelled, EndedAt = command.CreatedAt })
@@ -36,13 +36,12 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
         lock (_lock) return ValueTask.FromResult(_commands.GetValueOrDefault(id));
     }
 
-    public ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, string? tenantId, long? before, int limit,
+    public ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, long? before, int limit,
         CancellationToken cancellationToken) {
         EndOverdue();
         lock (_lock)
             return ValueTask.FromResult<IReadOnlyList<LedgerCommand>>(_commands.Values
-                .Where(command => command.Principal.Id == principalId && (tenantId is null || command.Principal.TenantId == tenantId)
-                                                                      && (before is null || command.Seq < before))
+                .Where(command => command.PrincipalId == principalId && (before is null || command.Seq < before))
                 .OrderByDescending(static command => command.Seq).Take(limit).ToArray());
     }
 
@@ -52,11 +51,11 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
             command => command with { State = ClientCommandState.Cancelled, EndedAt = CommandTimes.Now(time) }));
     }
 
-    public ValueTask<NextCommand> TakeAsync(CommandPrincipal principal, DateTimeOffset now, CancellationToken cancellationToken) {
+    public ValueTask<NextCommand> TakeAsync(string principalId, DateTimeOffset now, CancellationToken cancellationToken) {
         EndOverdue();
         LedgerCommand? next;
         lock (_lock) {
-            next = Next(principal);
+            next = Next(principalId);
             if (next is not { State: ClientCommandState.Waiting }) return ValueTask.FromResult(new NextCommand(next));
             _commands[next.Id] = next = next with { State = ClientCommandState.Sent, SentAt = now };
         }
@@ -65,29 +64,29 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
         return ValueTask.FromResult(new NextCommand(next));
     }
 
-    public ValueTask<LedgerCommand?> RunAsync(Guid id, CommandPrincipal principal, DateTimeOffset now,
+    public ValueTask<LedgerCommand?> RunAsync(Guid id, string principalId, DateTimeOffset now,
         CancellationToken cancellationToken) {
         EndOverdue();
         return ValueTask.FromResult(Change(id,
-            command => command.State is ClientCommandState.Waiting or ClientCommandState.Sent && command.Principal == principal,
+            command => command.State is ClientCommandState.Waiting or ClientCommandState.Sent && command.PrincipalId == principalId,
             command => command with {
                 State = ClientCommandState.Running, SentAt = command.SentAt ?? now, ExpiresAt = now + command.RunsFor
             }));
     }
 
-    public ValueTask<LedgerCommand?> EndAsync(Guid id, CommandPrincipal principal, ClientCommandState state, string? result,
+    public ValueTask<LedgerCommand?> EndAsync(Guid id, string principalId, ClientCommandState state, string? result,
         string? error, DateTimeOffset now, CancellationToken cancellationToken) {
         EndOverdue();
-        return ValueTask.FromResult(Change(id, command => command.IsOpen && command.Principal == principal,
+        return ValueTask.FromResult(Change(id, command => command.IsOpen && command.PrincipalId == principalId,
             command => command with { State = state, Result = result, Error = error, EndedAt = now }));
     }
 
-    public ValueTask<IReadOnlyDictionary<CommandPrincipal, Guid>> PeekAsync(IReadOnlyCollection<CommandPrincipal> principals,
+    public ValueTask<IReadOnlyDictionary<string, Guid>> PeekAsync(IReadOnlyCollection<string> principalIds,
         CancellationToken cancellationToken) {
         EndOverdue();
         lock (_lock)
-            return ValueTask.FromResult<IReadOnlyDictionary<CommandPrincipal, Guid>>(principals.Distinct().Select(Next)
-                .OfType<LedgerCommand>().ToDictionary(static command => command.Principal, static command => command.Id));
+            return ValueTask.FromResult<IReadOnlyDictionary<string, Guid>>(principalIds.Distinct().Select(Next)
+                .OfType<LedgerCommand>().ToDictionary(static command => command.PrincipalId, static command => command.Id));
     }
 
     public ValueTask DeleteEndedAsync(DateTimeOffset before, CancellationToken cancellationToken) {
@@ -122,8 +121,8 @@ internal sealed class InMemoryCommandLedger<TLayer>(TLayer layer, TimeProvider t
         return changed;
     }
 
-    private LedgerCommand? Next(CommandPrincipal principal) {
-        return _commands.Values.Where(command => command.Principal == principal && command.IsOpen)
+    private LedgerCommand? Next(string principalId) {
+        return _commands.Values.Where(command => command.PrincipalId == principalId && command.IsOpen)
             .OrderBy(static command => command.State == ClientCommandState.Waiting).ThenBy(static command => command.Seq)
             .FirstOrDefault();
     }

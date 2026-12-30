@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.ClientCommands;
@@ -154,40 +153,6 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
         (await host.ScalarAsync<long>(
                 "SELECT count(*) FROM elarion_client_commands c JOIN elarion_queue_messages m ON m.id = c.id AND m.state = 'waiting'"))
             .Should().Be(5000);
-    }
-
-    [Fact]
-    public async Task Spec0142_FR024_ACommandSentInTheSystemScope_ReachesTheDevice_AndEndsInItsTenant() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => PublishedEvents.Add(services));
-        await using var acme = new DeviceCaller(host.Services, "acme");
-        await using var system = new DeviceCaller(host.Services);
-        var device = await acme.ConfiguredAsync();
-
-        Guid command;
-        using (system.Services.GetRequiredService<ITenantContext>().SystemScope()) command = await system.SendAsync(device.Id, new OpenValve());
-
-        (await acme.TakeAsync(device.Id)).Command!.Id.Should().Be(command);
-        await acme.ReportAsync(device.Id, Outcome(command, ClientCommandState.Succeeded));
-        host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
-            .Should().ContainSingle().Which.Tenant.Should().Be("acme");
-    }
-
-    // ADR-0294. With "acme" the operator's own tenant is the device's, which is no reason to stay in the system scope.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("acme")]
-    public async Task Spec0142_FR024_ACommandCancelledInTheSystemScope_EndsInItsTenant(string? operators) {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => PublishedEvents.Add(services));
-        await using var acme = new DeviceCaller(host.Services, "acme");
-        await using var system = new DeviceCaller(host.Services, operators);
-        var device = await acme.ConfiguredAsync();
-        var command = await acme.SendAsync(device.Id, new OpenValve());
-
-        using (system.Services.GetRequiredService<ITenantContext>().SystemScope())
-            (await system.Commands.CancelAsync(command, Ct)).IsSuccess.Should().BeTrue();
-
-        host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
-            .Should().ContainSingle().Which.Tenant.Should().Be("acme");
     }
 
     [Fact]

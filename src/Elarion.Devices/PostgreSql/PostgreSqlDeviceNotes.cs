@@ -9,11 +9,11 @@ internal sealed class PostgreSqlDeviceNotes(IDeviceStore store) : IDeviceNotes {
 
     private sealed class Work(IDeviceWork work) : IDeviceNotesWork {
         /// <inheritdoc />
-        public async ValueTask AddAsync(string deviceId, string? tenantId, string kind, string message, DateTimeOffset at,
+        public async ValueTask AddAsync(string deviceId, string kind, string message, DateTimeOffset at,
             CancellationToken cancellationToken) {
             await work.AddHistoryAsync([new DeviceHistoryDraft { DeviceId = deviceId, Kind = kind, At = at, Message = message }],
                 cancellationToken).ConfigureAwait(false);
-            work.Announce(DeviceChange.OfWork(deviceId, tenantId));
+            work.Announce(DeviceChange.OfWork(deviceId));
         }
 
         /// <inheritdoc />

@@ -1,32 +1,37 @@
 using Elarion.Abstractions.Protection;
 using Elarion.Sql;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
-/// The credentials of the devices, each call on a session of its own on the catalog (ADR-0160): a device signs in before
-/// there is a unit of work, or a tenant.
+/// The credentials of the devices, each call on a session of its own in the store the device is in: a device signs in
+/// before there is a unit of work, or anybody knows its store.
 /// </summary>
 /// <remarks>
 /// A key rests encrypted (ADR-0262). A value that does not open throws <see cref="ColumnProtectionException"/> instead of
 /// answering "unknown device", which would invite a person to pair the device again and hide a wrong key ring.
 /// </remarks>
 internal sealed class PostgreSqlDeviceCredentialStore(
-    IServiceScopeFactory scopeFactory,
+    DeviceStores stores,
     DeviceKeyCiphers ciphers,
     ILogger<PostgreSqlDeviceCredentialStore> logger) : IDeviceCredentialStore {
     /// <inheritdoc />
-    public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
-        await using var scope = scopeFactory.CreateAsyncScope();
+    public async ValueTask<FoundDevice?> FindAsync(string deviceId, CancellationToken cancellationToken) {
+        if (await stores.OfAsync(deviceId, cancellationToken).ConfigureAwait(false) is not { } scopes) return null;
+        await using var scope = scopes.CreateAsyncScope();
         await using var session = await OpenAsync(scope, cancellationToken).ConfigureAwait(false);
-        return await FindAsync(session, deviceId, cancellationToken).ConfigureAwait(false);
+        return await FindAsync(session, deviceId, cancellationToken).ConfigureAwait(false) is { } device
+            ? new FoundDevice(device, StoreOfScope.KeyOf(scope.ServiceProvider))
+            : null;
     }
 
     /// <inheritdoc />
     public async ValueTask PromoteTokenAsync(string deviceId, string nextTokenHash, CancellationToken cancellationToken) {
-        await using var scope = scopeFactory.CreateAsyncScope();
+        if (await stores.OfAsync(deviceId, cancellationToken).ConfigureAwait(false) is not { } scopes) return;
+        await using var scope = scopes.CreateAsyncScope();
         await using var session = await OpenAsync(scope, cancellationToken).ConfigureAwait(false);
         await session.ExecuteAsync(
                 $"""
@@ -38,9 +43,14 @@ internal sealed class PostgreSqlDeviceCredentialStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask<(DeviceEntry Device, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
+    public async ValueTask<(FoundDevice Found, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
         CancellationToken cancellationToken) {
-        await using var scope = scopeFactory.CreateAsyncScope();
+        if (await stores.OfAsync(deviceId, cancellationToken).ConfigureAwait(false) is not { } scopes) {
+            ciphers.OpenDecoy();
+            return null;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
         await using var session = await OpenAsync(scope, cancellationToken).ConfigureAwait(false);
         // Both are read for an unknown id as well, so that it costs what a known one costs.
         var row = await session.FindAsync(DeviceKeyRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false);
@@ -68,7 +78,7 @@ internal sealed class PostgreSqlDeviceCredentialStore(
             }
 
         // A token since the key was read: the pairing that set it deleted the key.
-        return device is null or { TokenHash: not null } ? null : (device, opened.Key);
+        return device is null or { TokenHash: not null } ? null : (new FoundDevice(device, StoreOfScope.KeyOf(scope.ServiceProvider)), opened.Key);
     }
 
     private static async ValueTask<DeviceEntry?> FindAsync(ISqlStatementSession session, string deviceId,
@@ -76,8 +86,7 @@ internal sealed class PostgreSqlDeviceCredentialStore(
         return (await session.FindAsync(DeviceRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false))?.ToEntry();
     }
 
-    // The catalog, resolved per call: on a store per tenant it belongs to no tenant.
     private static ValueTask<ISqlOwnedSession> OpenAsync(AsyncServiceScope scope, CancellationToken cancellationToken) {
-        return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(cancellationToken);
+        return scope.ServiceProvider.GetRequiredService<ISqlDatabase>().OpenSessionAsync(cancellationToken);
     }
 }

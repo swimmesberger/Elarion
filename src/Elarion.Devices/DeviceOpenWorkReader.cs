@@ -34,10 +34,8 @@ internal sealed class DeviceOpenWorkReader(
     /// <returns>What is open, and when to look again although nothing changed.</returns>
     public async ValueTask<(DeviceOpenWork Work, DateTimeOffset? LookAgainAt)> ReadAsync(DeviceIdentity device, long? known,
         Guid? sent, CancellationToken cancellationToken) {
-        if (!store.Serves(device.TenantId)) return (new DeviceOpenWork(), null);
-
         var now = DeviceTimes.Now(time);
-        var (entry, (next, comesAt)) = await store.TakeOpenAsync(device.ToPrincipal(), now, cancellationToken).ConfigureAwait(false);
+        var (entry, (next, comesAt)) = await store.TakeOpenAsync(device.Id, now, cancellationToken).ConfigureAwait(false);
         var lookAgainAt = next?.OverdueAt ?? comesAt;
         // Whoever sends to the device in this moment keeps its overdue command from ending.
         if (lookAgainAt <= now) lookAgainAt = now + Soon;

@@ -14,8 +14,8 @@ internal sealed class DeviceCredentialService(
         if (!DeviceIds.IsWellFormed(deviceId) || !DeviceToken.IsWellFormed(token)) return null;
 
         var hash = DeviceToken.Hash(token);
-        var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is not { State: DeviceState.Active or DeviceState.Blocked, TokenHash: { } current }) return null;
+        var found = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        if (found?.Device is not { State: DeviceState.Active or DeviceState.Blocked, TokenHash: { } current } device) return null;
 
         var isCurrent = SameHash(hash, current);
         var isNext = device.NextTokenHash is { } next && SameHash(hash, next);
@@ -25,7 +25,7 @@ internal sealed class DeviceCredentialService(
         // The first use of the new token ends the old one; a blocked device did not get in, so it did not use it.
         if (isNext && !blocked) await store.PromoteTokenAsync(deviceId, hash, cancellationToken).ConfigureAwait(false);
         if (!blocked) contacts.Heard(deviceId);
-        return new DeviceTokenMatch { Device = device.ToIdentity(), IsBlocked = blocked };
+        return new DeviceTokenMatch { Device = device.ToIdentity(found.Store), IsBlocked = blocked };
     }
 
     /// <inheritdoc />
@@ -34,8 +34,8 @@ internal sealed class DeviceCredentialService(
         if (!options.AllowDeviceKeys) throw new InvalidOperationException(DeviceOptions.DeviceKeysNotAllowed);
 
         return await store.FindKeyAsync(deviceId, cancellationToken).ConfigureAwait(false) is
-            var (device, key) && device.State == DeviceState.Active
-            ? new DeviceKeyMatch { Device = device.ToIdentity(), Key = key }
+            var (found, key) && found.Device.State == DeviceState.Active
+            ? new DeviceKeyMatch { Device = found.Device.ToIdentity(found.Store), Key = key }
             : null;
     }
 

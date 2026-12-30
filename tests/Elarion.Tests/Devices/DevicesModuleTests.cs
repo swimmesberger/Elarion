@@ -207,18 +207,6 @@ public sealed class DevicesModuleTests(PostgreSqlDevicesFixture fixture) : IClas
     }
 
     [Fact]
-    public async Task ACallerInATenant_ReachesItsDevicesOnly() {
-        await using var host = await HostAsync();
-        await using var other = new DeviceCaller(host.Services, "other");
-        var device = await other.CreateAsync();
-
-        (await CallAsync<GetDevice, DeviceDetails>(host, new GetDevice { Id = device.Id }, tenant: "acme")).IsSuccess.Should().BeFalse();
-        (await CallAsync<BlockDevice, Device>(host, new BlockDevice { Id = device.Id }, tenant: "acme")).Error.Code
-            .Should().Be(DeviceErrorCodes.NotFound);
-        (await CallAsync<GetDevice, DeviceDetails>(host, new GetDevice { Id = device.Id }, tenant: "other")).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task AViewer_Reads_AndChangesNothing() {
         await using var host = await HostAsync();
 

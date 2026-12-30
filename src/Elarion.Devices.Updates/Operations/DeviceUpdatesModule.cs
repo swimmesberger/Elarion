@@ -10,8 +10,8 @@ namespace Elarion.Devices.Updates.Operations;
 /// alone or through the sets <c>ElarionPermissionSets.DeviceUpdates.Read</c> and <c>.Operate</c>.
 /// </summary>
 /// <remarks>
-/// They refuse a caller that is a device, whatever it is granted, and a caller in a tenant: releases and rollouts are the
-/// whole application's. A host has the module when it names it (<c>[assembly: OptInModules("DeviceUpdates")]</c>, ADR-0317).
+/// They refuse a caller that is a device, whatever it is granted, and on a host with several stores a caller who is not in the
+/// application's own: releases and rollouts are the whole application's. A host has the module when it names it (<c>[assembly: OptInModules("DeviceUpdates")]</c>, ADR-0317).
 /// </remarks>
 /// <example>
 /// <code>

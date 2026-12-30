@@ -28,15 +28,14 @@ public sealed class DeviceCallTests {
     [Fact]
     public async Task ADeviceTheCallerDoesNotSee_OrThatIsNotActive_IsNotAsked() {
         await using var host = await DeviceProtocolHost.StartAsync();
-        var (device, bearer) = await host.PairAsync("acme");
+        var (device, bearer) = await host.PairAsync();
         using var socket = await host.ConnectAsync(bearer);
         await socket.CallAsync(Hello);
 
-        (await ReadAsync(host, "nobody", "acme")).Should().Be(DeviceErrorCodes.NotFound);
-        (await ReadAsync(host, device.Id, "other")).Should().Be(DeviceErrorCodes.NotFound);
-        await using var caller = new DeviceCaller(host.Services, "acme");
+        (await ReadAsync(host, "nobody")).Should().Be(DeviceErrorCodes.NotFound);
+        await using var caller = new DeviceCaller(host.Services);
         (await caller.Devices.BlockAsync(device.Id, Ct)).IsSuccess.Should().BeTrue();
-        (await ReadAsync(host, device.Id, "acme")).Should().Be(DeviceErrorCodes.State);
+        (await ReadAsync(host, device.Id)).Should().Be(DeviceErrorCodes.State);
     }
 
     // FR-022.

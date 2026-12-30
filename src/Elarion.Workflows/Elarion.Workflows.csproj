@@ -54,6 +54,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
     <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
     <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
     <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>

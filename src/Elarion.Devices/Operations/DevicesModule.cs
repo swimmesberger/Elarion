@@ -22,9 +22,8 @@ namespace Elarion.Devices.Operations;
 /// FR-042).
 /// </para>
 /// <para>
-/// They see what <see cref="IDevices"/> sees for the caller: in a tenant that tenant's devices, in no tenant or the system
-/// scope every device. They are on the operation wire, over connections and on MCP, except <c>devices.issueCode</c>, whose
-/// answer lets somebody in and which is not on MCP. In a host with an audit trail every operation that changes something is
+/// They see what <see cref="IDevices"/> sees for the caller: the devices of its store. They are on the operation wire, over
+/// connections and on MCP, except <c>devices.issueCode</c>, whose answer lets somebody in and which is not on MCP. In a host with an audit trail every operation that changes something is
 /// recorded with the device it named.
 /// </para>
 /// <para>

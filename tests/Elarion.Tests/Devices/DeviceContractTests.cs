@@ -602,60 +602,6 @@ public abstract class DeviceContractTests {
     }
 
     [Fact]
-    public async Task ACallerInATenant_SeesOnlyItsDevices() {
-        var tenantA = "a" + Guid.CreateVersion7().ToString("N");
-        await using var acme = await CallerAsync(tenantA);
-        await using var globex = await CallerAsync("b" + tenantA);
-        await using var nobody = await CallerAsync();
-        var device = await acme.CreateAsync();
-        var code = await acme.IssueAsync(device.Id);
-
-        device.TenantId.Should().Be(tenantA);
-        (await acme.Devices.ListAsync(cancellationToken: Ct)).Items.Should().ContainSingle().Which.Should().Be(device);
-        (await globex.Devices.ListAsync(cancellationToken: Ct)).Items.Should().BeEmpty();
-        (await globex.Devices.FindAsync(device.Id, Ct)).Should().BeNull();
-        Code(await globex.Devices.RenameAsync(device.Id, "x", Ct)).Should().Be(DeviceErrorCodes.NotFound);
-        Code(await globex.Devices.RetireAsync(device.Id, Ct)).Should().Be(DeviceErrorCodes.NotFound);
-        Code(await globex.Devices.IssueCodeAsync(device.Id, cancellationToken: Ct)).Should().Be(DeviceErrorCodes.NotFound);
-        (await globex.Devices.RevokeCodesAsync(device.Id, Ct)).Should().BeFalse();
-        Code(await globex.Devices.PairAsync(new DevicePairingRequest { Code = code.Code }, Ct))
-            .Should().Be(DeviceErrorCodes.CodeInvalid);
-        Code(await globex.Devices.CreateAsync(new DeviceCreateOptions { Id = device.Id, Kind = Kind, Name = "x" }, Ct))
-            .Should().Be(DeviceErrorCodes.IdTaken);
-
-        // The device that is being paired is in no tenant yet.
-        var paired = await nobody.Devices.PairAsync(new DevicePairingRequest { Code = code.Code }, Ct);
-        paired.Value.Device.TenantId.Should().Be(tenantA);
-        (await nobody.Credentials.VerifyTokenAsync(device.Id, paired.Value.Token!, Ct))!.Device.TenantId.Should().Be(tenantA);
-        (await acme.Devices.FindAsync(device.Id, Ct))!.State.Should().Be(DeviceState.Active);
-    }
-
-    [Fact]
-    public async Task TheSystemScope_SeesEveryTenantsDevices() {
-        await using var acme = await CallerAsync("a" + Guid.CreateVersion7().ToString("N"));
-        await using var system = await CallerAsync("b" + Guid.CreateVersion7().ToString("N"));
-        var device = await acme.CreateAsync();
-
-        using (system.Services.GetRequiredService<ITenantContext>().SystemScope()) {
-            (await system.Devices.FindAsync(device.Id, Ct)).Should().Be(device);
-        }
-
-        (await system.Devices.FindAsync(device.Id, Ct)).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task AHardwareId_IsKnownPerTenant() {
-        await using var acme = await CallerAsync("a" + Guid.CreateVersion7().ToString("N"));
-        await using var globex = await CallerAsync("b" + Guid.CreateVersion7().ToString("N"));
-        var chip = NewChip();
-
-        await acme.PairAsync((await acme.CreateAsync()).Id, hardwareId: chip);
-        var other = await globex.PairAsync((await globex.CreateAsync()).Id, hardwareId: chip);
-
-        other.Device.HardwareId.Should().Be(chip);
-    }
-
-    [Fact]
     public async Task AnImportedDevice_SignsInWithTheTokenItHas_AndImportingAgainChangesNothing() {
         await using var caller = await CallerAsync();
         var token = "legacy-secret-" + DeviceToken.Create();

@@ -84,3 +84,33 @@ internal sealed class TenantCatalogTablesMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>Version 2 of the tenant catalog: <c>elarion_store_names</c>, which store has a name (<see cref="TenantStoreIndex"/>).</summary>
+internal sealed class StoreNamesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Create the names of the stores";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var time = StoreDatabase.PostgreSqlOrSqlite(context.Connection, TenantCatalogMigrations.StoreName) == StoreProvider.PostgreSql
+            ? "timestamp with time zone"
+            : "TEXT";
+        return context.ExecuteSqlAsync(
+            $"""
+             CREATE TABLE elarion_store_names (
+                 name character varying(256) NOT NULL,
+                 tenant_id character varying(40) NOT NULL,
+                 expires_at {time},
+                 CONSTRAINT pk_elarion_store_names PRIMARY KEY (name),
+                 CONSTRAINT fk_elarion_store_names_tenant FOREIGN KEY (tenant_id) REFERENCES elarion_tenants (tenant_id)
+             );
+             CREATE INDEX ix_elarion_store_names_tenant ON elarion_store_names (tenant_id);
+             CREATE INDEX ix_elarion_store_names_expires_at ON elarion_store_names (expires_at) WHERE expires_at IS NOT NULL;
+             """,
+            cancellationToken);
+    }
+}

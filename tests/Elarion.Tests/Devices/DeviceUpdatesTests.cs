@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Devices;
 using Elarion.Devices.Updates;
@@ -490,23 +491,6 @@ public sealed class DeviceUpdatesTests(DeviceUpdatesFixture fixture) : IClassFix
 
         (await fleet.Releases.ListAsync(cancellationToken: Ct)).Value.Should().BeEmpty();
         (await fleet.Releases.ListRolloutsAsync(cancellationToken: Ct)).Value.Should().BeEmpty();
-    }
-
-    // FR-021.
-    [Fact]
-    public async Task ACallerInATenant_IsRefused() {
-        await using var fleet = await FleetAsync();
-        await using var caller = new DeviceCaller(fleet.Services, "tenant-a");
-        var releases = caller.Services.GetRequiredService<IDeviceReleases>();
-
-        (await releases.ListAsync(cancellationToken: Ct)).Error.Code.Should().Be(DeviceUpdateErrorCodes.ApplicationWide);
-        (await releases.AddAsync(Build.Release(2), Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.DeleteAsync(Guid.Empty, Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.StartAsync(Guid.Empty, cancellationToken: Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.ListRolloutsAsync(cancellationToken: Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.ListFailuresAsync(Guid.Empty, Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.StopAsync(Guid.Empty, Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
-        (await releases.ResumeAsync(Guid.Empty, Ct)).Error.Kind.Should().Be(ErrorKind.Forbidden);
     }
 
     private async Task<Fleet> FleetAsync(StoreHost kind = StoreHost.Sql) {

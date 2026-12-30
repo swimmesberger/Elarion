@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Stores;
 using Elarion.Coordination;
 using Elarion.Sql;
 
@@ -14,7 +15,7 @@ namespace Elarion.Devices.PostgreSql;
 /// read, a rollback to a savepoint drops none, and a commit that failed sends it as well: it may have reached the database. The
 /// event says what became of the device, so it needs the commit, and such a rollback drops it.
 /// </remarks>
-internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns = null) : ISqlSessionParticipant {
+internal class DeviceChangeNotice(DeviceChangeFeed feed, IServiceProvider services, IOpenSignIns? signIns = null) : ISqlSessionParticipant {
     private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
     private readonly List<DeviceChange> _announced = [];
 
@@ -38,7 +39,9 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 
     /// <summary>Hands the changes to <c>devices.changed</c> now: they are committed.</summary>
     public void Announce(IEnumerable<DeviceChange> changes) {
-        foreach (var change in changes) feed.Changed(change);
+        if (!feed.IsActive) return;
+        var store = StoreScope.In(services).Key;
+        foreach (var change in changes) feed.Changed(change with { Store = store });
     }
 
     /// <summary>Sends the notices now: the changes are committed.</summary>
@@ -111,8 +114,8 @@ internal class DeviceChangeNotice(DeviceChangeFeed feed, IOpenSignIns? signIns =
 /// The same for the configuration and the commands of a device, on the session of the store they are in: it wakes the link of
 /// the device, on whichever node it is.
 /// </summary>
-internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes)
-    : DeviceChangeNotice(feed) {
+internal sealed class DeviceOpenWorkNotice(DeviceChangeFeed feed, DeviceLinkWakes wakes, IServiceProvider services)
+    : DeviceChangeNotice(feed, services) {
     /// <summary>Wakes the link of the device once the transaction of the session commits, or now without one.</summary>
     public void Wake(ISqlSession session, string deviceId) {
         if (session.CurrentTransaction is null) AmbientCommit.WakeNow((wakes, deviceId), static who => who.wakes.Wake(who.deviceId));

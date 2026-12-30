@@ -2,9 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Stores;
-using Elarion.AmbientTenant;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -46,10 +44,10 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
     }
 
     /// <summary>The commands of a principal, each once per call, outside any unit of work.</summary>
-    public async IAsyncEnumerable<ClientCommandToRun> WatchAsync(CommandPrincipal principal,
+    public async IAsyncEnumerable<ClientCommandToRun> WatchAsync(string? store, string principalId,
         [EnumeratorCancellation] CancellationToken cancellationToken) {
         // Before the first look, so that nothing is lost between the two.
-        var watcher = new Watcher(principal);
+        var watcher = new Watcher(store, principalId);
         Add(watcher);
         try {
             var failures = 0;
@@ -60,7 +58,7 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
                 ClientCommandToRun? command = null;
                 DateTimeOffset? again;
                 try {
-                    var next = await LookAsync(principal, now, cancellationToken).ConfigureAwait(false);
+                    var next = await LookAsync(watcher, now, cancellationToken).ConfigureAwait(false);
                     failures = 0;
                     again = next.Command?.OverdueAt ?? next.ComesAt;
                     // Whoever sends to the principal in this moment keeps its overdue command from ending.
@@ -72,7 +70,7 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
                     var pause = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(failures++, 5)));
                     again = now + pause;
                     _logger.LogWarning(ex, "The next command of client {PrincipalId} could not be read; it is tried again in {Pause}.",
-                        principal.Id, pause);
+                        principalId, pause);
                 }
 
                 if (command is not null) {
@@ -142,14 +140,14 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
     private Task FindMissedAsync(Watcher[] watchers, CancellationToken cancellationToken) {
         return EveryStore.RunAsync(_stores, _scopeFactory, async (scopes, token) => {
             await using var scope = scopes.CreateAsyncScope();
-            var tenant = _stores is null ? null : scope.ServiceProvider.GetRequiredService<ITenantContext>().TenantId;
-            var here = watchers.Where(watcher => _stores is null || watcher.Principal.TenantId == tenant).ToArray();
+            var store = StoreOfScope.KeyOf(scope.ServiceProvider);
+            var here = watchers.Where(watcher => watcher.Store == store).ToArray();
             if (here.Length == 0) return;
 
             var next = await scope.ServiceProvider.GetRequiredService<ICommandLedger<ClientCommandLayer>>()
-                .PeekAsync([.. here.Select(static watcher => watcher.Principal).Distinct()], token).ConfigureAwait(false);
+                .PeekAsync([.. here.Select(static watcher => watcher.PrincipalId).Distinct()], token).ConfigureAwait(false);
             foreach (var watcher in here)
-                if (next.TryGetValue(watcher.Principal, out var id) && id != watcher.Last)
+                if (next.TryGetValue(watcher.PrincipalId, out var id) && id != watcher.Last)
                     watcher.Signal();
         }, _logger, "Reading the next commands of clients", cancellationToken);
     }
@@ -166,11 +164,10 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
         }
     }
 
-    private async ValueTask<NextCommand> LookAsync(CommandPrincipal principal, DateTimeOffset now, CancellationToken cancellationToken) {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        using var tenant = TenantLabel.Enter(scope.ServiceProvider, principal.TenantId);
+    private async ValueTask<NextCommand> LookAsync(Watcher watcher, DateTimeOffset now, CancellationToken cancellationToken) {
+        await using var scope = (watcher.Store is { } key ? _stores!.Store(key) : _scopeFactory).CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ICommandLedger<ClientCommandLayer>>()
-            .TakeAsync(principal, now, cancellationToken).ConfigureAwait(false);
+            .TakeAsync(watcher.PrincipalId, now, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask WaitAsync(Watcher watcher, DateTimeOffset? until, CancellationToken cancellationToken) {
@@ -189,7 +186,7 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
     }
 
     private void Add(Watcher watcher) {
-        var key = ClientCommandLayer.Key(watcher.Principal);
+        var key = ClientCommandLayer.HintOf(watcher.Store, watcher.PrincipalId);
         bool isFirst;
         lock (_watchers) {
             isFirst = _watchers.Count == 0;
@@ -204,7 +201,7 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
     }
 
     private void Remove(Watcher watcher) {
-        var key = ClientCommandLayer.Key(watcher.Principal);
+        var key = ClientCommandLayer.HintOf(watcher.Store, watcher.PrincipalId);
         lock (_watchers)
             if (_watchers.TryGetValue(key, out var same) && same.Remove(watcher) && same.Count == 0)
                 _watchers.Remove(key);
@@ -214,10 +211,12 @@ internal sealed class ClientCommandWatches : BackgroundService, INodeHintListene
         return Channel.CreateBounded<byte>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
     }
 
-    private sealed class Watcher(CommandPrincipal principal) {
+    private sealed class Watcher(string? store, string principalId) {
         private StrongBox<Guid>? _last;
 
-        public CommandPrincipal Principal => principal;
+        public string? Store => store;
+
+        public string PrincipalId => principalId;
 
         public Channel<byte> Signals { get; } = NewSignal();
 

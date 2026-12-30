@@ -132,7 +132,7 @@ public sealed record DeviceCommandPage {
 }
 
 /// <summary>
-/// A command to a device ended (spec 0121): published once, in the transaction that notes the end, and consumed in the tenant of
+/// A command to a device ended (spec 0121): published once, in the transaction that notes the end, and consumed in the store of
 /// the device.
 /// </summary>
 /// <example>

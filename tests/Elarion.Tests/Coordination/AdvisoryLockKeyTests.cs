@@ -32,9 +32,6 @@ public sealed class AdvisoryLockKeyTests {
 
     [Fact]
     public void DeviceStore_LocksTheDocumentedFrameworkKey() {
-        PostgreSqlDeviceStore.HardwareLockKey("acme", "7C:DF")
-            .Should().Be("elarion.devices.hardware:4:acme:7C:DF");
-        PostgreSqlDeviceStore.HardwareLockKey(null, "acme:7C:DF").Should().NotBe(
-            PostgreSqlDeviceStore.HardwareLockKey("acme", "7C:DF"));
+        PostgreSqlDeviceStore.HardwareLockKey("7C:DF").Should().Be("elarion.devices.hardware:7C:DF");
     }
 }

@@ -5,8 +5,8 @@ using Elarion.Abstractions.Results;
 namespace Elarion.Devices.Updates;
 
 /// <summary>
-/// The releases of device software and their rollouts (spec 0131, ADR-0281). They are the whole application's, so a caller in a
-/// tenant is refused with <see cref="DeviceUpdateErrorCodes.ApplicationWide"/>. A change is part of the caller's unit of work.
+/// The releases of device software and their rollouts (spec 0131, ADR-0281). They are the whole application's, so on a host with
+/// several stores they are in its own, and a caller in another one is refused with <see cref="DeviceUpdateErrorCodes.ApplicationWide"/>. A change is part of the caller's unit of work.
 /// </summary>
 /// <example>
 /// <code>

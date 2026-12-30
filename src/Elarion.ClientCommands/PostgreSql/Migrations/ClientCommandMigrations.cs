@@ -1,11 +1,12 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.ClientCommands.PostgreSql.Migrations;
 
 /// <summary>
-/// The migration stream of client commands (spec 0144): they commit with the application's data, so under a store per tenant they
-/// are in each tenant's store.
+/// The migration stream of client commands (spec 0144): they commit with the application's data, so in a host with several
+/// stores each has its own.
 /// </summary>
 internal static class ClientCommandMigrations {
     /// <summary>The stream, registered once by whichever package keeps commands.</summary>
@@ -56,5 +57,27 @@ internal sealed class ClientCommandTableMigration : ICodeMigration {
             CREATE INDEX "IX_elarion_client_commands_ended_at" ON elarion_client_commands (queue, ended_at) WHERE state >= 3;
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>Version 2: a command is in the store of its principal, so no row names a tenant (ADR-0327).</summary>
+internal sealed class ClientCommandsWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a client command";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_client_commands", cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            """
+            DROP INDEX "IX_elarion_client_commands_open";
+            ALTER TABLE elarion_client_commands DROP COLUMN tenant_id;
+            CREATE INDEX "IX_elarion_client_commands_open" ON elarion_client_commands (queue, principal_id, seq) WHERE state < 3;
+            """,
+            cancellationToken).ConfigureAwait(false);
     }
 }

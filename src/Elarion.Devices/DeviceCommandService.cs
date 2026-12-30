@@ -4,7 +4,6 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.ClientCommands;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -46,7 +45,6 @@ internal sealed class DeviceCommandCatalog {
 /// <summary>The rules of <see cref="IDeviceCommands"/>.</summary>
 internal sealed class DeviceCommandService(
     IDeviceStore devices,
-    IDeviceOpenWorkStore store,
     ICommandLedger<DeviceCommandLayer> ledger,
     DeviceCommandCatalog catalog,
     TimeProvider time,
@@ -69,18 +67,16 @@ internal sealed class DeviceCommandService(
                 + "JSON.", nameof(command));
 
         var device = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is null || !IsCallers(device.TenantId)) return DeviceErrors.NotFound;
-        if (device.Kind != declared.Kind || !store.Serves(device.TenantId)) return DeviceErrors.CommandUnsupported;
+        if (device is null) return DeviceErrors.NotFound;
+        if (device.Kind != declared.Kind) return DeviceErrors.CommandUnsupported;
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
         var now = DeviceTimes.Now(time);
         var entry = new LedgerCommand {
-            Id = Guid.CreateVersion7(), Principal = new CommandPrincipal(deviceId, device.TenantId), Label = device.Kind,
+            Id = Guid.CreateVersion7(), PrincipalId = deviceId, Label = device.Kind,
             Name = declared.Name, Arguments = arguments, State = ClientCommandState.Waiting, RunsFor = declared.RunsFor,
             CreatedAt = now, ExpiresAt = now + expires
         };
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, device.TenantId);
         return await ledger.AddAsync(entry, declared.Replace, cancellationToken).ConfigureAwait(false)
             ? entry.Id
             : DeviceErrors.CommandsFull;
@@ -112,11 +108,10 @@ internal sealed class DeviceCommandService(
         ArgumentOutOfRangeException.ThrowIfLessThan(query.Limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(query.Limit, ClientCommandQuery.MaxLimit);
         var device = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is null || !IsCallers(device.TenantId) || !store.Serves(device.TenantId))
+        if (device is null)
             return new DeviceCommandPage { Items = [] };
 
-        using var inTenant = TenantLabel.Enter(services, device.TenantId);
-        var entries = await ledger.ListAsync(deviceId, device.TenantId, query.Before, query.Limit + 1, cancellationToken)
+        var entries = await ledger.ListAsync(deviceId, query.Before, query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
         return new DeviceCommandPage {
             Items = entries.Take(query.Limit).Select(static entry => entry.ToDeviceCommand()).ToArray(),
@@ -130,18 +125,12 @@ internal sealed class DeviceCommandService(
         var command = await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false);
         if (command is null) return DeviceErrors.CommandNotFound;
 
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, command.Principal.TenantId);
         var cancelled = await ledger.CancelAsync(commandId, cancellationToken).ConfigureAwait(false);
         return cancelled is null ? DeviceErrors.CommandSent : cancelled.ToDeviceCommand();
     }
 
     private async ValueTask<LedgerCommand?> FindEntryAsync(Guid commandId, CancellationToken cancellationToken) {
         var command = await ledger.FindAsync(commandId, cancellationToken).ConfigureAwait(false);
-        return command is not null && IsCallers(command.Principal.TenantId) ? command : null;
-    }
-
-    private bool IsCallers(string? tenantId) {
-        return TenantLabel.Read(services) is not { } tenant || tenantId == tenant;
+        return command;
     }
 }

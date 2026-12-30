@@ -10,9 +10,6 @@ internal sealed partial record DeviceRow {
     [SqlKey]
     public required string DeviceId { get; init; }
 
-    /// <summary>The tenant it was created in; null without one.</summary>
-    public string? TenantId { get; init; }
-
     /// <summary>Its kind.</summary>
     public required string Kind { get; init; }
 
@@ -52,7 +49,7 @@ internal sealed partial record DeviceRow {
     /// <summary>The row of <paramref name="device"/>.</summary>
     public static DeviceRow From(DeviceEntry device) {
         return new DeviceRow {
-            DeviceId = device.Id, TenantId = device.TenantId, Kind = device.Kind, Name = device.Name,
+            DeviceId = device.Id, Kind = device.Kind, Name = device.Name,
             State = (short)device.State, HardwareId = device.HardwareId, TokenHash = device.TokenHash,
             NextTokenHash = device.NextTokenHash, KindAssigned = device.KindAssigned,
             CredentialGeneration = device.Generation, RefusedAt = device.RefusedAt, RefusedFor = device.RefusedFor,
@@ -63,7 +60,7 @@ internal sealed partial record DeviceRow {
     /// <summary>The device the row holds.</summary>
     public DeviceEntry ToEntry() {
         return new DeviceEntry {
-            Id = DeviceId, TenantId = TenantId, Kind = Kind, Name = Name, State = (DeviceState)State,
+            Id = DeviceId, Kind = Kind, Name = Name, State = (DeviceState)State,
             HardwareId = HardwareId, TokenHash = TokenHash, NextTokenHash = NextTokenHash, KindAssigned = KindAssigned,
             Generation = CredentialGeneration, RefusedAt = RefusedAt, RefusedFor = RefusedFor, CreatedAt = CreatedAt,
             PairedAt = PairedAt
@@ -152,8 +149,6 @@ internal sealed partial record DeviceView {
     [SqlKey]
     public required string DeviceId { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required string Kind { get; init; }
 
     public required string Name { get; init; }
@@ -198,7 +193,7 @@ internal sealed partial record DeviceView {
 
     /// <summary>The select from the devices (<c>d</c>) with their status (<c>s</c>), which a device may not have yet.</summary>
     public static readonly SqlStatement Joined = SqlStatement.Verbatim(
-        "SELECT d.device_id, d.tenant_id, d.kind, d.name, d.state, d.hardware_id, d.token_hash, d.next_token_hash, "
+        "SELECT d.device_id, d.kind, d.name, d.state, d.hardware_id, d.token_hash, d.next_token_hash, "
         + "d.kind_assigned, d.credential_generation, d.refused_at, d.refused_for, d.created_at, d.paired_at, "
         + "s.last_seen_at, s.watched_from, s.offline_since, s.software_version, s.hardware_model, s.protocol_version, "
         + "s.started_at, s.restart_reason, s.uptime_at "
@@ -207,7 +202,7 @@ internal sealed partial record DeviceView {
     /// <summary>The device the row holds.</summary>
     public DeviceEntry ToEntry() {
         return new DeviceEntry {
-            Id = DeviceId, TenantId = TenantId, Kind = Kind, Name = Name, State = (DeviceState)State,
+            Id = DeviceId, Kind = Kind, Name = Name, State = (DeviceState)State,
             HardwareId = HardwareId, TokenHash = TokenHash, NextTokenHash = NextTokenHash, KindAssigned = KindAssigned,
             Generation = CredentialGeneration, RefusedAt = RefusedAt, RefusedFor = RefusedFor, CreatedAt = CreatedAt,
             PairedAt = PairedAt,
@@ -310,20 +305,16 @@ internal sealed partial record DevicePresenceChange {
 
     public required string Name { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required DateTimeOffset LastSeenAt { get; init; }
 
     public DateTimeOffset? OfflineSince { get; init; }
 }
 
-/// <summary>A device something is due for, and its tenant.</summary>
+/// <summary>What became of the contact of a device.</summary>
 [SqlRecord("elarion_devices")]
-internal sealed partial record DeviceTenantRow {
+internal sealed partial record DeviceContactRow {
     [SqlKey]
     public required string DeviceId { get; init; }
-
-    public string? TenantId { get; init; }
 
     /// <summary>Whether it is marked offline.</summary>
     public required bool Marked { get; init; }
@@ -341,8 +332,6 @@ internal sealed partial record DeviceTenantRow {
 internal sealed partial record SilentDeviceRow {
     [SqlKey]
     public required string DeviceId { get; init; }
-
-    public string? TenantId { get; init; }
 
     public required string Kind { get; init; }
 

@@ -4,6 +4,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Stores;
 using Elarion.Migrations;
+using Elarion.MultiTenancy;
 using Elarion.Sql.Stores;
 using Elarion.Sql.Tenancy.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,6 +74,7 @@ public static class TenantStoreServiceCollectionExtensions {
         services.TryAddSingleton(TimeProvider.System);
         StoreDatabase.AddStream(services, TenantCatalogMigrations.Stream);
         services.AddCodeMigration<TenantCatalogTablesMigration>();
+        services.AddCodeMigration<StoreNamesMigration>();
 
         services.AddSingleton<ITenantStoreProvider>(source.CreateProvider);
         services.AddSingleton(sp => new SqlTenantCatalog(
@@ -123,6 +125,10 @@ public static class TenantStoreServiceCollectionExtensions {
             sp.GetRequiredService<TenantDirectory>(),
             sp.GetRequiredService<TenantPlan>(),
             options));
+        services.AddSingleton<IStoreIndex>(sp => new TenantStoreIndex(
+            sp, sp.GetRequiredService<ISqlOwnStoreDatabase>(), sp.GetRequiredService<TenantDirectory>(),
+            sp.GetRequiredService<TenantPlan>(), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new StoreClaim(sp.GetRequiredService<TenantScopingOptions>().ClaimType));
         // The database commands build a throwaway database with the whole plan: on one database, as a host without
         // tenant stores.
         services.AddSingleton(new OneDatabaseRegistration(OnOneDatabase));
@@ -132,6 +138,7 @@ public static class TenantStoreServiceCollectionExtensions {
     private static void OnOneDatabase(IServiceCollection services) {
         services.RemoveAll<IStoreMigrator>();
         services.RemoveAll<IStoreLoop>();
+        services.RemoveAll<IStoreIndex>();
         services.RemoveAll<ISqlDatabase>();
         services.RemoveAll<ISqlOwnStoreDatabase>();
         services.RemoveAll<ISqlOwnStoreSession>();

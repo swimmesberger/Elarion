@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- ClaimsCurrentUserOptions and TenantScopingOptions: the claim types a device's principal is built under. -->
+    <!-- ClaimsCurrentUserOptions: the claim types a device's principal is built under. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <!-- The module declares the client event devices.changed (spec 0120, FR-039): the generated topic registration calls
          the client-event package, which depends on Abstractions alone. -->
@@ -51,7 +51,7 @@
     <Compile Include="..\Shared\NodeHints\AmbientCommit.cs" LinkBase="NodeHints"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
-    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
   </ItemGroup>
 
   <!-- The operator's page (spec 0130): the module's UI package, built (web/dist), travels in this NuGet package (ADR-0215).

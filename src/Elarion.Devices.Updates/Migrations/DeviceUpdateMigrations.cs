@@ -3,12 +3,13 @@ using Elarion.Sql.Stores;
 
 namespace Elarion.Devices.Updates.Migrations;
 
-/// <summary>The migration stream of releases and rollouts, beside the devices in the application's own database.</summary>
+/// <summary>The migration stream of releases and rollouts, which are the whole application's and in its own store.</summary>
 internal static class DeviceUpdateMigrations {
     /// <summary>The stream, registered once by <c>AddElarionDeviceUpdates</c>.</summary>
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Devices.Updates",
         HistoryTableName = "elarion_device_updates_schema_history",
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(DeviceUpdateMigrations).Assembly, typeof(DeviceUpdateMigrations).Namespace)]
     };
 }

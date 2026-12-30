@@ -198,6 +198,6 @@ describe("who may only read", () => {
     const refused = () => problem(403, "device_update.application_wide", "No.")
     const server = fakeServer({"deviceUpdates.releases.list": refused, "deviceUpdates.rollouts.list": refused})
     renderPage(<UpdatesPage/>, {fetch: server.fetch})
-    expect(await screen.findAllByText("Releases are the whole application's. Leave your tenant to see them.")).toHaveLength(2)
+    expect(await screen.findAllByText("Releases are the whole application's. Open them in the application's own store.")).toHaveLength(2)
   })
 })

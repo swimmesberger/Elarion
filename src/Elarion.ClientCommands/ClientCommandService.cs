@@ -2,10 +2,9 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Stores;
-using Elarion.AmbientTenant;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.ClientCommands;
@@ -33,13 +32,10 @@ internal sealed class ClientCommandService(
                 $"The arguments of the client command '{declared.Name}' are larger than {ClientCommandLimits.MaxBytes} bytes of "
                 + "JSON.", nameof(command));
 
-        var tenantId = TenantOf(options?.TenantId);
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, tenantId);
-        var principal = ClientCommandPrincipals.InScope(services, principalId);
+        ClientCommandPrincipals.RequireStore(services);
         var now = CommandTimes.Now(time);
         var entry = new LedgerCommand {
-            Id = Guid.CreateVersion7(), Principal = principal, Name = declared.Name, Arguments = arguments,
+            Id = Guid.CreateVersion7(), PrincipalId = principalId, Name = declared.Name, Arguments = arguments,
             State = ClientCommandState.Waiting, RunsFor = declared.RunsFor, CreatedAt = now, ExpiresAt = now + expires
         };
         return await ledger.AddAsync(entry, declared.Replace, cancellationToken).ConfigureAwait(false)
@@ -73,7 +69,7 @@ internal sealed class ClientCommandService(
         ArgumentOutOfRangeException.ThrowIfLessThan(query.Limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(query.Limit, ClientCommandQuery.MaxLimit);
         var entries = await ledger
-            .ListAsync(principalId, TenantLabel.Read(services), query.Before, query.Limit + 1, cancellationToken)
+            .ListAsync(principalId, query.Before, query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
         return new ClientCommandPage {
             Items = entries.Take(query.Limit).Select(static entry => entry.ToSent()).ToArray(),
@@ -86,29 +82,13 @@ internal sealed class ClientCommandService(
         var command = await FindEntryAsync(commandId, cancellationToken).ConfigureAwait(false);
         if (command is null) return ClientCommandErrors.NotFound;
 
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, command.Principal.TenantId);
         var cancelled = await ledger.CancelAsync(commandId, cancellationToken).ConfigureAwait(false);
         return cancelled is null ? ClientCommandErrors.Sent : cancelled.ToSent();
     }
 
     private async ValueTask<LedgerCommand?> FindEntryAsync(Guid commandId, CancellationToken cancellationToken) {
         ClientCommandPrincipals.RequireStore(services);
-        var command = await ledger.FindAsync(commandId, cancellationToken).ConfigureAwait(false);
-        return command is not null && (TenantLabel.Read(services) is not { } tenant || tenant == command.Principal.TenantId)
-            ? command
-            : null;
-    }
-
-    private string? TenantOf(string? named) {
-        var own = TenantLabel.Read(services);
-        if (named is null || named == own) return own;
-        if (own is not null)
-            throw new ArgumentException($"The command names the tenant '{named}', but the caller is in the tenant '{own}'.", nameof(named));
-
-        return services.GetService<ITenantContext>() is not null
-            ? named
-            : throw new ArgumentException($"The command names the tenant '{named}', but this host has no tenants.", nameof(named));
+        return await ledger.FindAsync(commandId, cancellationToken).ConfigureAwait(false);
     }
 }
 
@@ -123,19 +103,19 @@ internal static class ClientCommandPrincipals {
             throw new ArgumentException($"A principal's id is text of at most {MaxLength} characters.", nameof(principalId));
     }
 
-    /// <summary>The principal in the tenant of the scope.</summary>
-    public static CommandPrincipal InScope(IServiceProvider services, string principalId) {
+    /// <summary>The principal of a client that asks, whose commands are in the store of the scope.</summary>
+    public static string InScope(IServiceProvider services, string principalId) {
         Check(principalId);
         RequireStore(services);
-        return new CommandPrincipal(principalId, TenantLabel.Read(services));
+        return principalId;
     }
 
-    /// <summary>Under a store per tenant the application's own store has no commands.</summary>
+    /// <summary>In a host with several stores the application's own has no commands.</summary>
     public static void RequireStore(IServiceProvider services) {
-        if (TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null)
+        if (StoreOfScope.KeyOf(services) is null && services.GetService<IStoreLoop>() is not null)
             throw new InvalidOperationException(
-                "A client command is in the store of a tenant, and this scope is in none or in the system scope. Enter the tenant, or "
-                + $"name it in {nameof(ClientCommandOptions)}.{nameof(ClientCommandOptions.TenantId)} when you send.");
+                "A client command is in the store of its client, and this scope is in none of them or in the application's own. Send, read "
+                + "and cancel it in a scope of that store.");
     }
 }
 
@@ -143,7 +123,7 @@ internal static class ClientCommandPrincipals {
 internal static class LedgerCommandExtensions {
     public static SentClientCommand ToSent(this LedgerCommand command) {
         return new SentClientCommand {
-            Id = command.Id, PrincipalId = command.Principal.Id, TenantId = command.Principal.TenantId, Name = command.Name,
+            Id = command.Id, PrincipalId = command.PrincipalId, Name = command.Name,
             State = command.State, Arguments = JsonElement.Parse(command.Arguments), CreatedAt = command.CreatedAt,
             ExpiresAt = command.ExpiresAt, SentAt = command.SentAt, EndedAt = command.EndedAt,
             Result = command.Result is null ? null : JsonElement.Parse(command.Result), Error = command.Error

@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using Elarion.Abstractions;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.ClientCommands;
+using Elarion.Devices.PostgreSql;
+using Elarion.StoreLoop;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices;
 
@@ -40,7 +42,7 @@ internal sealed partial class DeviceService(
 
         var device = new DeviceEntry {
             Id = create.Id ?? Guid.CreateVersion7().ToString(), Kind = create.Kind, Name = create.Name,
-            State = DeviceState.Pending, TenantId = CallersTenant(), CreatedAt = Now()
+            State = DeviceState.Pending, CreatedAt = Now()
         };
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         if (!await work.InsertAsync(device, cancellationToken).ConfigureAwait(false)) return DeviceErrors.IdTaken;
@@ -55,7 +57,7 @@ internal sealed partial class DeviceService(
     public async ValueTask<Device?> FindAsync(string deviceId, CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        return device is not null && IsCallers(device) ? ToDevice(device) : null;
+        return device is null ? null : ToDevice(device);
     }
 
     /// <inheritdoc />
@@ -69,7 +71,7 @@ internal sealed partial class DeviceService(
             return new DevicePage { Items = [] };
 
         // One more than asked for says whether there is a next page.
-        var devices = await store.ListAsync(query, CallersTenant(), query.Limit + 1, cancellationToken)
+        var devices = await store.ListAsync(query, query.Limit + 1, cancellationToken)
             .ConfigureAwait(false);
         var items = devices.Take(query.Limit).Select(ToDevice).ToArray();
         return new DevicePage { Items = items, Next = devices.Count > query.Limit ? items[^1].Id : null };
@@ -183,8 +185,18 @@ internal sealed partial class DeviceService(
         var normalized = PairingCodes.Normalize(request.Code);
         if (normalized.Length == 0) return DeviceErrors.CodeInvalid;
 
+        var codeHash = PairingCodes.Hash(normalized);
+        // A device pairs before anybody knows whose it is: the code says which store.
+        if (StoreOfScope.KeyOf(services) is null && services.GetService<DeviceStores>() is { HasIndex: true } stores) {
+            if (await stores.OfCodeAsync(codeHash, cancellationToken).ConfigureAwait(false) is not { } scopes)
+                return DeviceErrors.CodeInvalid;
+            await using var scope = scopes.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<IDevices>().PairAsync(request, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var sentHash = request.Token is null ? null : DeviceToken.Hash(request.Token);
-        var outcome = await PairAsync(request, PairingCodes.Hash(normalized), sentHash, cancellationToken)
+        var outcome = await PairAsync(request, codeHash, sentHash, cancellationToken)
             .ConfigureAwait(false);
         if (outcome.Refusal is not { } refusal) return outcome.Result;
 
@@ -224,14 +236,13 @@ internal sealed partial class DeviceService(
         if (!IsTokenHash(device.TokenHash)) return DeviceErrors.TokenHashInvalid;
         if (device.HardwareId is { } chip && !IsHardwareId(chip)) return DeviceErrors.HardwareInvalid;
 
-        var tenant = CallersTenant();
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var holder = device.HardwareId is null
             ? null
-            : await work.LockHardwareAsync(tenant, device.HardwareId, cancellationToken).ConfigureAwait(false);
+            : await work.LockHardwareAsync(device.HardwareId, cancellationToken).ConfigureAwait(false);
         var now = Now();
         var imported = new DeviceEntry {
-            Id = device.Id, Kind = device.Kind, Name = device.Name, State = DeviceState.Active, TenantId = tenant,
+            Id = device.Id, Kind = device.Kind, Name = device.Name, State = DeviceState.Active,
             HardwareId = device.HardwareId, TokenHash = device.TokenHash, Generation = 1, CreatedAt = now, PairedAt = now
         };
         if (holder is null && await work.InsertAsync(imported, cancellationToken).ConfigureAwait(false)) {
@@ -243,7 +254,7 @@ internal sealed partial class DeviceService(
 
         var locked = await work.LockAsync([device.Id], cancellationToken).ConfigureAwait(false);
         if (!locked.TryGetValue(device.Id, out var existing)) return DeviceErrors.HardwareKnown;
-        if (existing.TenantId != tenant || existing.Kind != device.Kind) return DeviceErrors.IdTaken;
+        if (existing.Kind != device.Kind) return DeviceErrors.IdTaken;
         if (existing.State != DeviceState.Pending) return ToDevice(existing);
         if (holder is not null) return DeviceErrors.HardwareKnown;
 
@@ -271,8 +282,8 @@ internal sealed partial class DeviceService(
             var target = await work.FindAsync(code.DeviceId, cancellationToken).ConfigureAwait(false);
             if (!CanPair(code, target)) return DeviceErrors.CodeInvalid;
 
-            known = await work.LockHardwareAsync(target!.TenantId, hardwareId, cancellationToken).ConfigureAwait(false);
-            if (known?.Id == target.Id) known = null;
+            known = await work.LockHardwareAsync(hardwareId, cancellationToken).ConfigureAwait(false);
+            if (known?.Id == target!.Id) known = null;
             if (known is not null && !CanAdopt(code, target, known)) return new DeviceHardwareRefusal(target.Id, known.Id);
         }
 
@@ -348,14 +359,13 @@ internal sealed partial class DeviceService(
             return DeviceErrors.CodeInvalid;
 
         var device = await work.FindAsync(code.PairedDeviceId!, cancellationToken).ConfigureAwait(false);
-        return device is { State: DeviceState.Active } && IsCallers(device)
+        return device is { State: DeviceState.Active }
             ? new DevicePairing { Device = ToDevice(device), IssuedForDeviceId = code.DeviceId }
             : DeviceErrors.CodeInvalid;
     }
 
     private bool CanPair(DeviceCodeEntry code, DeviceEntry? device) {
-        return !code.IsUsed && code.ExpiresAt > Now() && device is not null && IsCallers(device)
-               && device.State is DeviceState.Pending or DeviceState.Active;
+        return !code.IsUsed && code.ExpiresAt > Now() && device?.State is DeviceState.Pending or DeviceState.Active;
     }
 
     private static bool CanAdopt(DeviceCodeEntry code, DeviceEntry issuedFor, DeviceEntry known) {
@@ -416,23 +426,12 @@ internal sealed partial class DeviceService(
     private async ValueTask<DeviceEntry?> LockCallersAsync(IDeviceWork work, string deviceId,
         CancellationToken cancellationToken) {
         var locked = await work.LockAsync([deviceId], cancellationToken).ConfigureAwait(false);
-        return locked.TryGetValue(deviceId, out var device) && IsCallers(device) ? device : null;
+        return locked.TryGetValue(deviceId, out var device) ? device : null;
     }
 
     // A contact this node heard may not be written yet.
     private Device ToDevice(DeviceEntry device) {
         return device.ToDevice(kinds, contacts.LastHeard(device.Id));
-    }
-
-    // The tenant the caller is in: none in the system scope, in no tenant, or without tenancy (ADR-0224, point 7).
-    private string? CallersTenant() {
-        return services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
-            ? tenant.TenantId
-            : null;
-    }
-
-    private bool IsCallers(DeviceEntry device) {
-        return CallersTenant() is not { } tenant || device.TenantId == tenant;
     }
 
     private DateTimeOffset Now() {

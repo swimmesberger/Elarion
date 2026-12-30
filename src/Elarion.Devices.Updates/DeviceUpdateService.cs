@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Text;
+using Elarion.Abstractions.Stores;
+using Elarion.Abstractions.Pipeline;
 using Elarion.ClientCommands;
 using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices.Updates;
 
@@ -9,11 +12,19 @@ namespace Elarion.Devices.Updates;
 /// Decides per device, when it reports, what it is offered (ADR-0281). Whoever lets a device begin or ends an update holds the
 /// lock on the row of the rollout, so its numbers are true on every node.
 /// </summary>
+/// <remarks>
+/// Releases, rollouts and updates are in the application's own store and a device is in its own, which are one on a host with one database.
+/// On another one the history of the device is written after the decision committed: a node that stops in between leaves out an entry, and
+/// no decision depends on one.
+/// </remarks>
 internal sealed class DeviceUpdateService(
     ISqlOwnStoreSession session,
-    IDeviceNotes devices,
+    ISqlSession devices,
+    IDeviceNotes notes,
+    IDeviceStores stores,
     DeviceUpdateOptions options,
-    TimeProvider time) : IDeviceUpdates {
+    TimeProvider time,
+    IStoreLoop? loop = null) : IDeviceUpdates {
     /// <summary>How often a device may start with other software before its update has failed.</summary>
     internal const int MaxStarts = 3;
 
@@ -26,30 +37,32 @@ internal sealed class DeviceUpdateService(
     public async ValueTask<DeviceUpdateOffer?> NextAsync(string deviceId, DeviceUpdateFailure? failure = null,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
-        var device = await session.QueryFirstOrDefaultAsync<DeviceSoftwareRow>(
+        // Almost every report of almost every device ends here, after two statements.
+        var device = await devices.QueryFirstOrDefaultAsync<DeviceSoftwareRow>(
+            $"{DeviceSoftwareRow.Active} AND s.device_id = {deviceId}", cancellationToken).ConfigureAwait(false);
+        if (device is null) return null;
+        var standing = (await session.QueryFirstOrDefaultAsync<DeviceStandingRow>(
                 $"""
-                 SELECT d.device_id, d.tenant_id, d.kind, s.software_version, s.hardware_model, s.started_at, runs.number,
-                     EXISTS (SELECT 1 FROM {DeviceRolloutRow.Table} o WHERE o.kind = d.kind AND o.state = 0) AS has_rollout,
+                 SELECT runs.number,
+                     EXISTS (SELECT 1 FROM {DeviceRolloutRow.Table} o WHERE o.kind = {device.Kind} AND o.state = 0) AS has_rollout,
                      EXISTS (SELECT 1 FROM {DeviceUpdateRow.Table} u
                          JOIN {DeviceRolloutRow.Table} o ON o.id = u.rollout_id JOIN {DeviceReleaseRow.Table} r ON r.id = o.release_id
-                         WHERE u.device_id = d.device_id AND u.state <> 1 AND r.kind = d.kind
+                         WHERE u.device_id = {deviceId} AND u.state <> 1 AND r.kind = {device.Kind}
                          AND (r.number = runs.number OR (u.state = 0 AND r.number < runs.number))) AS has_update
-                 FROM elarion_devices d JOIN elarion_device_status s ON s.device_id = d.device_id
-                 LEFT JOIN {DeviceReleaseRow.Table} runs ON runs.kind = d.kind AND runs.version = s.software_version
-                 WHERE d.device_id = {deviceId} AND d.state = 1
+                 FROM (SELECT 1) one
+                 LEFT JOIN {DeviceReleaseRow.Table} runs ON runs.kind = {device.Kind} AND runs.version = {device.SoftwareVersion}
                  """,
                 cancellationToken)
-            .ConfigureAwait(false);
-        // Almost every report of almost every device ends here, after one statement.
-        if (device is null) return null;
-        if (device.HasUpdate || failure is not null) await SettleAsync(device, failure, cancellationToken).ConfigureAwait(false);
-        return device.HasRollout ? await OfferAsync(device, cancellationToken).ConfigureAwait(false) : null;
+            .ConfigureAwait(false))!;
+        if (standing.HasUpdate || failure is not null) await SettleAsync(device, standing, failure, cancellationToken).ConfigureAwait(false);
+        return standing.HasRollout ? await OfferAsync(device, standing, cancellationToken).ConfigureAwait(false) : null;
     }
 
     /// <inheritdoc />
     public async ValueTask<DeviceUpdateImage?> OpenImageAsync(string deviceId, Guid releaseId,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
+        if (!await DeviceImageStream.IsActiveAsync(devices, deviceId, cancellationToken).ConfigureAwait(false)) return null;
         var release = await session.QueryFirstOrDefaultAsync<DeviceReleaseRow>(
                 $"""
                  {DeviceReleaseRow.Select} WHERE id = {releaseId} AND {DeviceImageStream.IsOffered(releaseId, deviceId)}
@@ -58,14 +71,24 @@ internal sealed class DeviceUpdateService(
             .ConfigureAwait(false);
         return release is null
             ? null
-            : new DeviceUpdateImage { Content = new DeviceImageStream(session, release.Id, deviceId, release.Size), Sha256 = release.Sha256 };
+            : new DeviceUpdateImage { Content = new DeviceImageStream(session, devices, release.Id, deviceId, release.Size), Sha256 = release.Sha256 };
     }
 
     // Ends the updates the device's report decides: it runs the release, or says why it does not.
-    private async ValueTask SettleAsync(DeviceSoftwareRow device, DeviceUpdateFailure? failure,
+    private async ValueTask SettleAsync(DeviceSoftwareRow device, DeviceStandingRow standing, DeviceUpdateFailure? failure,
         CancellationToken cancellationToken) {
         var now = CommandTimes.Now(time);
-        await using var work = await devices.BeginAsync(cancellationToken).ConfigureAwait(false);
+        // The other stores are asked before anything is locked.
+        IReadOnlyCollection<DeviceSoftwareRow> first = failure is not null
+                    && await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
+                        $"""
+                         SELECT o.* FROM {DeviceRolloutRow.Table} o
+                         JOIN {DeviceUpdateRow.Table} u ON u.rollout_id = o.id AND u.device_id = {device.DeviceId} AND u.state = 0
+                         WHERE o.release_id = {failure.Id} ORDER BY o.created_at DESC LIMIT 1
+                         """, cancellationToken).ConfigureAwait(false) is { } failing
+            ? await ReadFirstAsync(failing, device, cancellationToken).ConfigureAwait(false)
+            : [];
+        await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         const short updated = (short)DeviceUpdateState.Updated;
         // Also of a rollout that stopped, and of an update that was given up: the device came late.
         var reached = await session.ExecuteAsync(
@@ -78,9 +101,8 @@ internal sealed class DeviceUpdateService(
                 cancellationToken)
             .ConfigureAwait(false);
         if (reached > 0)
-            await NoteAsync(work, device.DeviceId, device.TenantId, DeviceHistoryKinds.UpdateSucceeded, device.SoftwareVersion!, now,
-                cancellationToken).ConfigureAwait(false);
-        if (device.Number is { } number)
+            Note(work, device.DeviceId, DeviceHistoryKinds.UpdateSucceeded, device.SoftwareVersion!, now);
+        if (standing.Number is { } number)
             await ForgetLowerAsync(device, number, cancellationToken).ConfigureAwait(false);
         if (failure is not null
             && await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
@@ -89,15 +111,15 @@ internal sealed class DeviceUpdateService(
                  JOIN {DeviceUpdateRow.Table} u ON u.rollout_id = o.id AND u.device_id = {device.DeviceId} AND u.state = 0
                  WHERE o.release_id = {failure.Id} ORDER BY o.created_at DESC LIMIT 1 FOR UPDATE OF o
                  """, cancellationToken).ConfigureAwait(false) is { } rollout) {
-            await FailAsync(work, rollout, device.DeviceId, device.TenantId, Text(failure.Error, DeviceUpdateFailure.MaxErrorLength), now, cancellationToken).ConfigureAwait(false);
-            await JudgeAsync(rollout, await CountAsync(rollout, cancellationToken).ConfigureAwait(false), now, cancellationToken)
+            await FailAsync(work, rollout, device.DeviceId, Text(failure.Error, DeviceUpdateFailure.MaxErrorLength), now, cancellationToken).ConfigureAwait(false);
+            await JudgeAsync(rollout, await CountAsync(rollout, first, cancellationToken).ConfigureAwait(false), now, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await CommitAsync(work, cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask<DeviceUpdateOffer?> OfferAsync(DeviceSoftwareRow device, CancellationToken cancellationToken) {
+    private async ValueTask<DeviceUpdateOffer?> OfferAsync(DeviceSoftwareRow device, DeviceStandingRow standing, CancellationToken cancellationToken) {
         // The newest that runs and fits; an older one is not looked at, or the device would update twice.
         var release = await session.QueryFirstOrDefaultAsync<DeviceReleaseRow>(
                 $"""
@@ -109,7 +131,7 @@ internal sealed class DeviceUpdateService(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (release is null || release.Version == device.SoftwareVersion || release.Number < device.Number) return null;
+        if (release is null || release.Version == device.SoftwareVersion || release.Number < standing.Number) return null;
 
         // Most of the devices wait for others most of the time. That is seen without the lock, which would let all of them wait for
         // each other, and is looked at again under it when the device may begin or something is to be noted.
@@ -117,25 +139,26 @@ internal sealed class DeviceUpdateService(
         if (await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
                 $"{DeviceRolloutRow.Select} WHERE release_id = {release.Id} AND state = 0", cancellationToken).ConfigureAwait(false)
             is not { } seen) return null;
+        var first = await ReadFirstAsync(seen, device, cancellationToken).ConfigureAwait(false);
         var own = await session.FindAsync(DeviceUpdateRow.ByKey(seen.Id, device.DeviceId), cancellationToken).ConfigureAwait(false);
         if (own is null or { State: (short)DeviceUpdateState.Failed }) {
-            var counts = await CountAsync(seen, cancellationToken).ConfigureAwait(false);
+            var counts = await CountAsync(seen, first, cancellationToken).ConfigureAwait(false);
             if ((own is not null || !MayBegin(seen, counts, device.DeviceId, now)) && counts.Late == 0 && !IsOver(seen, counts)) return null;
         }
 
-        await using var work = await devices.BeginAsync(cancellationToken).ConfigureAwait(false);
+        await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         var rollout = await session.QueryFirstOrDefaultAsync<DeviceRolloutRow>(
             $"{DeviceRolloutRow.Select} WHERE release_id = {release.Id} AND state = 0 FOR UPDATE", cancellationToken)
             .ConfigureAwait(false);
         var isOffered = rollout is not null
-                        && await DecideAsync(work, rollout, release, device, now, cancellationToken).ConfigureAwait(false);
-        await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        && await DecideAsync(work, rollout, release, device, first, now, cancellationToken).ConfigureAwait(false);
+        await CommitAsync(work, cancellationToken).ConfigureAwait(false);
         return isOffered ? release.ToOffer() : null;
     }
 
     // Under the lock of the rollout.
-    private async ValueTask<bool> DecideAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, DeviceReleaseRow release,
-        DeviceSoftwareRow device, DateTimeOffset now, CancellationToken cancellationToken) {
+    private async ValueTask<bool> DecideAsync(Decision work, DeviceRolloutRow rollout, DeviceReleaseRow release,
+        DeviceSoftwareRow device, IReadOnlyCollection<DeviceSoftwareRow> first, DateTimeOffset now, CancellationToken cancellationToken) {
         await GiveUpAsync(work, rollout, release, now, cancellationToken).ConfigureAwait(false);
         var update = await session.FindAsync(DeviceUpdateRow.ByKey(rollout.Id, device.DeviceId), cancellationToken)
             .ConfigureAwait(false);
@@ -147,7 +170,7 @@ internal sealed class DeviceUpdateService(
                 var starts = update.StartedAt is null ? update.Starts : update.Starts + 1;
                 if (starts >= MaxStarts) {
                     goesOn = false;
-                    await FailAsync(work, rollout, device.DeviceId, device.TenantId,
+                    await FailAsync(work, rollout, device.DeviceId,
                         string.Create(CultureInfo.InvariantCulture, $"It started {starts} times with other software ({device.SoftwareVersion})."),
                         now, cancellationToken).ConfigureAwait(false);
                 }
@@ -163,11 +186,11 @@ internal sealed class DeviceUpdateService(
         }
         else if (update is { State: (short)DeviceUpdateState.Updated })
             // It had returned with the release and runs something else again: the release did not last there.
-            await FailAsync(work, rollout, device.DeviceId, device.TenantId,
+            await FailAsync(work, rollout, device.DeviceId,
                 Text($"It went back to other software ({device.SoftwareVersion}).", DeviceUpdateFailure.MaxErrorLength), now,
                 cancellationToken).ConfigureAwait(false);
 
-        var counts = await CountAsync(rollout, cancellationToken).ConfigureAwait(false);
+        var counts = await CountAsync(rollout, first, cancellationToken).ConfigureAwait(false);
         if (await JudgeAsync(rollout, counts, now, cancellationToken).ConfigureAwait(false)) return false;
         // One that began goes on, also outside the window. One that failed waits until somebody resumes the rollout.
         if (goesOn) return true;
@@ -181,8 +204,7 @@ internal sealed class DeviceUpdateService(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        await NoteAsync(work, device.DeviceId, device.TenantId, DeviceHistoryKinds.UpdateOffered, release.Version, now,
-            cancellationToken).ConfigureAwait(false);
+        Note(work, device.DeviceId, DeviceHistoryKinds.UpdateOffered, release.Version, now);
         return true;
     }
 
@@ -230,7 +252,7 @@ internal sealed class DeviceUpdateService(
     }
 
     // The devices that are not back in time. Nothing waits for them: another device of the rollout asks.
-    private async ValueTask GiveUpAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, DeviceReleaseRow release, DateTimeOffset now,
+    private async ValueTask GiveUpAsync(Decision work, DeviceRolloutRow rollout, DeviceReleaseRow release, DateTimeOffset now,
         CancellationToken cancellationToken) {
         const short failed = (short)DeviceUpdateState.Failed;
         var late = await session.QueryAsync<DeviceUpdateRow>(
@@ -241,11 +263,10 @@ internal sealed class DeviceUpdateService(
                 cancellationToken)
             .ConfigureAwait(false);
         foreach (var update in late)
-            await NoteAsync(work, update.DeviceId, null, DeviceHistoryKinds.UpdateFailed, $"{release.Version}: {NotBack}", now,
-                cancellationToken).ConfigureAwait(false);
+            Note(work, update.DeviceId, DeviceHistoryKinds.UpdateFailed, $"{release.Version}: {NotBack}", now);
     }
 
-    private async ValueTask FailAsync(IDeviceNotesWork work, DeviceRolloutRow rollout, string deviceId, string? tenant, string error,
+    private async ValueTask FailAsync(Decision work, DeviceRolloutRow rollout, string deviceId, string error,
         DateTimeOffset now, CancellationToken cancellationToken) {
         const short failed = (short)DeviceUpdateState.Failed;
         await session.ExecuteAsync(
@@ -256,15 +277,65 @@ internal sealed class DeviceUpdateService(
                 cancellationToken)
             .ConfigureAwait(false);
         var release = await session.FindAsync(DeviceReleaseRow.ByKey(rollout.ReleaseId), cancellationToken).ConfigureAwait(false);
-        await NoteAsync(work, deviceId, tenant, DeviceHistoryKinds.UpdateFailed, $"{release!.Version}: {error}", now, cancellationToken)
-            .ConfigureAwait(false);
+        Note(work, deviceId, DeviceHistoryKinds.UpdateFailed, $"{release!.Version}: {error}", now);
     }
 
-    private static async ValueTask NoteAsync(IDeviceNotesWork work, string deviceId, string? tenant, string kind, string message,
-        DateTimeOffset now, CancellationToken cancellationToken) {
-        await work.AddAsync(deviceId, tenant, kind, Text(message, DeviceReportEntry.MaxMessageLength), now, cancellationToken)
-            .ConfigureAwait(false);
+    private static void Note(Decision work, string deviceId, string kind, string message, DateTimeOffset now) {
+        work.Entries.Add(new Entry(deviceId, kind, Text(message, DeviceReportEntry.MaxMessageLength), now));
     }
+
+    private async ValueTask<Decision> BeginAsync(CancellationToken cancellationToken) {
+        return new Decision(session.CurrentTransaction is null
+            ? await ((IUnitOfWork)session).BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
+            : null);
+    }
+
+    private async ValueTask CommitAsync(Decision work, CancellationToken cancellationToken) {
+        // On one database the entries are part of the transaction.
+        if (loop is null) await NoteAsync(notes, work.Entries, cancellationToken).ConfigureAwait(false);
+        if (work.Own is { } own) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
+        if (loop is null || work.Entries.Count == 0) return;
+        await stores.ForAsync([.. work.Entries.Select(static entry => entry.DeviceId).Distinct(StringComparer.Ordinal)],
+            (services, mine) => NoteAsync(services.GetRequiredService<IDeviceNotes>(),
+                work.Entries.Where(entry => mine.Contains(entry.DeviceId)).ToArray(), cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task NoteAsync(IDeviceNotes notes, IReadOnlyCollection<Entry> entries, CancellationToken cancellationToken) {
+        if (entries.Count == 0) return;
+        await using var work = await notes.BeginAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var entry in entries)
+            await work.AddAsync(entry.DeviceId, entry.Kind, entry.Message, entry.At, cancellationToken).ConfigureAwait(false);
+        await work.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // The active devices the rollout names to be first, wherever they are. The one that reports is as it reported.
+    private async ValueTask<IReadOnlyCollection<DeviceSoftwareRow>> ReadFirstAsync(DeviceRolloutRow rollout, DeviceSoftwareRow reporting,
+        CancellationToken cancellationToken) {
+        string[] others = [.. rollout.FirstDevices.Where(id => id != reporting.DeviceId)];
+        var first = new List<DeviceSoftwareRow>();
+        if (others.Length < rollout.FirstDevices.Count) first.Add(reporting);
+        var unknown = await stores.ForAsync(others, async (services, mine) => first.AddRange(await services.GetRequiredService<ISqlSession>()
+                .QueryAsync<DeviceSoftwareRow>(
+                    $"{DeviceSoftwareRow.Active} AND d.device_id = ANY({SqlArray.Of(mine)}) AND d.kind = {rollout.Kind}", cancellationToken)
+                .ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
+        // One whose store does not answer is waited for.
+        first.AddRange(unknown.Select(id => new DeviceSoftwareRow { DeviceId = id, Kind = rollout.Kind }));
+        return first;
+    }
+
+    /// <summary>What is decided in one transaction, and what the histories of the devices say about it.</summary>
+    private sealed class Decision(IUnitOfWorkScope? own) : IAsyncDisposable {
+        /// <summary>The transaction this call began; null in one of the caller's.</summary>
+        public IUnitOfWorkScope? Own => own;
+
+        public List<Entry> Entries { get; } = [];
+
+        public ValueTask DisposeAsync() {
+            return own?.DisposeAsync() ?? ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed record Entry(string DeviceId, string Kind, string Message, DateTimeOffset At);
 
     // As PostgreSQL can store it: without the null character, and cut between two characters.
     private static string Text(string text, int length) {
@@ -277,9 +348,10 @@ internal sealed class DeviceUpdateService(
         return kept.ToString();
     }
 
-    private async ValueTask<DeviceRolloutCountsRow> CountAsync(DeviceRolloutRow rollout, CancellationToken cancellationToken) {
+    private async ValueTask<DeviceRolloutCountsRow> CountAsync(DeviceRolloutRow rollout,
+        IReadOnlyCollection<DeviceSoftwareRow> first, CancellationToken cancellationToken) {
         return (await session.QueryFirstOrDefaultAsync<DeviceRolloutCountsRow>(
-            $"{DeviceRolloutCounts.ForDecision(CommandTimes.Now(time) - options.ReturnsWithin)} WHERE o.id = {rollout.Id}",
+            $"{DeviceRolloutCounts.Of(CommandTimes.Now(time) - options.ReturnsWithin, first)} WHERE o.id = {rollout.Id}",
             cancellationToken).ConfigureAwait(false))!;
     }
 }

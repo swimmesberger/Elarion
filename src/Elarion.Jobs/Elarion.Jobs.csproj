@@ -54,6 +54,7 @@
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
     <!-- jobs.changed: the changes of a quarter of a second, once per job and audience. -->
     <Compile Include="..\Shared\ClientEventFeed\**\*.cs" LinkBase="ClientEventFeed"/>
     <!-- The parsing of the command line, as the database commands read it: jobs status (spec 0082). -->

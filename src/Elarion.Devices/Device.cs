@@ -24,9 +24,6 @@ public sealed record Device {
     /// <summary>What the chip says it is, usually its MAC address; a claim of the device, no proof.</summary>
     public string? HardwareId { get; init; }
 
-    /// <summary>The tenant it belongs to, or null.</summary>
-    public string? TenantId { get; init; }
-
     /// <summary>Whether its kind is still to be set with <see cref="IDevices.AssignKindAsync"/>.</summary>
     public bool NeedsKind { get; init; }
 

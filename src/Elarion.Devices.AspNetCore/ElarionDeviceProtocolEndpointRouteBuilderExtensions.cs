@@ -80,7 +80,7 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
         var pairs = request?.Method == DeviceProtocolNames.Pair;
         var caller = new DeviceProtocolAuthentication.Caller();
         if (!pairs) {
-            caller = await SignInAsync(context, ct);
+            caller = await SignInAsync(context);
             if (caller.Principal is null) return;
         }
 
@@ -112,8 +112,12 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
     // The image of a release the device is offered, whole or from where its last download ended.
     private static async Task GetImageAsync(HttpContext context) {
         var ct = context.RequestAborted;
-        if ((await SignInAsync(context, ct)).Device is not { } device) return;
+        if (await SignInAsync(context) is not { Device: { } device, Principal: { } principal }) return;
         await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+        // Its principal says which store the device is in.
+        var identity = new DispatchScopeContext();
+        identity.Set<ClaimsPrincipal>(principal);
+        scope.ServiceProvider.SeedScope(identity);
         using var image = Guid.TryParse((string?)context.Request.RouteValues["id"], out var id)
                           && scope.ServiceProvider.GetService<IDeviceUpdates>() is { } updates
             ? await updates.OpenImageAsync(device.Id, id, ct)
@@ -129,8 +133,8 @@ public static class ElarionDeviceProtocolEndpointRouteBuilderExtensions {
     }
 
     // Writes the refusal when the caller is no device that may go on.
-    private static async ValueTask<DeviceProtocolAuthentication.Caller> SignInAsync(HttpContext context, CancellationToken ct) {
-        var caller = await context.RequestServices.GetRequiredService<DeviceProtocolAuthentication>().SignInAsync(context, ct);
+    private static async ValueTask<DeviceProtocolAuthentication.Caller> SignInAsync(HttpContext context) {
+        var caller = await context.RequestServices.GetRequiredService<DeviceProtocolAuthentication>().SignInAsync(context);
         if (caller.Principal is not null) return caller;
         context.Response.StatusCode = caller.Status;
         if (caller.RetryAfter is { } wait)

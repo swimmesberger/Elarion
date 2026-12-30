@@ -9,7 +9,7 @@ namespace Elarion.Abstractions.Connections;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every call is about a principal in the caller's tenant. The caller answers for the principal: it is the authenticated one of
+/// Every call is about a principal of the store the scope is in. The caller answers for the principal: it is the authenticated one of
 /// the connection or the request, never one the client names.
 /// </para>
 /// <para>
@@ -32,7 +32,7 @@ public interface IClientCommandInbox {
     /// next now.
     /// </summary>
     /// <remarks>
-    /// It works outside the caller's unit of work, in the tenant the caller is in when it calls, and holds no database
+    /// It works outside the caller's unit of work, in the store the scope is in when it calls, and holds no database
     /// connection while it waits. A database that fails is logged and asked again. The stream has no end of its own: pass the
     /// token of the connection, whose cancellation ends it with an <see cref="OperationCanceledException"/>.
     /// </remarks>

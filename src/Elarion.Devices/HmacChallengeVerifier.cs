@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Stores;
 using Elarion.Identity;
 using Elarion.MultiTenancy;
 
@@ -25,7 +26,7 @@ namespace Elarion.Devices;
 public sealed class HmacChallengeVerifier(
     IDeviceCredentials credentials,
     ClaimsCurrentUserOptions? user = null,
-    TenantScopingOptions? tenancy = null) {
+    StoreClaim? storeClaim = null) {
     /// <summary>Where a device that proved itself is noted as heard.</summary>
     internal DeviceContacts? Contacts { get; init; }
 
@@ -60,6 +61,7 @@ public sealed class HmacChallengeVerifier(
     /// <param name="nonce">The nonce this handshake issued.</param>
     /// <param name="response">The client's MAC over the nonce.</param>
     /// <param name="cancellationToken">Cancels the key lookup.</param>
+    /// <exception cref="StoreClosedException">The store the device is in is not served now: refuse it as a server that is not ready.</exception>
     public async ValueTask<ClaimsPrincipal?> VerifyAsync(
         string deviceId,
         ReadOnlyMemory<byte> nonce,
@@ -74,6 +76,6 @@ public sealed class HmacChallengeVerifier(
         if (!matches || match is null) return null;
 
         Contacts?.Heard(match.Device.Id);
-        return DevicePrincipal.Create(match.Device, null, user, tenancy);
+        return DevicePrincipal.Create(match.Device, null, user, storeClaim);
     }
 }
