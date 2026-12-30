@@ -22,10 +22,10 @@ public sealed record QueueInfo {
     /// </summary>
     public required string Name { get; init; }
 
-    /// <summary>The jobs that wait in the queue, due or not: the caller's, in a tenant.</summary>
+    /// <summary>The jobs that wait in the queue, due or not.</summary>
     public required int Waiting { get; init; }
 
-    /// <summary>The jobs of the queue that run now, on any node: the caller's, in a tenant.</summary>
+    /// <summary>The jobs of the queue that run now, on any node.</summary>
     public required int Running { get; init; }
 
     /// <summary>
@@ -77,16 +77,15 @@ public sealed record QueueInfo {
 /// <summary>
 /// Lists the queues of the store the caller works on: every queue a job of the application names, a stored job waits or
 /// runs in, or a pause or a hold names, by name, each with its waiting and running jobs, the due time of its oldest
-/// overdue job, its limits, its priority, its weight, its pause and its hold. In a tenant the counts are that tenant's
-/// jobs; a pause and a hold are the store's. In no tenant they are every tenant's, for a caller with <see cref="JobsModule.AllTenants"/>.
+/// overdue job, its limits, its priority, its weight, its pause and its hold.
 /// </summary>
 [Operation(JobsModule.ListQueues, Transports = JobsModule.Transports)]
 [Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority, their weight, their pause and until when a job holds them.")]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListQueuesHandler(JobQueues queues, IServiceProvider services) : IHandler<ListQueues, Result<QueueList>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueList>> HandleAsync(ListQueues query, CancellationToken ct) {
-        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+        if (JobsModule.OutsideStore(services) is { } outside) return outside;
 
         return new QueueList { Queues = await queues.ListAsync(null, ct).ConfigureAwait(false) };
     }
@@ -116,11 +115,7 @@ public sealed record PauseQueue : ICommand {
 /// pause a queue before the deployment whose jobs name it.
 /// </para>
 /// <para>
-/// The pause is the store's, as a schedule's is. Under a store per tenant it pauses the queue in the caller's tenant, and
-/// in no tenant or the system scope in the application's own store; the other stores' queues of the name go on. In a
-/// store that several tenants share the queue holds the jobs of every tenant, so a caller in a tenant is refused
-/// (<see cref="JobsErrors.ApplicationWide"/>): pause it in no tenant, with the permission <see cref="JobsModule.AllTenants"/>, or in
-/// the system scope.
+/// The pause is the store's, as a schedule's is: where the host keeps several, the other stores' queues of the name go on.
 /// </para>
 /// </remarks>
 [Operation(JobsModule.PauseQueue, Transports = JobsModule.Transports)]
@@ -128,13 +123,12 @@ public sealed record PauseQueue : ICommand {
 [Auditable(RequiresTrail = false)]
 [Description("Pauses a job queue on every node, with a note that says why, until it is resumed. Running jobs go on and enqueues are accepted.")]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class PauseQueueHandler(JobQueues queues, IAuditScope audit, IServiceProvider services)
     : IHandler<PauseQueue, Result<QueueInfo>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueInfo>> HandleAsync(PauseQueue command, CancellationToken ct) {
-        if (Queue.Refuse(queues, command.Name, services) is { } refused) return refused;
+        if (Queue.Refuse(command.Name, services) is { } refused) return refused;
         if (command.Note is { Length: > JobsModule.MaxNoteLength })
             return AppError.Validation($"A pause note has at most {JobsModule.MaxNoteLength} characters.",
                 JobsErrors.InvalidRequest);
@@ -157,20 +151,19 @@ public sealed record ResumeQueue : ICommand {
 /// Lets every node start the jobs of a paused queue again, or of one that a job holds because its service is busy (spec
 /// 0092): its due jobs start at once, on this node and, where nodes wake each other, on the others. A postponed job of the
 /// queue still waits for its own time. A queue that is neither paused nor held stays as it is. Answers the queue as it is
-/// now; the same rules of tenants as <c>jobs.queues.pause</c>.
+/// now. As the pause, it holds for the store the call is in.
 /// </summary>
 [Operation(JobsModule.ResumeQueue, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
 [Description("Resumes a paused or held job queue on every node; its due jobs start at once.")]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ResumeQueueHandler(JobQueues queues, IAuditScope audit, IServiceProvider services)
     : IHandler<ResumeQueue, Result<QueueInfo>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueInfo>> HandleAsync(ResumeQueue command, CancellationToken ct) {
-        if (Queue.Refuse(queues, command.Name, services) is { } refused) return refused;
+        if (Queue.Refuse(command.Name, services) is { } refused) return refused;
 
         audit.SetResourceId(command.Name);
         await queues.ResumeAsync(command.Name, ct).ConfigureAwait(false);
@@ -178,19 +171,15 @@ internal sealed class ResumeQueueHandler(JobQueues queues, IAuditScope audit, IS
     }
 }
 
-// What the queue changes share: the rules of tenants, the name's check and the read after a change.
+// What the queue changes share: the check of the store, the name's check and the read after a change.
 internal static class Queue {
-    public static AppError? Refuse(JobQueues queues, string name, IServiceProvider services) {
-        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+    public static AppError? Refuse(string name, IServiceProvider services) {
+        if (JobsModule.OutsideStore(services) is { } outside) return outside;
         if (name.Length is 0 or > JobsModule.MaxNameLength)
             return AppError.Validation($"A queue's name has 1 to {JobsModule.MaxNameLength} characters.",
                 JobsErrors.InvalidRequest);
 
-        return queues.CrossesTenants
-            ? AppError.Forbidden(
-                $"The queue '{name}' holds the jobs of every tenant of the store: pause or resume it in no tenant, with "
-                + $"the permission {JobsModule.AllTenants}, or in the system scope.", JobsErrors.ApplicationWide)
-            : null;
+        return null;
     }
 
     public static async ValueTask<Result<QueueInfo>> ReadAsync(JobQueues queues, string name, CancellationToken ct) {

@@ -3,7 +3,6 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
@@ -23,7 +22,7 @@ namespace Elarion.Jobs;
 /// <para>
 /// A change goes to the queue first, whose answer says what the record gets: a new job a record of its own, one that was
 /// replaced or merged into the new command. So every writer locks the message before the record. The unique index of the
-/// queue's waiting messages decides between two enqueues of one tenant, name and key.
+/// queue's waiting messages decides between two enqueues of one name and key.
 /// </para>
 /// <para>
 /// An enqueue with a once-key (spec 0073) first inserts the key's rows into <c>elarion_job_once</c>, one per name of the
@@ -33,13 +32,9 @@ namespace Elarion.Jobs;
 /// new one, a statement more points the keys at it.
 /// </para>
 /// <para>
-/// A call in a tenant finds only jobs of that tenant's label (FR-051): a job of another tenant is neither read nor written.
-/// A call without a label, in no tenant or in the system scope, sees every job.
-/// </para>
-/// <para>
-/// A job of the application's own store (<see cref="JobDescriptor.OwnStore"/>, spec 0070) is stored without a label. Where
-/// the host keeps stores apart it is written to that store, and the calls that read and change jobs work there in a scope
-/// without a label (<see cref="JobStores"/>).
+/// A call finds the jobs of the store its scope is in. Where the host keeps stores apart, a job of the application's own store
+/// (<see cref="JobDescriptor.OwnStore"/>, spec 0070) is written to that store, and the calls that read and change jobs work there
+/// in a scope that is in none of the others (<see cref="JobStores"/>).
 /// </para>
 /// </remarks>
 internal sealed class SqlJobs(
@@ -83,11 +78,8 @@ internal sealed class SqlJobs(
         var queue = DeclaredQueues.Choose(descriptor, options.Queue, nameof(options));
         var now = time.GetUtcNow();
         var due = options.DueAt?.ToUniversalTime() ?? now + (options.Delay ?? TimeSpan.Zero);
-        var row = NewRow(descriptor, command, now, UserOf(services),
-            // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190), and
-            // a job of the application's own store none either, whoever enqueued it (spec 0070, FR-001).
-            descriptor.OwnStore ? null : TenantLabel.Read(services)) with { Queue = queue, Role = options.Role };
-        await using var store = await JobStores.OpenToWriteAsync(services, descriptor.OwnStore, ct, descriptor).ConfigureAwait(false);
+        var row = NewRow(descriptor, command, now, UserOf(services)) with { Queue = queue, Role = options.Role };
+        await using var store = JobStores.Open(services, descriptor.OwnStore, descriptor);
         return await EnqueueAsync(store, descriptor, row, command, due, options.OnceKey, ct).ConfigureAwait(false);
     }
 
@@ -103,15 +95,15 @@ internal sealed class SqlJobs(
         ArgumentNullException.ThrowIfNull(parent);
         var descriptor = catalog.For(command.GetType());
         var now = time.GetUtcNow();
-        var row = NewRow(descriptor, command, now, null, descriptor.OwnStore ? null : TenantLabel.Read(services)) with {
+        var row = NewRow(descriptor, command, now, null) with {
             Id = id, ParentId = parent.Id, ParentResource = parent.Resource
         };
-        await using var store = await JobStores.OpenToWriteAsync(services, descriptor.OwnStore, ct, descriptor).ConfigureAwait(false);
+        await using var store = JobStores.Open(services, descriptor.OwnStore, descriptor);
         return await EnqueueAsync(store, descriptor, row, command, now, null, ct).ConfigureAwait(false);
     }
 
     /// <summary>The record of a new job of <paramref name="descriptor"/>, in its queue.</summary>
-    internal JobRow NewRow(JobDescriptor descriptor, object command, DateTimeOffset now, string? enqueuedBy, string? tenantId) {
+    internal JobRow NewRow(JobDescriptor descriptor, object command, DateTimeOffset now, string? enqueuedBy) {
         return new JobRow {
             Id = Guid.CreateVersion7(),
             Name = descriptor.Name,
@@ -121,7 +113,6 @@ internal sealed class SqlJobs(
             State = JobStates.Open,
             EnqueuedOnUtc = now,
             EnqueuedBy = enqueuedBy,
-            TenantId = tenantId,
             TraceId = JobTraces.Current
         };
     }
@@ -142,7 +133,7 @@ internal sealed class SqlJobs(
         // circle; an old node writes only the former name, and the two meet on it.
         string[] names = onceKey is null ? [] : [.. descriptor.Aliases.Prepend(descriptor.Name).Order(StringComparer.Ordinal)];
         if (onceKey is not null
-            && await ClaimOnceKeyAsync(store.Session, store.Tables.Once, row.TenantId ?? "", names, onceKey, row.Id, ct)
+            && await ClaimOnceKeyAsync(store.Session, store.Tables.Once, names, onceKey, row.Id, ct)
                 .ConfigureAwait(false) is { } first) {
             await unit.CommitAsync(ct).ConfigureAwait(false);
             return new EnqueuedJob { Id = first, Outcome = EnqueueOutcome.AlreadyEnqueued };
@@ -185,7 +176,7 @@ internal sealed class SqlJobs(
             await store.Session.ExecuteAsync(
                     $"""
                      UPDATE {store.Tables.Once} SET job_id = {sent.Id}
-                     WHERE tenant_id = {row.TenantId ?? ""} AND name IN {names} AND once_key = {onceKey} AND job_id = {row.Id}
+                     WHERE name IN {names} AND once_key = {onceKey} AND job_id = {row.Id}
                      """, ct)
                 .ConfigureAwait(false);
         await unit.CommitAsync(ct).ConfigureAwait(false);
@@ -195,12 +186,12 @@ internal sealed class SqlJobs(
     // Writes the key's rows for the new job, and answers null when they were all new, or the id of the job an earlier
     // enqueue of the key took. A concurrent enqueue of the key waits at the primary key for the first one's commit, and
     // takes the key when the first rolls back.
-    private static async Task<Guid?> ClaimOnceKeyAsync(ISqlStatementSession on, SqlStatement onceTable, string tenant,
+    private static async Task<Guid?> ClaimOnceKeyAsync(ISqlStatementSession on, SqlStatement onceTable,
         string[] names, string onceKey, Guid newId, CancellationToken ct) {
         var rows = SqlStatement.Empty;
         for (var index = 0; index < names.Length; index++)
             rows += new SqlStatement(
-                $"{(index == 0 ? SqlStatement.Empty : Comma)}({tenant}, {names[index]}, {onceKey}, {newId})");
+                $"{(index == 0 ? SqlStatement.Empty : Comma)}({names[index]}, {onceKey}, {newId})");
 
         Guid? first;
         bool someInserted;
@@ -212,7 +203,7 @@ internal sealed class SqlJobs(
             var answer = await on.QueryValueAsync<Guid>(
                     $"""
                      WITH inserted AS (
-                         INSERT INTO {onceTable} (tenant_id, name, once_key, job_id) VALUES {rows}
+                         INSERT INTO {onceTable} (name, once_key, job_id) VALUES {rows}
                          ON CONFLICT DO NOTHING
                          RETURNING 1),
                      counted AS (SELECT count(*) AS n FROM inserted)
@@ -220,7 +211,7 @@ internal sealed class SqlJobs(
                          WHEN (SELECT n FROM counted) = {names.Length} THEN {newId}
                          WHEN (SELECT n FROM counted) = 0 THEN coalesce(
                              (SELECT job_id FROM {onceTable}
-                              WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey}
+                              WHERE name IN {names} AND once_key = {onceKey}
                               LIMIT 1), {Guid.Empty})
                          ELSE {Guid.Empty} END
                      """,
@@ -234,7 +225,7 @@ internal sealed class SqlJobs(
         else {
             // SQLite has no INSERT in a WITH; it has one writer at a time, so nobody commits the key in between.
             var inserted = await on.ExecuteAsync(
-                    $"INSERT INTO {onceTable} (tenant_id, name, once_key, job_id) VALUES {rows} ON CONFLICT DO NOTHING", ct)
+                    $"INSERT INTO {onceTable} (name, once_key, job_id) VALUES {rows} ON CONFLICT DO NOTHING", ct)
                 .ConfigureAwait(false);
             if (inserted == names.Length) return null;
 
@@ -245,7 +236,7 @@ internal sealed class SqlJobs(
         first ??= await on.QueryValueOrDefaultAsync<Guid?>(
                 $"""
                  SELECT job_id FROM {onceTable}
-                 WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id <> {newId}
+                 WHERE name IN {names} AND once_key = {onceKey} AND job_id <> {newId}
                  LIMIT 1
                  """,
                 ct)
@@ -261,7 +252,7 @@ internal sealed class SqlJobs(
             await on.ExecuteAsync(
                     $"""
                      UPDATE {onceTable} SET job_id = {first.Value}
-                     WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id = {newId}
+                     WHERE name IN {names} AND once_key = {onceKey} AND job_id = {newId}
                      """,
                     ct)
                 .ConfigureAwait(false);
@@ -280,7 +271,7 @@ internal sealed class SqlJobs(
         var rows = await store.Session.QueryAsync<JobRow>(
                 $"""
                  SELECT {JobTables.Columns} FROM {store.Tables.Jobs}
-                 WHERE id IN {ids}{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id IN {ids}
                  """, ct)
             .ConfigureAwait(false);
         return await JobRecords.DescribeAsync(store, catalog, rows, ct).ConfigureAwait(false);
@@ -295,7 +286,7 @@ internal sealed class SqlJobs(
         return await store.Session.ExecuteAsync(
                 $"""
                  DELETE FROM {store.Tables.Jobs}
-                 WHERE id IN {ids} AND state <> {JobStates.Open} AND NOT holds_key{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id IN {ids} AND state <> {JobStates.Open} AND NOT holds_key
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -304,7 +295,7 @@ internal sealed class SqlJobs(
     /// <inheritdoc />
     public async ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default) {
         await using var store = JobStores.OpenForCaller(services);
-        return await JobRecords.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is { } row
+        return await JobRecords.FindAsync(store, id, ct).ConfigureAwait(false) is { } row
             ? (await JobRecords.DescribeAsync(store, catalog, [row], ct).ConfigureAwait(false))[0]
             : null;
     }
@@ -312,17 +303,15 @@ internal sealed class SqlJobs(
     /// <inheritdoc />
     public async ValueTask<JobCancelOutcome> CancelAsync(Guid id, CancellationToken ct = default) {
         await using var store = JobStores.OpenForCaller(services);
-        if (await JobRecords.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is not { } row)
+        if (await JobRecords.FindAsync(store, id, ct).ConfigureAwait(false) is not { } row)
             return JobCancelOutcome.NotFound;
         // Also a failed or interrupted job that holds its place in an ordered key: skipped, so the next one goes on.
         if (!row.IsOpen && !row.HoldsKey) return JobCancelOutcome.AlreadyEnded;
 
-        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
         var change = await store.Queue.CancelAsync(id, ct).ConfigureAwait(false);
         // The queue tells the end of a message to its consumer, and a job this build does not know has none.
         if (change == MessageChange.Made && !catalog.TryGetByName(row.Name, out _)) {
-            using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
             await endings.EndedAsync(store.Services, new MessageEnd {
                 Id = id, Name = JobMessages.NameOf(row.Name), Queue = row.Queue, Outcome = MessageOutcome.Cancelled, Attempts = 0,
                 DueAt = row.DueOnUtc ?? row.EnqueuedOnUtc, StartedAt = row.StartedOnUtc
@@ -340,14 +329,10 @@ internal sealed class SqlJobs(
     /// <inheritdoc />
     public async ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default) {
         await using var store = JobStores.OpenForCaller(services);
-        var label = TenantLabel.Read(services);
-        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
-        if (await JobRecords.FindAsync(store, id, label, ct).ConfigureAwait(false) is not { } row) return JobRetryOutcome.NotFound;
+        if (await JobRecords.FindAsync(store, id, ct).ConfigureAwait(false) is not { } row) return JobRetryOutcome.NotFound;
         if (!IsRetryable(row)) return JobRetryOutcome.NotRetryable;
 
-        // The job waits in its own tenant, whoever retries it.
-        using var tenant = TenantLabel.Enter(store.Services, row.TenantId);
         // What the job ran for has its answer, and would not learn of another (spec 0165, FR-021).
         var parent = JobRow.JobParentOf(row.ParentResource, row.ParentId);
         if (parents.Of(parent) is { } observer
@@ -365,7 +350,7 @@ internal sealed class SqlJobs(
                 Migrations.JobsMigrations.StoreName);
             // No message: the record decides between two retries.
             var locked = provider == StoreProvider.PostgreSql ? SqlStatement.Verbatim(" FOR UPDATE") : SqlStatement.Empty;
-            if (await JobRecords.FindAsync(store, id, null, ct, locked).ConfigureAwait(false) is not { } current || !IsRetryable(current))
+            if (await JobRecords.FindAsync(store, id, ct, locked).ConfigureAwait(false) is not { } current || !IsRetryable(current))
                 return JobRetryOutcome.NotRetryable;
 
             // Under its current name, by which an enqueue of the same key finds it, and in a queue the job still declares.
@@ -373,7 +358,7 @@ internal sealed class SqlJobs(
                 ? current
                 : current with { Name = job.Name, Queue = DeclaredQueues.Of(job).Contains(current.Queue) ? current.Queue : job.Queue };
             if (job is not null && job.WhenWaiting != WhenWaiting.Add
-                && (await JobRecords.WaitingAsync(store, job, row.JobKey, row.TenantId, ct).ConfigureAwait(false)).Count > 0)
+                && (await JobRecords.WaitingAsync(store, job, row.JobKey, ct).ConfigureAwait(false)).Count > 0)
                 return JobRetryOutcome.NewerWaits;
 
             var message = JobMessages.Of(job, row, now);
@@ -467,7 +452,7 @@ internal sealed class SqlJobs(
     // FR-006: a plain read, so it never waits for a command that holds the job.
     private async ValueTask<JobInfo?> FindWaitingAsync((JobDescriptor Descriptor, string Key) waiting, CancellationToken ct) {
         await using var store = JobStores.OpenForCaller(services);
-        var found = await JobRecords.WaitingAsync(store, waiting.Descriptor, waiting.Key, TenantLabel.Read(services), ct).ConfigureAwait(false);
+        var found = await JobRecords.WaitingAsync(store, waiting.Descriptor, waiting.Key, ct).ConfigureAwait(false);
         return found.Count == 0 ? null : found[0].Row.ToInfo(catalog, found[0].Message);
     }
 
@@ -475,12 +460,10 @@ internal sealed class SqlJobs(
     // across a rename, one per stored name.
     private async ValueTask<CancelWaitingOutcome> CancelWaitingAsync((JobDescriptor Descriptor, string Key) waiting,
         CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
         await using var store = JobStores.OpenForCaller(services);
-        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var unit = await store.BeginAsync(ct).ConfigureAwait(false);
         var cancelled = false;
-        foreach (var (row, _) in await JobRecords.WaitingAsync(store, waiting.Descriptor, waiting.Key, tenant, ct).ConfigureAwait(false))
+        foreach (var (row, _) in await JobRecords.WaitingAsync(store, waiting.Descriptor, waiting.Key, ct).ConfigureAwait(false))
             cancelled |= await store.Queue.CancelWaitingAsync(row.Id, ct).ConfigureAwait(false) == MessageChange.Made;
         await unit.CommitAsync(ct).ConfigureAwait(false);
         if (cancelled) return CancelWaitingOutcome.Cancelled;
@@ -488,11 +471,6 @@ internal sealed class SqlJobs(
         // Nothing waited, or it started meanwhile: a second look tells a job that runs from none.
         var messages = await store.Queue.FindAsync(JobMessages.NameOf(waiting.Descriptor.Name), JobMessages.KeyOf(waiting.Key)!, ct)
             .ConfigureAwait(false);
-        Guid[] running = [.. messages.Where(static message => message.State == MessageState.Running).Select(static message => message.Id)];
-        return running.Length > 0 && await store.Session.QueryValueAsync<bool>(
-                $"SELECT EXISTS (SELECT 1 FROM {store.Tables.Jobs} WHERE id IN {running} AND coalesce(tenant_id, '') = {tenant ?? ""})", ct)
-            .ConfigureAwait(false)
-            ? CancelWaitingOutcome.Running
-            : CancelWaitingOutcome.NotFound;
+        return messages.Any(static message => message.State == MessageState.Running) ? CancelWaitingOutcome.Running : CancelWaitingOutcome.NotFound;
     }
 }

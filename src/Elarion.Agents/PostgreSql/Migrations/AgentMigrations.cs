@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Agents.PostgreSql.Migrations;
 
@@ -84,5 +85,25 @@ internal sealed class AgentSessionAccessModeMigration : ICodeMigration {
                 ADD COLUMN IF NOT EXISTS access_mode character varying(32) NOT NULL DEFAULT 'readOnly';
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>Version 3 of the agents stream: a session is in the store of its tenant, so its row names none (ADR-0327).</summary>
+internal sealed class AgentSessionWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of an agent session";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_agent_sessions", cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_agent_sessions DROP COLUMN tenant_id;
+            CREATE INDEX ix_elarion_agent_sessions_owner ON elarion_agent_sessions (owner_id, created_at);
+            """, cancellationToken).ConfigureAwait(false);
     }
 }

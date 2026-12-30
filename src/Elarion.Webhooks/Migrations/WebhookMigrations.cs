@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Webhooks.Migrations;
 
@@ -91,5 +92,27 @@ internal sealed class WebhookTablesMigration : ICodeMigration {
             CREATE INDEX ix_elarion_webhook_deliveries_endpoint ON elarion_webhook_deliveries (endpoint_id, id);
             CREATE INDEX ix_elarion_webhook_deliveries_created ON elarion_webhook_deliveries (created_at);
             """, cancellationToken);
+    }
+}
+
+/// <summary>Version 2: an endpoint, an event and a delivery are in the store of their tenant, so no row names one (ADR-0327).</summary>
+internal sealed class WebhooksWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of an endpoint, an event and a delivery";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        foreach (var table in (string[])["elarion_webhook_endpoints", "elarion_webhook_events", "elarion_webhook_deliveries"])
+            await TenantColumn.ThrowIfSharedAsync(context, table, cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_webhook_endpoints DROP COLUMN tenant_id;
+            ALTER TABLE elarion_webhook_events DROP COLUMN tenant_id;
+            ALTER TABLE elarion_webhook_deliveries DROP COLUMN tenant_id;
+            """, cancellationToken).ConfigureAwait(false);
     }
 }

@@ -88,7 +88,7 @@ internal sealed partial class WebhookReceiverEndpoint(
 
             return await StoreAsync(new Received {
                 Id = verified.Id, Type = verified.Type, SentAt = verified.SentAt, ReceivedAt = now, Account = account, Body = text
-            }, source.TenantId, ct).ConfigureAwait(false);
+            }, source.Store, ct).ConfigureAwait(false);
         }
         catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge) {
             return Refuse(WebhookRefusal.Size);
@@ -105,10 +105,10 @@ internal sealed partial class WebhookReceiverEndpoint(
         return secrets.Length == 0 ? null : found with { Secrets = secrets };
     }
 
-    private async Task<int> StoreAsync(ReceivedWebhook webhook, string? tenantId, CancellationToken ct) {
+    private async Task<int> StoreAsync(ReceivedWebhook webhook, string? store, CancellationToken ct) {
         WebhookIntakeResult result;
         try {
-            result = await intake.StoreAsync(receiver, webhook, tenantId, ct).ConfigureAwait(false);
+            result = await intake.StoreAsync(receiver, webhook, store, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (!ct.IsCancellationRequested) {
             return Fail(e);

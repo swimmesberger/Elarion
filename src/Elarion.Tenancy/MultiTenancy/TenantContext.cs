@@ -5,7 +5,7 @@ namespace Elarion.MultiTenancy;
 
 /// <summary>
 /// The scoped <see cref="ITenantContext"/>: resolves the tenant through <see cref="ITenantResolver"/> and caches it
-/// for the scope once it is found, and carries the explicit <see cref="Scope"/> and <see cref="SystemScope"/>
+/// for the scope once it is found, and carries the explicit <see cref="Scope"/> and <see cref="OwnStore"/>
 /// overrides on top of it, of which the innermost one is in force (ADR-0294).
 /// </summary>
 /// <remarks>
@@ -26,12 +26,13 @@ namespace Elarion.MultiTenancy;
 /// new one.
 /// </para>
 /// <para>
-/// The instance is scope-affine, not thread-safe: concurrent work inside one scope that enters different
-/// tenants is a bug in the caller, the same way sharing one <c>DbContext</c> across concurrent operations is.
+/// The instance belongs to its scope and is not thread-safe: concurrent work inside one scope that enters different
+/// tenants is a bug in the caller, as sharing one SQL session across concurrent operations is.
 /// </para>
 /// </remarks>
 /// <param name="resolver">Produces the tenant id when no explicit scope is entered.</param>
-public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
+/// <param name="caller">Tells whether a caller in no tenant works for the whole application.</param>
+internal sealed class TenantContext(ITenantResolver resolver, WholeApplicationCaller? caller = null) : ITenantContext {
     // The scope entered last and not left yet, which is the one in force.
     private EnteredScope? _innermost;
     private string? _resolved;
@@ -40,7 +41,7 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     /// <inheritdoc />
     public string? TenantId {
         get {
-            // A system scope keeps answering the tenant it was declared in; IsSystemScope says that it does not count.
+            // The own store keeps answering the tenant it was declared in; IsOwnStore says that it does not count.
             for (var entered = _innermost; entered is not null; entered = entered.Enclosing)
                 if (entered is { Left: false, TenantId: { } tenantId })
                     return tenantId;
@@ -52,10 +53,12 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     }
 
     /// <inheritdoc />
-    public bool IsSystemScope => _innermost is { TenantId: null };
+    public bool IsOwnStore => _innermost is { } entered
+        ? entered.TenantId is null
+        : caller is not null && TenantId is null && caller.IsOne;
 
     /// <inheritdoc />
-    public IDisposable SystemScope() {
+    public IDisposable OwnStore() {
         return _innermost = new EnteredScope(this, _innermost, null);
     }
 
@@ -70,7 +73,7 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     /// Called when the dispatch-scope rail seeds <paramref name="principal"/> into the scope: a principal other than
     /// the one seeded before drops the tenant resolved so far, so the next read resolves it for the new caller. Seeding
     /// the same principal again (the operation endpoint seeds the request's principal a second time with its
-    /// idempotency key) keeps it. An explicit <see cref="Scope"/> and a <see cref="SystemScope"/> are not touched.
+    /// idempotency key) keeps it. An explicit <see cref="Scope"/> and an <see cref="OwnStore"/> are not touched.
     /// </summary>
     internal void PrincipalSeeded(ClaimsPrincipal? principal) {
         if (ReferenceEquals(_principal, principal)) return;
@@ -80,9 +83,9 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     }
 
     /// <summary>
-    /// One entered scope: a tenant, or every tenant when <paramref name="tenantId"/> is <see langword="null"/>. Leaving it
+    /// One entered scope: a tenant, or the application's own store when <paramref name="tenantId"/> is <see langword="null"/>. Leaving it
     /// ends this scope alone. One left before those inside it stays in the chain, passed over, until they are left too:
-    /// restoring a remembered state instead would bring back a system scope that has ended.
+    /// restoring a remembered state instead would bring back an own store that has ended.
     /// </summary>
     private sealed class EnteredScope(TenantContext owner, EnteredScope? enclosing, string? tenantId) : IDisposable {
         public EnteredScope? Enclosing => enclosing;

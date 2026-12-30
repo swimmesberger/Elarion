@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Security.Claims;
 using Elarion.Abstractions.Stores;
 using Elarion.Identity;
-using Elarion.MultiTenancy;
 
 namespace Elarion.Devices;
 

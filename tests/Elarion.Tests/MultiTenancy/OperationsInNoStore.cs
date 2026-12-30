@@ -8,10 +8,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Tests.MultiTenancy;
 
 /// <summary>
-/// The operations of a module's package, each called by a caller in no tenant (ADR-0326). It takes them from the package, so a new
-/// operation that forgets to ask for the permission for all tenants fails the test of its module.
+/// The operations of a module's package, each called in none of the host's stores (ADR-0327). It takes them from the package, so a new
+/// operation that forgets to ask which store it is in fails the test of its module.
 /// </summary>
-internal static class OperationsInNoTenant {
+internal static class OperationsInNoStore {
     /// <summary>The names of the operations in the package of <paramref name="module"/>, sorted.</summary>
     public static string[] Of(Type module) {
         return [.. Handlers(module).Select(static handler => handler.Operation).Order(StringComparer.Ordinal)];
@@ -19,10 +19,10 @@ internal static class OperationsInNoTenant {
 
     /// <summary>
     /// The names of the operations that refuse the caller of <paramref name="scope"/> as forbidden, with <paramref name="code"/>, sorted.
-    /// Each handler is called with an empty request, since the tenant is decided before anything in it is read.
+    /// Each handler is called with an empty request, since the store is decided before anything in it is read.
     /// </summary>
     public static async Task<string[]> RefusedAsync(IServiceProvider scope, Type module, string code, CancellationToken ct) {
-        var call = typeof(OperationsInNoTenant).GetMethod(nameof(CallAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
+        var call = typeof(OperationsInNoStore).GetMethod(nameof(CallAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
         var refused = new List<string>();
         foreach (var (operation, type) in Handlers(module)) {
             var contract = type.GetInterfaces().Single(static i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IHandler<,>));
@@ -59,7 +59,7 @@ internal static class OperationsInNoTenant {
     }
 }
 
-/// <summary>A caller who holds every permission, also that for all tenants.</summary>
+/// <summary>A caller who holds every permission.</summary>
 internal sealed class HoldsEverything : IPermissionChecker {
     public bool Holds(string permission) {
         return true;

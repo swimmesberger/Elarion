@@ -12,8 +12,6 @@ namespace Elarion.Webhooks;
 internal sealed partial record WebhookEndpointRow {
     [SqlKey] public required Guid Id { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required string Url { get; init; }
 
     public required string Description { get; init; }
@@ -54,8 +52,6 @@ internal sealed partial record WebhookEndpointRow {
 internal sealed partial record WebhookEventRow {
     [SqlKey] public required Guid Id { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required string Type { get; init; }
 
     public required string Body { get; init; }
@@ -73,8 +69,6 @@ internal sealed partial record WebhookDeliveryRow {
     public required Guid EventId { get; init; }
 
     public required Guid EndpointId { get; init; }
-
-    public string? TenantId { get; init; }
 
     public required WebhookDeliveryState State { get; init; }
 

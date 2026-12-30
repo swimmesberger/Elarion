@@ -604,8 +604,6 @@ public sealed class DeviceUpdatesFixture : PostgreSqlStoreFixture {
 
     protected override void AddStore(IServiceCollection services) {
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        services.AddSingleton<Elarion.Abstractions.MultiTenancy.ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlDevices();
         services.AddElarionDeviceUpdates(options => options.PublicKeys.Add(Build.PublicKey));
         DeviceKindsUnderTest.Add(services);

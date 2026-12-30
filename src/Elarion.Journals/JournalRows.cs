@@ -12,7 +12,6 @@ internal sealed partial record EntryRow {
     public required short Bucket { get; init; }
     public string? Key { get; init; }
     public required string Body { get; init; }
-    public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
     public required DateTimeOffset AppendedOnUtc { get; init; }
 

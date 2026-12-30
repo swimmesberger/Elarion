@@ -20,8 +20,8 @@ public abstract class DeviceContractTests {
 
     protected abstract Task<IServiceProvider> ServicesAsync();
 
-    private protected async Task<DeviceCaller> CallerAsync(string? tenant = null) {
-        return new DeviceCaller(await ServicesAsync(), tenant);
+    private protected async Task<DeviceCaller> CallerAsync() {
+        return new DeviceCaller(await ServicesAsync());
     }
 
     [Fact]
@@ -691,7 +691,7 @@ internal static class DeviceClock {
     }
 }
 
-/// <summary>One caller of <see cref="IDevices"/>: a scope, in a tenant or in none.</summary>
+/// <summary>One caller of <see cref="IDevices"/>: a scope.</summary>
 internal sealed class DeviceCaller : IAsyncDisposable {
     private readonly AsyncServiceScope _scope;
 
@@ -770,8 +770,6 @@ internal sealed class DeviceCaller : IAsyncDisposable {
 public sealed class InMemoryDeviceTests : DeviceContractTests, IAsyncDisposable {
     private readonly ServiceProvider _services = new ServiceCollection()
         .AddSingleton<TimeProvider>(DeviceClock.Create())
-        .AddSingleton<ITenantResolver, NoTenantResolver>()
-        .AddElarionTenantScoping()
         .AddElarionInMemoryDevices(static options => options.AllowDeviceKeys = true)
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

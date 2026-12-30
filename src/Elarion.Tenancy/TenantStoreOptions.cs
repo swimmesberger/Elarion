@@ -2,6 +2,13 @@ namespace Elarion.Sql.Tenancy;
 
 /// <summary>How a host keeps its tenants' stores (ADR-0160).</summary>
 public sealed class TenantStoreOptions {
+    /// <summary>
+    /// The claim of a signed-in caller that names their tenant. The default is <c>tenant</c>, which is also the one
+    /// <c>[ResourceFilter(TenantClaimType = …)]</c> reads. An application that finds the tenant elsewhere registers its own
+    /// <c>ITenantResolver</c>.
+    /// </summary>
+    public string TenantClaim { get; set; } = "tenant";
+
     /// <summary>How many tenant stores the migration plan runs on at a time. The default is four.</summary>
     public int MigrationConcurrency { get; set; } = 4;
 

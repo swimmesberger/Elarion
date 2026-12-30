@@ -16,57 +16,9 @@ using Xunit;
 
 namespace Elarion.Tests.Queues;
 
-/// <summary>Messages and tenants (spec 0126, FR-020): on one database, and with a store per tenant.</summary>
-public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixture sqlite)
-    : IClassFixture<QueueFixture>, IClassFixture<SqliteMigrationsFixture> {
+/// <summary>Messages of an application with a store per tenant (spec 0126, FR-020).</summary>
+public sealed class QueueTenantTests(SqliteMigrationsFixture sqlite) : IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    [Fact]
-    [Trait("Category", "Integration")]
-    public async Task Spec0126_FR020_AMessage_RunsInTheTenantItWasSentIn_AndABatchHoldsOneTenant() {
-        await using var test = await fixture.StartAsync(start: false, services: AddTenants);
-        ConcurrentBag<(string? Tenant, string Numbers)> seen = [];
-        test.Script.Behavior = call => {
-            seen.Add((call.Services.GetRequiredService<ITenantContext>().TenantId, string.Join(',', call.Numbers.Order())));
-            return Task.FromResult(Result.Success());
-        };
-        foreach (var (tenant, number) in new[] { ("acme", 1), ("globex", 2), (null, 3), ("acme", 4) }) {
-            await using var scope = test.Host.CreateScope();
-            using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
-            await scope.Get<IQueue<BatchMessage>>().EnqueueAsync(new BatchMessage("t", number), Ct);
-        }
-
-        await test.StartWorkerAsync();
-        await test.EmptyAsync();
-        Assert.Equal([(null, "3"), ("acme", "1,4"), ("globex", "2")], seen.Order());
-    }
-
-    [Fact]
-    [Trait("Category", "Integration")]
-    public async Task Spec0126_FR020_ATenant_SeesAndChangesItsOwnMessagesOnly_AndAKeyIsPerTenant() {
-        await using var test = await fixture.StartAsync(start: false, services: AddTenants);
-        var acme = await SendAsync("acme", 1);
-        var globex = await SendAsync("globex", 2);
-        Assert.Equal((EnqueueOutcome.Added, EnqueueOutcome.Added), (acme.Outcome, globex.Outcome));
-        Assert.Equal(EnqueueOutcome.Kept, (await SendAsync("acme", 3)).Outcome);
-
-        await using var scope = test.Host.CreateScope();
-        var store = scope.Get<IQueueStore>();
-        using (scope.Get<ITenantContext>().Scope("acme")) {
-            Assert.Equal([acme.Id], (await store.FindAsync([acme.Id, globex.Id], Ct)).Select(static message => message.Id));
-            Assert.Equal(MessageChange.NotApplicable, await store.CancelAsync(globex.Id, Ct));
-            Assert.Equal(1, (await scope.Get<IQueueControl>().ListAsync(Ct)).Single(static queue => queue.Queue == "tests.keep").Waiting);
-            Assert.True(await scope.Get<IQueue<KeepMessage>>().BringForwardAsync("same", ct: Ct));
-        }
-
-        Assert.Equal(2, (await store.FindAsync([acme.Id, globex.Id], Ct)).Count);
-
-        async Task<EnqueuedMessage> SendAsync(string tenant, int number) {
-            await using var own = test.Host.CreateScope();
-            using var entered = own.Get<ITenantContext>().Scope(tenant);
-            return await own.Get<IQueue<KeepMessage>>().EnqueueAsync(new KeepMessage("same", number), Ct);
-        }
-    }
 
     [Fact]
     public async Task Spec0126_FR020_UnderAStorePerTenant_AMessageWaitsAndRunsInTheStoreItWasSentIn() {
@@ -136,11 +88,6 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
             await using var scope = tenant is null ? host.Services.CreateAsyncScope() : host.Enter(tenant);
             Assert.True(await scope.ServiceProvider.GetRequiredService<IQueueControl>().ResumeKeyAsync("tests.ordered", "same", Ct));
         }
-    }
-
-    internal static void AddTenants(IServiceCollection services) {
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
     }
 
     private async Task<TenantHost> CreateAsync() {

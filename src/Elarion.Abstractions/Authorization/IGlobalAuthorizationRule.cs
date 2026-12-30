@@ -3,7 +3,7 @@ namespace Elarion.Abstractions.Authorization;
 /// <summary>
 /// A cross-cutting authorization rule evaluated for <b>every</b> authorized handler invocation, independently of
 /// the requirements a handler declares. It is the seam for deployment-wide conditions that are not expressible as
-/// a per-handler <c>[Require*]</c>: a suspended tenant, an expired subscription, a maintenance lockdown, a
+/// a per-handler <c>[Require*]</c>: an expired subscription, a maintenance lockdown, a
 /// device/session posture check.
 /// </summary>
 /// <remarks>
@@ -46,11 +46,10 @@ namespace Elarion.Abstractions.Authorization;
 /// </remarks>
 /// <example>
 /// <code>
-/// public sealed class ActiveSubscriptionRule(ITenantContext tenant, ITenantDirectory directory) : IGlobalAuthorizationRule {
+/// public sealed class ActiveSubscriptionRule(ISubscriptions subscriptions) : IGlobalAuthorizationRule {
 ///     public async ValueTask&lt;AppError?&gt; EvaluateAsync(AuthorizationContext context, CancellationToken ct) {
-///         // ITenantDirectory is app-owned; ITenantContext only carries the ambient TenantId.
-///         var suspended = tenant.TenantId is { } id &amp;&amp; await directory.IsSuspendedAsync(id, ct);
-///         return suspended ? AppError.Forbidden("This workspace is suspended.") : null;
+///         // ISubscriptions is the application's.
+///         return await subscriptions.IsActiveAsync(ct) ? null : AppError.Forbidden("The subscription has ended.");
 ///     }
 /// }
 ///

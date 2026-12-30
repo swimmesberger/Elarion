@@ -8,7 +8,7 @@ namespace Elarion.MultiTenancy;
 /// <summary>
 /// Tells the scope's <see cref="TenantContext"/> which principal the dispatch-scope rail seeded, so a tenant resolved
 /// for one caller is not kept for another one seeded into the same scope later (<c>SeedElarionCurrentUser</c> after a
-/// route group's own authentication, a connection's promoted identity). Registered by <c>AddElarionTenantScoping</c>
+/// route group's own authentication, a connection's promoted identity). Registered
 /// beside the current-user initializer; stateless singleton.
 /// </summary>
 internal sealed class TenantScopeInitializer : IDispatchScopeInitializer {

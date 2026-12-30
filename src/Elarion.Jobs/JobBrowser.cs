@@ -2,7 +2,6 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.Jobs.Operations;
 using Elarion.Paging;
 using Elarion.Sql;
@@ -12,8 +11,7 @@ namespace Elarion.Jobs;
 /// <summary>
 /// The reads the Jobs module's operations make beyond <see cref="IJobs"/> (spec 0082): a page of the jobs that match a
 /// filter, newest first; one job with its stored command and saved state; and the ids a change by filter goes through. Each sees what
-/// <see cref="IJobs"/> sees for the caller (FR-012): the store <see cref="JobStores.OpenForCaller"/> opens, limited to
-/// the caller's label with the condition <see cref="SqlJobs"/> adds (<see cref="TenantLabel.Matches"/>).
+/// <see cref="IJobs"/> sees for the caller (FR-012): the store <see cref="JobStores.OpenForCaller"/> opens.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -59,7 +57,7 @@ internal sealed class JobBrowser(JobCatalog catalog, IServiceProvider services) 
     /// <summary>One job with its stored command and the state it saved, or <see langword="null"/> when the caller sees none.</summary>
     public async Task<(JobInfo Job, string Command, string? SavedState)?> FindAsync(Guid id, CancellationToken ct) {
         await using var store = JobStores.OpenForCaller(services);
-        if (await JobRecords.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is not { } row)
+        if (await JobRecords.FindAsync(store, id, ct).ConfigureAwait(false) is not { } row)
             return null;
 
         var state = await store.Session.QueryValueOrDefaultAsync<string?>(
@@ -90,10 +88,9 @@ internal sealed class JobBrowser(JobCatalog catalog, IServiceProvider services) 
         return (ids, more);
     }
 
-    // The condition of a filter: the caller's label first, as every call of IJobs adds it (FR-012), then each part the
-    // filter sets.
+    // The condition of a filter: each part it sets.
     private async Task<SqlStatement> MatchingAsync(JobStoreCall store, JobFilter? filter, CancellationToken ct) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}");
+        var where = new SqlStatement($"1 = 1");
         if (filter is null) return where;
 
         if (filter.State is { } state) {

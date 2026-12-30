@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Pipeline;
 
 namespace Elarion.Tests.DurableObjects;
@@ -74,7 +74,7 @@ public enum PairingOutcome {
 public sealed record PairingCall(IDurableObjectContext<Guid, Pending> Self, IServiceProvider Services, CancellationToken Ct);
 
 /// <summary>One call of <see cref="Pairing.OnAlarmAsync"/>, as the object saw it.</summary>
-public sealed record AlarmCall(Guid Key, string? Tenant, DateTimeOffset? AlarmAt, Pending? State);
+public sealed record AlarmCall(Guid Key, string? Store, DateTimeOffset? AlarmAt, Pending? State);
 
 /// <summary>What the alarms of <see cref="Pairing"/> do: clear the object, unless the test says otherwise.</summary>
 public sealed class AlarmProbe {
@@ -123,7 +123,7 @@ public sealed class Pairing(
     }
 
     public ValueTask<Result> OnAlarmAsync(CancellationToken ct) {
-        probe.Calls.Enqueue(new AlarmCall(self.Key, (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId,
+        probe.Calls.Enqueue(new AlarmCall(self.Key, StoreScope.In(services).Key,
             self.AlarmAt, self.State));
         if (probe.Behavior is { } behavior) return behavior(new PairingCall(self, services, ct));
 

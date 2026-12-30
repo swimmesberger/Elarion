@@ -394,31 +394,6 @@ public sealed class JournalNodeTests(JournalFixture fixture) : IClassFixture<Jou
     }
 
     [Fact]
-    public async Task Spec0113_FR015_AnEntry_IsReadInItsTenant_AndABatchHoldsOneTenant() {
-        await using var node = await fixture.StartAsync(start: false, services: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        ConcurrentBag<(string? Tenant, string Numbers)> seen = [];
-        node.Script.Behavior = call => {
-            if (call.Consumer == "order-state")
-                seen.Add((call.Services.GetRequiredService<ITenantContext>().TenantId, string.Join(',', call.Numbers)));
-            return Task.FromResult<Result>(call.Consumer == "order-paid" ? AppError.BusinessRule("no") : Result.Success());
-        };
-        foreach (var (tenant, number) in new[] { ("acme", 1), ("acme", 2), ("globex", 3), (null, 4) }) {
-            await using var scope = node.Host.CreateScope();
-            using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
-            await scope.Get<IJournal<OrderEntry>>().AppendAsync(new OrderPaid("same", number), Ct);
-        }
-
-        await node.StartAsync();
-        await node.DoneAsync("order-state");
-        Assert.Equal([(null, "4"), ("acme", "1,2"), ("globex", "3")], seen.Order());
-        // A dead entry holds up the key of its tenant only, so the second entry of acme is the one that waits.
-        await node.WaitAsync(async () => await node.InfoAsync("order-paid") is { End: 4, Behind: 0, Dead: 3, Waiting: 1 });
-    }
-
-    [Fact]
     public async Task Spec0113_FR003_ANameTwice_OrAConsumerOfNoJournal_RefusesTheHost() {
         await using var twice = await fixture.StartAsync(start: false, services: static services => services.AddSingleton(new JournalDescriptor { Name = "orders" }));
         Assert.Contains("Two journals have the name 'orders'", (await Assert.ThrowsAsync<InvalidOperationException>(twice.StartAsync)).Message);

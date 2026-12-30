@@ -1,6 +1,5 @@
 using Elarion.Abstractions.Stores;
 using Elarion.Identity;
-using Elarion.MultiTenancy;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;

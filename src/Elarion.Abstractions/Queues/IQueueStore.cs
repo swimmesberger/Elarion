@@ -192,13 +192,6 @@ public sealed record StoredMessage {
     public OneWaiting OneWaiting { get; init; }
 
     /// <summary>
-    /// The tenant it belongs to, for a layer that writes it in no tenant or in the system scope; the caller's when it is
-    /// <see langword="null"/>. A caller in a tenant cannot name another one, and neither can one without a tenant where each tenant
-    /// has a store of its own.
-    /// </summary>
-    public string? TenantId { get; init; }
-
-    /// <summary>
     /// The W3C trace parent its handling continues, for a layer that sends it on for someone else; the current activity when it
     /// is <see langword="null"/>.
     /// </summary>

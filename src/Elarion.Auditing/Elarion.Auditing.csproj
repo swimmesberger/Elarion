@@ -43,7 +43,7 @@
   <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
 
   <ItemGroup>
-    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\StoreDoor\**\*.cs" LinkBase="StoreDoor"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>

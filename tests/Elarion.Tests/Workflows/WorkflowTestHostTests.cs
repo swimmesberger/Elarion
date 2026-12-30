@@ -248,7 +248,7 @@ public abstract class WorkflowTestHostScenarios {
     }
 
     [Fact]
-    public async Task Spec0083_FR007_UnderAStorePerTenant_ACallInNoTenantOrInTheSystemScope_IsRefusedByName() {
+    public async Task Spec0083_FR007_UnderAStorePerTenant_ACallInNoTenantOrInTheApplicationsOwnStore_IsRefusedByName() {
         await using var host = await StartAsync(new TenantWorkflowsHost(this));
         var tag = Tag();
 
@@ -258,21 +258,21 @@ public abstract class WorkflowTestHostScenarios {
             .GetAsync(Guid.CreateVersion7(), ct).AsTask(), cancellationToken: Ct);
         var find = () => host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
             .FindAsync<ScriptedWorkflow>("stack:7", ct).AsTask(), cancellationToken: Ct);
-        var inSystemScope = () => host.RunInScopeAsync("acme", async (services, ct) => {
-            using var system = services.GetRequiredService<ITenantContext>().SystemScope();
+        var inOwnStore = () => host.RunInScopeAsync("acme", async (services, ct) => {
+            using var own = services.GetRequiredService<ITenantContext>().OwnStore();
             return await services.GetRequiredService<IWorkflows>()
                 .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "stack:7", ct);
         }, cancellationToken: Ct);
 
         (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-            .Should().Contain("The workflow 'test.scripted' cannot be started in no tenant or in the system scope")
-            .And.Contain("workflows run only inside a tenant").And.Contain("ITenantContext.Scope");
+            .Should().Contain("The workflow 'test.scripted' cannot be started in a scope that is in none of the host's stores")
+            .And.Contain("which has no workflow tables").And.Contain("ITenantContext.Scope");
         (await get.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-            .Should().Contain("cannot be read in no tenant").And.Contain("workflows run only inside a tenant");
+            .Should().Contain("cannot be read in a scope that is in none").And.Contain("which has no workflow tables");
         (await find.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-            .Should().Contain("cannot be found in no tenant").And.Contain("workflows run only inside a tenant");
-        (await inSystemScope.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-            .Should().Contain("workflows run only inside a tenant");
+            .Should().Contain("cannot be found in a scope that is in none").And.Contain("which has no workflow tables");
+        (await inOwnStore.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("which has no workflow tables");
         (await RunRowsInAsync(host, "acme")).Should().Be(0);
     }
 
@@ -293,22 +293,17 @@ public abstract class WorkflowTestHostScenarios {
         var getInNoTenant = await host.RunInScopeAsync((services, ct) => services
             .GetRequiredService<IHandler<GetRun, Result<WorkflowRunDetails>>>()
             .HandleAsync(new GetRun { Id = start.RunId }, ct).AsTask(), cancellationToken: Ct);
-        var withPermission = await host.RunInScopeAsync((services, ct) => {
-            services.GetRequiredService<JobOperationsTests.TestCaller>().Role = JobOperationsTests.Application;
-            return ListAsync(services, ct);
-        }, cancellationToken: Ct);
-        var inSystemScope = await host.RunInScopeAsync("acme", async (services, ct) => {
-            using var system = services.GetRequiredService<ITenantContext>().SystemScope();
+        var inOwnStore = await host.RunInScopeAsync("acme", async (services, ct) => {
+            using var own = services.GetRequiredService<ITenantContext>().OwnStore();
             return await ListAsync(services, ct);
         }, cancellationToken: Ct);
         var inAcme = await host.RunInScopeAsync("acme", (services, ct) => ListAsync(services, ct), cancellationToken: Ct);
 
-        inNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        inNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.StoreRequired);
         inNoTenant.Error.Kind.Should().Be(ErrorKind.Forbidden);
-        inNoTenant.Error.Message.Should().Contain("Repeat it in the tenant of the run");
-        getInNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
-        withPermission.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired, "there are no runs outside a tenant to reach");
-        inSystemScope.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        inNoTenant.Error.Message.Should().Contain("the call is in none of them");
+        getInNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.StoreRequired);
+        inOwnStore.Error.Code.Should().Be(WorkflowOperationErrors.StoreRequired);
         inAcme.IsSuccess.Should().BeTrue(inAcme.IsSuccess ? null : inAcme.Error.Message);
         inAcme.Value.Items.Should().ContainSingle().Which.Id.Should().Be(start.RunId);
 
@@ -324,8 +319,8 @@ public abstract class WorkflowTestHostScenarios {
             .HandleAsync(new RetryRun { Id = start.RunId, Preview = true }, ct).AsTask(), cancellationToken: Ct);
         var workflows = await host.RunInScopeAsync((services, ct) => WorkflowsAsync(services, ct), cancellationToken: Ct);
         var inTenant = await host.RunInScopeAsync("acme", (services, ct) => WorkflowsAsync(services, ct), cancellationToken: Ct);
-        many.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
-        retried.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        many.Error.Code.Should().Be(WorkflowOperationErrors.StoreRequired);
+        retried.Error.Code.Should().Be(WorkflowOperationErrors.StoreRequired);
         previewed.Error.Code.Should().Be(ErrorCodes.PreviewUnsupported, "there is no database to roll a preview back in");
         workflows.Value.Workflows.Select(static w => w.Name).Should().Contain(WorkflowTestRegistration.Scripted);
         workflows.Value.Workflows.Should().OnlyContain(static w => w.Runs == null && w.IsKnown);

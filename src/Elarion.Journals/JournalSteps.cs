@@ -22,7 +22,7 @@ internal sealed class JournalSteps(StoreDialect sql, JournalTables tables, Journ
     private const int PartsPerKeepDays = 10;
 
     private static readonly SqlStatement EntryColumns =
-        SqlStatement.Verbatim("id, name, bucket, key, body, tenant_id, trace_parent, appended_on_utc");
+        SqlStatement.Verbatim("id, name, bucket, key, body, trace_parent, appended_on_utc");
 
     /// <summary>Numbers up to <see cref="StepSize"/> entries.</summary>
     /// <returns>The journal's last number, the part it is in, and whether more may wait.</returns>

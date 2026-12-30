@@ -122,11 +122,11 @@ public sealed record WebhookDeliverySummary {
 [Operation(WebhooksModule.ListDeliveries, Transports = WebhooksModule.Transports)]
 [Description("Lists the webhook deliveries that match a filter (endpoint, state, event type, time), newest first, a page at a time, with the attempts, the last status and the next attempt.")]
 [ProducesError(WebhookErrorCodes.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListWebhookDeliveriesHandler(WebhookBrowser webhooks) : IHandler<ListWebhookDeliveries, Result<WebhookDeliveryPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookDeliveryPage>> HandleAsync(ListWebhookDeliveries query, CancellationToken ct) {
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
 
         try {
             return await webhooks.ListDeliveriesAsync(query, ct).ConfigureAwait(false);
@@ -163,12 +163,12 @@ public sealed record WebhookDeliveryDetails {
 [Operation(WebhooksModule.GetDelivery, Transports = WebhooksModule.Transports)]
 [Description("Reads one webhook delivery by its id: the state, the attempts, the last status, and the JSON that is sent when the caller may read events of this type.")]
 [ProducesError(WebhookErrorCodes.DeliveryNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class GetWebhookDeliveryHandler(WebhookBrowser webhooks, WebhookCatalog catalog, EndpointAccess access)
     : IHandler<GetWebhookDelivery, Result<WebhookDeliveryDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookDeliveryDetails>> HandleAsync(GetWebhookDelivery query, CancellationToken ct) {
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
         if (await webhooks.FindDeliveryAsync(query.Id, ct).ConfigureAwait(false) is not { } delivery) return ReplayRules.NoSuchDelivery(query.Id);
 
         // Nobody knows who may read an event whose declaration is gone.
@@ -204,7 +204,7 @@ public sealed record ReplayedWebhookDelivery {
 [Auditable(RequiresTrail = false)]
 [Description("Sends one webhook delivery again, also one that arrived: the same event under the same id. One that waits already is not changed.")]
 [ProducesError(WebhookErrorCodes.DeliveryNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeGone, ErrorKind.BusinessRule)]
 [ProducesError(WebhookErrorCodes.EndpointOff, ErrorKind.BusinessRule)]
@@ -217,7 +217,7 @@ internal sealed class ReplayWebhookDeliveryHandler(
     /// <inheritdoc />
     public async ValueTask<Result<ReplayedWebhookDelivery>> HandleAsync(ReplayWebhookDelivery command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
         if (await webhooks.FindDeliveryAsync(command.Id, ct).ConfigureAwait(false) is not { } delivery
             || await endpoints.FindAsync(delivery.EndpointId, ct).ConfigureAwait(false) is not { } endpoint) return ReplayRules.NoSuchDelivery(command.Id);
 

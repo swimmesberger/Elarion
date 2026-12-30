@@ -111,16 +111,16 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         await AssertRefusedAsync(host, "nobody", TenantStoreRefusal.UnknownTenant);
 
         await using var scope = host.Enter("acme");
-        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope()) {
+        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore()) {
             var act = () => scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync($"SELECT 1", Ct);
             (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason
-                .Should().Be(TenantStoreRefusal.SystemScope);
+                .Should().Be(TenantStoreRefusal.OwnStore);
         }
     }
 
     // ADR-0294
     [Fact]
-    public async Task ATenantEnteredInsideTheSystemScope_WorksOnItsStore() {
+    public async Task ATenantEnteredInsideTheApplicationsOwnStore_WorksOnItsStore() {
         await using var host = Host();
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
@@ -128,11 +128,11 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         await using var scope = host.Services.CreateAsyncScope();
         var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-        using var system = tenant.SystemScope();
+        using var own = tenant.OwnStore();
         using (tenant.Scope("acme")) (await session.ExecuteAsync($"UPDATE contacts SET name = name", Ct)).Should().Be(1);
 
         var act = () => session.ExecuteAsync($"SELECT 1", Ct);
-        (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason.Should().Be(TenantStoreRefusal.SystemScope);
+        (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason.Should().Be(TenantStoreRefusal.OwnStore);
     }
 
     [Fact]

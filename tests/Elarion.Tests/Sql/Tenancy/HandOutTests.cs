@@ -699,10 +699,7 @@ public sealed class SqliteHandOutTests(SqliteMigrationsFixture fixture)
 public abstract class HandOutOneDatabaseTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     [Fact]
     public async Task Spec0070_FR013_AHostWithOneDatabase_OffersNoHandOut() {
-        var host = await HostAsync(configure: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
+        var host = await HostAsync(configure: static _ => { });
 
         await using var scope = host.CreateScope();
         scope.Services.GetService<ITenantJobs>().Should().BeNull();

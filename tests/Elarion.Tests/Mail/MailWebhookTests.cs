@@ -249,38 +249,6 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
         Assert.Equal(0, await test.WaitingNewsAsync());
     }
 
-    // ---- Accounts and tenants ---------------------------------------------------------------------
-
-    [Fact]
-    public async Task Spec0158_FR031_FR056_WithRowsPerTenant_OneSecretTellsOfAllMails_AndEachEventIsInItsTenant() {
-        await using var test = await StartAsync(new MailTestSetup { Services = AddTenants, Settings = { ["Receipts"] = "Webhook" } });
-        var ids = await SendForBothAsync(test);
-        await test.TellAsync("bounced", subject: "Invoice acme");
-        await test.TellAsync("bounced", subject: "Invoice globex");
-        await test.Mail.RunAsync();
-        Assert.Equal(ids.Order(), test.Mail.Undelivered.Select(static told => told.MailId).Order());
-        Assert.Equal(["acme", "globex"], test.Mail.EventTenants.Order());
-    }
-
-    [Fact]
-    public async Task Spec0158_FR036_FR056_ATenantWithAnAccountOfItsOwn_IsToldOfItsMailsOnly() {
-        await using var test = await StartAsync(new MailTestSetup {
-            Services = static services => {
-                AddTenants(services);
-                services.AddSingleton<IWebhookSources, TenantSources>();
-            },
-            Settings = { ["Receipts"] = "Webhook" }
-        });
-        var ids = await SendForBothAsync(test);
-        // Globex tells of a mail that Acme sent.
-        await test.TellAsync("bounced", subject: "Invoice acme", url: Url + "/globex");
-        await test.Mail.RunAsync();
-        Assert.Empty(test.Mail.Undelivered);
-        await test.TellAsync("bounced", subject: "Invoice acme", url: Url + "/acme");
-        await test.Mail.RunAsync();
-        Assert.Equal((ids[0], "acme"), (Assert.Single(test.Mail.Undelivered).MailId, test.Mail.EventTenants.Single()));
-    }
-
     [Fact]
     public async Task Spec0158_FR056_WithAStorePerTenant_TheNewsGoesToTheStoreOfTheTenant() {
         await using var stores = new TenantStoreHost();
@@ -289,6 +257,10 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
         var test = stores.Host;
         await test.Mail.InScopeAsync(services => EnqueueAsync(services, "acme"));
         await stores.QueuesIn("acme").RunDueAsync(cancellationToken: Ct);
+        // Globex tells of a mail that Acme sent: its store has none.
+        await test.TellAsync("bounced", url: Url + "/globex");
+        await stores.QueuesIn("globex").RunDueAsync(cancellationToken: Ct);
+        Assert.Empty(test.Mail.EventTenants);
         await test.TellAsync("bounced", url: Url + "/acme");
         await stores.QueuesIn("acme").RunDueAsync(cancellationToken: Ct);
         Assert.Equal("acme", Assert.Single(test.Mail.EventTenants));
@@ -300,22 +272,9 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
         return MailWebhookHost.StartAsync(fixture, setup ?? new MailTestSetup { Settings = { ["Receipts"] = "Webhook" } });
     }
 
-    private static async Task<List<Guid>> SendForBothAsync(MailWebhookHost test) {
-        List<Guid> ids = [];
-        foreach (var tenant in new[] { "acme", "globex" }) ids.Add(await test.Mail.InScopeAsync(services => EnqueueAsync(services, tenant)));
-        await test.Mail.RunAsync();
-        return ids;
-    }
-
     private static async Task<Guid> EnqueueAsync(IServiceProvider services, string tenant) {
         using var _ = services.GetRequiredService<ITenantContext>().Scope(tenant);
         return (await services.GetRequiredService<IMailer>().EnqueueAsync(MailTestHost.Invoice(tenant), ct: Ct)).Value.Id;
-    }
-
-    private static void AddTenants(IServiceCollection services) {
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
-        services.AddScoped<IMailAccounts, TenantAccounts>();
     }
 
     private sealed class TenantAccounts(ITenantContext tenant) : IMailAccounts {
@@ -329,7 +288,7 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
 
     private sealed class TenantSources : IWebhookSources {
         public ValueTask<WebhookSource?> FindAsync(string receiver, string? account, CancellationToken ct) {
-            return ValueTask.FromResult(account is null ? null : new WebhookSource([ReceiverTestHost.Secret]) { TenantId = account });
+            return ValueTask.FromResult(account is null ? null : new WebhookSource([ReceiverTestHost.Secret]) { Store = account });
         }
     }
 

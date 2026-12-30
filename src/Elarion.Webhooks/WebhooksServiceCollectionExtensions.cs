@@ -86,6 +86,7 @@ public static class WebhooksServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, WebhookMigrations.Stream);
         services.AddCodeMigration<WebhookTablesMigration>();
+        services.AddCodeMigration<WebhooksWithoutTenantMigration>();
         return services;
     }
 }

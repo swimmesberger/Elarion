@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Pipeline;
-using Elarion.AmbientTenant;
 
 namespace Elarion.Mail.Operations;
 
@@ -42,8 +41,6 @@ internal sealed class MailRepairs(
                 ? meanwhile
                 : AppError.BusinessRule("The content of the mail was deleted. Let the application write a new one.", MailErrorCodes.ContentGone);
 
-        // An operator in no tenant sends a mail of a tenant from that tenant's account.
-        using var tenant = TenantLabel.Enter(services, mail.TenantId);
         if (await accounts.GetAsync(ct).ConfigureAwait(false) is not { } account)
             return AppError.BusinessRule("There is no mail account.", MailErrorCodes.NoAccount);
         if (MailRules.Problem(account) is { } problem) return AppError.BusinessRule(problem, MailErrorCodes.InvalidAccount);
@@ -51,7 +48,7 @@ internal sealed class MailRepairs(
 
         var now = records.Now;
         var again = new MailRow {
-            Id = Guid.CreateVersion7(), TenantId = mail.TenantId, State = MailState.Waiting, Recipient = mail.Recipient,
+            Id = Guid.CreateVersion7(), State = MailState.Waiting, Recipient = mail.Recipient,
             // The sender of today: a wrong one is a reason for a mail to fail.
             Sender = account.From, ReplyTo = mail.ReplyTo, Subject = mail.Subject, Text = mail.Text, Html = mail.Html, Confidential = false,
             Unsubscribe = mail.Unsubscribe, OnceKey = mail.OnceKey, AgainOf = mail.Id, TraceId = Activity.Current?.TraceId.ToHexString(),
@@ -78,7 +75,7 @@ internal sealed class MailRepairs(
     private async ValueTask<EnqueuedMail?> FindSuccessorAsync(MailRow mail, CancellationToken ct) {
         var successor = await records.FindAgainAsync(mail.Id, ct).ConfigureAwait(false);
         if (successor is null && mail.OnceKey is not null && MailRecords.CanBeSentAgain(mail.State))
-            successor = await records.FindHolderAsync(mail.TenantId, mail.OnceKey, ct).ConfigureAwait(false);
+            successor = await records.FindHolderAsync(mail.OnceKey, ct).ConfigureAwait(false);
         return successor is null ? null : new EnqueuedMail(successor.Id, successor.State, EnqueuedMailOutcome.AlreadyEnqueued);
     }
 

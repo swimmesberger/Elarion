@@ -47,6 +47,7 @@ public sealed class PackageGraphTests {
         ["Elarion.Spreadsheets"] = ["Sylvan.Data.Excel"],
         ["Elarion.Sql.PostgreSql"] = ["Npgsql"],
         ["Elarion.Sql.Sqlite"] = ["Microsoft.Data.Sqlite", "SQLitePCLRaw.bundle_e_sqlite3"],
+        ["Elarion.Tenancy.AspNetCore"] = [AspNetCore],
         ["Elarion.Testing"] = ["Microsoft.Extensions.TimeProvider.Testing"],
         ["Elarion.Testing.AspNetCore"] = [AspNetCore, "Microsoft.AspNetCore.TestHost", "Microsoft.Extensions.TimeProvider.Testing"],
         ["Elarion.Testing.PostgreSql"] = ["Microsoft.Extensions.TimeProvider.Testing", "Npgsql", "Testcontainers.PostgreSql"],
@@ -96,12 +97,12 @@ public sealed class PackageGraphTests {
 
     /// <summary>ADR-0327: an application without tenants gets no tenant store, whatever else it references.</summary>
     [Fact]
-    public void NoPackageButTheTestSupport_ReferencesTenancy() {
+    public void NoPackageButItsHostPackageAndTheTestSupport_ReferencesTenancy() {
         var projects = Projects();
 
         projects.Values.Where(project => project.IsPackage && Reached(project, projects).Contains("Elarion.Tenancy"))
             .Select(static project => project.Name)
-            .Should().BeEquivalentTo("Elarion.Testing", "Elarion.Testing.AspNetCore", "Elarion.Testing.PostgreSql");
+            .Should().BeEquivalentTo("Elarion.Tenancy.AspNetCore", "Elarion.Testing", "Elarion.Testing.AspNetCore", "Elarion.Testing.PostgreSql");
     }
 
     private static string[] BroughtBy(Project project, IReadOnlyDictionary<string, Project> projects) {

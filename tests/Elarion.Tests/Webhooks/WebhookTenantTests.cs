@@ -20,98 +20,6 @@ using Xunit;
 
 namespace Elarion.Tests.Webhooks;
 
-/// <summary>One instance that serves several tenants (spec 0159, FR-004, FR-008 and FR-038).</summary>
-[Trait("Category", "Integration")]
-public sealed class WebhookTenantTests(WebhookFixture fixture) : IClassFixture<WebhookFixture> {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task Spec0159_FR004_FR035_AnEvent_ReachesTheEndpointsOfItsTenantOnly_AndThatOfNoneReachesThoseOfNone() {
-        await using var test = await WebhookTestHost.StartAsync(fixture, AddTenants);
-        var acme = await AddAsync(test, "acme");
-        await AddAsync(test, "globex");
-        await AddAsync(test, null);
-
-        await PublishAsync(test, "acme");
-        await test.RunAsync();
-        var request = Assert.Single(test.Servers.All);
-        Assert.Equal("acme.example", request.Host);
-        Assert.Equal(1, await test.CountAsync("SELECT count(*) FROM elarion_webhook_deliveries WHERE tenant_id = 'acme' AND state = 'Delivered'"));
-
-        await PublishAsync(test, null);
-        await test.RunAsync();
-        Assert.Equal("none.example", test.Servers.All[^1].Host);
-        Assert.Equal(2, test.Servers.All.Count);
-
-        Assert.Null(await InTenantAsync(test, "globex", endpoints => endpoints.FindAsync(acme.Endpoint.Id, Ct)));
-        Assert.False(await InTenantAsync(test, "globex", endpoints => endpoints.DeleteAsync(acme.Endpoint.Id, Ct)));
-        Assert.Null(await InTenantAsync(test, "globex", endpoints => endpoints.DisableAsync(acme.Endpoint.Id, Ct)));
-        Assert.Equal(WebhookEndpointState.Enabled, (await InTenantAsync(test, "acme", endpoints => endpoints.FindAsync(acme.Endpoint.Id, Ct)))!.State);
-    }
-
-    [Fact]
-    public async Task Spec0159_FR008_TheEndpointsOfEachTenant_AreCountedAlone() {
-        await using var test = await WebhookTestHost.StartAsync(fixture, services => {
-            AddTenants(services);
-            services.AddElarionWebhooks(configure: static options => options.MaxEndpoints = 1);
-        });
-        await AddAsync(test, "acme");
-        await AddAsync(test, "globex");
-        await AddAsync(test, null);
-        foreach (var tenant in new[] { "acme", null }) {
-            var refused = await InTenantAsync(test, tenant, static endpoints =>
-                endpoints.CreateAsync(new WebhookEndpointInput("https://second.example/", "Second", ["invoice.paid"]), Ct));
-            Assert.Equal(WebhookErrorCodes.TooManyEndpoints, refused.Error.Code);
-        }
-    }
-
-    [Fact]
-    public async Task Spec0159_FR020_TheEndOfAnEndpoint_IsPublishedInItsTenant() {
-        var tenants = new List<string?>();
-        await using var test = await WebhookTestHost.StartAsync(fixture, services => {
-            AddTenants(services);
-            services.AddScoped<Elarion.Abstractions.Messaging.IIntegrationEventBus>(provider =>
-                new TenantBus(provider.GetRequiredService<ITenantContext>(), tenants));
-        });
-        test.Servers.Always("acme.example", new WebhookBehavior(410));
-        await AddAsync(test, "acme");
-        await PublishAsync(test, "acme");
-        await test.RunAsync();
-        Assert.Equal(["acme"], tenants);
-    }
-
-    private static void AddTenants(IServiceCollection services) {
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
-    }
-
-    private static async Task<WebhookEndpointWithSecret> AddAsync(WebhookTestHost test, string? tenant) {
-        return (await InTenantAsync(test, tenant, endpoints =>
-            endpoints.CreateAsync(new WebhookEndpointInput($"https://{tenant ?? "none"}.example/", "Test", ["invoice.paid"]), Ct))).Value;
-    }
-
-    private static Task PublishAsync(WebhookTestHost test, string? tenant) {
-        return test.InScopeAsync(async services => {
-            if (tenant is not null) services.GetRequiredService<ITenantContext>().Scope(tenant);
-            await services.GetRequiredService<IWebhookPublisher>().PublishAsync(WebhookTestHost.Paid(), Ct);
-        });
-    }
-
-    private static Task<T> InTenantAsync<T>(WebhookTestHost test, string? tenant, Func<WebhookEndpoints, Task<T>> work) {
-        return test.InScopeAsync(services => {
-            if (tenant is not null) services.GetRequiredService<ITenantContext>().Scope(tenant);
-            return work(services.GetRequiredService<WebhookEndpoints>());
-        });
-    }
-
-    private sealed class TenantBus(ITenantContext tenant, List<string?> tenants) : Elarion.Abstractions.Messaging.IIntegrationEventBus {
-        public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default) where TEvent : Elarion.Abstractions.Messaging.IIntegrationEvent {
-            tenants.Add(tenant.TenantId);
-            return ValueTask.CompletedTask;
-        }
-    }
-}
-
 /// <summary>A store per tenant: an endpoint, its events and its messages are in the store of its tenant.</summary>
 [Trait("Category", "Integration")]
 public sealed class WebhookTenantStoreTests {
@@ -166,13 +74,13 @@ public sealed class WebhookTenantStoreTests {
     }
 
     [Fact]
-    public async Task Spec0159_FR035_WithAStorePerTenant_ACallInNoTenant_IsToldToNameOne_AlsoWithThePermissionForAllTenants() {
+    public async Task Spec0159_FR035_WithAStorePerTenant_ACallInNoTenant_IsToldToNameOne_AlsoWhoHoldsEveryPermission() {
         await using var host = new TenantWebhookHost();
         await host.InitializeAsync();
         Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         await using var scope = host.Services.CreateAsyncScope();
-        Assert.Equal(OperationsInNoTenant.Of(typeof(WebhooksModule)).Where(static name => name != WebhooksModule.ListEventTypes),
-            await OperationsInNoTenant.RefusedAsync(scope.ServiceProvider, typeof(WebhooksModule), WebhookErrorCodes.TenantRequired, Ct));
+        Assert.Equal(OperationsInNoStore.Of(typeof(WebhooksModule)).Where(static name => name != WebhooksModule.ListEventTypes),
+            await OperationsInNoStore.RefusedAsync(scope.ServiceProvider, typeof(WebhooksModule), WebhookErrorCodes.StoreRequired, Ct));
     }
 
     private sealed class TenantWebhookHost() : TenantStoreTestFixture(PostgreSqlTestServer.Default, "acme", "globex") {

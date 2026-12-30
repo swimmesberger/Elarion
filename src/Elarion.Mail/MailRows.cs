@@ -10,8 +10,6 @@ namespace Elarion.Mail;
 internal sealed partial record MailRow {
     [SqlKey] public required Guid Id { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required MailState State { get; init; }
 
     public required string Recipient { get; init; }
@@ -90,8 +88,6 @@ internal sealed partial record MailRow {
 [SqlRecord("elarion_mails")]
 internal sealed partial record MailStateRow {
     public required Guid Id { get; init; }
-
-    public string? TenantId { get; init; }
 
     public required MailState State { get; init; }
 

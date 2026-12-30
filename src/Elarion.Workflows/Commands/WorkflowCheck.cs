@@ -99,7 +99,6 @@ internal static class WorkflowCheckReader {
             Workflow = open.Workflow,
             Key = open.RunKey,
             RunId = open.Id,
-            TenantId = open.TenantId.Length == 0 ? null : open.TenantId,
             StalledAt = open.StalledOnUtc,
             Cause = WorkflowCheckCause.Fails,
             Reason = ""
@@ -242,9 +241,6 @@ internal sealed record WorkflowCheckRun {
     public required string Key { get; init; }
 
     public required Guid RunId { get; init; }
-
-    /// <summary>The tenant the run was started in, where one database holds several; <see langword="null"/> for none.</summary>
-    public string? TenantId { get; init; }
 
     public required WorkflowCheckCause Cause { get; init; }
 

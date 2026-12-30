@@ -470,8 +470,6 @@ public sealed class PostgreSqlDevicesFixture : PostgreSqlStoreFixture {
 
     protected override void AddStore(IServiceCollection services) {
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         services.AddSingleton(_protector);
         DeviceKindsUnderTest.Add(services);

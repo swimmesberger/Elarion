@@ -15,6 +15,7 @@ using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using JobSets = Elarion.Jobs.ElarionPermissionSets.Jobs;
 
 namespace Elarion.Tests.Jobs;
 
@@ -283,36 +284,10 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
         resume.Outcome.Should().Be(AuditOutcome.Succeeded);
     }
 
-    [Fact]
-    public async Task Spec0082_FR036_InAStoreTenantsShare_ATenantCannotPauseAQueue_TheSystemScopeCan_AndTheListCountsTheTenantsJobs() {
-        var host = await OperatorHostAsync(tenants: true);
-        await EnqueueInAsync(host, "acme", new ReportJob(Tag()));
-        await EnqueueInAsync(host, "globex", new ReportJob(Tag()));
-        await EnqueueInAsync(host, "globex", new ReportJob(Tag()));
-
-        var inTenant = await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = Reports }, tenant: "acme");
-        var resumeInTenant = await CallAsync<ResumeQueue, QueueInfo>(host, new ResumeQueue { Name = Reports }, tenant: "acme");
-        var unpaused = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_states WHERE paused_on_utc IS NOT NULL");
-        var bySystem = await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = Reports },
-            tenant: SystemCaller));
-        var listedByAcme = await OkAsync(await CallAsync<ListQueues, QueueList>(host, new ListQueues(), tenant: "acme"));
-
-        inTenant.Error.Code.Should().Be(JobsErrors.ApplicationWide);
-        inTenant.Error.Kind.Should().Be(ErrorKind.Forbidden);
-        resumeInTenant.Error.Code.Should().Be(JobsErrors.ApplicationWide);
-        unpaused.Should().Be(0, "a tenant's operator must not stop the jobs of the other tenants");
-        bySystem.Waiting.Should().Be(3, "in the system scope every job of the store");
-        var reports = listedByAcme.Queues.Single(static queue => queue.Name == Reports);
-        reports.Waiting.Should().Be(1, "in a tenant that tenant's jobs");
-        reports.PausedAt.Should().NotBeNull("the pause is the store's");
-    }
-
     // A node with the module composed as the generated registration composes it, the host's grants and the trail.
-    private async Task<JobTestHost> OperatorHostAsync(bool tenants = false, bool running = false,
+    private async Task<JobTestHost> OperatorHostAsync(bool running = false,
         Action<IServiceCollection>? configure = null) {
         var host = await HostAsync(configure: services => {
-            if (tenants) services.AddElarionTenantScoping();
-
             JobOperationsTests.ComposeModule(services, _trail);
             configure?.Invoke(services);
         });
@@ -329,18 +304,12 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     /// <summary>
-    /// Calls an operation through its pipeline as a caller of <paramref name="role"/>, inside <paramref name="tenant"/>
-    /// when one is given, or in the system scope for <see cref="JobStoreTestBase.SystemCaller"/>.
+    /// Calls an operation through its pipeline as a caller of <paramref name="role"/>.
     /// </summary>
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = JobOperationsTests.Operator, string? tenant = null) {
+        string role = JobOperationsTests.Operator) {
         await using var scope = host.CreateScope();
         scope.Get<JobOperationsTests.TestCaller>().Role = role;
-        using var entered = tenant switch {
-            null => null,
-            SystemCaller => scope.Get<ITenantContext>().SystemScope(),
-            _ => scope.Get<ITenantContext>().Scope(tenant)
-        };
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
         return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
@@ -379,6 +348,9 @@ public sealed class SqliteJobQueueOperationsTests(SqliteJobStoreFixture fixture)
 public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) : IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>A role of the people who run the whole application.</summary>
+    private const string Application = "application";
+
     private readonly string _catalog = fixture.CreateConnectionString();
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "elarion_tenant_queues_" + Guid.CreateVersion7().ToString("N"));
@@ -390,17 +362,18 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
-            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
+            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail(), static grants =>
+                grants.Grant(Application, JobSets.Operate, TenancyPermissions.WholeApplication));
         });
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
 
-        // The jobs of the catalog are no tenant's (FR-047).
+        // The application's own jobs are for who runs the whole application (FR-047).
         var refused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" });
-        refused.Error.Code.Should().Be(JobsErrors.TenantRequired);
+        refused.Error.Code.Should().Be(JobsErrors.StoreRequired);
         var acmePaused = await CallAsync<PauseQueue, QueueInfo>(host, "acme", new PauseQueue { Name = "default", Note = "acme" });
-        var catalogPaused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" }, JobOperationsTests.Application);
+        var catalogPaused = await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "default" }, Application);
         var acme = await EnqueueAsync(host, "acme");
         var globex = await EnqueueAsync(host, "globex");
         var worker = host.Services.GetRequiredService<QueueWorker>();
@@ -417,7 +390,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             (await PausesAsync(host, "acme")).Should().Be(1);
             var listed = await CallAsync<ListQueues, QueueList>(host, "acme", new ListQueues());
             listed.Value.Queues.Single(static queue => queue.Name == "default").PauseNote.Should().Be("acme");
-            var catalogList = await CallAsync<ListQueues, QueueList>(host, null, new ListQueues(), JobOperationsTests.Application);
+            var catalogList = await CallAsync<ListQueues, QueueList>(host, null, new ListQueues(), Application);
             catalogList.Value.Queues.Should().ContainSingle(static queue => queue.PausedAt != null)
                 .Which.PauseNote.Should().BeNull("the catalog's pause is its own");
         }
@@ -436,7 +409,8 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
-            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
+            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail(), static grants =>
+                grants.Grant(Application, JobSets.Operate, TenancyPermissions.WholeApplication));
         });
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
@@ -475,7 +449,8 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript(), runWorker: false);
             ScheduleStoreTests.AddScheduled<ScheduledJob>(services, "test.scheduled",
                 new JobSchedule { Every = "1h", CreateCommand = static () => new ScheduledJob() });
-            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
+            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail(), static grants =>
+                grants.Grant(Application, JobSets.Operate, TenancyPermissions.WholeApplication));
         });
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);

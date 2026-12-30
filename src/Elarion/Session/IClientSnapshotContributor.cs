@@ -4,7 +4,7 @@ namespace Elarion.Session;
 /// Adds one named section to the client-capability snapshot (<see cref="SessionResponse.Sections"/>). The
 /// framework owns the snapshot's fixed shape — user, modules, flags, variants — and this is the seam for the
 /// application-specific bootstrap data a frontend would otherwise fetch with a second round trip: the current
-/// tenant, branding, a server clock, an onboarding state.
+/// branding, a server clock, an onboarding state.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,29 +33,28 @@ namespace Elarion.Session;
 /// </remarks>
 /// <example>
 /// <code>
-/// public sealed record TenantSection {
+/// public sealed record BrandSection {
 ///     public required string Name { get; init; }
 ///     public required string Theme { get; init; }
 /// }
 ///
 /// [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-/// [JsonSerializable(typeof(TenantSection))]
-/// public sealed partial class TenantSectionJsonContext : JsonSerializerContext;
+/// [JsonSerializable(typeof(BrandSection))]
+/// public sealed partial class BrandSectionJsonContext : JsonSerializerContext;
 ///
-/// public sealed class TenantSectionContributor(ITenantContext tenant, ITenantDirectory directory)
-///     : IClientSnapshotContributor&lt;TenantSection&gt; {
-///     public static string SectionName => "tenant";
+/// public sealed class BrandSectionContributor(IBranding branding)
+///     : IClientSnapshotContributor&lt;BrandSection&gt; {
+///     public static string SectionName => "brand";
 ///
-///     public async ValueTask&lt;TenantSection?&gt; GetSectionAsync(CancellationToken ct) {
-///         if (tenant.TenantId is not { } id) return null;
-///         var info = await directory.FindAsync(id, ct);   // app-owned lookup; ITenantContext only carries the id
-///         return info is null ? null : new TenantSection { Name = info.Name, Theme = info.Theme };
+///     public async ValueTask&lt;BrandSection?&gt; GetSectionAsync(CancellationToken ct) {
+///         var brand = await branding.GetAsync(ct);   // IBranding is the application's
+///         return brand is null ? null : new BrandSection { Name = brand.Name, Theme = brand.Theme };
 ///     }
 /// }
 ///
 /// // Program.cs
-/// builder.Services.AddElarionClientSnapshotContributor&lt;TenantSectionContributor, TenantSection&gt;(
-///     TenantSectionJsonContext.Default);
+/// builder.Services.AddElarionClientSnapshotContributor&lt;BrandSectionContributor, BrandSection&gt;(
+///     BrandSectionJsonContext.Default);
 /// </code>
 /// </example>
 /// <typeparam name="TSection">

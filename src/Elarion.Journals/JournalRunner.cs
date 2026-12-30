@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
@@ -135,14 +134,11 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
         slice.Seen = Math.Max(slice.Seen, page.UpTo);
     }
 
-    // The entries of one tenant from an index on, until the handler would get more than its size.
+    // The entries from an index on, until the handler would get more than its size.
     private static int EndOf(IReadOnlyList<EntryRow> entries, int from, int size, JournalConsumerDescriptor consumer, HashSet<string> failed,
         HashSet<long> passedOn) {
-        var tenant = entries[from].TenantId;
-        var end = from;
-        while (end < entries.Count && entries[end].TenantId == tenant) end++;
-        var next = HandledOf(entries.Skip(from).Take(end - from), consumer, failed, passedOn).ElementAtOrDefault(size);
-        if (next is null) return end;
+        var next = HandledOf(entries.Skip(from), consumer, failed, passedOn).ElementAtOrDefault(size);
+        if (next is null) return entries.Count;
 
         var at = from;
         while (!ReferenceEquals(entries[at], next)) at++;
@@ -231,7 +227,6 @@ internal sealed class JournalRunner(IOptionsMonitor<JournalsOptions> options, Ti
         try {
             await using var scope = store.Scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            using var tenant = TenantLabel.Enter(services, call.All[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
             var stored = call.Handled.Select(entry => entry.ToStored(consumer.Name)).ToArray();
             try {

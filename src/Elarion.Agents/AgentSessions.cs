@@ -7,14 +7,14 @@ using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.Hosting;
 
 namespace Elarion.Agents;
 
 /// <summary>
 /// The signed-in user's agent sessions (ADR-0207, ADR-0211): open, list, read, delete, and run them over AG-UI. Every
-/// call checks first that the session belongs to the user and the tenant; another user's session is not found.
+/// call checks first that the session belongs to the user and is in the store of the call; another user's session is not found.
 /// </summary>
 /// <remarks>The <c>agents.*</c> operations call it; an application may inject it in its own handlers.</remarks>
 [UsesCapability(ElarionCapability.Agents)]
@@ -28,8 +28,15 @@ public sealed class AgentSessions(
     ICurrentUser user,
     AgentCaller caller,
     TimeProvider time,
-    ITenantContext? tenant = null,
+    IScopeStore? scopeStore = null,
     IHostEnvironment? environment = null) {
+    // The store of the call's scope; the parameter's sessions are those of a host with one.
+    private readonly string? _key = scopeStore?.Current.Key;
+    private readonly IAgentSessionStore _store = scopeStore?.Current.Key is { } key ? store.InStore(key) : store;
+
+    /// <summary>The error code of a call in none of the host's stores, where it keeps several: a session is in one of them.</summary>
+    public const string StoreRequired = "agents.store_required";
+
     /// <summary>The error code of a session that does not exist or is not the caller's.</summary>
     public const string SessionNotFound = "agents.session_not_found";
 
@@ -61,8 +68,8 @@ public sealed class AgentSessions(
     /// <param name="title">A title, or <see langword="null"/>.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<AgentSession>> CreateAsync(string agent, string? title, CancellationToken ct) {
-        if (!user.IsAuthenticated)
-            return AppError.Unauthorized("Sign in to use an agent.");
+        if (Refuse() is { } refusal)
+            return refusal;
         if (!options.Agents.TryGetValue(agent, out var definition))
             return AppError.NotFound($"There is no agent named '{agent}'.", AgentNotFound);
         if (await RefuseModelAsync(definition, ct).ConfigureAwait(false) is { } refused)
@@ -72,22 +79,22 @@ public sealed class AgentSessions(
             // Unguessable: the id is a capability the owner check backs, never the only gate (csharp.instructions).
             Id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
             OwnerId = user.UserId,
-            TenantId = tenant?.TenantId,
+            Store = _key,
             Agent = agent,
             Title = title,
             CreatedAt = time.GetUtcNow(),
             AccessMode = definition.InitialAccessMode
         };
-        await store.CreateAsync(session, ct).ConfigureAwait(false);
+        await _store.CreateAsync(session, ct).ConfigureAwait(false);
         return session;
     }
 
-    /// <summary>Lists the signed-in user's sessions in the current tenant, newest first.</summary>
+    /// <summary>Lists the signed-in user's sessions in the store of the call, newest first.</summary>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<IReadOnlyList<AgentSession>>> ListAsync(CancellationToken ct) {
-        if (!user.IsAuthenticated)
-            return AppError.Unauthorized("Sign in to use an agent.");
-        var sessions = await store.ListAsync(user.UserId, tenant?.TenantId, ct).ConfigureAwait(false);
+        if (Refuse() is { } refusal)
+            return refusal;
+        var sessions = await _store.ListAsync(user.UserId, ct).ConfigureAwait(false);
         return Result<IReadOnlyList<AgentSession>>.Success(sessions);
     }
 
@@ -95,9 +102,9 @@ public sealed class AgentSessions(
     /// <param name="sessionId">The session.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<AgentSession>> GetAsync(string sessionId, CancellationToken ct) {
-        if (!user.IsAuthenticated)
-            return AppError.Unauthorized("Sign in to use an agent.");
-        var session = await store.FindAsync(sessionId, ct).ConfigureAwait(false);
+        if (Refuse() is { } refusal)
+            return refusal;
+        var session = await _store.FindAsync(sessionId, ct).ConfigureAwait(false);
         return session is not null && Owns(session)
             ? session
             : AppError.NotFound("There is no such session.", SessionNotFound);
@@ -122,7 +129,7 @@ public sealed class AgentSessions(
                 $"Agent '{session.Agent}' allows at most {Name(highest)}; a session cannot be set to {Name(accessMode)}.",
                 AccessModeNotAllowed);
 
-        await store.SetAccessModeAsync(sessionId, accessMode, ct).ConfigureAwait(false);
+        await _store.SetAccessModeAsync(sessionId, accessMode, ct).ConfigureAwait(false);
         return session with { AccessMode = accessMode };
     }
 
@@ -164,7 +171,7 @@ public sealed class AgentSessions(
         if (runs.Find(sessionId) is { } live)
             await runs.CancelAsync(live, AgentRuns.ConsumerLeft).ConfigureAwait(false);
         await host.Runtime.ForgetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        await store.DeleteAsync(sessionId, ct).ConfigureAwait(false);
+        await _store.DeleteAsync(sessionId, ct).ConfigureAwait(false);
         return Unit.Value;
     }
 
@@ -179,7 +186,7 @@ public sealed class AgentSessions(
         if (!found.IsSuccess)
             return found.Error;
 
-        var messages = await AgentTranscript.ReadAsync(store, sessionId, ct).ConfigureAwait(false);
+        var messages = await AgentTranscript.ReadAsync(_store, sessionId, ct).ConfigureAwait(false);
         var interrupts = runs.Find(sessionId) is { } live
             ? runs.OpenInterrupts(live).Select(static open => AgentRunEvents.ToJson(AgentRunEvents.Interrupt(open))).ToArray()
             : [];
@@ -323,7 +330,7 @@ public sealed class AgentSessions(
         var settled = false;
         try {
             if (userMessage is not null)
-                await AgentTranscript.AppendAsync(store, session.Id, [userMessage], ct).ConfigureAwait(false);
+                await AgentTranscript.AppendAsync(_store, session.Id, [userMessage], ct).ConfigureAwait(false);
 
             var reader = live.Items;
             var ended = false;
@@ -338,7 +345,7 @@ public sealed class AgentSessions(
                     }
                 }
 
-                await AgentTranscript.AppendAsync(store, session.Id, events.TakeCompleted(), CancellationToken.None)
+                await AgentTranscript.AppendAsync(_store, session.Id, events.TakeCompleted(), CancellationToken.None)
                     .ConfigureAwait(false);
                 if (!ended && AgentRuns.Settled(live))
                     break;
@@ -346,7 +353,7 @@ public sealed class AgentSessions(
 
             foreach (var e in events.CloseText())
                 yield return e;
-            await AgentTranscript.AppendAsync(store, session.Id, events.TakeCompleted(), CancellationToken.None)
+            await AgentTranscript.AppendAsync(_store, session.Id, events.TakeCompleted(), CancellationToken.None)
                 .ConfigureAwait(false);
 
             if (ended) {
@@ -398,13 +405,20 @@ public sealed class AgentSessions(
         return live;
     }
 
+    private AppError? Refuse() {
+        if (!user.IsAuthenticated)
+            return AppError.Unauthorized("Sign in to use an agent.");
+        return scopeStore?.Current.Kind is StoreScopeKind.None or StoreScopeKind.Own
+            ? AppError.Forbidden("An agent's session is in one of the application's stores, and the call is in none of them.", StoreRequired)
+            : null;
+    }
+
     private string OwnerKey() {
-        return $"{tenant?.TenantId}\n{user.UserId}";
+        return $"{_key}\n{user.UserId}";
     }
 
     private bool Owns(AgentSession session) {
-        return string.Equals(session.OwnerId, user.UserId, StringComparison.Ordinal) &&
-               string.Equals(session.TenantId, tenant?.TenantId, StringComparison.Ordinal);
+        return string.Equals(session.OwnerId, user.UserId, StringComparison.Ordinal);
     }
 
     private static Dictionary<string, string> Merge(IDictionary<string, string> fixedHeaders,

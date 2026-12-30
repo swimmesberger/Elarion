@@ -120,9 +120,9 @@ public sealed class DurableObjectUnitTests {
         consumer.Queues.Should().Equal(DurableObjectCatalog.AlarmQueue);
         consumer.ExclusiveKeys.Should().BeTrue();
         DurableObjectCatalog.AlarmOf(PairingDurableObjectHandle.Descriptor).Should().Be(consumer.Name);
-        new DurableObjectId("acme", "tests.pairing", "k:1").AlarmKey.Should().Be("tests.pairing:4:acme:k:1", "the key names the class and the tenant");
-        new DurableObjectId("", "tests.pairing", "4:acme:k:1").AlarmKey.Should().NotBe(new DurableObjectId("acme", "tests.pairing", "k:1").AlarmKey);
-        var alarm = new DurableAlarm("acme", "k:1");
+        new DurableObjectId("acme", "tests.pairing", "k:1").AlarmKey.Should().Be("tests.pairing:k:1", "the key names the class");
+        new DurableObjectId("", "tests.pairing", "k:1").Should().NotBe(new DurableObjectId("acme", "tests.pairing", "k:1"), "two stores have an object each");
+        var alarm = new DurableAlarm("k:1");
         DurableAlarm.Read(alarm.Write()).Should().Be(alarm);
     }
 

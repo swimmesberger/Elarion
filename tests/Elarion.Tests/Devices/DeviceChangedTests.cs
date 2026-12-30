@@ -175,8 +175,6 @@ public sealed class InMemoryDeviceChangedTests : DeviceChangedTests, IAsyncDispo
     private readonly ServiceProvider _services = RecordedDeviceEvents.Add(DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddLogging()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices()))
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

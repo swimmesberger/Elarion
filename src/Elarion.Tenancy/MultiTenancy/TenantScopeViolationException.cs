@@ -1,13 +1,11 @@
 namespace Elarion.Abstractions.MultiTenancy;
 
 /// <summary>
-/// Thrown when a write would cross, or fall outside, the current tenant: inserting a tenant-scoped row with no
-/// tenant resolved, or touching a row that belongs to a different tenant than the one in scope.
+/// Thrown when a scope that worked in the store of one tenant is asked to work in another one's.
 /// </summary>
 /// <remarks>
-/// This is a programming error surfaced as a fault rather than an <c>AppError</c>, because it means the ambient
-/// isolation was bypassed — a condition no caller should handle and no client should see explained. Work that
-/// legitimately spans tenants declares <see cref="ITenantContext.SystemScope"/>.
+/// This is a programming error, and no <c>AppError</c>: no caller should handle it. Work in several tenants has a scope for each
+/// (<c>ITenantLoop</c>).
 /// </remarks>
 public sealed class TenantScopeViolationException : InvalidOperationException {
     /// <summary>Creates the exception with a description of the violation.</summary>

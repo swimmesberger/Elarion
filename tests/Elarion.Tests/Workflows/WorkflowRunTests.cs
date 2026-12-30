@@ -227,30 +227,6 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     [Fact]
-    public async Task Spec0083_FR007_ARun_BelongsToItsTenant_RunsItsStepsThere_AndIsVisibleAsAJobIs() {
-        var host = await WorkflowHostAsync(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var tag = Tag();
-        WorkflowScripts.On(tag, static async (input, run) => {
-            var step = await run.StepAsync("read", new ReadStep(input.Tag));
-            return step.IsSuccess ? Result.Success() : step.Error;
-        });
-
-        var start = await StartAsync<ScriptedWorkflow>(host, tag, "stack:7", tenant: "acme");
-        var globex = await StartAsync<ScriptedWorkflow>(host, tag, "stack:7", tenant: "globex");
-        await DrainAsync(host);
-
-        globex.Outcome.Should().Be(WorkflowStartOutcome.Started, "the key is the tenant's");
-        Steps.CallsOf(tag).Select(static c => c.TenantId).Should().BeEquivalentTo(["acme", "globex"]);
-        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
-        (await GetAsync(host, start.RunId, tenant: "globex")).Should().BeNull("a run of another tenant does not exist");
-        (await GetAsync(host, start.RunId)).Should().NotBeNull("no tenant sees every run of the store");
-        (await FindAsync(host, "stack:7", tenant: "globex"))!.Id.Should().Be(globex.RunId);
-    }
-
-    [Fact]
     public async Task Spec0083_FR010_AStepThatRollsBack_LeavesNeitherItsWritesNorItsRecord() {
         var host = await WorkflowHostAsync();
         var tag = Tag();
@@ -595,22 +571,18 @@ public abstract class WorkflowRunTests(IJobStoreFixture fixture) : JobStoreTestB
         });
     }
 
-    private static async Task<WorkflowStart> StartAsync<TWorkflow>(JobTestHost host, string tag, string key,
-        string? tenant = null) where TWorkflow : class, IWorkflow<ScriptInput> {
+    private static async Task<WorkflowStart> StartAsync<TWorkflow>(JobTestHost host, string tag, string key) where TWorkflow : class, IWorkflow<ScriptInput> {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().StartAsync<TWorkflow, ScriptInput>(new ScriptInput(tag), key, Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> FindAsync(JobTestHost host, string key, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> FindAsync(JobTestHost host, string key) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().FindAsync<ScriptedWorkflow>(key, Ct);
     }
 

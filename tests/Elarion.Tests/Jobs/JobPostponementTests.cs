@@ -594,23 +594,6 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         (await HoldsAsync(host)).Should().Be(0);
     }
 
-    [Fact]
-    public async Task Spec0092_FR020_InAStoreTenantsShare_AHoldHoldsEveryTenantsJobsOfTheQueue() {
-        var host = await HostAsync(configure: services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            Drained(services, null);
-        });
-        var tag = Tag();
-        Script.On(tag, static _ => Task.FromResult(Result.Failure(AppError.RetryAfter(FiveMinutes, Busy, holdQueue: true))));
-        await BeforeOthersAsync(EnqueueInAsync(host, "acme", new ReportJob(tag)));
-        var globex = await EnqueueInAsync(host, "globex", new ReportJob(Tag()));
-
-        (await DrainAsync(host)).Should().ContainSingle();
-
-        (await host.ValueAsync<string>($"SELECT state FROM elarion_queue_messages WHERE id = {globex.Id}")).Should().Be("waiting");
-    }
-
     // What an operator sees
 
     [Fact]

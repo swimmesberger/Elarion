@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The tenant of an HTTP request for Elarion.Tenancy (ADR-0327): AddElarionTenantOfRequest(TenantOfRequest.Subdomain("example.com")) reads it from the host name, the route or a header before the caller is authenticated, so that the accounts can be in the tenant's own store. A sign-in is bound to the tenant it was made in and counts as none in another one, and the people who run the whole application pick a tenant with the request. An application whose callers bring their tenant in a claim does not need it.</Description>
+    <PackageTags>elarion;multitenancy;tenant;subdomain;authentication;aspnetcore;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Tenancy\Elarion.Tenancy.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

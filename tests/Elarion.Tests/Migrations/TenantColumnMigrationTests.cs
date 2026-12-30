@@ -19,7 +19,16 @@ public sealed class TenantColumnMigrationTests(PostgreSqlMigrationsFixture fixtu
     /// <summary>The tables, each with the registration that creates it.</summary>
     private static readonly Dictionary<string, Action<IServiceCollection>> _tables = new() {
         ["elarion_client_commands"] = static services => services.AddElarionPostgreSqlClientCommands(),
-        ["elarion_devices"] = static services => services.AddElarionPostgreSqlDevices()
+        ["elarion_devices"] = static services => services.AddElarionPostgreSqlDevices(),
+        ["elarion_queue_messages"] = static services => services.AddElarionQueues(),
+        ["elarion_journal_inbox"] = static services => services.AddElarionJournals(),
+        ["elarion_jobs"] = static services => services.AddElarionQueues().AddElarionJobs(),
+        ["elarion_workflow_runs"] = static services => services.AddElarionQueues().AddElarionJobs().AddElarionWorkflows(),
+        ["elarion_mails"] = static services => services.AddElarionQueues().AddElarionMail(),
+        ["elarion_webhook_endpoints"] = static services => services.AddElarionQueues().AddElarionWebhooks(),
+        ["elarion_webhook_events"] = static services => services.AddElarionQueues().AddElarionWebhooks(),
+        ["elarion_durable_objects"] = static services => services.AddElarionDurableObjects(),
+        ["elarion_agent_sessions"] = static services => services.AddElarionPostgreSqlAgentSessions()
     };
 
     public static TheoryData<string> Tables => [.. _tables.Keys];
@@ -82,13 +91,14 @@ public sealed class TenantColumnMigrationTests(PostgreSqlMigrationsFixture fixtu
         var columns = new List<(string Name, string Value)>();
         await using (var read = new NpgsqlCommand(
                          """
-                         SELECT column_name, data_type FROM information_schema.columns
+                         SELECT column_name, CASE WHEN column_name = 'tenant_id' THEN 'tenant' ELSE data_type END, character_maximum_length FROM information_schema.columns
                          WHERE table_name = $1 AND table_schema = current_schema() AND is_nullable = 'NO'
-                               AND column_default IS NULL AND is_identity = 'NO' AND column_name <> 'tenant_id'
+                               AND column_default IS NULL AND is_identity = 'NO'
                          """, connection) { Parameters = { new NpgsqlParameter { Value = table } } })
         await using (var reader = await read.ExecuteReaderAsync(Ct))
             while (await reader.ReadAsync(Ct))
                 columns.Add((reader.GetString(0), reader.GetString(1) switch {
+                    "tenant" => $"'{tenant}'",
                     "uuid" => "gen_random_uuid()",
                     "timestamp with time zone" => "now()",
                     "date" => "now()::date",
@@ -96,10 +106,12 @@ public sealed class TenantColumnMigrationTests(PostgreSqlMigrationsFixture fixtu
                     "boolean" => "false",
                     "json" or "jsonb" => "'{}'",
                     "bytea" => "'\\x01'",
-                    "text" or "character varying" => $"'{Guid.NewGuid():N}'",
+                    "text" or "character varying" => $"'{Guid.NewGuid().ToString("N")[..(reader.IsDBNull(2) ? 32 : Math.Min(32, reader.GetInt32(2)))]}'",
+                    "ARRAY" => "'{}'",
                     _ => "1"
                 }));
-        if (tenant is not null) columns.Add(("tenant_id", $"'{tenant}'"));
+        // Where the column may not be empty, a row of no tenant has the empty text.
+        if (tenant is not null && !columns.Exists(static column => column.Name == "tenant_id")) columns.Add(("tenant_id", $"'{tenant}'"));
         await using var insert = new NpgsqlCommand($"INSERT INTO {table} ({string.Join(", ", columns.Select(static column => column.Name))}) "
                                                    + $"VALUES ({string.Join(", ", columns.Select(static column => column.Value))})", connection);
         await insert.ExecuteNonQueryAsync(Ct);

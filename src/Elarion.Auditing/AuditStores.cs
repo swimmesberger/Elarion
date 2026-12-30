@@ -13,13 +13,7 @@ namespace Elarion.Auditing.PostgreSql;
 internal sealed class AuditOwnStoreTables;
 
 /// <summary>The store a scope's audit trail is in: the session its statements run on, and its tables there.</summary>
-internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTables Tables) {
-    /// <summary>
-    /// Whether the store is one tenant's own, so that everything in it is that tenant's, an entry from before the trail kept
-    /// the tenant included.
-    /// </summary>
-    public bool IsOneTenants { get; init; }
-}
+internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTables Tables);
 
 /// <summary>
 /// Which store the audit trail of a scope is in (spec 0164, FR-002). On a host with one database there is one. Under a
@@ -49,7 +43,7 @@ internal sealed class AuditStores(
     /// <exception cref="InvalidOperationException">It is the application's own, which has no audit tables.</exception>
     public AuditStore Current() {
         return OnScopesDatabase(out var tables)
-            ? new AuditStore(session, tables) { IsOneTenants = stores is not null && tables == AuditTables.Default }
+            ? new AuditStore(session, tables)
             : new AuditStore(catalogSession, tables);
     }
 

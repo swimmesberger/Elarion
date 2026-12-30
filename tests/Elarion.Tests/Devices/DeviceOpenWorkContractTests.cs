@@ -573,8 +573,6 @@ public sealed class InMemoryDeviceOpenWorkTests : DeviceOpenWorkContractTests, I
     private readonly ServiceProvider _services = DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddLogging()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

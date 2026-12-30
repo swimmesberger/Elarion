@@ -1,10 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using Elarion.Abstractions.Idempotency;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Webhooks;
-using Elarion.AmbientTenant;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.WebhookReceivers.AspNetCore;
@@ -25,19 +24,18 @@ internal enum WebhookIntakeResult {
 /// Stores a webhook that was checked: the memory of its id and the message of its receiver, in one transaction (spec 0160, FR-011). It calls
 /// no handler.
 /// </summary>
-internal sealed class WebhookIntake(IServiceScopeFactory scopes) {
+internal sealed class WebhookIntake(IServiceScopeFactory scopes, IStoreLoop? stores = null) {
     private const string Operation = "webhooks.receive";
 
     // What the idempotency store takes.
     private const int MaxOwner = 128;
     private const int MaxKey = 256;
 
-    public async Task<WebhookIntakeResult> StoreAsync(WebhookReceiverDescriptor receiver, ReceivedWebhook webhook, string? tenantId, CancellationToken ct) {
-        await using var scope = scopes.CreateAsyncScope();
+    public async Task<WebhookIntakeResult> StoreAsync(WebhookReceiverDescriptor receiver, ReceivedWebhook webhook, string? store, CancellationToken ct) {
+        if (store is not null && stores is null)
+            throw new InvalidOperationException($"The sources of webhooks answered the store '{store}', and this host has one database.");
+        await using var scope = (store is null ? scopes : stores!.Store(store)).CreateAsyncScope();
         var services = scope.ServiceProvider;
-        if (tenantId is not null && services.GetService<ITenantContext>() is null)
-            throw new InvalidOperationException("The sources of webhooks answered a tenant, and this host has no tenants.");
-        using var tenant = TenantLabel.Enter(services, tenantId);
 
         var ids = services.GetRequiredService<IIdempotencyStore>();
         // Under each name the receiver has had: a webhook that was taken before a rename, or by a node that still has the former name, is the same one.

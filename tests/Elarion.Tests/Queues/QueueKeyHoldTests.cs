@@ -132,24 +132,6 @@ public sealed class QueueKeyHoldTests(QueueFixture fixture) : IClassFixture<Queu
     }
 
     [Fact]
-    public async Task Adr0314_AKeyIsHeldForItsTenantOnly() {
-        await using var test = await fixture.StartAsync(start: false, services: QueueTenantTests.AddTenants);
-        foreach (var (tenant, number) in new[] { ("acme", 1), ("globex", 2) }) {
-            await using var scope = test.Host.CreateScope();
-            using var entered = scope.Get<ITenantContext>().Scope(tenant);
-            await scope.Get<IQueue<KeyedMessage>>().EnqueueAsync(new KeyedMessage("t", number, Away), Ct);
-            if (tenant == "acme")
-                await scope.Get<IQueueControl>().HoldKeyAsync(Keyed, Away, DateTimeOffset.UtcNow.AddHours(1), ct: Ct);
-            Assert.Equal(tenant == "acme" ? 1 : 0, (await scope.Get<IQueueControl>().FindHeldKeysAsync(Keyed, [Away], Ct)).Count);
-        }
-
-        await test.StartWorkerAsync();
-        await test.WaitAsync(async () => await test.CountAsync("waiting", "running") == 1);
-        await Task.Delay(200, Ct);
-        Assert.Equal([2], Numbers(test));
-    }
-
-    [Fact]
     public async Task Adr0314_AQueueWithoutKeys_RefusesAHoldOfOne() {
         await using var test = await fixture.StartAsync(start: false);
         await using var scope = test.Host.CreateScope();

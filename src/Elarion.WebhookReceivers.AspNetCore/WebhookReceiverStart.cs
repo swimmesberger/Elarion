@@ -29,8 +29,8 @@ internal sealed class WebhookReceiverStart(IServiceProvider services) : IHostedS
 
         if (services.GetService<IStoreLoop>() is not null)
             throw new InvalidOperationException(
-                $"The webhook receiver '{receivers[0].Name}' has no tenant to store its webhooks in: this host has a store per tenant, and the secrets of the "
-                + "configuration name none. Register an IWebhookSources that answers the tenant of an account.");
+                $"The webhook receiver '{receivers[0].Name}' has no store to keep its webhooks in: this host has several, and the secrets of the "
+                + "configuration name none. Register an IWebhookSources that answers the store of an account.");
         foreach (var receiver in receivers) {
             var secrets = configured.SecretsOf(receiver.Name);
             if (secrets.Count == 0)

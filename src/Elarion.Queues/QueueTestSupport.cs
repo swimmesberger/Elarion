@@ -1,12 +1,11 @@
 using System.Collections;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Stores;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
+using Elarion.StoreLoop;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -26,7 +25,7 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
         var sql = await services.GetRequiredService<QueueDatabase>().DialectAsync(store.Session, ct).ConfigureAwait(false);
         IReadOnlyCollection<string> names = [consumer.Name, .. consumer.Aliases];
         var rows = await store.Session.QueryAsync<MessageRow>(
-                $"SELECT * FROM {store.Tables.M} WHERE name {sql.In(names)}{TenantLabel.Matches(store.Tenant)} ORDER BY enqueued_on_utc, id", ct)
+                $"SELECT * FROM {store.Tables.M} WHERE name {sql.In(names)} ORDER BY enqueued_on_utc, id", ct)
             .ConfigureAwait(false);
         var listings = new List<QueueListing>(rows.Count);
         foreach (var row in rows) {
@@ -108,14 +107,13 @@ internal sealed class QueueTestSupport(IServiceProvider services, QueueCatalog c
 
     private async Task<QueueStoreWorker> StoreAsync(IServiceScopeFactory scopes, IOptionsMonitor<QueuesOptions> options, ILogger logger,
         IReadOnlyList<string>? only, CancellationToken ct) {
-        string? tenant;
-        await using (var asked = scopes.CreateAsyncScope()) tenant = asked.ServiceProvider.GetService<ITenantContext>()?.TenantId;
-        // In no tenant, where the host keeps stores apart, a session opens on the application's own store only.
-        var own = services.GetService<IStoreLoop>() is { } loop && tenant is null ? loop.OwnStore : null;
+        string? key;
+        await using (var asked = scopes.CreateAsyncScope()) key = StoreOfScope.KeyOf(asked.ServiceProvider);
+        var own = services.GetService<IStoreLoop>() is { } loop && key is null ? loop.OwnStore : null;
         await using var scope = (own ?? scopes).CreateAsyncScope();
         var dialect = await services.GetRequiredService<QueueDatabase>()
             .DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
-        return new QueueStoreWorker(tenant ?? "", own ?? scopes, dialect, own is null ? QueueTables.Default : QueueTables.Own, catalog, options,
+        return new QueueStoreWorker(key ?? "", own ?? scopes, dialect, own is null ? QueueTables.Default : QueueTables.Own, catalog, options,
             services.GetRequiredService<TimeProvider>(), services.GetRequiredService<QueueHints>(), logger,
             [.. services.GetServices<IConcurrencyFailureClassifier>()], only);
     }

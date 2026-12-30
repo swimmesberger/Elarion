@@ -259,47 +259,6 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     private static Task<long> RunningAsync(JobTestHost host, string queue) {
         return host.ValueAsync<long>($"SELECT count(*) FROM elarion_queue_messages WHERE state = {"running"} AND queue = {queue}");
     }
-
-    // FR-017: on a database that several tenants share, a run enters the tenant the job was enqueued in.
-    [Fact]
-    public async Task Spec0068_FR017_AJobOnADatabaseOfTwoTenants_RunsInsideTheTenantThatEnqueuedIt() {
-        var host = await TenantHostAsync();
-        var acmeTag = Tag();
-        var globexTag = Tag();
-        var acme = await EnqueueInAsync(host, "acme", new PlainJob(acmeTag));
-        var globex = await EnqueueInAsync(host, "globex", new PlainJob(globexTag));
-
-        await host.StartWorkerAsync();
-
-        await host.WaitForStateAsync(acme.Id, JobState.Succeeded);
-        await host.WaitForStateAsync(globex.Id, JobState.Succeeded);
-        Script.CallsOf(acmeTag).Single().TenantId.Should().Be("acme");
-        Script.CallsOf(globexTag).Single().TenantId.Should().Be("globex");
-    }
-
-    // FR-019: the rule for running jobs is not per tenant: a key excludes across the tenants of one database, as
-    // [Exclusive] does.
-    [Fact]
-    public async Task Spec0068_FR019_ARunningKey_ExcludesAcrossTheTenantsOfOneDatabase() {
-        var host = await TenantHostAsync();
-        await host.StartWorkerAsync();
-        var key = Tag();
-        var tag = Tag();
-        Script.On(tag, async call => {
-            await Script.GateAsync(tag, call.Token);
-            return Result.Success();
-        });
-        var acme = await EnqueueInAsync(host, "acme", new KeyedJob(tag, key));
-        await host.WaitForStateAsync(acme.Id, JobState.Running);
-        var globex = await EnqueueInAsync(host, "globex", new KeyedJob(Tag(), key));
-
-        var polls = host.Worker.Polls;
-        await Wait.UntilAsync(() => host.Worker.Polls > polls + 5);
-        (await host.GetAsync(globex.Id)).State.Should().Be(JobState.Waiting);
-
-        Script.Release(tag);
-        await host.WaitForStateAsync(globex.Id, JobState.Succeeded);
-    }
 }
 
 /// <summary>Running on PostgreSQL. Skips when Docker is unavailable.</summary>

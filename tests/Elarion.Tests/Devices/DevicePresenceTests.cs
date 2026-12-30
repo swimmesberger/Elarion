@@ -630,13 +630,14 @@ internal sealed class PublishedEvents {
         services.AddScoped<IIntegrationEventBus, Bus>();
     }
 
-    private sealed class Bus(PublishedEvents published, ITenantContext tenant, ISqlSession session) : IIntegrationEventBus {
+    private sealed class Bus(PublishedEvents published, IServiceProvider services, ISqlSession session) : IIntegrationEventBus {
         public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
             where TEvent : IIntegrationEvent {
             session.CurrentTransaction.Should().NotBeNull("an event is published in a unit of work");
             if (published.Failing) throw new InvalidOperationException("The bus is not there.");
-            // As the buses do: an event of the system scope belongs to no tenant.
-            published._events.Enqueue((tenant.IsSystemScope ? null : tenant.TenantId, @event));
+            // As the buses do: an event of the application's own store belongs to no tenant.
+            var tenant = services.GetService<ITenantContext>() is { IsOwnStore: false } context ? context.TenantId : null;
+            published._events.Enqueue((tenant, @event));
             return ValueTask.CompletedTask;
         }
     }

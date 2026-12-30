@@ -340,23 +340,6 @@ public sealed class DurableAlarmTests(PostgreSqlJobStoreFixture fixture)
         (await AlarmAtAsync(host, key)).Should().Be(Start.AddMinutes(130));
     }
 
-    [Fact]
-    public async Task Spec0074_FR005_FR024_EqualKeysInTwoTenants_HaveAnAlarmEach_ThatRunsInItsTenant() {
-        var host = await ObjectHostAsync(tenants: true);
-        var key = Guid.NewGuid();
-        await OnScopeAsync(host, scope => PairingOf(scope, key).StartAsync("a", TimeSpan.FromMinutes(10), Ct).AsTask(),
-            tenant: "acme");
-        await OnScopeAsync(host, scope => PairingOf(scope, key).StartAsync("g", TimeSpan.FromMinutes(10), Ct).AsTask(),
-            tenant: "globex");
-
-        (await AlarmMessagesAsync(host, Pairing.Name)).Should().Be(2);
-        Clock.Advance(TimeSpan.FromMinutes(10));
-        await DrainAsync(host);
-
-        Probe(host).Calls.Select(static call => (call.Tenant, call.State!.Code)).Should()
-            .BeEquivalentTo([("acme", "a"), ("globex", "g")]);
-    }
-
     private static AlarmProbe Probe(JobTestHost host) {
         return host.Services.GetRequiredService<AlarmProbe>();
     }

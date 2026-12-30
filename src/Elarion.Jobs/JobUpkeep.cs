@@ -100,7 +100,7 @@ internal sealed class JobUpkeep : BackgroundService {
         // Spec 0069, FR-005: a schedule whose configured value the build would have rejected stops the start.
         _schedules.Validate();
         // Spec 0070, FR-009: the tables of the application's own store come with the migration stream AddElarionJobs
-        // registers when the host keeps a store per tenant; a host that registered the jobs before the stores has none.
+        // registers when the host keeps several stores; a host that registered the jobs before the stores has none.
         if (_own is { IsEmpty: false } && !_ownTables)
             throw new InvalidOperationException(JobStores.OwnTablesMissing(
                 $"The job worker cannot start: the jobs {string.Join(", ", _own.Jobs.Select(static job => $"'{job.Name}'"))} "
@@ -135,7 +135,7 @@ internal sealed class JobUpkeep : BackgroundService {
         }
     }
 
-    // The tenants' stores or the one database, and the application's own store when a job is kept there.
+    // Each store or the one database, and the application's own store when a job is kept there.
     private async Task EveryKindAsync(Func<IServiceScopeFactory, CancellationToken, Task> work, string what, CancellationToken ct) {
         if (!_kind.IsEmpty) await EveryStore.RunAsync(_storeLoop, _scopes, work, _logger, what, ct).ConfigureAwait(false);
         if (_own is { IsEmpty: false }) await work(_storeLoop!.OwnStore, ct).ConfigureAwait(false);
@@ -164,7 +164,7 @@ internal sealed class JobUpkeep : BackgroundService {
         if (current.Length == 0) return [];
 
         var now = _time.GetUtcNow();
-        await using var store = JobStores.Open(scope.ServiceProvider, own, noTenant: true);
+        await using var store = JobStores.Open(scope.ServiceProvider, own);
         var known = _stores.GetOrAdd(store.Key, static _ => new StoreSchedules());
         var fresh = known.Rows is null;
         known.Rows ??= await ReadAsync(store, ct).ConfigureAwait(false);
@@ -180,7 +180,7 @@ internal sealed class JobUpkeep : BackgroundService {
             var name = decision.Schedule.Job.Name;
             try {
                 await using var step = scopes.CreateAsyncScope();
-                await using var on = JobStores.Open(step.ServiceProvider, own, noTenant: true);
+                await using var on = JobStores.Open(step.ServiceProvider, own);
                 await using var unit = await on.Services.GetRequiredService<IUnitOfWork>().BeginAsync(StepUnit, ct).ConfigureAwait(false);
                 if (await ScheduleStep.RunAsync(on, decision.Schedule, Knows, now, ct).ConfigureAwait(false) is not { } done) {
                     overtaken = true;
@@ -236,7 +236,7 @@ internal sealed class JobUpkeep : BackgroundService {
         string[] shortLived = [JobStates.Succeeded, JobStates.Cancelled, JobStates.Superseded];
         string[] longLived = [JobStates.Failed, JobStates.Interrupted];
         await using var scope = scopes.CreateAsyncScope();
-        await using var store = JobStores.Open(scope.ServiceProvider, JobStores.ReadsOwnStore(scope.ServiceProvider), noTenant: true);
+        await using var store = JobStores.Open(scope.ServiceProvider, JobStores.ReadsOwnStore(scope.ServiceProvider));
         var purged = 0;
         int deleted;
         do {

@@ -204,7 +204,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
             var enqueue = async () => await scope.ServiceProvider.GetRequiredService<IJobs>()
                 .EnqueueAsync(new NoTransactionJob(Tag()), Ct);
             (await enqueue.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-                .Contain("'test.no-transaction'").And.Contain("without a tenant");
+                .Contain("'test.no-transaction'").And.Contain("none of the host's stores");
         }
     }
 
@@ -621,7 +621,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
     }
 
     private const string OwnTablesMissing =
-        "The application's own store has no job tables: the job store adds them when the host keeps a store per tenant, "
+        "The application's own store has no job tables: the job store adds them when the host keeps several stores, "
         + "and it was added before the stores. Add the stores first";
 
     private static QueueWorker Worker(TenantHost host) {
@@ -728,30 +728,6 @@ public sealed class SqliteJobAcrossTenantsTests(SqliteMigrationsFixture fixture)
 /// </summary>
 public abstract class JobAcrossTenantsOneDatabaseTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     [Fact]
-    public async Task Spec0070_FR001_WithTenantLabelsOnOneDatabase_AJobAcrossTenantsEnqueuedInATenant_RunsInNoTenant() {
-        var host = await HostAsync(configure: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            TestJobs.AddAcross(services);
-        });
-        var tag = Tag();
-        Script.On(tag, static _ => Task.FromResult(Result.Success()));
-
-        var job = await EnqueueInAsync(host, "acme", new AcrossJob(tag));
-        var plain = await EnqueueInAsync(host, "acme", new NoTransactionJob(tag + "-plain"));
-        Script.On(tag + "-plain", static _ => Task.FromResult(Result.Success()));
-        await host.StartWorkerAsync();
-
-        await host.WaitForStateAsync(job.Id, JobState.Succeeded);
-        await host.WaitForStateAsync(plain.Id, JobState.Succeeded);
-        Script.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().BeNull();
-        Script.CallsOf(tag + "-plain").Should().ContainSingle().Which.TenantId.Should().Be("acme");
-        // Stored without a label: a call in the tenant does not see it (spec 0068, FR-051), one in no tenant does.
-        (await CallAsAsync(host, "acme", jobs => jobs.GetAsync(job.Id, Ct).AsTask())).Should().BeNull();
-        (await CallAsAsync(host, "", jobs => jobs.GetAsync(job.Id, Ct).AsTask())).Should().NotBeNull();
-    }
-
-    [Fact]
     public async Task Spec0070_FR001_WithoutTenancy_AJobAcrossTenants_RunsAsAnyOther() {
         var host = await RunningHostAsync(configure: static services => TestJobs.AddAcross(services));
         var tag = Tag();
@@ -796,9 +772,7 @@ public sealed class JobContractsNameNoTenantTests {
             .Distinct()
             .ToList();
 
-        // What the operator module names (spec 0082, FR-047): the permission, the generated names of it and of its set, and the
-        // refusal without it. Nobody who writes, enqueues or schedules a job meets them.
-        named.Should().BeEquivalentTo("JobsModule.AllTenants", "Jobs.AllTenants", "JobsErrors.TenantRequired");
+        named.Should().BeEmpty();
     }
 
     [Fact]

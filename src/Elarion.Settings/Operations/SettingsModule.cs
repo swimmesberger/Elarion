@@ -11,9 +11,8 @@ namespace Elarion.Settings.Operations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The operations work on the global scope: the values of the whole application, or under a store per tenant those of the
-/// caller's tenant. On a database that tenants share, a caller in a tenant is refused also the list, because the values are
-/// not that tenant's.
+/// The operations work on the global scope: the values of the whole application, or, where the host keeps several stores, those of the
+/// store the call is in. A call in none of them is refused.
 /// </para>
 /// <para>
 /// A secret's value is in no answer and in no record. A setting the deployment pins, and one its module keeps to itself
@@ -72,14 +71,14 @@ public static class SettingsErrors {
     public const string NotEditable = "settings.not_editable";
 
     /// <summary>
-    /// A call in a tenant on a host whose tenants share the settings: the values are those of every tenant. The caller repeats
-    /// the call in no tenant or in the system scope.
+    /// A call in one of several stores on a host that keeps the settings in memory: the values are those of every store. The caller
+    /// repeats the call in the application's own store.
     /// </summary>
     public const string ApplicationWide = "settings.application_wide";
 
     /// <summary>
-    /// A call in no tenant or in the system scope on a host that keeps a store per tenant: the settings are in the tenants'
-    /// stores, and the caller repeats the call in the tenant.
+    /// The host keeps several stores, and the call is in none that has settings. The caller repeats it in the store whose settings it is
+    /// about.
     /// </summary>
-    public const string TenantRequired = "settings.tenant_required";
+    public const string StoreRequired = "settings.store_required";
 }

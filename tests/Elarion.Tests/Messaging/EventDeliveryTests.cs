@@ -282,27 +282,23 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     }
 
     [Fact]
-    public async Task Spec0127_FR008_ADelivery_RunsInTheTenantOfThePublish_AndContinuesItsTrace() {
+    public async Task Spec0127_FR008_ADelivery_ContinuesTheTraceOfItsPublish() {
         using var listener = new ActivityListener {
             ShouldListenTo = static _ => true, Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData
         };
         ActivitySource.AddActivityListener(listener);
-        await using var node = await fixture.StartAsync(start: false, services: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        ConcurrentDictionary<string, (string? Tenant, string? Trace)> seen = new();
+        await using var node = await fixture.StartAsync(start: false);
+        ConcurrentDictionary<string, string?> seen = new();
         node.Script.Behavior = call => {
-            seen[call.Event.Tag] = (call.Services.GetRequiredService<ITenantContext>().TenantId, Activity.Current?.TraceId.ToHexString());
+            seen[call.Event.Tag] = Activity.Current?.TraceId.ToHexString();
             return Task.FromResult(Result.Success());
         };
-        Dictionary<string, (string?, string?)> published = [];
-        foreach (var (tag, tenant) in new[] { ("a", "acme"), ("b", null), ("c", "globex"), ("d", "acme") }) {
+        Dictionary<string, string?> published = [];
+        foreach (var tag in new[] { "a", "b", "c", "d" }) {
             using var publish = new Activity("publish").SetIdFormat(ActivityIdFormat.W3C).Start();
             await using var scope = node.Host.CreateScope();
-            using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
             await scope.Get<IIntegrationEventBus>().PublishAsync(new OrderPaid(tag), Ct);
-            published[tag] = (tenant, publish.TraceId.ToHexString());
+            published[tag] = publish.TraceId.ToHexString();
         }
 
         // One reader sends them on together, and each still belongs to its own publish.

@@ -96,7 +96,7 @@ internal sealed class QueueHints(QueueWakeUp wakeUp, IOptionsMonitor<QueuesOptio
 
     private sealed class Listener(QueueWorker worker, QueueWakeUp wakeUp) : INodeHintListener {
         public void Received(string name) {
-            // A tenant's id has no slash, and a queue's name may have one.
+            // The key of a store has no slash, and a queue's name may have one.
             var slash = name.IndexOf('/', StringComparison.Ordinal);
             if (slash >= 0 && worker.CanStart(name[(slash + 1)..], null)) wakeUp.Signal(name[..slash]);
         }

@@ -1,3 +1,4 @@
+using Elarion.Tests.Infrastructure;
 using System.Reflection;
 using System.Text.Json;
 using Elarion.Abstractions;
@@ -35,8 +36,6 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
     /// <summary>May look at webhooks only.</summary>
     private const string Viewer = "viewer";
 
-    /// <summary>The office of the whole application: may do what <see cref="Office"/> may, for every tenant and from none.</summary>
-    private const string Application = "application";
 
     // FR-009: what lets an event out asks for the permissions of the event, and what keeps it in does not.
     private static readonly string[] LetsOut = [
@@ -63,9 +62,8 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
 
         // A new operation fails here until somebody says which of the three it is.
         Assert.Equal(Reads.Concat(LetsOut).Concat(KeepsIn).Order(), operations.Select(static found => found.Operation!.Name).Order());
-        Assert.Equal(Reads.Concat(LetsOut).Concat(KeepsIn).Append("webhooks.allTenants").Order(),
+        Assert.Equal(Reads.Concat(LetsOut).Concat(KeepsIn).Order(),
             module.Permissions.Select(static entry => entry.Permission).Order());
-        Assert.Equal([WebhooksModule.AllTenants], module.PermissionSets.Single(static set => set.Id == WebhookSets.AllTenants).Permissions);
         Assert.Equal(Reads.Order(), module.PermissionSets.Single(static set => set.Id == WebhookSets.Read).Permissions.Order());
         Assert.Equal(14, module.PermissionSets.Single(static set => set.Id == WebhookSets.Operate).Permissions.Count);
         foreach (var (type, operation) in operations) {
@@ -376,80 +374,11 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
     }
 
     [Fact]
-    public async Task Spec0159_FR035_ACallerInATenant_ReachesNothingOfAnotherOne_AndAnOperatorInNoneSendsAnEventInItsTenant() {
-        await using var test = await ComposeAsync(static services => services.AddElarionTenantScoping());
-        var id = (await OkAsync<CreateWebhookEndpoint, WebhookEndpointSecret>(test, New(), tenant: "acme")).Endpoint.Id;
-        await test.InScopeAsync(async services => {
-            services.GetRequiredService<ITenantContext>().Scope("acme");
-            await services.GetRequiredService<IWebhookPublisher>().PublishAsync(WebhookTestHost.Paid(), Ct);
-        });
-        await test.RunAsync();
-        var delivery = Assert.Single(await test.DeliveriesAsync(id)).Id;
-
-        const string other = "globex";
-        string?[] codes = [
-            (await CallAsync<GetWebhookEndpoint, WebhookEndpointSummary>(test, new GetWebhookEndpoint { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<UpdateWebhookEndpoint, WebhookEndpointSummary>(test, Change(id, "https://globex.example/", "invoice.paid"), tenant: other)).Error.Code,
-            (await CallAsync<EnableWebhookEndpoint, WebhookEndpointSummary>(test, new EnableWebhookEndpoint { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<DisableWebhookEndpoint, WebhookEndpointSummary>(test, new DisableWebhookEndpoint { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<DeleteWebhookEndpoint, Unit>(test, new DeleteWebhookEndpoint { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<RotateWebhookSecret, WebhookEndpointSecret>(test, new RotateWebhookSecret { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<TestWebhookEndpoint, WebhookTestResult>(test, new TestWebhookEndpoint { Id = id }, tenant: other)).Error.Code,
-            (await CallAsync<ReplayWebhookEndpoint, ReplayedWebhookEndpoint>(test, new ReplayWebhookEndpoint { Id = id, Since = test.Now }, tenant: other)).Error.Code
-        ];
-        Assert.All(codes, static code => Assert.Equal(WebhookErrorCodes.EndpointNotFound, code));
-        Assert.Equal(WebhookErrorCodes.DeliveryNotFound, (await CallAsync<GetWebhookDelivery, WebhookDeliveryDetails>(test,
-            new GetWebhookDelivery { Id = delivery }, tenant: other)).Error.Code);
-        Assert.Equal(WebhookErrorCodes.DeliveryNotFound, (await CallAsync<ReplayWebhookDelivery, ReplayedWebhookDelivery>(test,
-            new ReplayWebhookDelivery { Id = delivery }, tenant: other)).Error.Code);
-        Assert.Empty((await OkAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), tenant: other)).Items);
-        Assert.Empty((await OkAsync<ListWebhookDeliveries, WebhookDeliveryPage>(test, new ListWebhookDeliveries(), tenant: other)).Items);
-
-        Assert.Single((await OkAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), Application)).Items);
-        Assert.True((await OkAsync<ReplayWebhookDelivery, ReplayedWebhookDelivery>(test, new ReplayWebhookDelivery { Id = delivery }, Application)).WasStarted);
-        Assert.Equal(1, await test.CountAsync("SELECT count(*) FROM elarion_queue_messages WHERE tenant_id = 'acme'"));
-        await test.RunAsync();
-        Assert.Equal(2, test.Servers.All.Count);
-    }
-
-    [Fact]
-    public async Task Spec0159_FR035_InNoTenant_EveryOperationButTheListOfEventTypes_AsksForThePermissionForAllTenants() {
-        await using var test = await ComposeAsync(static services => services.AddElarionTenantScoping());
+    public async Task Spec0159_FR035_InNoneOfTheStores_EveryOperationButTheListOfEventTypes_IsRefused() {
+        await using var test = await ComposeAsync(static services => services.AddTestStores());
         await using var scope = test.Host.CreateScope();
-        Assert.Equal(OperationsInNoTenant.Of(typeof(WebhooksModule)).Where(static name => name != WebhooksModule.ListEventTypes),
-            await OperationsInNoTenant.RefusedAsync(scope.Services, typeof(WebhooksModule), WebhookErrorCodes.TenantRequired, Ct));
-    }
-
-    [Fact]
-    public async Task Spec0159_FR035_ASignInThatNamesNoTenantOrTwo_ReachesNoEndpoint_AndCreatesNone() {
-        await using var test = await ComposeAsync(static services => services.AddElarionTenantScoping());
-        var acme = (await OkAsync<CreateWebhookEndpoint, WebhookEndpointSecret>(test, New(), claims: ["acme"])).Endpoint.Id;
-        foreach (var claims in new string[][] { [], ["acme", "globex"] }) {
-            AppError[] refused = [
-                (await CallAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), Viewer, claims: claims)).Error,
-                (await CallAsync<CreateWebhookEndpoint, WebhookEndpointSecret>(test, New(), claims: claims)).Error,
-                (await CallAsync<DeleteWebhookEndpoint, Unit>(test, new DeleteWebhookEndpoint { Id = acme }, claims: claims)).Error,
-                (await CallAsync<ListWebhookDeliveries, WebhookDeliveryPage>(test, new ListWebhookDeliveries(), claims: claims)).Error
-            ];
-            Assert.All(refused, static error => Assert.Equal((ErrorKind.Forbidden, WebhookErrorCodes.TenantRequired), (error.Kind, error.Code)));
-            Assert.NotEmpty((await OkAsync<ListWebhookEventTypes, WebhookEventTypeList>(test, new ListWebhookEventTypes(), claims: claims)).Items);
-        }
-
-        Assert.Equal(1, await test.CountAsync("SELECT count(*) FROM elarion_webhook_endpoints"));
-        // In a tenant the permission changes nothing; in none it reaches every tenant's, and one that is no tenant's.
-        Assert.Empty((await OkAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), Application, claims: ["globex"])).Items);
-        await OkAsync<CreateWebhookEndpoint, WebhookEndpointSecret>(test, New("https://application.example/hook"), Application);
-        Assert.Equal(1, await test.CountAsync("SELECT count(*) FROM elarion_webhook_endpoints WHERE tenant_id IS NULL"));
-        Assert.Equal(2, (await OkAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), Application)).Items.Count);
-        await OkAsync<DeleteWebhookEndpoint, Unit>(test, new DeleteWebhookEndpoint { Id = acme }, Application);
-    }
-
-    [Fact]
-    public async Task Spec0159_FR035_AHostWithoutTenants_AsksNobodyForThePermission() {
-        await using var test = await ComposeAsync();
-        var id = (await OkAsync<CreateWebhookEndpoint, WebhookEndpointSecret>(test, New())).Endpoint.Id;
-        Assert.Single((await OkAsync<ListWebhookEndpoints, WebhookEndpointPage>(test, new ListWebhookEndpoints(), Viewer)).Items);
-        await OkAsync<DeleteWebhookEndpoint, Unit>(test, new DeleteWebhookEndpoint { Id = id });
+        Assert.Equal(OperationsInNoStore.Of(typeof(WebhooksModule)).Where(static name => name != WebhooksModule.ListEventTypes),
+            await OperationsInNoStore.RefusedAsync(scope.Services, typeof(WebhooksModule), WebhookErrorCodes.StoreRequired, Ct));
     }
 
     private static CreateWebhookEndpoint New(string url = "https://acme.example/hook", params string[] types) {
@@ -464,8 +393,7 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
         return WebhookTestHost.StartAsync(fixture, added => {
             WebhooksModuleElarionModuleServices.ConfigureDefaultServices(added);
             added.AddElarionAuthorization(static grants => grants
-                .Grant(Office, WebhookSets.Operate).Grant(Office, "invoices.read").Grant(Technician, WebhookSets.Operate).Grant(Viewer, WebhookSets.Read)
-                .Grant(Application, WebhookSets.Operate, WebhookSets.AllTenants, "invoices.read"));
+                .Grant(Office, WebhookSets.Operate).Grant(Office, "invoices.read").Grant(Technician, WebhookSets.Operate).Grant(Viewer, WebhookSets.Read));
             added.AddScoped<Caller>();
             added.AddScoped<ICurrentUser>(static provider => provider.GetRequiredService<Caller>().User);
             added.AddSingleton<IAuditTrail>(_trail);
@@ -477,20 +405,15 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
         return JsonSerializer.Serialize(value, test.Host.Services.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<T>());
     }
 
-    private static async Task<TResponse> OkAsync<TRequest, TResponse>(WebhookTestHost test, TRequest request, string role = Office, string? tenant = null,
-        params string[] claims) {
-        var result = await CallAsync<TRequest, TResponse>(test, request, role, tenant, claims);
+    private static async Task<TResponse> OkAsync<TRequest, TResponse>(WebhookTestHost test, TRequest request, string role = Office) {
+        var result = await CallAsync<TRequest, TResponse>(test, request, role);
         Assert.True(result.IsSuccess, result.IsSuccess ? null : $"{result.Error.Code}: {result.Error.Message}");
         return result.Value;
     }
 
-    private static Task<Result<TResponse>> CallAsync<TRequest, TResponse>(WebhookTestHost test, TRequest request, string role = Office,
-        string? tenant = null, params string[] claims) {
+    private static Task<Result<TResponse>> CallAsync<TRequest, TResponse>(WebhookTestHost test, TRequest request, string role = Office) {
         return test.InScopeAsync(async services => {
-            var caller = services.GetRequiredService<Caller>();
-            caller.Role = role;
-            caller.Tenants = claims;
-            using var entered = tenant is null ? null : services.GetRequiredService<ITenantContext>().Scope(tenant);
+            services.GetRequiredService<Caller>().Role = role;
             return await services.GetRequiredService<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
         });
     }
@@ -498,11 +421,8 @@ public sealed class WebhookOperationTests(WebhookFixture fixture) : IClassFixtur
     private sealed class Caller(IPermissionGrants grants) {
         public string Role { get; set; } = Office;
 
-        /// <summary>The tenants the sign-in names.</summary>
-        public IReadOnlyList<string> Tenants { get; set; } = [];
-
         public ICurrentUser User => new FakeCurrentUser {
-            UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants, Claims = [.. Tenants.Select(static tenant => ("tenant", tenant))]
+            UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants
         };
     }
 }

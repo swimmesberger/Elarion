@@ -104,21 +104,6 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0069_FR024_OnOneDatabase_AScheduleRunsOnce_InNoTenant() {
-        var host = await HostAsync(configure: AddClockAnd(services => {
-            services.AddSingleton<Elarion.Abstractions.MultiTenancy.ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            AddScheduled<ScheduledJob>(services, Name, Every("1h"));
-        }));
-        await StepAsync(host);
-        await DrainAsync(host);
-
-        Script.CallsOf(ScheduledJob.Scheduled).Should().ContainSingle().Which.TenantId.Should().BeNull();
-        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE tenant_id IS NULL AND schedule_name = {Name}"))
-            .Should().Be(1);
-    }
-
-    [Fact]
     public async Task Spec0069_FR008_FR016_TimesMissedWhileNoNodeRan_LeadToOneRun_PlannedForTheLast() {
         var host = await ScheduledHostAsync(Cron("*/5 * * * *"));
         await StepAsync(host);

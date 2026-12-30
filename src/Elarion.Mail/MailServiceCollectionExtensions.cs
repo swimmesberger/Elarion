@@ -105,6 +105,7 @@ public static class MailServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, MailMigrations.Stream);
         services.AddCodeMigration<MailTablesMigration>();
+        services.AddCodeMigration<MailsWithoutTenantMigration>();
         return services;
     }
 

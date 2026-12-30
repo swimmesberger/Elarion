@@ -22,8 +22,6 @@ internal sealed partial record JobChangeRow {
 
     public required int Attempts { get; init; }
 
-    public string? TenantId { get; init; }
-
     public Guid? ParentId { get; init; }
 
     public string? ParentResource { get; init; }

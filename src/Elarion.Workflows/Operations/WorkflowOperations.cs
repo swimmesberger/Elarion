@@ -10,7 +10,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Previews;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Workflows;
-using Elarion.AmbientTenant;
+using Elarion.StoreDoors;
 using Elarion.Paging;
 using Elarion.StoredErrorJson;
 
@@ -18,7 +18,7 @@ namespace Elarion.Workflows.Operations;
 
 /// <summary>The error codes of the operations on workflow runs (spec 0083, FR-042 to FR-044).</summary>
 public static class WorkflowOperationErrors {
-    /// <summary>No run has the id, or, called in a tenant, the run is one of another tenant or of none.</summary>
+    /// <summary>No run of the store has the id.</summary>
     public const string NotFound = "workflows.not_found";
 
     /// <summary>A cursor that this list did not answer.</summary>
@@ -31,11 +31,10 @@ public static class WorkflowOperationErrors {
     public const string InvalidRequest = "workflows.invalid_request";
 
     /// <summary>
-    /// The host has tenants, the call is in none, and the caller does not hold <see cref="WorkflowsModule.AllTenants"/>, with
-    /// which a person reaches the runs of every tenant. On a host that keeps a store per tenant also with it, and in the system
-    /// scope: the runs are in the tenants' stores. The caller repeats the call in the tenant.
+    /// The host keeps several stores, and the call is in none of them, or in the application's own, which has no runs. Repeat it in the
+    /// store of the run.
     /// </summary>
-    public const string TenantRequired = "workflows.tenant_required";
+    public const string StoreRequired = "workflows.store_required";
 
     /// <summary>The run has no record of the name a retry from a step names.</summary>
     public const string StepNotFound = "workflows.step_not_found";
@@ -73,18 +72,14 @@ public static class WorkflowOperationErrors {
     /// <summary>The value does not read as the signal's type, or is too large.</summary>
     public const string SignalUnreadable = "workflows.signal_unreadable";
 
-    // The operations' answers to a call that names a run the caller does not see, and to one in no tenant: where the runs are
-    // in the tenants' stores nobody has any there, and elsewhere it takes the permission for all tenants (spec 0165, FR-029).
+    // The operations' answers to a call that names a run the caller does not see, and to one in no store that has runs
+    // (spec 0165, FR-029).
     internal static AppError RunNotFound(Guid runId) {
         return AppError.NotFound($"No workflow run has the id {runId}.", NotFound);
     }
 
-    internal static AppError? OutsideTenant(IServiceProvider services) {
-        return WorkflowRunStore.IsOutsideTenant(services)
-            ? AppError.Forbidden(
-                "The workflow runs are kept in the tenants' stores, and the call is in no tenant or in the system scope, "
-                + "where the host keeps a store per tenant. Repeat it in the tenant of the run.", TenantRequired)
-            : NoTenantCaller.Refuse(services, WorkflowsModule.AllTenants, "see or change the workflow runs of all tenants", TenantRequired);
+    internal static AppError? OutsideStore(IServiceProvider services) {
+        return StoreDoor.RefuseOwnStoreToo(services, "workflow runs", StoreRequired);
     }
 }
 
@@ -260,12 +255,6 @@ public sealed record WorkflowRunSummary {
 
     /// <summary>The run's key.</summary>
     public required string Key { get; init; }
-
-    /// <summary>
-    /// The tenant the run was started in, for a caller in none; <see langword="null"/> for a run of no tenant, and for a caller
-    /// in a tenant, who sees its runs alone.
-    /// </summary>
-    public string? TenantId { get; init; }
 
     /// <summary>Where the run stands; <see cref="WorkflowRunState.Stalled"/> for an open run whose steps no longer fit the code.</summary>
     public required WorkflowRunState State { get; init; }
@@ -569,22 +558,21 @@ public sealed record SignalledRun {
 [Description("Lists the workflow runs that match a filter (workflow, state including stalled, key, in trouble, start and end time, trace), newest first, a page at a time, with what each waits for or fails at.")]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider services)
     : IHandler<ListRuns, Result<WorkflowRunPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<WorkflowRunPage>> HandleAsync(ListRuns query, CancellationToken ct) {
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
         if (query.Filter?.Refusal() is { } refused) return refused;
 
         try {
             var (page, waiting, inTrouble) = await runs.ListAsync(query.Filter, query, WorkflowsModule.MaxPageSize, ct)
                 .ConfigureAwait(false);
-            var showsTenant = TenantLabel.Read(services) is null;
             var items = new WorkflowRunSummary[page.Items.Count];
             for (var i = 0; i < items.Length; i++)
                 items[i] = WorkflowRunViews.Summary(page.Items[i], waiting.GetValueOrDefault(page.Items[i].Id),
-                    inTrouble.GetValueOrDefault(page.Items[i].Id), showsTenant);
+                    inTrouble.GetValueOrDefault(page.Items[i].Id));
 
             return new WorkflowRunPage {
                 Items = items, StartCursor = page.StartCursor, EndCursor = page.EndCursor, HasNext = page.HasNext,
@@ -605,12 +593,12 @@ internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider 
 [Operation(WorkflowsModule.GetRun, Transports = WorkflowsModule.Transports)]
 [Description("Reads one workflow run by its id from the stored rows: its state, input, what it waits for and until when, its error, its stall, its steps in order with their states, times, answers, errors and jobs, and the signals it keeps.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider services)
     : IHandler<GetRun, Result<WorkflowRunDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<WorkflowRunDetails>> HandleAsync(GetRun query, CancellationToken ct) {
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
         if (await runs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return WorkflowOperationErrors.RunNotFound(query.Id);
 
@@ -618,7 +606,7 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
         var open = WorkflowRunStates.IsOpen(run.State);
         var waiting = open ? found.Records.LastOrDefault(static r => r.State == WorkflowStepStates.Waiting) : null;
         return new WorkflowRunDetails {
-            Run = WorkflowRunViews.Summary(run, waiting, found.Attempts, TenantLabel.Read(services) is null),
+            Run = WorkflowRunViews.Summary(run, waiting, found.Attempts),
             DueAt = found.DueAt,
             Input = WorkflowRunViews.Json(found.Input),
             TraceId = WorkflowTraces.IdOf(run.TraceParent),
@@ -642,14 +630,14 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
 [Operation(WorkflowsModule.CancelRun, Transports = WorkflowsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one workflow run, with or without the undos of its recorded steps, and answers the outcome.")]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class CancelRunHandler(IWorkflows workflows, IAuditScope audit, IServiceProvider services)
     : IHandler<CancelRun, Result<CancelledRun>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledRun>> HandleAsync(CancelRun command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
         audit.AddDetail("undo", command.Undo ? "true" : "false");
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
 
         var outcome = await workflows.CancelAsync(command.Id, command.Undo, ct).ConfigureAwait(false);
         audit.AddDetail("outcome", outcome.ToString());
@@ -671,13 +659,13 @@ internal sealed class CancelRunHandler(IWorkflows workflows, IAuditScope audit, 
 [ProducesError(WorkflowOperationErrors.NewerRun, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepJobOpen, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepUndone, ErrorKind.Conflict)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class RetryRunHandler(WorkflowRunRepairs repairs, IAuditScope audit, IServiceProvider services)
     : IHandler<RetryRun, Result<RepairedRun>> {
     /// <inheritdoc />
     public async ValueTask<Result<RepairedRun>> HandleAsync(RetryRun command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
 
         var repaired = await repairs.RetryAsync(command.Id, ct).ConfigureAwait(false);
         return WorkflowRunViews.Repaired(repaired, audit);
@@ -699,14 +687,14 @@ internal sealed class RetryRunHandler(WorkflowRunRepairs repairs, IAuditScope au
 [ProducesError(WorkflowOperationErrors.NewerRun, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepJobOpen, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepUndone, ErrorKind.Conflict)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class RetryRunFromHandler(WorkflowRunRepairs repairs, IAuditScope audit, IServiceProvider services)
     : IHandler<RetryRunFrom, Result<RepairedRun>> {
     /// <inheritdoc />
     public async ValueTask<Result<RepairedRun>> HandleAsync(RetryRunFrom command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
         audit.AddDetail("step", command.Step);
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
 
         var repaired = await repairs.RetryFromAsync(command.Id, command.Step, ct).ConfigureAwait(false);
         return WorkflowRunViews.Repaired(repaired, audit);
@@ -726,13 +714,13 @@ internal sealed class RetryRunFromHandler(WorkflowRunRepairs repairs, IAuditScop
 [ProducesError(WorkflowOperationErrors.Advancing, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepJobOpen, ErrorKind.Conflict)]
 [ProducesError(WorkflowOperationErrors.StepUndone, ErrorKind.Conflict)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class AcceptRunChangeHandler(WorkflowRunRepairs repairs, IAuditScope audit, IServiceProvider services)
     : IHandler<AcceptRunChange, Result<RepairedRun>> {
     /// <inheritdoc />
     public async ValueTask<Result<RepairedRun>> HandleAsync(AcceptRunChange command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
 
         var repaired = await repairs.AcceptChangeAsync(command.Id, ct).ConfigureAwait(false);
         return WorkflowRunViews.Repaired(repaired, audit);
@@ -750,7 +738,7 @@ internal sealed class AcceptRunChangeHandler(WorkflowRunRepairs repairs, IAuditS
 [ProducesError(WorkflowOperationErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.SignalNotFound, ErrorKind.NotFound)]
 [ProducesError(WorkflowOperationErrors.SignalUnreadable, ErrorKind.Validation)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class SignalRunHandler(
     SqlWorkflows workflows,
     WorkflowRunBrowser runs,
@@ -764,7 +752,7 @@ internal sealed class SignalRunHandler(
         if (command.Workflow is not null) audit.AddDetail("workflow", command.Workflow);
         if (command.Key is not null) audit.AddDetail("key", command.Key);
         audit.AddDetail("signal", command.Signal);
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
 
         if (command.Id is null == (command.Workflow is null && command.Key is null)
             || (command.Id is null && (command.Workflow is null || command.Key is null)))
@@ -848,14 +836,12 @@ internal sealed class SignalRunHandler(
 
 // What the operations show of a run's rows.
 internal static class WorkflowRunViews {
-    public static WorkflowRunSummary Summary(WorkflowRunListRow run, WorkflowStepRow? waiting, WorkflowRunAttempts? attempts,
-        bool showsTenant) {
+    public static WorkflowRunSummary Summary(WorkflowRunListRow run, WorkflowStepRow? waiting, WorkflowRunAttempts? attempts) {
         var open = WorkflowRunStates.IsOpen(run.State);
         return new WorkflowRunSummary {
             Id = run.Id,
             Workflow = run.Workflow,
             Key = run.RunKey,
-            TenantId = showsTenant && run.TenantId.Length > 0 ? run.TenantId : null,
             State = run.IsStalled ? WorkflowRunState.Stalled : WorkflowRunStates.Of(run.State),
             Advances = run.Advances,
             StartedAt = run.StartedOnUtc,

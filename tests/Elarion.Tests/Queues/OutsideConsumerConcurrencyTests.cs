@@ -186,34 +186,6 @@ public sealed class OutsideConsumerConcurrencyTests(QueueFixture fixture) : ICla
     }
 
     [Fact]
-    public async Task Spec0142_FR019_OnOneDatabase_ATenantTakesItsOwn_AndALayerNamesTheTenantInTheSystemScope() {
-        await using var test = await fixture.StartAsync(start: false, services: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        await using (var scope = test.Host.CreateScope()) {
-            var tenant = scope.Get<ITenantContext>();
-            var store = scope.Get<IQueueStore>();
-            using (tenant.SystemScope()) await store.EnqueueAsync(Label("acme"), Ct);
-            using (tenant.Scope("beta")) {
-                await store.EnqueueAsync(Label(null), Ct);
-                await Assert.ThrowsAsync<ArgumentException>(async () => await store.EnqueueAsync(Label("acme"), Ct));
-            }
-        }
-
-        foreach (var name in new[] { "acme", "beta", "gamma" }) {
-            await using var scope = test.Host.CreateScope();
-            using var inTenant = scope.Get<ITenantContext>().Scope(name);
-            var labels = scope.Get<IOutsideConsumer<LabelMessage>>();
-            Assert.Equal(name == "gamma" ? 0 : 1, (await labels.TakeAsync("p", new TakeOptions { Max = 5 }, Ct)).Count);
-        }
-
-        static StoredMessage Label(string? tenant) {
-            return new StoredMessage { Id = Guid.CreateVersion7(), Name = "tests.labels", Body = """{"printer":"p","number":1}""", TenantId = tenant };
-        }
-    }
-
-    [Fact]
     public async Task Spec0142_FR004_AnExpiredMessage_IsCountedWithItsOutcome_AndATakenOneAsStarted() {
         await using var test = await fixture.StartAsync(start: false);
         using var metrics = new MeterCollector(QueueTelemetry.MeterName);

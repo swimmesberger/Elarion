@@ -153,54 +153,6 @@ public abstract class WaitingJobTests(IJobStoreFixture fixture) : JobStoreTestBa
         (await host.GetAsync(running.Id)).State.Should().Be(JobState.Running);
     }
 
-    // FR-009 on one database that several tenants share: the waiting job of a key is the one of the caller's label, the
-    // job an enqueue in the same scope would keep or replace. In no tenant and in the system scope that is a job of no
-    // tenant.
-    [Theory]
-    [InlineData("acme", "acme", true)]
-    [InlineData("acme", "globex", false)]
-    [InlineData("acme", "", false)]
-    [InlineData("acme", SystemCaller, false)]
-    [InlineData(null, "acme", false)]
-    [InlineData(null, "", true)]
-    [InlineData(null, SystemCaller, true)]
-    public async Task Spec0073_FR009_FindAndCancel_SeeOnlyTheWaitingJobOfTheCallersTenant(string? owner, string caller,
-        bool sees) {
-        var host = await TenantHostAsync();
-        var orderId = Guid.CreateVersion7();
-        var deadline = owner is null
-            ? await host.EnqueueAsync(new DeadlineJob(Tag(), orderId))
-            : await EnqueueInAsync(host, owner, new DeadlineJob(Tag(), orderId));
-        var before = await RowOfAsync(host, deadline.Id);
-
-        var found = await CallAsAsync(host, caller, async jobs => await jobs.FindWaitingAsync<DeadlineJob>(orderId, Ct));
-        var outcome = await CallAsAsync(host, caller, async jobs => await jobs.CancelWaitingAsync<DeadlineJob>(orderId, Ct));
-
-        if (sees) {
-            found!.Id.Should().Be(deadline.Id);
-            outcome.Should().Be(CancelWaitingOutcome.Cancelled);
-            (await host.GetAsync(deadline.Id)).State.Should().Be(JobState.Cancelled);
-            return;
-        }
-
-        found.Should().BeNull();
-        outcome.Should().Be(CancelWaitingOutcome.NotFound);
-        (await RowOfAsync(host, deadline.Id)).Should().Be(before);
-    }
-
-    [Fact]
-    public async Task Spec0073_FR009_AJobThatRunsInAnotherTenant_IsNotAnsweredAsRunning() {
-        var host = await TenantHostAsync();
-        var orderId = Guid.CreateVersion7();
-        var deadline = await EnqueueInAsync(host, "acme", new DeadlineJob(Tag(), orderId));
-        await ClaimAsAsync(host, deadline.Id, Guid.CreateVersion7());
-
-        (await CallAsAsync(host, "globex", async jobs => await jobs.CancelWaitingAsync<DeadlineJob>(orderId, Ct)))
-            .Should().Be(CancelWaitingOutcome.NotFound);
-        (await CallAsAsync(host, "acme", async jobs => await jobs.CancelWaitingAsync<DeadlineJob>(orderId, Ct)))
-            .Should().Be(CancelWaitingOutcome.Running);
-    }
-
     // A deadline enqueued before the job was renamed waits under the former name, and is still found by its key.
     [Theory]
     [InlineData("keep")]

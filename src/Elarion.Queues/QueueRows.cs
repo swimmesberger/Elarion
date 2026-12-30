@@ -47,7 +47,6 @@ internal sealed partial record MessageRow {
     public DateTimeOffset? UnreadableSinceUtc { get; init; }
 
     public string? Role { get; init; }
-    public string? TenantId { get; init; }
     public string? TraceParent { get; init; }
 
     /// <summary>Until when it may begin, or null.</summary>

@@ -541,20 +541,6 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
         seen.Select(static s => s.Scope).Should().AllBeEquivalentTo(scope.Get<ScopeMarker>().Id);
     }
 
-    [Fact]
-    public async Task Spec0074_FR005_EqualKeysInTwoTenants_AreTwoObjects() {
-        var host = await ObjectHostAsync(tenants: true);
-        var key = Tag();
-
-        await OnScopeAsync(host, scope => CounterOf(scope, key).AddAsync(1, Ct).AsTask(), tenant: "acme");
-        await OnScopeAsync(host, scope => CounterOf(scope, key).AddAsync(5, Ct).AsTask(), tenant: "globex");
-
-        (await OnScopeAsync(host, scope => CounterOf(scope, key).CountAsync(Ct).AsTask(), tenant: "acme")).Value.Should().Be(1);
-        (await OnScopeAsync(host, scope => CounterOf(scope, key).CountAsync(Ct).AsTask(), tenant: "globex")).Value.Should().Be(5);
-        (await RowsAsync(host, Counter.Name, key, "acme")).Should().Be(1);
-        (await RowsAsync(host, Counter.Name, key, "globex")).Should().Be(1);
-    }
-
     // Whether another connection can lock the object's row without waiting.
     private static async Task<bool> RowIsFreeAsync(JobTestHost host, string key) {
         await using var scope = host.CreateScope();

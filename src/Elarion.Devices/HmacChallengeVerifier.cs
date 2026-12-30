@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Stores;
 using Elarion.Identity;
-using Elarion.MultiTenancy;
 
 namespace Elarion.Devices;
 

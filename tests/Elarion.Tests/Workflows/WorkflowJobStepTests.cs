@@ -291,27 +291,6 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
     }
 
     [Fact]
-    public async Task Spec0083_FR012_FR007_AStepJob_RunsInTheTenantOfItsRun() {
-        var host = await WorkflowHostAsync(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var tag = Tag();
-        WorkflowScripts.On(tag, static async (input, run) => {
-            var indexed = await run.StepAsync("index", new JobStep(input.Tag));
-            return indexed.IsSuccess ? Result.Success() : indexed.Error;
-        });
-
-        var start = await StartAsync(host, tag, "tenant:1", tenant: "acme");
-        await DrainUntilEndedAsync(host, start.RunId);
-
-        Steps.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme", "the job runs in the run's tenant");
-        (await host.ValueAsync<string>($"SELECT tenant_id FROM elarion_jobs WHERE id = {StepIds.Of(start.RunId, "index")}"))
-            .Should().Be("acme");
-        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
-    }
-
-    [Fact]
     public async Task Spec0083_FR012_FR041_AMethodThatNamesItsJobStepOtherwiseOnReplay_FailsTheRunOnATestsDrain() {
         var host = await WorkflowHostAsync();
         var tag = Tag();
@@ -338,15 +317,13 @@ public abstract class WorkflowJobStepTests(IJobStoreFixture fixture) : JobStoreT
         });
     }
 
-    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key, string? tenant = null) {
+    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), key, Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 

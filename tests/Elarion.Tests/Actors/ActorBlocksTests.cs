@@ -80,24 +80,6 @@ public sealed class ActorBlocksTests(ActorBlocksFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Spec0157_FR009_TheTenantOfTheCaller_ReachesTheActorAsAnArgumentOnly() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var press = Machine(host, "press");
-
-        await using (var scope = host.CreateScope()) {
-            using var entered = scope.Get<ITenantContext>().Scope("acme");
-            await press.Take(1, null, Ct);
-            await press.Take(2, "acme", Ct);
-        }
-
-        (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_queue_messages WHERE tenant_id = 'acme'")).Should().Be(1);
-        (await WaitingAsync(host)).Should().Be(2);
-    }
-
-    [Fact]
     public async Task Spec0157_FR015_WithAStorePerTenant_AMethodEntersTheTenant_AfterItGotItsServices() {
         await using var host = new TenantMachinesHost();
         await host.InitializeAsync();

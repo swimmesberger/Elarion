@@ -15,13 +15,8 @@ namespace Elarion.Workflows.Operations;
 /// <remarks>
 /// <para>
 /// The operations are on the operation wire, over connections and on MCP; never an agent's own tool. They see what
-/// <see cref="IWorkflows"/> sees for the caller: in a tenant that tenant's runs, in the system scope every run
-/// of the store. Under a store per tenant a run lives in its tenant's store, and a call in no tenant is refused.
-/// </para>
-/// <para>
-/// In a host whose tenants share one store a caller who is in none needs the permission <see cref="AllTenants"/> beside that of
-/// the operation, and with it sees and changes the runs of every tenant (ADR-0326). It is in the set <c>workflows:allTenants</c>
-/// alone, so neither of the other two gives it. A host without tenants does not ask for it.
+/// <see cref="IWorkflows"/> sees for the caller: the runs of the store the call is in. Where the host keeps several stores a call in none
+/// of them, or in the application's own, which has no runs, is refused.
 /// </para>
 /// <para>
 /// It is a module of its own, beside <c>Jobs</c>: who may retry a failed job may not for that reason repair a run, and a host
@@ -40,13 +35,9 @@ namespace Elarion.Workflows.Operations;
 /// builder.AddElarion(elarion =&gt; elarion.UseAuthorization(grants =&gt; grants
 ///     .Grant("support", ElarionPermissionSets.Workflows.Read)
 ///     .Grant("operator", ElarionPermissionSets.Workflows.Operate)));
-///
-/// // Only in a host with tenants, for the people who work for the whole application:
-/// //  .Grant("operator", ElarionPermissionSets.Workflows.AllTenants)
 /// </code>
 /// </example>
 [AppModule("Workflows", OptIn = true)]
-[DeclarePermission("workflows", "allTenants")]
 [PermissionSet("read", "Look at workflows",
     Description = "List the workflows and their runs, and read a run with its input, its steps and their answers. Changes nothing.",
     Permissions = [WorkflowsModule.ListWorkflows, WorkflowsModule.ListRuns, WorkflowsModule.GetRun])]
@@ -58,10 +49,6 @@ namespace Elarion.Workflows.Operations;
         WorkflowsModule.CancelRuns, WorkflowsModule.RetryRun, WorkflowsModule.RetryRuns, WorkflowsModule.RetryRunFrom,
         WorkflowsModule.AcceptRunChange, WorkflowsModule.AcceptRunChanges, WorkflowsModule.SignalRun
     ])]
-[PermissionSet("allTenants", "Reach the workflow runs of every tenant",
-    Description = "For people who work for the whole application and not in a tenant, beside one of the other sets, which say "
-                  + "whether they look or also change. Never for a role that people of a tenant have.",
-    Permissions = [WorkflowsModule.AllTenants])]
 public static partial class WorkflowsModule {
     /// <summary>The largest page <c>workflows.runs.list</c> answers: 100 runs. A larger <see cref="Operations.ListRuns.Size"/> is clamped to it.</summary>
     public const int MaxPageSize = 100;
@@ -116,17 +103,6 @@ public static partial class WorkflowsModule {
 
     /// <summary>The operation <c>workflows.runs.signal</c>, and its permission: send a signal to a workflow run.</summary>
     public const string SignalRun = "workflows.runs.signal";
-
-    /// <summary>
-    /// The permission to reach the runs of every tenant, for a person who works for the whole application and is in no tenant.
-    /// It goes beside the permission of an operation and allows none by itself. A caller in a tenant reaches that tenant's runs,
-    /// with or without it, and a host without tenants does not ask for it.
-    /// </summary>
-    /// <remarks>
-    /// A person whose sign-in names no tenant, or two, is in no tenant as well, so a role that people of a tenant have must not
-    /// hold it. Under a store per tenant there are no runs outside a tenant, and it changes nothing.
-    /// </remarks>
-    public const string AllTenants = "workflows.allTenants";
 
     /// <summary>The resource of a run, as an audit record, the parent of a step's job and a page's link name it.</summary>
     internal const string RunResource = "workflows.runs";

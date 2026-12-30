@@ -150,7 +150,7 @@ internal sealed class WatchedSlice(WatchedConsumer consumer, SliceRow row, Worke
     public volatile bool LetGo;
 }
 
-/// <summary>The entries of one tenant that one call moves the position over.</summary>
+/// <summary>The entries that one call moves the position over.</summary>
 /// <param name="Handled">What the handler gets.</param>
 /// <param name="All">These and the ones behind a failed entry of their key, in order.</param>
 /// <param name="To">The position after them.</param>

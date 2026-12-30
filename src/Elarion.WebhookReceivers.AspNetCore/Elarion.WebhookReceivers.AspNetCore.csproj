@@ -23,7 +23,6 @@
   <ItemGroup>
     <!-- The signature that Elarion.Webhooks makes. -->
     <Compile Include="..\Shared\WebhookSignatures\**\*.cs" LinkBase="WebhookSignatures"/>
-    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>
 
   <ItemGroup>

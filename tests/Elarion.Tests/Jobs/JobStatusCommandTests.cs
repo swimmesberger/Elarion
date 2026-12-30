@@ -349,7 +349,7 @@ public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fix
             await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
             await using var scope = host.Enter("acme");
             await StoredJobs.AddAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(),
-                new StoredJob(Guid.CreateVersion7(), "waiting", DateTimeOffset.UtcNow) { Name = "reports.build", TenantId = "acme" });
+                new StoredJob(Guid.CreateVersion7(), "waiting", DateTimeOffset.UtcNow) { Name = "reports.build" });
         }
 
         var all = await JobStatusCommandTests.RunAsync(services, "status");

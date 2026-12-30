@@ -189,7 +189,7 @@ public sealed class CopilotAgentRuntime : IAgentRuntime, IAsyncDisposable {
 
         var tools = turn.Tools.Select(tool => (AIFunctionDeclaration)new OperationToolFunction(tool, binding, _json.Options))
             .ToList();
-        var stored = await _store.ListFilesAsync(turn.Session.Id, SessionStatePath.Trim('/'), ct).ConfigureAwait(false);
+        var stored = await _store.Of(turn.Session).ListFilesAsync(turn.Session.Id, SessionStatePath.Trim('/'), ct).ConfigureAwait(false);
         CopilotSession session;
         if (stored.Count == 0) {
             var create = new CreateSessionOptions { SessionId = turn.Session.Id };
@@ -263,7 +263,7 @@ public sealed class CopilotAgentRuntime : IAgentRuntime, IAsyncDisposable {
             OnElicitationRequest = binding.OnElicitationAsync
         };
         options.State = new SessionStateOptions {
-            CreateSessionFsProvider = session => new AgentSessionFsProvider(_store, session.SessionId)
+            CreateSessionFsProvider = session => new AgentSessionFsProvider(_store.Of(turn.Session), session.SessionId)
         };
     }
 

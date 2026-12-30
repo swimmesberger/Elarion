@@ -253,99 +253,6 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {newer.Id}")).Should().Be(before);
     }
 
-    // FR-014 and FR-032 per tenant: a newer job of another tenant does not overtake a job that waits for its retry.
-    [Fact]
-    public async Task Spec0068_FR032_AJobOfOneTenant_IsNotSupersededByANewerOneOfAnother_AndWaitsForItsRetry() {
-        var host = await TenantHostAsync();
-        await host.StartWorkerAsync();
-        var key = Tag();
-        var tag = Tag();
-        Script.On(tag, async call => {
-            await Script.GateAsync(tag, call.Token);
-            throw new InvalidOperationException("Retry me.");
-        });
-        var acme = await EnqueueInAsync(host, "acme", new ReplaceJob(tag, key));
-        await host.WaitForStateAsync(acme.Id, JobState.Running);
-        var globexTag = Tag();
-        var globex = await EnqueueInAsync(host, "globex", new ReplaceJob(globexTag, key),
-            new JobOptions { Delay = TimeSpan.FromHours(1) });
-
-        Script.Release(tag);
-
-        var after = await host.WaitForAsync(acme.Id, static job => job.State != JobState.Running);
-        after.State.Should().Be(JobState.Waiting);
-        (await host.GetAsync(globex.Id)).State.Should().Be(JobState.Waiting);
-        (await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {globex.Id}")).Should().Contain(globexTag);
-    }
-
-    [Fact]
-    public async Task Spec0068_FR042_ARetry_IsNotRefused_BecauseANewerJobOfAnotherTenantWaits() {
-        var host = await TenantHostAsync();
-        await host.StartWorkerAsync();
-        var key = Tag();
-        var tag = Tag();
-        Script.On(tag, _ => Task.FromResult(Result.Failure(AppError.BusinessRule("No.", "test.no"))));
-        var acme = await EnqueueInAsync(host, "acme", new KeepJob(tag, key));
-        await host.WaitForStateAsync(acme.Id, JobState.Failed);
-        await EnqueueInAsync(host, "globex", new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
-        await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key + "-other"), new JobOptions { Delay = TimeSpan.FromHours(1) });
-
-        (await RetryInAsync(host, "acme", acme.Id)).Should().Be(JobRetryOutcome.Waiting);
-    }
-
-    // ADR-0294. Without a unit of work the call has one of its own, which a refusal rolls back. What the caller has not saved
-    // is not written in it: the context would hold the row for saved, and no later save would write it.
-    [Fact]
-    public async Task Spec0068_FR042_ARetryRefusedInTheSystemScope_KeepsTheCallersUnsavedRows() {
-        var host = await HostAsync(StoreHost.EntityFrameworkCore, static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var key = Tag();
-        var failed = await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key));
-        await StoredJobs.EndAsync(host, failed.Id, "failed");
-        await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
-        var unsaved = Tag();
-
-        await using (var scope = host.CreateScope()) {
-            using var system = scope.Get<ITenantContext>().SystemScope();
-            var context = scope.Get<StoreHostDbContext>();
-            context.DemoRows.Add(new StoreDemoRow { Id = unsaved, Tag = unsaved });
-            (await scope.Get<IJobs>().RetryAsync(failed.Id, Ct)).Should().Be(JobRetryOutcome.NewerWaits);
-            await context.SaveChangesAsync(Ct);
-        }
-
-        (await host.CountBusinessRowsAsync(unsaved)).Should().Be(1);
-    }
-
-    // FR-051 on one database that several tenants share: called in a tenant, a failed job of another tenant or of none
-    // does not exist and does not wait again; called in no tenant or in the system scope, every job of the store does.
-    [Theory]
-    [InlineData("globex", "acme")]
-    [InlineData(null, "acme")]
-    [InlineData("acme", "acme")]
-    [InlineData("acme", "")]
-    [InlineData("acme", SystemCaller)]
-    public async Task Spec0068_FR051_RetryAsync_InATenant_ChangesNoJobOfAnotherTenantOrOfNone(string? owner, string caller) {
-        var host = await TenantHostAsync();
-        var job = await EnqueueOfAsync(host, owner, new PlainJob(Tag()));
-        await StoredJobs.EndAsync(host, job.Id, "failed");
-        var before = await host.GetAsync(job.Id);
-
-        var outcome = await CallAsAsync(host, caller, async jobs => await jobs.RetryAsync(job.Id, Ct));
-
-        if (Sees(owner, caller)) {
-            outcome.Should().Be(JobRetryOutcome.Waiting);
-            (await host.GetAsync(job.Id)).State.Should().Be(JobState.Waiting);
-            (await host.ValueAsync<string>($"SELECT coalesce(tenant_id, '') FROM elarion_queue_messages WHERE id = {job.Id}"))
-                .Should().Be(owner ?? "", "it runs in its own tenant, whoever retries it");
-        }
-        else {
-            outcome.Should().Be(JobRetryOutcome.NotFound);
-            (await host.GetAsync(job.Id)).Should().Be(before);
-        }
-    }
-
     // FR-032 across a rename, both ways: a job stored under one of its names is overtaken by a newer one waiting under
     // the other, and its command is merged into that one.
     [Theory]
@@ -408,7 +315,6 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         await Wait.UntilAsync(async () => await LossesAsync(host, lost) == 1);
         (await host.ValueAsync<string>($"SELECT name FROM elarion_queue_messages WHERE id = {lost}")).Should().Be("job:test.renamed-keep");
     }
-
 }
 
 /// <summary>Failing on PostgreSQL. Skips when Docker is unavailable.</summary>

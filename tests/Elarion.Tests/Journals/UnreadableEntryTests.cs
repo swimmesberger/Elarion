@@ -23,7 +23,7 @@ public abstract class UnreadableEntryScenarios(bool postgreSql) {
     private const int New = 100;
     // A key whose entries one worker reads in one batch with those of the key "a".
     private static readonly string BesideA = Enumerable.Range(0, 1000).Select(static number => $"b{number}")
-        .First(static key => JournalHash.SliceOf(JournalHash.BucketOf(null, key, default)) == JournalHash.SliceOf(JournalHash.BucketOf(null, "a", default)));
+        .First(static key => JournalHash.SliceOf(JournalHash.BucketOf(key, default)) == JournalHash.SliceOf(JournalHash.BucketOf("a", default)));
     private static readonly TimeSpan FirstDelay = TimeSpan.FromSeconds(5);
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

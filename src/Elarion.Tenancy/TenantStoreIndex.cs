@@ -24,7 +24,7 @@ internal sealed class TenantStoreIndex(IServiceProvider services, ISqlOwnStoreDa
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrEmpty(name);
-        if (scope.GetService(typeof(ITenantContext)) is not ITenantContext { IsSystemScope: false, TenantId: { } tenant })
+        if (scope.GetService(typeof(ITenantContext)) is not ITenantContext { IsOwnStore: false, TenantId: { } tenant })
             throw new TenantStoreUnavailableException(null, TenantStoreRefusal.NoTenant,
                 "A name is claimed for the store of a tenant, and no tenant is in scope.");
 

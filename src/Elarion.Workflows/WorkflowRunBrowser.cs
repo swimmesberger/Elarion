@@ -3,7 +3,6 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
-using Elarion.AmbientTenant;
 using Elarion.Paging;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;
@@ -15,8 +14,6 @@ namespace Elarion.Workflows;
 internal sealed partial record WorkflowRunListRow {
     [SqlKey]
     public required Guid Id { get; init; }
-
-    public required string TenantId { get; init; }
 
     public required string Workflow { get; init; }
 
@@ -111,7 +108,7 @@ internal sealed record WorkflowRunFound(
 /// </remarks>
 [UsesCapability(ElarionCapability.Workflows)]
 internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog catalog, WorkflowRunStore runs,
-    IJobStore jobs, IServiceProvider services) {
+    IJobStore jobs) {
     /// <summary>What <c>workflows.runs.retryMany</c> looks at: the runs that ended without success, and those in trouble.</summary>
     public static readonly SqlStatement Retryable = new(
         $" AND (state IN {(string[])[WorkflowRunStates.Failed, WorkflowRunStates.Cancelled]} OR (state = {WorkflowRunStates.Running} AND stalled_on_utc IS NULL AND error IS NOT NULL))");
@@ -192,7 +189,6 @@ internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog ca
                  count(*) FILTER (WHERE state = {WorkflowRunStates.Running} AND stalled_on_utc IS NOT NULL) AS stalled,
                  count(*) FILTER (WHERE state = {WorkflowRunStates.Failed}) AS failed
              FROM elarion_workflow_runs
-             WHERE 1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}
              GROUP BY workflow
              """, ct);
     }
@@ -202,11 +198,10 @@ internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog ca
     /// signals it keeps, and when its next advance is due.
     /// </summary>
     public async Task<WorkflowRunFound?> FindAsync(Guid runId, CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
         var run = await session.QueryFirstOrDefaultAsync<WorkflowRunListRow>(
                 $"""
                  SELECT {WorkflowRunListRow.Columns} FROM elarion_workflow_runs
-                 WHERE id = {runId}{TenantLabel.Matches(tenant)}
+                 WHERE id = {runId}
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -249,16 +244,15 @@ internal sealed class WorkflowRunBrowser(ISqlSession session, WorkflowCatalog ca
         return await session.QueryValueOrDefaultAsync<string?>(
                 $"""
                  SELECT workflow FROM elarion_workflow_runs
-                 WHERE id = {runId}{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id = {runId}
                  """,
                 ct)
             .ConfigureAwait(false);
     }
 
-    // The condition of a filter: the caller's tenant first, as every read of IWorkflows adds it (FR-007), then each part the
-    // filter sets. A workflow's name finds its runs stored under its former names too.
+    // The condition of a filter: each part it sets. A workflow's name finds its runs stored under its former names too.
     private SqlStatement Matching(WorkflowRunFilter? filter) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}");
+        var where = new SqlStatement($"1 = 1");
         if (filter is null) return where;
 
         if (filter.Workflow is { } name) {

@@ -21,8 +21,8 @@ public abstract class ClientCommandContractTests {
 
     protected abstract Task<IServiceProvider> ServicesAsync();
 
-    private async Task<CommandCaller> CallerAsync(string? tenant = null) {
-        return new CommandCaller(await ServicesAsync(), tenant);
+    private async Task<CommandCaller> CallerAsync() {
+        return new CommandCaller(await ServicesAsync());
     }
 
     [Fact]
@@ -261,16 +261,15 @@ public abstract class ClientCommandContractTests {
     private sealed record Undeclared : IClientCommand;
 }
 
-/// <summary>One caller: a scope, in a tenant or in none, and the principal it speaks of.</summary>
+/// <summary>One caller: a scope, and the principal it speaks of.</summary>
 internal sealed class CommandCaller : IAsyncDisposable {
     private readonly AsyncServiceScope _scope;
-    private readonly IDisposable? _tenant;
 
     public CommandCaller(IServiceProvider root, string? tenant = null, string? principal = null) {
         Root = root;
         Principal = principal ?? "kiosk-" + Guid.CreateVersion7().ToString("N");
         _scope = root.CreateAsyncScope();
-        _tenant = tenant is null ? null : Services.GetRequiredService<ITenantContext>().Scope(tenant);
+        if (tenant is not null) Services.GetRequiredService<ITenantContext>().Scope(tenant);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -309,7 +308,6 @@ internal sealed class CommandCaller : IAsyncDisposable {
     }
 
     public async ValueTask DisposeAsync() {
-        _tenant?.Dispose();
         await _scope.DisposeAsync();
     }
 }
@@ -364,8 +362,6 @@ public sealed class InMemoryClientCommandTests : ClientCommandContractTests, IAs
             new ServiceCollection()
                 .AddLogging()
                 .AddSingleton<TimeProvider>(DeviceClock.Create())
-                .AddSingleton<ITenantResolver, NoTenantResolver>()
-                .AddElarionTenantScoping()
                 .AddElarionInMemoryClientCommands())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
@@ -407,8 +403,6 @@ public sealed class EntityFrameworkClientCommandTests(PostgreSqlClientCommandsFi
 public sealed class PostgreSqlClientCommandsFixture : PostgreSqlStoreFixture {
     protected override void AddStore(IServiceCollection services) {
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlClientCommands();
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }

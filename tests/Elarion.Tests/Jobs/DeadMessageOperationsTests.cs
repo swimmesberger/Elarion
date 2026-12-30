@@ -175,21 +175,6 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
     }
 
     [Fact]
-    public async Task Spec0122_FR009_ACallerInATenant_SeesAndChangesItsOwnOnly() {
-        var host = await OperatorHostAsync(tenants: true);
-        var acme = await DeadAsync(host, Mail, Events, tenant: "acme");
-        var globex = await DeadAsync(host, Mail, Events, tenant: "globex");
-
-        (await ListAsync(host, new ListDeadMessages(), "acme")).Items.Single().Id.Should().Be(acme);
-        (await ListAsync(host, new ListDeadMessages(), SystemCaller)).Items.Select(static message => message.Id).Should().Equal(globex, acme);
-        (await CallAsync<GetDeadMessage, DeadMessageDetails>(host, new GetDeadMessage { Id = globex }, tenant: "acme"))
-            .Error.Code.Should().Be(JobsErrors.DeadMessageNotFound);
-        (await RemoveAsync(host, globex, "acme")).Should().Be(DeadMessageRemoveOutcome.NotDead);
-        (await RetryAsync(host, globex, "acme")).Should().Be(DeadMessageRetryOutcome.NotDead);
-        (await RetryAsync(host, acme, "acme")).Should().Be(DeadMessageRetryOutcome.Waiting);
-    }
-
-    [Fact]
     public async Task Spec0122_FR010_AViewerReads_AnOperatorChanges_AndEachChangeIsRecorded() {
         var host = await OperatorHostAsync();
         var dead = await DeadAsync(host, Mail, Events);
@@ -208,10 +193,8 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
         record.Details["outcome"].Should().Be("Waiting");
     }
 
-    private Task<JobTestHost> OperatorHostAsync(bool tenants = false) {
+    private Task<JobTestHost> OperatorHostAsync() {
         return HostAsync(configure: services => {
-            if (tenants) services.AddElarionTenantScoping();
-
             TestJobs.AddOrdered(services);
             services.AddSingleton<IQueueHandlerSource, Consumers>();
             JobOperationsTests.ComposeModule(services, _trail);
@@ -219,13 +202,13 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
     }
 
     private static async Task<Guid> DeadAsync(JobTestHost host, string name, string queue, string? key = null, string body = "{}",
-        bool inOrder = false, OneWaiting one = OneWaiting.No, string? tenant = null) {
+        bool inOrder = false, OneWaiting one = OneWaiting.No) {
         // One that waits at most cannot be sent with a failure: it dies below.
         var message = new StoredMessage {
             Id = NextId(), Name = name, Queue = queue, Key = key, Body = body, InOrder = inOrder, OneWaiting = one,
             Failure = one == OneWaiting.No ? AppError.NotFound("no such order", "test.gone") : null
         };
-        await SendAsync(host, message, tenant);
+        await SendAsync(host, message);
         if (one != OneWaiting.No) await host.ExecuteAsync($"UPDATE elarion_queue_messages SET state = 'dead', attempt = 1 WHERE id = {message.Id}");
         return message.Id;
     }
@@ -235,9 +218,8 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
         return Guid.CreateVersion7(DateTimeOffset.UtcNow.AddMilliseconds(Interlocked.Increment(ref _sent)));
     }
 
-    private static async Task SendAsync(JobTestHost host, StoredMessage message, string? tenant = null) {
+    private static async Task SendAsync(JobTestHost host, StoredMessage message) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         await scope.Get<IQueueStore>().EnqueueAsync(message, Ct);
     }
 
@@ -256,27 +238,22 @@ public abstract class DeadMessageOperationsTests(IJobStoreFixture fixture) : Job
         return (await scope.Get<IQueueStore>().FindAsync([id], Ct)).SingleOrDefault();
     }
 
-    private static async Task<DeadMessagePage> ListAsync(JobTestHost host, ListDeadMessages query, string? tenant = null) {
-        return await OkAsync(await CallAsync<ListDeadMessages, DeadMessagePage>(host, query, tenant: tenant));
+    private static async Task<DeadMessagePage> ListAsync(JobTestHost host, ListDeadMessages query) {
+        return await OkAsync(await CallAsync<ListDeadMessages, DeadMessagePage>(host, query));
     }
 
-    private static async Task<DeadMessageRetryOutcome> RetryAsync(JobTestHost host, Guid id, string? tenant = null) {
-        return (await OkAsync(await CallAsync<RetryDeadMessage, RetriedDeadMessage>(host, new RetryDeadMessage { Id = id }, tenant: tenant))).Outcome;
+    private static async Task<DeadMessageRetryOutcome> RetryAsync(JobTestHost host, Guid id) {
+        return (await OkAsync(await CallAsync<RetryDeadMessage, RetriedDeadMessage>(host, new RetryDeadMessage { Id = id }))).Outcome;
     }
 
-    private static async Task<DeadMessageRemoveOutcome> RemoveAsync(JobTestHost host, Guid id, string? tenant = null) {
-        return (await OkAsync(await CallAsync<RemoveDeadMessage, RemovedDeadMessage>(host, new RemoveDeadMessage { Id = id }, tenant: tenant))).Outcome;
+    private static async Task<DeadMessageRemoveOutcome> RemoveAsync(JobTestHost host, Guid id) {
+        return (await OkAsync(await CallAsync<RemoveDeadMessage, RemovedDeadMessage>(host, new RemoveDeadMessage { Id = id }))).Outcome;
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = JobOperationsTests.Operator, string? tenant = null) {
+        string role = JobOperationsTests.Operator) {
         await using var scope = host.CreateScope();
         scope.Get<JobOperationsTests.TestCaller>().Role = role;
-        using var entered = tenant switch {
-            null => null,
-            SystemCaller => scope.Get<ITenantContext>().SystemScope(),
-            _ => scope.Get<ITenantContext>().Scope(tenant)
-        };
         return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
 

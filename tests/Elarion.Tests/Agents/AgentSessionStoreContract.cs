@@ -14,9 +14,9 @@ public abstract class AgentSessionStoreContract {
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static AgentSession Session(string id, string owner = "ed", string? tenant = null, int minute = 0) {
+    private static AgentSession Session(string id, string owner = "ed", int minute = 0) {
         return new AgentSession {
-            Id = id, OwnerId = owner, TenantId = tenant, Agent = "assistant",
+            Id = id, OwnerId = owner, Agent = "assistant",
             CreatedAt = DateTimeOffset.Parse("2026-12-13T12:00:00Z").AddMinutes(minute)
         };
     }
@@ -24,27 +24,25 @@ public abstract class AgentSessionStoreContract {
     private static string NewId() => Guid.CreateVersion7().ToString("N");
 
     [Fact]
-    public async Task A_session_is_found_by_id_with_its_owner_and_tenant() {
+    public async Task A_session_is_found_by_id_with_its_owner() {
         var store = await CreateStoreAsync();
         var id = NewId();
-        await store.CreateAsync(Session(id, "ed", "t1"), Ct);
+        await store.CreateAsync(Session(id, "ed"), Ct);
 
-        (await store.FindAsync(id, Ct)).Should().Be(Session(id, "ed", "t1"));
+        (await store.FindAsync(id, Ct)).Should().Be(Session(id, "ed"));
         (await store.FindAsync(NewId(), Ct)).Should().BeNull();
     }
 
     [Fact]
-    public async Task The_list_holds_one_owners_sessions_in_one_tenant_newest_first() {
+    public async Task The_list_holds_one_owners_sessions_newest_first() {
         var store = await CreateStoreAsync();
         var owner = "owner-" + NewId();
-        string older = NewId(), newer = NewId(), otherTenant = NewId(), otherOwner = NewId();
-        await store.CreateAsync(Session(older, owner, "t1", 1), Ct);
-        await store.CreateAsync(Session(newer, owner, "t1", 2), Ct);
-        await store.CreateAsync(Session(otherTenant, owner, "t2", 3), Ct);
-        await store.CreateAsync(Session(otherOwner, "someone-else", "t1", 4), Ct);
+        string older = NewId(), newer = NewId(), otherOwner = NewId();
+        await store.CreateAsync(Session(older, owner, 1), Ct);
+        await store.CreateAsync(Session(newer, owner, 2), Ct);
+        await store.CreateAsync(Session(otherOwner, "someone-else", 4), Ct);
 
-        (await store.ListAsync(owner, "t1", Ct)).Select(static s => s.Id).Should().Equal(newer, older);
-        (await store.ListAsync(owner, null, Ct)).Should().BeEmpty();
+        (await store.ListAsync(owner, Ct)).Select(static s => s.Id).Should().Equal(newer, older);
     }
 
     [Fact]
@@ -75,7 +73,7 @@ public abstract class AgentSessionStoreContract {
         await store.SetAccessModeAsync(plain, AgentAccessMode.ReadWrite, Ct);
         (await store.FindAsync(writable, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadOnly);
         (await store.FindAsync(plain, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadWrite);
-        (await store.ListAsync("ed", null, Ct)).Single(s => s.Id == plain).AccessMode.Should().Be(AgentAccessMode.ReadWrite);
+        (await store.ListAsync("ed", Ct)).Single(s => s.Id == plain).AccessMode.Should().Be(AgentAccessMode.ReadWrite);
     }
 
     [Fact]
@@ -189,6 +187,22 @@ public sealed class FileSystemAgentSessionStoreTests : AgentSessionStoreContract
 
         (await new FileSystemAgentSessionStore(_directory).FindAsync(id, TestContext.Current.CancellationToken))!
             .OwnerId.Should().Be("ed");
+    }
+
+    [Fact]
+    public async Task Each_store_of_a_host_with_several_has_sessions_of_its_own() {
+        var ct = TestContext.Current.CancellationToken;
+        var id = Guid.CreateVersion7().ToString("N");
+        var store = new FileSystemAgentSessionStore(_directory);
+        await store.InStore("acme").CreateAsync(new AgentSession {
+            Id = id, OwnerId = "ed", Store = "acme", Agent = "assistant", CreatedAt = DateTimeOffset.UnixEpoch
+        }, ct);
+
+        (await store.InStore("acme").FindAsync(id, ct))!.Store.Should().Be("acme");
+        (await store.InStore("globex").FindAsync(id, ct)).Should().BeNull();
+        (await store.FindAsync(id, ct)).Should().BeNull();
+        (await store.InStore("globex").ListAsync("ed", ct)).Should().BeEmpty();
+        (await store.ListAsync("ed", ct)).Should().BeEmpty("the folder of a store is no session");
     }
 
     [Fact]

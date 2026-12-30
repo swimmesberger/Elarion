@@ -36,7 +36,7 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
 
     /// <summary>The key of an entry in the queue <paramref name="name"/>; keys are told apart by their text in every queue.</summary>
     public static string? KeyIn(string name, EntryRow entry) {
-        return entry.Key is null ? null : $"{name}:{JournalHash.InTenant(entry.TenantId, entry.Key)}";
+        return entry.Key is null ? null : $"{name}:{entry.Key}";
     }
 
     /// <summary>
@@ -51,7 +51,7 @@ internal sealed class JournalPrivateQueues(JournalCatalog catalog) : IQueueHandl
     }
 
     /// <summary>
-    /// Sends entries of one tenant, in which the scope is: those with an error failed, and the others stand behind one that did.
+    /// Sends entries: those with an error failed, and the others stand behind one that did.
     /// </summary>
     public static async ValueTask SendAsync(IServiceProvider services, JournalConsumerDescriptor consumer, IReadOnlySet<string> failed,
         IReadOnlyList<(EntryRow Entry, AppError? Error, int Attempts)> entries, CancellationToken ct) {

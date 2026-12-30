@@ -60,7 +60,6 @@ public sealed partial class ServiceLifetimeKnowledgeTests {
         services.AddElarionPostgreSql(connection);
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionTenantStores(PostgreSqlTenantStores.On(connection));
-        services.AddElarionTenantScoping();
         services.AddElarionClaimsCurrentUser();
         services.AddElarionAuthorization();
         services.AddElarionPostgreSqlResourceGrants();

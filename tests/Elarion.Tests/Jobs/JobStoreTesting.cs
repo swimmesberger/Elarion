@@ -314,7 +314,7 @@ public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHo
 
     public System.Diagnostics.Activity? Activity { get; } = System.Diagnostics.Activity.Current;
 
-    /// <summary>The tenant the handler runs inside, on a host whose tenants share one database.</summary>
+    /// <summary>The tenant the handler runs inside, on a host with tenants.</summary>
     public string? TenantId { get; } = (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId;
 
     /// <summary>Writes a business row in the handler's unit of work, the way the host does.</summary>
@@ -761,7 +761,7 @@ internal sealed class TestJobHandler<TCommand>(JobScript script, StoreHost kind,
     }
 }
 
-/// <summary>No tenant from the call: the tests that share one database between tenants enter them themselves.</summary>
+/// <summary>No tenant from the call: the tests enter them themselves.</summary>
 internal sealed class NoTenantResolver : ITenantResolver {
     public string? Resolve() => null;
 }

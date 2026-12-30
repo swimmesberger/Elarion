@@ -55,8 +55,8 @@ public enum TenantStoreRefusal {
     /// <summary>No tenant is in scope: a tenant store has nowhere to run.</summary>
     NoTenant,
 
-    /// <summary>The scope is a system scope, which spans every tenant; on a store per tenant no store holds them all.</summary>
-    SystemScope,
+    /// <summary>The scope works in the application's own store, and the SQL session is a tenant's.</summary>
+    OwnStore,
 
     /// <summary>The catalog knows no such tenant.</summary>
     UnknownTenant,

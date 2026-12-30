@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
@@ -7,6 +8,7 @@ using Elarion.Migrations;
 using Elarion.MultiTenancy;
 using Elarion.Sql.Stores;
 using Elarion.Sql.Tenancy.Migrations;
+using Elarion.Sql.Tenancy.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -22,7 +24,7 @@ public static class TenantStoreServiceCollectionExtensions {
     /// catalog's steps there and then the tenant's on every active tenant's store.
     /// </summary>
     /// <remarks>
-    /// It registers the catalog's database, the tenant context (<c>AddElarionTenantScoping</c>), whose resolver decides each
+    /// It registers the catalog's database, the tenant context (<see cref="ITenantContext"/>), whose resolver decides each
     /// request's tenant, <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and
     /// <see cref="ITenantJobs"/>, and the loop across stores (<see cref="IStoreLoop"/>) through which
     /// the framework's background workers reach every tenant store (ADR-0164). A host with the composition entry calls
@@ -68,7 +70,18 @@ public static class TenantStoreServiceCollectionExtensions {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PoolIdleTimeout, TimeSpan.Zero,
             nameof(options.PoolIdleTimeout));
 
-        services.AddElarionTenantScoping();
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.TenantClaim, nameof(options.TenantClaim));
+
+        // What the operations of the Tenants module record with.
+        services.AddElarionAuditing();
+        services.AddSingleton(new StoreClaim(options.TenantClaim));
+        services.TryAddScoped<ITenantResolver, ClaimsTenantResolver>();
+        services.TryAddScoped<WholeApplicationCaller>();
+        services.TryAddScoped<ITenantContext>(static sp => new TenantContext(
+            sp.GetRequiredService<ITenantResolver>(), sp.GetRequiredService<WholeApplicationCaller>()));
+        services.TryAddScoped<IScopeStore, TenantScopeStore>();
+        // A tenant resolved for one principal is dropped when the scope is seeded with another one.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, TenantScopeInitializer>());
         source.AddCatalog(services);
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
@@ -108,6 +121,10 @@ public static class TenantStoreServiceCollectionExtensions {
             sp.GetService<ILogger<TenantDirectory>>()));
         services.AddSingleton(sp => new TenantDataSources(
             sp.GetRequiredService<ITenantStoreProvider>(), options, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<ITenantDirectory>(sp => new ServedTenants(
+            sp.GetRequiredService<TenantDirectory>(), sp.GetRequiredService<TenantPlan>()));
+        services.AddSingleton(static sp => new TenantOperator(
+            sp.GetRequiredService<ITenantCatalog>(), sp.GetRequiredService<ITenantStores>(), sp.GetRequiredService<TenantPlan>()));
         services.AddSingleton(sp => new TenantPlan(sp.GetRequiredService<MigrationRunnerFactory>()));
         services.AddScoped<TenantStoreAccess>();
         services.RemoveAll<ISqlDatabase>();
@@ -128,7 +145,6 @@ public static class TenantStoreServiceCollectionExtensions {
         services.AddSingleton<IStoreIndex>(sp => new TenantStoreIndex(
             sp, sp.GetRequiredService<ISqlOwnStoreDatabase>(), sp.GetRequiredService<TenantDirectory>(),
             sp.GetRequiredService<TenantPlan>(), sp.GetRequiredService<TimeProvider>()));
-        services.AddSingleton(sp => new StoreClaim(sp.GetRequiredService<TenantScopingOptions>().ClaimType));
         // The database commands build a throwaway database with the whole plan: on one database, as a host without
         // tenant stores.
         services.AddSingleton(new OneDatabaseRegistration(OnOneDatabase));

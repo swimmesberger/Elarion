@@ -639,8 +639,6 @@ internal sealed class PresenceNode(DevicePresenceService service, FakeTimeProvid
 public sealed class InMemoryDeviceRegistryTests : DeviceRegistryContractTests, IAsyncDisposable {
     private readonly ServiceProvider _services = DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

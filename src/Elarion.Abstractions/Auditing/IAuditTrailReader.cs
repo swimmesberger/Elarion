@@ -1,6 +1,5 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 
 namespace Elarion.Abstractions.Auditing;
@@ -16,12 +15,9 @@ namespace Elarion.Abstractions.Auditing;
 /// the handler <c>[Auditable]</c> where who read the history matters.
 /// </para>
 /// <para>
-/// <b>It keeps tenants apart.</b> A caller in a tenant sees the entries made in that tenant and no other. Work that spans every
-/// tenant declares it with <see cref="ITenantContext.SystemScope"/> and sees every entry of the store, those from before the
-/// trail kept the tenant among them. A read in no tenant throws <see cref="TenantScopeViolationException"/>, since it is also
-/// that of a person whose tenant could not be told; <see cref="StatusAsync"/> alone answers there, without the trail's extent.
-/// Under a store per tenant a caller in a tenant sees the trail of its store, and the system scope that of the application's
-/// own. A host without tenants has one trail, which every caller sees.
+/// <b>It reads the trail of the store the scope is in.</b> Where the host keeps several (<see cref="Stores.StoreScope"/>), each has a trail
+/// of its own, and so has the application's own store. A read in none of them throws, since it is also that of a person whose store could
+/// not be told; <see cref="StatusAsync"/> alone answers there, without the trail's extent. A host with one database has one trail.
 /// </para>
 /// <para>
 /// Injecting it uses the audit trail (ADR-0306), so a host on PostgreSQL registers the durable one. It is a shared port
@@ -94,9 +90,6 @@ public static class AuditTrailErrors {
     /// <summary>An export without a time range, or with one of more than 366 days.</summary>
     public const string InvalidRange = "audit_trail.invalid_range";
 
-    /// <summary>
-    /// The host has tenants, the call is in none, and the caller does not hold <c>auditTrail.allTenants</c>, with which a person
-    /// reads the entries of every tenant.
-    /// </summary>
-    public const string TenantRequired = "audit_trail.tenant_required";
+    /// <summary>The host keeps several stores, and the call is in none of them. Repeat it in one, or in the application's own.</summary>
+    public const string StoreRequired = "audit_trail.store_required";
 }

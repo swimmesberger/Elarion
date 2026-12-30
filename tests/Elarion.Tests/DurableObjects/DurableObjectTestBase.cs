@@ -21,28 +21,21 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
     /// <summary>
     /// A node with the test objects. <paramref name="lockTimeout"/> replaces the host's lock timeout.
     /// </summary>
-    protected Task<JobTestHost> ObjectHostAsync(TimeSpan? lockTimeout = null, bool tenants = false,
-        bool fakeClock = true, Action<IServiceCollection>? configure = null) {
-        return HostAsync(configure: Registration(lockTimeout, tenants, fakeClock, configure));
+    protected Task<JobTestHost> ObjectHostAsync(TimeSpan? lockTimeout = null, bool fakeClock = true, Action<IServiceCollection>? configure = null) {
+        return HostAsync(configure: Registration(lockTimeout, fakeClock, configure));
     }
 
     /// <summary>Another node of <paramref name="host"/>'s deployment, with the same objects.</summary>
-    protected JobTestHost ObjectPeer(JobTestHost host, TimeSpan? lockTimeout = null, bool tenants = false,
-        bool fakeClock = true) {
-        return Peer(host, Registration(lockTimeout, tenants, fakeClock, null));
+    protected JobTestHost ObjectPeer(JobTestHost host, TimeSpan? lockTimeout = null, bool fakeClock = true) {
+        return Peer(host, Registration(lockTimeout, fakeClock, null));
     }
 
-    private Action<IServiceCollection> Registration(TimeSpan? lockTimeout, bool tenants, bool fakeClock,
+    private Action<IServiceCollection> Registration(TimeSpan? lockTimeout, bool fakeClock,
         Action<IServiceCollection>? configure) {
         return services => {
             if (fakeClock) services.AddSingleton<TimeProvider>(Clock);
             if (lockTimeout is not null)
                 services.AddSingleton(new TransactionOptions { LockTimeout = lockTimeout });
-            if (tenants) {
-                services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionTenantScoping();
-            }
-
             DurableObjectTestRegistration.Add(services);
             configure?.Invoke(services);
         };
@@ -56,35 +49,34 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
         return scope.Get<IDurableObjects>().Get<IPairing>(key);
     }
 
-    /// <summary>Calls <paramref name="call"/> on a scope of its own, outside a transaction, in <paramref name="tenant"/>.</summary>
-    protected static async Task<T> OnScopeAsync<T>(JobTestHost host, Func<StoreTestScope, Task<T>> call, string? tenant = null) {
+    /// <summary>Calls <paramref name="call"/> on a scope of its own, outside a transaction.</summary>
+    protected static async Task<T> OnScopeAsync<T>(JobTestHost host, Func<StoreTestScope, Task<T>> call) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await call(scope);
     }
 
     /// <summary>The number of rows of the object; 0 or 1.</summary>
-    protected static Task<long> RowsAsync(JobTestHost host, string name, string key, string tenant = "") {
+    protected static Task<long> RowsAsync(JobTestHost host, string name, string key) {
         return host.ValueAsync<long>(
-            $"SELECT count(*) FROM elarion_durable_objects WHERE tenant_id = {tenant} AND name = {name} AND key = {key}");
+            $"SELECT count(*) FROM elarion_durable_objects WHERE name = {name} AND key = {key}");
     }
 
     /// <summary>The stored state's text of the object; empty without a row or a state.</summary>
-    protected static Task<string> StateTextAsync(JobTestHost host, string name, string key, string tenant = "") {
+    protected static Task<string> StateTextAsync(JobTestHost host, string name, string key) {
         return host.ValueAsync<string>(
             $"""
              SELECT coalesce((SELECT state::text FROM elarion_durable_objects
-                              WHERE tenant_id = {tenant} AND name = {name} AND key = {key}), '')
+                              WHERE name = {name} AND key = {key}), '')
              """);
     }
 
     /// <summary>Writes the object's row as another version of the code left it.</summary>
     protected static Task<int> StoreRowAsync(JobTestHost host, string name, string key, string? state,
-        DateTimeOffset? alarm = null, string tenant = "") {
+        DateTimeOffset? alarm = null) {
         return host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_durable_objects (tenant_id, name, key, state, version, alarm_on_utc, updated_on_utc)
-             VALUES ({tenant}, {name}, {key}, {state}::json, 1, {alarm}, {DateTimeOffset.UtcNow})
+             INSERT INTO elarion_durable_objects (name, key, state, version, alarm_on_utc, updated_on_utc)
+             VALUES ({name}, {key}, {state}::json, 1, {alarm}, {DateTimeOffset.UtcNow})
              """);
     }
 

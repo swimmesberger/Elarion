@@ -757,7 +757,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     [Fact]
     public async Task Spec0083_FR046_AStepThatStartsAndEnds_IsToldToTheStoreOfItsRun_WithoutTheRequestTheAnswerOrTheKey() {
         var publisher = new WorkflowEventRecorder();
-        var host = await OperationsHostAsync(tenants: true, configure: services =>
+        var host = await OperationsHostAsync(services =>
             services.AddSingleton<IClientEventPublisher>(publisher));
         var tag = Tag();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -769,7 +769,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
             var charged = await run.StepAsync("charge", new ReadStep(input.Tag, 1));
             return charged.IsSuccess ? Result.Success() : charged.Error;
         });
-        var start = await StartAsync(host, tag, "secret-key:1", tenant: "acme");
+        var start = await StartAsync(host, tag, "secret-key:1");
 
         var drain = DrainAsync(host);
         var started = await ForAsync(publisher, start.RunId, static e => e is { Step: not null, State: null });
@@ -780,10 +780,10 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         started.Event.Step.Should().Be("charge");
         started.Event.Position.Should().Be(1);
         started.Event.Workflow.Should().Be(WorkflowTestRegistration.Scripted);
-        started.Scope.Should().Be(ClientEventScope.Store("acme"));
+        started.Scope.Should().Be(ClientEventScope.OwnStore);
         ended.Event.Step.Should().Be("charge");
         publisher.Of(start.RunId).Select(static p => p.Scope).Distinct().Should()
-            .Equal(ClientEventScope.Store("acme"));
+            .Equal(ClientEventScope.OwnStore);
         foreach (var (@event, _) in publisher.Of(start.RunId)) {
             var json = JsonSerializer.Serialize(@event, WorkflowEventsJson.Options);
             json.Should().NotContain("secret").And.NotContain(tag, "no request, answer, input or key");
@@ -793,7 +793,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
             nameof(WorkflowChanged.RunId), nameof(WorkflowChanged.Workflow), nameof(WorkflowChanged.Step),
             nameof(WorkflowChanged.Position), nameof(WorkflowChanged.State), nameof(WorkflowChanged.RunState),
             nameof(WorkflowChanged.ReadAgain));
-        (await GetAsync(host, start.RunId, "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
+        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Succeeded);
     }
 
     // What the tests compose and call
@@ -830,14 +830,12 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     internal static void ComposeModules(IServiceCollection services, IAuditTrail trail) {
         JobOperationsTests.ComposeModule(services, trail, static grants => grants
             .Grant(Operator, WorkflowSets.Operate)
-            .Grant(Viewer, WorkflowSets.Read)
-            .Grant(JobOperationsTests.Application, WorkflowSets.Operate, WorkflowSets.AllTenants));
+            .Grant(Viewer, WorkflowSets.Read));
         WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 
-    private Task<JobTestHost> OperationsHostAsync(bool tenants = false, Action<IServiceCollection>? configure = null) {
+    private Task<JobTestHost> OperationsHostAsync(Action<IServiceCollection>? configure = null) {
         return HostAsync(configure: services => {
-            if (tenants) services.AddElarionTenantScoping();
             WorkflowTestRegistration.Add(services, Steps);
             Compose(services);
             configure?.Invoke(services);
@@ -858,12 +856,9 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null, CancellationToken? ct = null, params string[] claims) {
+        string role = Operator, CancellationToken? ct = null) {
         await using var scope = host.CreateScope();
-        var caller = scope.Get<JobOperationsTests.TestCaller>();
-        caller.Role = role;
-        caller.Tenants = claims;
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
+        scope.Get<JobOperationsTests.TestCaller>().Role = role;
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
         return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);
     }
@@ -891,15 +886,13 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         return document.RootElement.Clone();
     }
 
-    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key, string? tenant = null) {
+    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), key, Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 

@@ -1,7 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,7 +33,7 @@ internal sealed partial class SqlQueueStore {
         await using var alone = await OwnUnitAsync(store, ct).ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var committed = store.Services.GetRequiredService<QueueCommitted>();
-        var which = new SqlStatement($"m.name {sql.In(NamesOf(name))}{TenantLabel.Matches(store.Tenant)}");
+        var which = new SqlStatement($"m.name {sql.In(NamesOf(name))}");
         if (take.Key is { } key) which += new SqlStatement($" AND m.key = {key.Text}");
 
         var now = time.GetUtcNow();
@@ -152,7 +151,7 @@ internal sealed partial class SqlQueueStore {
         return await store.Session.QueryAsync<MessageRow>(
                 $"""
                  SELECT * FROM {store.Tables.M}
-                 WHERE taken_by = {takenBy} AND name {sql.In(NamesOf(name))}{ofKey}{TenantLabel.Matches(store.Tenant)}
+                 WHERE taken_by = {takenBy} AND name {sql.In(NamesOf(name))}{ofKey}
                  ORDER BY started_on_utc, id
                  """, ct)
             .ConfigureAwait(false);
@@ -201,7 +200,6 @@ internal sealed partial class SqlQueueStore {
         bool unreadable = false) {
         ArgumentException.ThrowIfNullOrWhiteSpace(takenBy);
         await using var store = QueueStoreCall.Open(services);
-        await TenantLabel.SaveCallersRowsAsync(store.Services, ct).ConfigureAwait(false);
         await using var alone = await OwnUnitAsync(store, ct).ConfigureAwait(false);
         var sql = await database.DialectAsync(store.Session, ct).ConfigureAwait(false);
         var which = Taken(store, sql, of, id, takenBy);
@@ -256,7 +254,7 @@ internal sealed partial class SqlQueueStore {
 
     private SqlStatement Taken(QueueStoreCall store, StoreDialect sql, QueueHandlerDescriptor? of, Guid id, string takenBy) {
         var ofName = of is null ? SqlStatement.Empty : new SqlStatement($" AND name {sql.In(NamesOf(of.Name))}");
-        return new SqlStatement($"id = {id} AND {MessageHolder.Outside(takenBy).Has}{ofName}{TenantLabel.Matches(store.Tenant)}");
+        return new SqlStatement($"id = {id} AND {MessageHolder.Outside(takenBy).Has}{ofName}");
     }
 
     /// <inheritdoc />
@@ -273,7 +271,7 @@ internal sealed partial class SqlQueueStore {
                 $"""
                  SELECT * FROM {store.Tables.M} WHERE id IN (
                      SELECT (SELECT m.id FROM {store.Tables.M} m
-                             WHERE m.key = n.name AND m.name {sql.In(NamesOf(name))}{TenantLabel.Matches(store.Tenant)}
+                             WHERE m.key = n.name AND m.name {sql.In(NamesOf(name))}
                                AND NOT (m.state = 'dead' AND coalesce(m.order_no, 0) < 0)
                                AND (m.state NOT IN ('waiting', 'blocked') OR {MessageEndings.MayBegin(now)})
                              ORDER BY CASE WHEN m.state = 'running' THEN 0 ELSE 1 END, m.order_no, m.due_on_utc, m.id LIMIT 1)

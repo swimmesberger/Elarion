@@ -4,7 +4,6 @@ using System.Globalization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.Retries;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
@@ -69,7 +68,7 @@ internal sealed class QueueStoreWorker(
     private OpenTransaction? _oldTransaction;
     private string? _unconsumed;
 
-    /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
+    /// <summary>The key of its store; empty on one database and in the application's own store.</summary>
     public string Key => key;
 
     public IServiceScopeFactory Scopes => scopes;

@@ -2,7 +2,6 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Webhooks;
-using Elarion.AmbientTenant;
 using Elarion.CommitNotices;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,12 +37,12 @@ internal sealed class WebhookRecords(
 
     // ---- Publish ----------------------------------------------------------------------------------
 
-    /// <summary>The endpoints of the tenant that chose the event type, and in no tenant those of none (FR-004).</summary>
-    public Task<List<WebhookReceiverRow>> FindReceiversAsync(string eventType, string? tenant, CancellationToken ct) {
+    /// <summary>The endpoints of the store that chose the event type (FR-004).</summary>
+    public Task<List<WebhookReceiverRow>> FindReceiversAsync(string eventType, CancellationToken ct) {
         return session.QueryAsync<WebhookReceiverRow>(
             $"""
              SELECT id, state FROM {WebhookEndpointRow.Table}
-             WHERE event_types @> {SqlArray.Of(new[] { eventType })} AND coalesce(tenant_id, '') = {tenant ?? ""}
+             WHERE event_types @> {SqlArray.Of(new[] { eventType })}
              ORDER BY id
              """, ct);
     }
@@ -57,8 +56,8 @@ internal sealed class WebhookRecords(
         await session.InsertAsync(published, ct).ConfigureAwait(false);
         await session.ExecuteAsync(
                 $"""
-                 INSERT INTO {WebhookDeliveryRow.Table} (id, event_id, endpoint_id, tenant_id, state, attempts, replays, created_at, ended_at)
-                 SELECT d.id, {published.Id}, d.endpoint_id, {published.TenantId}, d.state, 0, 0, {published.CreatedAt},
+                 INSERT INTO {WebhookDeliveryRow.Table} (id, event_id, endpoint_id, state, attempts, replays, created_at, ended_at)
+                 SELECT d.id, {published.Id}, d.endpoint_id, d.state, 0, 0, {published.CreatedAt},
                         CASE WHEN d.state = 'Skipped' THEN {published.CreatedAt} END
                  FROM unnest({SqlArray.Of(ids)}, {SqlArray.Of(endpoints)}, {SqlArray.Of(states)}) AS d (id, endpoint_id, state)
                  """, ct)
@@ -159,9 +158,6 @@ internal sealed class WebhookRecords(
     // The message has the id of the delivery again: the one before ended in the transaction that ended the delivery. Somebody who replays the
     // same at the same moment waits for the rows and finds them waiting (FR-023).
     private async Task<int> ReplayAsync(WebhookEndpointRow endpoint, SqlStatement which, int limit, CancellationToken ct) {
-        // An operator in no tenant sends the events of a tenant in that one.
-        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
-        using var tenant = TenantLabel.Enter(services, endpoint.TenantId);
         await using var own = session.CurrentTransaction is null
             ? await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false)
             : null;

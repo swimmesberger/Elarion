@@ -1,4 +1,5 @@
 using Elarion.Migrations;
+using Elarion.TenantColumns;
 using Elarion.WorkerStores;
 
 namespace Elarion.Journals.Migrations;
@@ -14,6 +15,17 @@ internal static class JournalsMigrations {
     /// <summary>The tables under these names, on the database of the step.</summary>
     public static string Tables(MigrationStepContext context, JournalTables tables) {
         return StoreDialect.Of(context.Connection, "The Elarion journal").IsPostgreSql ? PostgreSql(tables) : Sqlite(tables);
+    }
+
+    /// <summary>What version 2 does: no entry names a tenant (ADR-0327).</summary>
+    public static async Task WithoutTenantAsync(MigrationStepContext context, JournalTables tables, CancellationToken cancellationToken) {
+        await TenantColumn.ThrowIfSharedAsync(context, tables.Inbox, cancellationToken).ConfigureAwait(false);
+        await TenantColumn.ThrowIfSharedAsync(context, tables.Entries, cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            $"""
+             ALTER TABLE {tables.Inbox} DROP COLUMN tenant_id;
+             ALTER TABLE {tables.Entries} DROP COLUMN tenant_id;
+             """, cancellationToken).ConfigureAwait(false);
     }
 
     private static string PostgreSql(JournalTables t) {
@@ -211,5 +223,20 @@ internal sealed class JournalTablesMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(JournalsMigrations.Tables(context, JournalTables.Default), cancellationToken);
+    }
+}
+
+/// <summary>Version 2: an entry is in the store of its tenant, so no row names one (ADR-0327).</summary>
+internal sealed class JournalWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of an entry";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return JournalsMigrations.WithoutTenantAsync(context, JournalTables.Default, cancellationToken);
     }
 }

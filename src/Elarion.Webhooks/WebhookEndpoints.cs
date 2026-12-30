@@ -3,8 +3,8 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Webhooks;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Webhooks.GuardedHttp;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +22,6 @@ internal sealed record WebhookEndpointWithSecret(WebhookEndpointRow Endpoint, st
 /// Changes the endpoints on the scope's session. Whether the caller may is asked before, for the endpoint as it was read: a change says which
 /// version it means, and is refused when there is another one meanwhile.
 /// </summary>
-/// <remarks>A caller in a tenant has that tenant's endpoints only.</remarks>
 internal sealed class WebhookEndpoints(
     ISqlSession session,
     WebhookRecords records,
@@ -41,7 +40,7 @@ internal sealed class WebhookEndpoints(
 
     public Task<WebhookEndpointRow?> FindAsync(Guid id, CancellationToken ct) {
         return session.QueryFirstOrDefaultAsync<WebhookEndpointRow>(
-            $"{WebhookEndpointRow.Select} WHERE id = {id}{TenantLabel.Matches(TenantLabel.Read(services))}", ct);
+            $"{WebhookEndpointRow.Select} WHERE id = {id}", ct);
     }
 
     public async Task<Result<WebhookEndpointWithSecret>> CreateAsync(WebhookEndpointInput input, CancellationToken ct) {
@@ -50,18 +49,17 @@ internal sealed class WebhookEndpoints(
         if (!read.IsSuccess) return read.Error;
 
         var id = Guid.CreateVersion7();
-        var tenant = TenantLabel.Read(services);
         var now = records.Now;
         var secret = WebhookSecrets.Create();
         var row = new WebhookEndpointRow {
-            Id = id, TenantId = tenant, Url = read.Value.Url, Description = read.Value.Description, EventTypes = read.Value.EventTypes,
+            Id = id, Url = read.Value.Url, Description = read.Value.Description, EventTypes = read.Value.EventTypes,
             Secret = Protect(id, secret), State = WebhookEndpointState.Enabled, StateAt = now, Failures = 0, CreatedAt = now, Version = 1
         };
         await using var own = await BeginAsync(ct).ConfigureAwait(false);
         // Two that are created at the same time count each other.
-        await session.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"elarion.webhooks.endpoints/" + tenant}, 0))", ct).ConfigureAwait(false);
+        await session.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"elarion.webhooks.endpoints/" + StoreScope.In(services).Key}, 0))", ct).ConfigureAwait(false);
         var count = await session.QueryValueAsync<long>(
-            $"SELECT count(*) FROM {WebhookEndpointRow.Table} WHERE coalesce(tenant_id, '') = {tenant ?? ""}", ct).ConfigureAwait(false);
+            $"SELECT count(*) FROM {WebhookEndpointRow.Table}", ct).ConfigureAwait(false);
         if (count >= options.MaxEndpoints)
             return AppError.BusinessRule($"There are {options.MaxEndpoints} endpoints already, which is as many as there may be.", WebhookErrorCodes.TooManyEndpoints);
 
@@ -102,7 +100,7 @@ internal sealed class WebhookEndpoints(
                 $"""
                  UPDATE {WebhookEndpointRow.Table}
                  SET state = 'Disabled', state_reason = {WebhookDisabledReason.Person}, state_at = {records.Now}, version = version + 1
-                 WHERE id = {id} AND state = 'Enabled'{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id = {id} AND state = 'Enabled'
                  """, ct)
             .ConfigureAwait(false);
         return await FindAsync(id, ct).ConfigureAwait(false);
@@ -125,7 +123,7 @@ internal sealed class WebhookEndpoints(
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct) {
         await using var own = await BeginAsync(ct).ConfigureAwait(false);
         var deleted = await session.ExecuteAsync(
-            $"DELETE FROM {WebhookEndpointRow.Table} WHERE id = {id}{TenantLabel.Matches(TenantLabel.Read(services))}", ct).ConfigureAwait(false);
+            $"DELETE FROM {WebhookEndpointRow.Table} WHERE id = {id}", ct).ConfigureAwait(false);
         if (deleted == 0) return false;
 
         await session.ExecuteAsync($"DELETE FROM {WebhookDeliveryRow.Table} WHERE endpoint_id = {id}", ct).ConfigureAwait(false);

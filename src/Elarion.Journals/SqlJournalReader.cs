@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Sql;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Journals;
@@ -26,12 +26,9 @@ internal sealed class SqlJournalReader<T>(
             throw new ArgumentException($"The journal '{journal}' has no key. Name the member in [Journal(Key = nameof(…))], or read all of it.",
                 nameof(options));
 
-        var tenancy = services.GetService<ITenantContext>();
-        var tenant = tenancy is { IsSystemScope: false } ? tenancy.TenantId : null;
-        var source = new Source(journal, tenant, tenancy is { IsSystemScope: true }, options.Key);
+        var source = new Source(journal, options.Key);
 
-        await using var scope = feeds.CreateScope(tenant, out var inTenant);
-        using var _ = inTenant;
+        await using var scope = feeds.CreateScope(StoreOfScope.KeyOf(services) ?? "");
         await using var call = JournalStoreCall.Open(scope.ServiceProvider);
         await scope.ServiceProvider.GetRequiredService<SqlJournalStore>().PrepareAsync(call, ct).ConfigureAwait(false);
         var bounds = await call.Session.QueryFirstOrDefaultAsync<BoundsRow>(
@@ -72,7 +69,7 @@ internal sealed class SqlJournalReader<T>(
 
                 var (page, to) = position >= tail.From
                     ? (tail.Entries.Where(entry => entry.Number > position && source.Has(entry)), tail.To)
-                    : await PageAsync(source, position, tail.To, ct).ConfigureAwait(false);
+                    : await PageAsync(source, store, position, tail.To, ct).ConfigureAwait(false);
                 foreach (var entry in page.ToArray()) {
                     ct.ThrowIfCancellationRequested();
                     if (select((T)entries.Read(source.Journal, entry.ToStored(""))) is not { } value) continue;
@@ -94,9 +91,8 @@ internal sealed class SqlJournalReader<T>(
         }
     }
 
-    private async Task<(IEnumerable<EntryRow> Entries, long To)> PageAsync(Source source, long position, long end, CancellationToken ct) {
-        await using var scope = feeds.CreateScope(source.Tenant, out var inTenant);
-        using var _ = inTenant;
+    private async Task<(IEnumerable<EntryRow> Entries, long To)> PageAsync(Source source, string store, long position, long end, CancellationToken ct) {
+        await using var scope = feeds.CreateScope(store);
         await using var call = JournalStoreCall.Open(scope.ServiceProvider);
         var part = await call.Session.QueryFirstOrDefaultAsync<PartRow>(
                 $"""
@@ -122,20 +118,15 @@ internal sealed class SqlJournalReader<T>(
     }
 
     /// <summary>Which entries a stream answers.</summary>
-    private sealed record Source(string Journal, string? Tenant, bool EveryTenant, string? Key) {
+    private sealed record Source(string Journal, string? Key) {
         public bool Has(EntryRow entry) {
-            return (Key is null || entry.Key == Key) && (EveryTenant || entry.TenantId == Tenant);
+            return Key is null || entry.Key == Key;
         }
 
         public SqlStatement Condition() {
-            var condition = EveryTenant ? SqlStatement.Empty
-                : Tenant is null ? SqlStatement.Verbatim(" AND tenant_id IS NULL")
-                : new SqlStatement($" AND tenant_id = {Tenant}");
-            if (Key is null) return condition;
-
-            // The bucket of a key depends on its tenant, and there is an index on it.
-            if (!EveryTenant) condition += new SqlStatement($" AND bucket = {JournalHash.BucketOf(Tenant, Key, Guid.Empty)}");
-            return condition + new SqlStatement($" AND key = {Key}");
+            // There is an index on the bucket.
+            return Key is null ? SqlStatement.Empty
+                : new SqlStatement($" AND bucket = {JournalHash.BucketOf(Key, Guid.Empty)} AND key = {Key}");
         }
     }
 }

@@ -99,6 +99,19 @@ public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options,
     /// connection identity was promoted mid-connection) never exposes the previous principal's roles; re-seeding the
     /// same instance stays free.
     /// </summary>
+    /// <summary>The user <paramref name="principal"/> is, for code that has a principal and no scope that was seeded with it.</summary>
+    /// <param name="principal">The principal.</param>
+    /// <param name="options">The claim types the host reads.</param>
+    /// <param name="grants">The host's grants, or <see langword="null"/> without authorization.</param>
+    public static ClaimsPrincipalCurrentUser Of(
+        ClaimsPrincipal principal, ClaimsCurrentUserOptions options, IPermissionGrants? grants = null) {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(options);
+        var user = new ClaimsPrincipalCurrentUser(options, grants);
+        user.Initialize(principal);
+        return user;
+    }
+
     internal void Initialize(ClaimsPrincipal principal) {
         if (ReferenceEquals(_principal, principal)) return;
 

@@ -303,13 +303,15 @@ internal sealed class FailingTranscriptStore(IAgentSessionStore inner)
             : inner.WriteFileAsync(sessionId, path, content, append, ct);
     }
 
+    public IAgentSessionStore InStore(string key) => inner.InStore(key);
+
     public ValueTask CreateAsync(AgentSession session, CancellationToken ct) => inner.CreateAsync(session, ct);
 
     public ValueTask<AgentSession?> FindAsync(string sessionId, CancellationToken ct) =>
         inner.FindAsync(sessionId, ct);
 
-    public ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, string? tenantId,
-        CancellationToken ct) => inner.ListAsync(ownerId, tenantId, ct);
+    public ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId,
+        CancellationToken ct) => inner.ListAsync(ownerId, ct);
 
     public ValueTask SetTitleAsync(string sessionId, string? title, CancellationToken ct) => inner.SetTitleAsync(sessionId, title, ct);
 

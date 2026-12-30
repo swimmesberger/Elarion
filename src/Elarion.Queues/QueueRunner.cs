@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.WorkerStores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -38,10 +37,7 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
 
     private async Task HalveAsync(QueueStoreWorker store, WorkerLease lease, QueueHandlerDescriptor queue, IReadOnlyList<MessageRow> claimed) {
         var todo = new Stack<ArraySegment<MessageRow>>();
-        // A call is in one tenant, so a batch of several is as many calls, one after the other.
-        foreach (var tenant in claimed.GroupBy(static row => row.TenantId, StringComparer.Ordinal).Reverse())
-            todo.Push(new ArraySegment<MessageRow>([.. tenant]));
-
+        todo.Push(new ArraySegment<MessageRow>([.. claimed]));
         var loneFailures = 0;
         while (todo.TryPop(out var messages)) {
             // Of a lost registration nobody may have taken them over yet: then they wait again, and no attempt is used up.
@@ -127,7 +123,6 @@ internal sealed class QueueRunner(WorkerRoles roles, IOptionsMonitor<QueuesOptio
         try {
             await using var scope = store.Scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            using var tenant = TenantLabel.Enter(services, messages[0].TenantId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease.Lost, stopping);
             using var cancellable = messages.Count == 1 ? store.MayCancel(messages[0].Id, stop) : default;
             try {

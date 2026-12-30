@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Queues;
 
 /// <summary><see cref="IOutsideConsumer{T}"/> on the scope's SQL session.</summary>
-internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog catalog, IElarionJsonSerialization json, IServiceProvider services,
+internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog catalog, IElarionJsonSerialization json,
     ILogger<SqlQueueStore> logger) : IOutsideConsumer<T> where T : class {
     // Messages this build cannot read are set aside and passed over; after so many in a row the answer is empty and the next call goes on.
     private const int UnreadableRounds = 10;
@@ -15,7 +15,7 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
     public async ValueTask<IReadOnlyList<TakenMessage<T>>> TakeAsync(string takenBy, TakeOptions? options = null, CancellationToken ct = default) {
         var queue = Consumer();
         var take = options ?? new TakeOptions();
-        if (take.Key is { } key) take = take with { Key = QueueKeys.Of(services, queue, key) };
+        if (take.Key is { } key) take = take with { Key = QueueKeys.Of(queue, key) };
         for (var round = 1;; round++) {
             var rows = await store.TakeRowsAsync(queue.Name, takenBy, take, ct).ConfigureAwait(false);
             var taken = await ReadAsync(queue, takenBy, rows, true, ct).ConfigureAwait(false);
@@ -26,7 +26,7 @@ internal sealed class SqlOutsideConsumer<T>(SqlQueueStore store, QueueCatalog ca
     /// <inheritdoc />
     public async ValueTask<IReadOnlyList<TakenMessage<T>>> ListTakenAsync(string takenBy, MessageKey? key = null, CancellationToken ct = default) {
         var queue = Consumer();
-        var rows = await store.ListTakenRowsAsync(queue.Name, takenBy, key is { } value ? QueueKeys.Of(services, queue, value) : null, ct).ConfigureAwait(false);
+        var rows = await store.ListTakenRowsAsync(queue.Name, takenBy, key is { } value ? QueueKeys.Of(queue, value) : null, ct).ConfigureAwait(false);
         return await ReadAsync(queue, takenBy, rows, false, ct).ConfigureAwait(false);
     }
 

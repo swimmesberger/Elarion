@@ -465,9 +465,9 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         DateTimeOffset? ended = state == "running" ? null : now;
         await host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_workflow_runs (id, tenant_id, workflow, run_key, latest, started_on_utc, input, state, advances,
+             INSERT INTO elarion_workflow_runs (id, workflow, run_key, latest, started_on_utc, input, state, advances,
                  undoing, undo_incomplete, ended_on_utc)
-             VALUES ({id}, {""}, {workflow}, {"gone:1"}, {true}, {now}, {"{}"}, {state}, 0, {false}, {false}, {ended})
+             VALUES ({id}, {workflow}, {"gone:1"}, {true}, {now}, {"{}"}, {state}, 0, {false}, {false}, {ended})
              """);
     }
 

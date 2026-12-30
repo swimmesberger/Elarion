@@ -4,7 +4,6 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Workflows;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Workflows.Operations;
 
@@ -54,7 +53,7 @@ internal sealed record WorkflowRunRepair(string? From, int Position, IReadOnlyLi
 /// </remarks>
 [UsesCapability(ElarionCapability.Workflows)]
 internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOfWork, WorkflowRunStore runs,
-    IQueueStore queue, IJobs jobs, IJobStore jobStore, IServiceProvider services) {
+    IQueueStore queue, IJobs jobs, IJobStore jobStore) {
     /// <summary>Lets a run that failed, was cancelled or is in trouble go on from its record.</summary>
     public Task<Result<WorkflowRunRepair>> RetryAsync(Guid runId, CancellationToken ct) {
         return RepairAsync(runId, RepairKind.GoOn, step: null, ct);
@@ -73,7 +72,6 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
     private enum RepairKind { GoOn, FromStep, AcceptChange }
 
     private async Task<Result<WorkflowRunRepair>> RepairAsync(Guid runId, RepairKind kind, string? step, CancellationToken ct) {
-        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var repaired = await RepairInAsync(runId, kind, step, ct).ConfigureAwait(false);
         // A refusal changed nothing, and leaves a caller's transaction usable.
@@ -88,7 +86,7 @@ internal sealed class WorkflowRunRepairs(ISqlSession session, IUnitOfWork unitOf
             : await session.QueryFirstOrDefaultAsync<WorkflowRunRow>(
                     $"""
                      SELECT {WorkflowRunRow.Columns} FROM elarion_workflow_runs
-                     WHERE id = {runId}{TenantLabel.Matches(TenantLabel.Read(services))}
+                     WHERE id = {runId}
                      """,
                     ct)
                 .ConfigureAwait(false);

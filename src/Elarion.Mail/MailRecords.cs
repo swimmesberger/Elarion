@@ -2,7 +2,6 @@ using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.CommitNotices;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,9 +35,9 @@ internal sealed class MailRecords(
         var inserted = await session.ExecuteAsync(
                 $"""
                  INSERT INTO {MailRow.Table}
-                     (id, tenant_id, state, recipient, sender, reply_to, subject, text, html, protected_content, confidential, unsubscribe,
+                     (id, state, recipient, sender, reply_to, subject, text, html, protected_content, confidential, unsubscribe,
                       once_key, again_of, trace_id, created_at, expires_at)
-                 VALUES ({row.Id}, {row.TenantId}, {row.State}, {row.Recipient}, {row.Sender}, {row.ReplyTo}, {row.Subject}, {row.Text}, {row.Html},
+                 VALUES ({row.Id}, {row.State}, {row.Recipient}, {row.Sender}, {row.ReplyTo}, {row.Subject}, {row.Text}, {row.Html},
                       {row.ProtectedContent?.Stored}, {row.Confidential}, {row.Unsubscribe}, {row.OnceKey}, {row.AgainOf}, {row.TraceId},
                       {row.CreatedAt}, {row.ExpiresAt})
                  ON CONFLICT DO NOTHING
@@ -51,11 +50,11 @@ internal sealed class MailRecords(
     }
 
     /// <summary>The mail that holds a once-key (FR-007).</summary>
-    public Task<MailStateRow?> FindHolderAsync(string? tenantId, string onceKey, CancellationToken ct) {
+    public Task<MailStateRow?> FindHolderAsync(string onceKey, CancellationToken ct) {
         return session.QueryFirstOrDefaultAsync<MailStateRow>(
             $"""
              {MailStateRow.Select}
-             WHERE coalesce(tenant_id, '') = {tenantId ?? ""} AND once_key = {onceKey}
+             WHERE once_key = {onceKey}
                AND state NOT IN ('Failed', 'Expired', 'Bounced', 'Cancelled')
              """, ct);
     }
@@ -73,15 +72,15 @@ internal sealed class MailRecords(
         return session.QueryAsync<MailFileRow>($"{MailFileRow.Select} WHERE mail_id = {id} ORDER BY position", ct);
     }
 
-    /// <summary>What is known of mails, of the caller's tenant only when it is in one.</summary>
+    /// <summary>What is known of mails.</summary>
     public Task<List<MailStateRow>> FindAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) {
         return session.QueryAsync<MailStateRow>(
-            $"{MailStateRow.Select} WHERE id IN {ids}{TenantLabel.Matches(TenantLabel.Read(services))} ORDER BY id", ct);
+            $"{MailStateRow.Select} WHERE id IN {ids} ORDER BY id", ct);
     }
 
     public Task<MailStateRow?> FindAsync(Guid id, CancellationToken ct) {
         return session.QueryFirstOrDefaultAsync<MailStateRow>(
-            $"{MailStateRow.Select} WHERE id = {id}{TenantLabel.Matches(TenantLabel.Read(services))}", ct);
+            $"{MailStateRow.Select} WHERE id = {id}", ct);
     }
 
     /// <summary>
@@ -173,12 +172,12 @@ internal sealed class MailRecords(
             await bus.PublishAsync(new MailComplained { MailId = row.Id, OnceKey = row.OnceKey }, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The mails that have an id at a service, of the caller's tenant only when it is in one.</summary>
+    /// <summary>The mails that have an id at a service.</summary>
     public Task<List<MailStateRow>> FindAtServiceAsync(MailService service, string serviceMailId, CancellationToken ct) {
         return session.QueryAsync<MailStateRow>(
             $"""
              {MailStateRow.Select}
-             WHERE service_mail_id = {serviceMailId} AND service = {service}{TenantLabel.Matches(TenantLabel.Read(services))} ORDER BY id
+             WHERE service_mail_id = {serviceMailId} AND service = {service} ORDER BY id
              """, ct);
     }
 
@@ -187,7 +186,7 @@ internal sealed class MailRecords(
         return await session.QueryFirstOrDefaultAsync<MailStateRow>(
                 $"""
                  {MailStateRow.Select}
-                 WHERE in_doubt_since <= {before} AND service = {service}{TenantLabel.Matches(TenantLabel.Read(services))} LIMIT 1
+                 WHERE in_doubt_since <= {before} AND service = {service} LIMIT 1
                  """, ct)
             .ConfigureAwait(false) is not null;
     }
@@ -223,7 +222,7 @@ internal sealed class MailRecords(
                  UPDATE {MailRow.Table}
                  SET state = {state}, ended_at = {now}, failure_code = {code}, failure_message = {message},
                      follow_ended_at = coalesce(follow_ended_at, {now})
-                 WHERE id = {id} AND state = 'Uncertain'{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id = {id} AND state = 'Uncertain'
                  """, ct)
             .ConfigureAwait(false);
         if (changed == 0) return null;

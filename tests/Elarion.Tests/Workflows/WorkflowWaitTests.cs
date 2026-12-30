@@ -401,56 +401,6 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
     }
 
     [Fact]
-    public async Task Spec0083_FR007_ASignal_IsSentInTheRunsTenant() {
-        var host = await WorkflowHostAsync(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var tag = Tag();
-        WorkflowScripts.On(tag, ApprovedOrNot);
-        var start = await StartAsync(host, tag, "tenant:1", tenant: "acme");
-        await DrainAsync(host);
-
-        (await SignalAsync(host, "tenant:1", new Approval(true), tenant: "globex")).Should().Be(WorkflowSignalOutcome.NoSuchRun);
-        (await SignalAsync(host, "tenant:1", new Approval(true))).Should().Be(WorkflowSignalOutcome.NoSuchRun,
-            "a run of a tenant is no run of the key outside it");
-        (await SignalByIdAsync(host, start.RunId, new Approval(true), tenant: "globex")).Should().Be(WorkflowSignalOutcome.NoSuchRun);
-        (await SignalRowsAsync(host)).Should().Be(0);
-        (await SignalAsync(host, "tenant:1", new Approval(true), tenant: "acme")).Should().Be(WorkflowSignalOutcome.Accepted);
-        await DrainAsync(host);
-
-        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
-    }
-
-    // ADR-0294. The wait's own message would hide the tenant of the one the signal sends: without it, the signal's stays.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("acme")]
-    public async Task Spec0083_FR007_ASignalSentInTheSystemScope_WakesTheRunInItsTenant(string? around) {
-        var host = await WorkflowHostAsync(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var tag = Tag();
-        WorkflowScripts.On(tag, ApprovedOrNot);
-        var start = await StartAsync(host, tag, "system:1", tenant: "acme");
-        await DrainAsync(host);
-        await host.ExecuteAsync($"DELETE FROM elarion_queue_messages");
-
-        await using (var scope = host.CreateScope()) {
-            var tenant = scope.Get<ITenantContext>();
-            using var entered = around is null ? null : tenant.Scope(around);
-            using var system = tenant.SystemScope();
-            (await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, start.RunId, new Approval(true), Ct))
-                .Should().Be(WorkflowSignalOutcome.Accepted);
-        }
-
-        (await host.ValueAsync<string>($"SELECT coalesce(tenant_id, '') FROM elarion_queue_messages")).Should().Be("acme");
-        await DrainAsync(host);
-        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Succeeded);
-    }
-
-    [Fact]
     public async Task Spec0083_FR014_AStepNameThatStartsWithTheMarkOfWaits_IsRefused() {
         var host = await WorkflowHostAsync();
         var tag = Tag();
@@ -491,29 +441,23 @@ public abstract class WorkflowWaitTests(IJobStoreFixture fixture) : JobStoreTest
         });
     }
 
-    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key, string? tenant = null) {
+    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), key, Ct);
     }
 
-    private static async Task<WorkflowSignalOutcome> SignalAsync(JobTestHost host, string key, Approval value,
-        string? tenant = null) {
+    private static async Task<WorkflowSignalOutcome> SignalAsync(JobTestHost host, string key, Approval value) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, key, value, Ct);
     }
 
-    private static async Task<WorkflowSignalOutcome> SignalByIdAsync(JobTestHost host, Guid runId, Approval value,
-        string? tenant = null) {
+    private static async Task<WorkflowSignalOutcome> SignalByIdAsync(JobTestHost host, Guid runId, Approval value) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, runId, value, Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 

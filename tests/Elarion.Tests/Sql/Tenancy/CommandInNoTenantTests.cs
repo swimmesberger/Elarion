@@ -40,10 +40,10 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0033_FR004_ACommandOnTheCatalog_Runs_AndAStatementOfTheSessionIsRefused(bool systemScope) {
+    public async Task Spec0033_FR004_ACommandOnTheCatalog_Runs_AndAStatementOfTheSessionIsRefused(bool ownStore) {
         await using var host = await HostAsync();
         await using var scope = host.Enter(null);
-        using var _ = systemScope ? scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope() : null;
+        using var _ = ownStore ? scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore() : null;
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
 
         var result = await InTransactionAsync(scope.ServiceProvider, async () => {
@@ -52,7 +52,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
                 .QueryValueAsync<long>($"SELECT count(*) FROM elarion_tenants", Ct)).Should().Be(1);
             var statement = () => session.ExecuteAsync($"SELECT 1", Ct);
             (await statement.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason
-                .Should().Be(systemScope ? TenantStoreRefusal.SystemScope : TenantStoreRefusal.NoTenant);
+                .Should().Be(ownStore ? TenantStoreRefusal.OwnStore : TenantStoreRefusal.NoTenant);
         });
 
         result.IsSuccess.Should().BeTrue();

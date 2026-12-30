@@ -271,7 +271,7 @@ internal sealed class WorkflowAdvance(
         Tell(context.Run, WorkflowRunState.Running);
     }
 
-    private void Tell(WorkflowRunRow run, WorkflowRunState state) => runs.Tell(run.Id, run.Workflow, run.TenantId, state);
+    private void Tell(WorkflowRunRow run, WorkflowRunState state) => runs.Tell(run.Id, run.Workflow, state);
 
     // Ends the run and the message in one transaction. A cancel that came after the method returned finds the run ended.
     private async ValueTask<AppError?> EndAsync(WorkflowRunContext context, string state, AppError? error,

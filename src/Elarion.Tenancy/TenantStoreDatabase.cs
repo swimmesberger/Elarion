@@ -50,7 +50,7 @@ internal sealed class CatalogScopes(IServiceProvider root) : IServiceScopeFactor
         try {
             scope.ServiceProvider.GetRequiredService<TenantStoreAccess>().EnterCatalog();
             // Declared for the whole scope: what asks which store this is (IScopeStore) is answered with the application's own.
-            _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope();
+            _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore();
             return scope;
         }
         catch {
@@ -104,7 +104,7 @@ internal sealed class TenantStoreDatabase(
 
     /// <inheritdoc />
     public bool HasDataSource =>
-        access.TenantId is not null || access.Catalog || tenant is { IsSystemScope: false, TenantId: not null };
+        access.TenantId is not null || access.Catalog || tenant is { IsOwnStore: false, TenantId: not null };
 
     /// <inheritdoc />
     public DbDataSource GetDataSource() {
@@ -113,11 +113,10 @@ internal sealed class TenantStoreDatabase(
         // The application's own store: a scope of CatalogScopes, which a tenant it enters later does not move.
         if (access.Catalog) return catalog.GetDataSource();
 
-        if (tenant.IsSystemScope)
-            throw new TenantStoreUnavailableException(tenant.TenantId, TenantStoreRefusal.SystemScope,
-                "A system scope spans every tenant, and on a store per tenant no store holds them all: there is no SQL " +
-                "across tenant stores. Enter each tenant in turn (ITenantLoop), or keep data that belongs to no tenant " +
-                "in the catalog (ISqlOwnStoreSession).");
+        if (tenant.IsOwnStore)
+            throw new TenantStoreUnavailableException(tenant.TenantId, TenantStoreRefusal.OwnStore,
+                "The scope works in the application's own store, and the SQL session is a tenant's: there is no SQL across " +
+                "tenants. Enter each tenant in turn (ITenantLoop), or use the session of the own store (ISqlOwnStoreSession).");
 
         var id = tenant.TenantId ?? throw new TenantStoreUnavailableException(null, TenantStoreRefusal.NoTenant,
             "No tenant is in scope, and on a store per tenant the SQL session has no database without one. Resolve the " +

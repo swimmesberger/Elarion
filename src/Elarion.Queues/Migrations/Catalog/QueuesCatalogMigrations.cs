@@ -75,3 +75,18 @@ internal sealed class QueueCatalogKeysMigration : ICodeMigration {
         return context.ExecuteSqlAsync(QueuesMigrations.Keys(context, QueueTables.OwnKeys), cancellationToken);
     }
 }
+
+/// <summary>Version 5: what <see cref="QueueWithoutTenantMigration"/> does in every other store.</summary>
+internal sealed class QueueCatalogWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a message of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return QueuesMigrations.WithoutTenantAsync(context, QueueTables.OwnMessages, cancellationToken);
+    }
+}

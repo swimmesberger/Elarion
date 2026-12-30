@@ -2,8 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.MultiTenancy;
-using Elarion.AmbientTenant;
+using Elarion.StoreDoors;
 
 namespace Elarion.Auditing.PostgreSql.Operations;
 
@@ -20,10 +19,8 @@ namespace Elarion.Auditing.PostgreSql.Operations;
 /// of a list included; the list leaves these entries out until they are asked for.
 /// </para>
 /// <para>
-/// The operations see what <see cref="IAuditTrailReader"/> sees for the caller: in a tenant the entries made in it, and in the
-/// system scope every entry of the store. In a host with tenants a caller who is in none needs the permission
-/// <see cref="AllTenants"/> beside that of the operation, and sees every entry with it. It is in the set
-/// <c>auditTrail:readAllTenants</c> alone, so neither of the other two gives it.
+/// The operations see what <see cref="IAuditTrailReader"/> sees for the caller: the trail of the store the call is in. Where the host keeps
+/// several stores a call in none of them is refused, and one in the application's own store reads the trail kept there.
 /// </para>
 /// <para>
 /// They are on the operation wire, over connections and on MCP, and never an agent's own tool; the export is an HTTP route,
@@ -44,7 +41,6 @@ namespace Elarion.Auditing.PostgreSql.Operations;
 /// </code>
 /// </example>
 [AppModule("AuditTrail", OptIn = true)]
-[DeclarePermission("auditTrail", "allTenants")]
 [PermissionSet("read", "Look at the audit trail",
     Description = "Search the audit trail, and read an entry with the values that were changed. Changes nothing; each look is "
                   + "recorded.",
@@ -52,10 +48,6 @@ namespace Elarion.Auditing.PostgreSql.Operations;
 [PermissionSet("operate", "Look at and export the audit trail",
     Description = "Search the audit trail, read an entry, and take a range of entries away as a file. Each is recorded.",
     Permissions = [AuditTrailModule.List, AuditTrailModule.Get, AuditTrailModule.Status, AuditTrailModule.Export])]
-[PermissionSet("readAllTenants", "See the audit entries of every tenant",
-    Description = "For people who work for the whole application and not in a tenant, beside one of the other sets, which say "
-                  + "whether they look or also export. Never for a role that people of a tenant have.",
-    Permissions = [AuditTrailModule.AllTenants])]
 public static partial class AuditTrailModule {
     /// <summary>The largest page <c>auditTrail.list</c> answers: 100 entries. A larger <see cref="ListAuditTrail.Size"/> is clamped to it.</summary>
     public const int MaxPageSize = PostgreSqlAuditTrailReader.MaxPageSize;
@@ -75,16 +67,6 @@ public static partial class AuditTrailModule {
     /// <summary>The operation <c>auditTrail.export</c>, and its permission: the entries of a time as a CSV file.</summary>
     public const string Export = "auditTrail.export";
 
-    /// <summary>
-    /// The permission to read the entries of every tenant, for a person who works for the whole application and is in no tenant.
-    /// It goes beside the permission of an operation and allows none by itself. A caller in a tenant sees that tenant's entries,
-    /// with or without it, and a host without tenants does not ask for it.
-    /// </summary>
-    /// <remarks>
-    /// A person whose tenant could not be told is in no tenant as well, so a role that people of a tenant have must not hold it.
-    /// </remarks>
-    public const string AllTenants = "auditTrail.allTenants";
-
     /// <summary>The resource the entries of these operations name.</summary>
     internal const string Resource = "auditTrail";
 
@@ -92,21 +74,11 @@ public static partial class AuditTrailModule {
     internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
 
     /// <summary>
-    /// Why the caller may read no entry: they are in no tenant and may not read those of all (FR-023); <see langword="null"/>
-    /// for a caller who may.
+    /// Why the caller may read no entry: the call is in none of the host's stores (FR-023); <see langword="null"/> for
+    /// one that is.
     /// </summary>
-    internal static AppError? OutsideTenant(IServiceProvider services) {
-        return NoTenantCaller.Refuse(services, AllTenants, "read the audit entries of all tenants", AuditTrailErrors.TenantRequired);
-    }
-
-    /// <summary>
-    /// Declares that the read spans every tenant, for a caller in no tenant who may read them all; <see langword="null"/> for any
-    /// other, who reads what their scope is in.
-    /// </summary>
-    internal static IDisposable? EnterAllTenants(IServiceProvider services) {
-        return NoTenantCaller.IsIn(services) && NoTenantCaller.IsAllowed(services, AllTenants)
-            ? ((ITenantContext)services.GetService(typeof(ITenantContext))!).SystemScope()
-            : null;
+    internal static AppError? OutsideStore(IServiceProvider services) {
+        return StoreDoor.Refuse(services, "audit trail", AuditTrailErrors.StoreRequired);
     }
 
     /// <summary>Names what was looked for in the entry of the read (FR-008).</summary>

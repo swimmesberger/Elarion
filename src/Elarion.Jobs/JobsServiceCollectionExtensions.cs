@@ -79,17 +79,18 @@ public static class JobsServiceCollectionExtensions {
             services.AddSingleton<JobsMigrationMarker>();
             services.AddCodeMigration<JobTablesMigration>();
             services.AddCodeMigration<JobParentAndTraceMigration>();
+            services.AddCodeMigration<JobsWithoutTenantMigration>();
         }
 
-        // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
-        // composition registers tenancy first) keeps the jobs of the whole application in the catalog, with tables of
-        // their own. A host with one database registers nothing more.
+        // Spec 0070, FR-009: a host that keeps several stores (its loop across them is registered by now, as the composition
+        // registers the stores first) keeps the jobs of the whole application in its own store, with tables of their own. A host with one database registers nothing more.
         if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))
             && services.All(static d => d.ServiceType != typeof(JobsOwnStoreTables))) {
             services.AddSingleton<JobsOwnStoreTables>();
             StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
             services.AddCodeMigration<JobsCatalogTablesMigration>();
             services.AddCodeMigration<JobsCatalogParentAndTraceMigration>();
+            services.AddCodeMigration<JobsCatalogWithoutTenantMigration>();
         }
 
         // jobs status on the application's command line (spec 0082): what waits, and what the build does not know.

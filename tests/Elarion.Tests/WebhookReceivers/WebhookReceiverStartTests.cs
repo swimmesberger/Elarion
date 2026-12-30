@@ -75,7 +75,7 @@ public sealed class WebhookReceiverStartTests {
 
     [Fact]
     public async Task Spec0160_FR018_WithAStorePerTenant_TheSecretsOfTheConfiguration_RefuseTheStart() {
-        Assert.Contains("has no tenant to store its webhooks in", await RefusedAsync(ReceiverTestHost.Settings, static services => {
+        Assert.Contains("has no store to keep its webhooks in", await RefusedAsync(ReceiverTestHost.Settings, static services => {
             services.AddSingleton<ITenantResolver, NoTenantResolver>();
             services.AddElarionTenantStores(PostgreSqlTenantStores.On("Host=unused"));
         }));

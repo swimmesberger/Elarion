@@ -13,7 +13,7 @@ internal sealed class QueueTables {
     public const string OwnStates = "elarion_catalog_queue_states";
     public const string OwnKeys = "elarion_catalog_queue_keys";
 
-    /// <summary>On one database, and in the store of a tenant.</summary>
+    /// <summary>On one database, and in every store but the application's own.</summary>
     public static readonly QueueTables Default = new(Messages, SqlStatement.Verbatim(Messages), SqlStatement.Verbatim(Workers),
         SqlStatement.Verbatim(States), SqlStatement.Verbatim(Keys));
 
