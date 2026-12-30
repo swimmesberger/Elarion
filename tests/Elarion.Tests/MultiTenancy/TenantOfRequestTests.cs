@@ -56,6 +56,13 @@ public sealed class TenantOfRequestTests : IAsyncLifetime {
         });
         _app.MapGet("/me", Me);
         _app.MapGet("/t/{tenant}/me", Me);
+        _app.MapGet("/works-for", static (HttpContext context) => {
+            context.SeedElarionCurrentUser();
+            return context.RequestServices.GetRequiredService<IScopeStore>().CallerWorksForAllStores ? "all" : "one";
+        });
+        // A sign-in that carries the mark of a chosen tenant with a value of its own.
+        _app.MapGet("/pretend", static async (HttpContext context) => await context.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "u-2"), new Claim("role", "operator"), new Claim("elarion:chosen-tenant", "acme")], "Test"))));
         await _app.Services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         var stores = _app.Services.GetRequiredService<ITenantStores>();
         foreach (var tenant in new[] { "acme", "globex", "away" }) await stores.ProvisionAsync(tenant, cancellationToken: Ct);
@@ -135,6 +142,20 @@ public sealed class TenantOfRequestTests : IAsyncLifetime {
     }
 
     [Fact]
+    public async Task WhoPickedTheTenant_IsToldApartFromItsOwnPeople() {
+        var application = await SignInAsync("www.example.com", "operator");
+        var ofTenant = await SignInAsync("acme.example.com", "operator");
+        using var pretending = await GetAsync("acme.example.com", "/pretend");
+        var pretended = Assert.Single(pretending.Headers.GetValues("Set-Cookie")).Split(';')[0];
+
+        Assert.Equal("all", await TextAsync("www.example.com", "/works-for", application));
+        Assert.Equal("all", await TextAsync("acme.example.com", "/works-for", application));
+        Assert.Equal("one", await TextAsync("acme.example.com", "/works-for", ofTenant));
+        Assert.Equal("one", await TextAsync("acme.example.com", "/works-for", pretended));
+        Assert.Equal("one", await TextAsync("acme.example.com", "/works-for", null));
+    }
+
+    [Fact]
     public async Task AnAdministratorInNoTenant_ReachesNeitherATenantNorTheApplicationsOwnStore() {
         var cookie = await SignInAsync("www.example.com", "admin");
 
@@ -158,6 +179,12 @@ public sealed class TenantOfRequestTests : IAsyncLifetime {
 
     private async Task<string> MeAsync(string host, string cookie, string? header = null) {
         using var response = await GetAsync(host, "/me", header, cookie);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(Ct);
+    }
+
+    private async Task<string> TextAsync(string host, string path, string? cookie) {
+        using var response = await GetAsync(host, path, null, cookie);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(Ct);
     }

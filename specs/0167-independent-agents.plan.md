@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Slices 1 to 4 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. Slices 1 to 5 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -261,9 +261,8 @@ the tests with two stores and two nodes.
 
 ## To check first
 
-1. Whether the Copilot runtime counts tokens read from the endpoint's cache in `InputTokens`. The code hands the numbers of
-   the SDK on, so it has to be measured. The limit has to mean the same for each runtime, and 500,000 is a guess until then.
-2. How the upkeep reaches the store of each tenant, for an open task or a schedule whose message is gone.
+Whether the Copilot runtime counts tokens read from the endpoint's cache in `InputTokens`. The code hands the numbers of
+the SDK on, so it has to be measured. The limit has to mean the same for each runtime, and 500,000 is a guess until then.
 
 ## Answered while building
 
@@ -292,6 +291,15 @@ the tests with two stores and two nodes.
 - A purpose that is saved with the same schedule keeps the next time, which may have come already while no node ran.
 - Running an agent once is refused with `independent_agents.caused_by_itself` in what follows from its own work: the operation of the
   module is no tool of an agent, but the application's own code can call the service from one.
+- **Who chose the tenant with the request looks like one of its people**, because `Elarion.Tenancy.AspNetCore` gives their principal the
+  tenant's claim. The host now marks that principal with a random value of the process, which no token and no account can bring, and
+  `IScopeStore.CallerWorksForAllStores` answers from it. So this package asks the store and never the tenant. *Instead:* reading
+  `TenancyPermissions.WholeApplication` here, which a caller whose principal names a tenant never holds.
+- A signed-in caller whose sign-in names no store is refused too, unless they work for the whole application: a host that finds the store
+  by its host name alone could not tell the people of one store from others.
+- The version of a first purpose is looked at after the caller, and turning on an account without a purpose finds nothing. Otherwise either
+  would tell the people of a store that an account exists.
+- The upkeep reaches each store as the other workers do, with the loop over the stores a node serves.
 - The upkeep sends a message for each task that has been open for an hour, without looking whether one waits: the queue keeps one.
 
 ## Answered by the reviews

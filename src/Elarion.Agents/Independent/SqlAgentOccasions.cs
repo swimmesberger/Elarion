@@ -11,6 +11,7 @@ namespace Elarion.Agents.Independent;
 /// never wait for each other in a circle (FR-015).
 /// </remarks>
 internal sealed class SqlAgentOccasions(
+    IServiceProvider services,
     ISqlSession session,
     IUnitOfWork unitOfWork,
     AgentsOptions options,
@@ -38,6 +39,7 @@ internal sealed class SqlAgentOccasions(
         if (text.Length > IAgentOccasions.MaxTextLength)
             throw new ArgumentException(
                 $"A text has up to {IAgentOccasions.MaxTextLength} characters; this one has {text.Length}.", nameof(text));
+        AgentStore.Require(services);
         if (!accounts.Enabled) return OccasionAnnouncement.Unheard;
 
         var agents = await session.QueryAsync<IndependentAgentRow>(

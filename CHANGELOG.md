@@ -42,7 +42,11 @@ the upgrade. The second step comes before every other: put each context on the s
   and `Agents:IndependentAgents:Enabled=false` keeps all of them off. An agent never gets a task from what follows from its own work, also
   through events, jobs and workflows. `Limits(new IndependentAgentLimits { … })` changes how many tasks it starts a day (100) and for one key
   (10), and what a task may use (500,000 tokens, 15 minutes); a task expires after three days without a start and is deleted 30 days after its
-  end. PostgreSQL only.
+  end. With a store per tenant an account is an agent of each store that has instructions for it, and only code and people who work for the
+  whole application give it the first ones there (ADR-0329). PostgreSQL only.
+- **`IScopeStore.CallerWorksForAllStores`** (`Elarion.Abstractions`, `Elarion.Tenancy`, ADR-0329) says whether a caller works for the whole
+  application, also in a tenant they named with the request, where they have the tenant's claim like its own people. It is for a decision
+  about something all stores share. An `IScopeStore` of your own answers `false` until it implements it.
 - **Operations and a page to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AppPasswords` lists the service accounts, makes one,
   gives and takes rights, disables, enables and deletes. Name it with `[assembly: OptInModules("AppPasswords")]` and grant

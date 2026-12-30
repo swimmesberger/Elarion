@@ -3,6 +3,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Stores;
 using Elarion.Identity;
+using Elarion.MultiTenancy;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,7 +14,7 @@ namespace Elarion.Tenancy.AspNetCore;
 /// Binds a sign-in to the tenant it was made in (ADR-0327). The accounts are in the tenants' stores, so the same user id can be two people:
 /// the cookie of one tenant must be worth nothing in another one.
 /// </summary>
-internal sealed class TenantAuthenticationService(IAuthenticationService inner, StoreClaim tenantClaim) : IAuthenticationService {
+internal sealed class TenantAuthenticationService(IAuthenticationService inner, StoreClaim tenantClaim, ChosenTenant chosen) : IAuthenticationService {
     // In the ticket's properties and not only in the principal: ASP.NET Core Identity makes the principal of a cookie anew every half hour.
     internal const string TenantItem = "elarion.tenant";
 
@@ -38,7 +39,7 @@ internal sealed class TenantAuthenticationService(IAuthenticationService inner, 
 
         // Whoever works for the whole application picks the tenant with the request.
         return tenants.Count == 0 && WorksForWholeApplication(context, principal)
-            ? With(result, With(principal, tenant))
+            ? With(result, With(principal, tenant, chosen.CreateClaim()))
             : AuthenticateResult.NoResult();
     }
 
@@ -77,9 +78,9 @@ internal sealed class TenantAuthenticationService(IAuthenticationService inner, 
             services.GetService<AuthorizationOptions>(), grants);
     }
 
-    private ClaimsPrincipal With(ClaimsPrincipal principal, string tenant) {
+    private ClaimsPrincipal With(ClaimsPrincipal principal, string tenant, params ReadOnlySpan<Claim> more) {
         var added = principal.Clone();
-        added.AddIdentity(new ClaimsIdentity([new Claim(tenantClaim.Type, tenant)]));
+        added.AddIdentity(new ClaimsIdentity([new Claim(tenantClaim.Type, tenant), .. more]));
         return added;
     }
 
