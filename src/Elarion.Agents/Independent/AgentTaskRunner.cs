@@ -98,7 +98,8 @@ internal sealed class AgentTaskRunner(
         if (Refusal(agent, task, principal) is { } reason) {
             end = new AgentTaskOutcome(AgentTaskStates.Cancelled, AgentTaskErrors.Cancelled(reason));
         }
-        else if (task.WokenBy == AgentWokenBy.Occasion) {
+        else if (texts.Any(static text => text.Occasion is not null)) {
+            // Also of a task that a person repeated: the right to hear of it may be gone since the first one.
             texts = await StillHeardAsync(agent!, principal!, texts).ConfigureAwait(false);
             if (texts.Count == 0)
                 end = new AgentTaskOutcome(AgentTaskStates.Cancelled,

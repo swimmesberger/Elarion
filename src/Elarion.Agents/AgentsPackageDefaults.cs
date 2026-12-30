@@ -19,6 +19,12 @@ public sealed class AgentsPackageDefaults : IElarionPackageDefaults {
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
         var options = elarion.Options<AgentsOptions>();
+        // Naming the module is a use, and its operations have nothing to read without this.
+        if (options.Independent is null)
+            elarion.CheckAtStart(static services => services.GetServices<ElarionCapabilityUse>()
+                .Any(static use => use is { Module: "IndependentAgents", IsRequired: true })
+                ? "The module IndependentAgents needs independent agents: turn them on with UseAgents(agents => agents.IndependentAgents(…)), or remove the name from [assembly: OptInModules]."
+                : null);
         // Independent agents run without anything of the application injecting an agents' contract: turning them on is the use.
         if (!elarion.Uses(ElarionCapability.Agents) && options.Independent is null)
             return;

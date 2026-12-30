@@ -96,14 +96,16 @@ internal sealed class AgentTaskStore(
                  ORDER BY started_at DESC LIMIT 1
                  """, ct)
             .ConfigureAwait(false);
-        await AddAsync(serviceAccountId, AgentWokenBy.Schedule, null, null, last is [var started]
-            ? $"Your schedule woke you. The last time it did and you came to an end, you started at {started.ToUniversalTime():u}."
-            : "Your schedule woke you, for the first time that is known.", null, ct).ConfigureAwait(false);
+        await AddAsync(serviceAccountId, AgentWokenBy.Schedule, null, null, [
+            new AgentTaskText(null, last is [var started]
+                ? $"Your schedule woke you. The last time it did and you came to an end, you started at {started.ToUniversalTime():u}."
+                : "Your schedule woke you, for the first time that is known.", time.GetUtcNow())
+        ], 0, null, ct).ConfigureAwait(false);
     }
 
     /// <summary>Gives an agent a task that no occasion led to; <see langword="null"/> when one of its schedule waits already.</summary>
-    public async ValueTask<Guid?> AddAsync(Guid serviceAccountId, string wokenBy, string? ranBy, string? key, string text,
-        AgentTaskCause? cause, CancellationToken ct) {
+    public async ValueTask<Guid?> AddAsync(Guid serviceAccountId, string wokenBy, string? ranBy, string? key,
+        IReadOnlyList<AgentTaskText> texts, int textsLeftOut, AgentTaskCause? cause, CancellationToken ct) {
         var now = time.GetUtcNow();
         var id = Guid.CreateVersion7(now);
         Guid[] chain = [serviceAccountId, .. cause?.Chain ?? []];
@@ -111,8 +113,8 @@ internal sealed class AgentTaskStore(
                 $"""
                  INSERT INTO elarion_agent_tasks (id, service_account_id, woken_by, ran_by, task_key, texts, texts_left_out, follows_from,
                      chain, times_turned_off, state, attempt, stop_asked, given_at, input_tokens, output_tokens, ran_ms)
-                 SELECT {id}, service_account_id, {wokenBy}, {ranBy}, {key}, {AgentTaskTexts.Write([new AgentTaskText(null, text, now)])}::jsonb,
-                     0, {cause?.Id}, {SqlArray.Of(chain)}, times_turned_off, {AgentTaskStates.Waiting}, 0, false, {now}, 0, 0, 0
+                 SELECT {id}, service_account_id, {wokenBy}, {ranBy}, {key}, {AgentTaskTexts.Write(texts)}::jsonb,
+                     {textsLeftOut}, {cause?.Id}, {SqlArray.Of(chain)}, times_turned_off, {AgentTaskStates.Waiting}, 0, false, {now}, 0, 0, 0
                  FROM elarion_independent_agents WHERE service_account_id = {serviceAccountId}
                  ON CONFLICT (service_account_id, woken_by, task_key) WHERE state = 'waiting' AND woken_by <> 'person' DO NOTHING
                  """, ct)

@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Elarion.Abstractions.Agents;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Results;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -20,7 +21,7 @@ public sealed class AgentRuns(
     AgentTurnHost host,
     IAgentSessionStore store,
     AgentsOptions options,
-    ILogger<AgentRuns> logger) : IHostedService, IAsyncDisposable {
+    ILogger<AgentRuns> logger) : IAsyncDisposable {
     /// <summary>The code of a turn refused because its user has <see cref="AgentsOptions.MaxTurnsPerUser"/> open.</summary>
     public const string TooManyTurns = "agents.too_many_turns";
 
@@ -253,12 +254,7 @@ public sealed class AgentRuns(
             null, due > TimeSpan.Zero ? due : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
 
-    /// <inheritdoc />
-    public Task StartAsync(CancellationToken cancellationToken) {
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
+    /// <summary>Cancels every open turn, and lets no further one start.</summary>
     public async Task StopAsync(CancellationToken cancellationToken) {
         AgentLiveTurn[] open;
         lock (_gate) {
@@ -273,6 +269,22 @@ public sealed class AgentRuns(
     /// <inheritdoc />
     public async ValueTask DisposeAsync() {
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Cancels the open turns when the host stops. It needs nothing before that: a host without an agent runtime is told so by the start
+/// check, which could not speak if a hosted service failed to be made.
+/// </summary>
+internal sealed class AgentRunsAtStop(IServiceProvider services) : IHostedService {
+    /// <inheritdoc />
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task StopAsync(CancellationToken cancellationToken) {
+        return services.GetService<IAgentRuntime>() is null
+            ? Task.CompletedTask
+            : services.GetRequiredService<AgentRuns>().StopAsync(cancellationToken);
     }
 }
 

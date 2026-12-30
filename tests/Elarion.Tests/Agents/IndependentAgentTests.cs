@@ -601,6 +601,45 @@ public sealed class IndependentAgentStartTests {
             .ThrowAsync<InvalidOperationException>()).WithMessage("*independent agents need PostgreSQL*UsePostgreSql*");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_module_without_them_refuses_the_start_unless_it_is_switched_off(bool switchedOff) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, elarion => {
+            elarion.UseDatabase(new ElarionDatabase { Kind = ElarionDatabaseKind.InMemory });
+            elarion.Services.AddSingleton(new ElarionCapabilityUse {
+                Capability = ElarionCapability.Agents, Module = "IndependentAgents", Handler = "ListIndependentAgentsHandler",
+                IsModuleSwitchedOff = switchedOff
+            });
+        }, AgentsPackageDefaults.Register, static (services, validate) =>
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+        using var host = builder.Build();
+
+        var start = FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken));
+        if (switchedOff) await start.Should().NotThrowAsync();
+        else (await start.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*module IndependentAgents needs independent agents*");
+    }
+
+    [Fact]
+    public async Task A_host_without_an_agent_runtime_is_told_so_at_its_start() {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, static elarion => {
+            elarion.UseDatabase(new ElarionDatabase { Kind = ElarionDatabaseKind.InMemory });
+            new AgentsBuilder(elarion.Options<AgentsOptions>()).Agent("assistant", static agent => agent.Instructions("Help."));
+            elarion.Services.AddSingleton(new ElarionCapabilityUse {
+                Capability = ElarionCapability.Agents, Module = "Agents", Handler = "CreateAgentSessionHandler"
+            });
+        }, AgentsPackageDefaults.Register, static (services, validate) =>
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = false }));
+        using var host = builder.Build();
+
+        (await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken)).Should()
+            .ThrowAsync<InvalidOperationException>()).WithMessage("*need an agent runtime*");
+    }
+
     [Fact]
     public async Task A_host_that_does_not_turn_them_on_gets_nothing_of_them() {
         await using var host = AgentTestHost.Create();

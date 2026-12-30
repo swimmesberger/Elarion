@@ -9,6 +9,7 @@ using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Stores;
 using Elarion.Agents;
 using Elarion.Agents.Independent;
+using Elarion.Agents.Independent.Operations;
 using Elarion.AppPasswords;
 using Elarion.Hosting;
 using Elarion.Queues;
@@ -47,7 +48,7 @@ public sealed class IndependentAgentStoreTests(PostgreSqlMigrationsFixture fixtu
             services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog), static options => options.TenantClaim = TenantClaim);
             // The first registration counts.
             services.AddElarionAuthorization(static options =>
-                options.GrantAll("admin").Grant("operator", TenancyPermissions.WholeApplication));
+                options.GrantAll("admin").Grant("operator", TenancyPermissions.WholeApplication, IndependentAgentsModule.List));
             IndependentAgentFixture.AddApplication(services);
         });
     }
@@ -168,6 +169,32 @@ public sealed class IndependentAgentStoreTests(PostgreSqlMigrationsFixture fixtu
             .Error!.Code.Should().Be(IndependentAgentErrorCodes.NotFound);
     }
 
+    [Fact]
+    public async Task The_operations_show_the_people_of_a_store_only_its_agents_and_tasks() {
+        var (host, peer) = await HostsAsync();
+        await using var _1 = host;
+        await using var _2 = peer;
+        var (ofAcme, ofNobody) = (await AccountAsync(host), await AccountAsync(host));
+        await TurnOnAsync(host, "acme", ofAcme, "Answer for Acme.");
+        var task = (await InAsync(host, "acme", AnnounceAsync)).Tasks.Single().TaskId;
+
+        ValueTask<Result<IndependentAgentList>> ListAsync(IServiceProvider services) => services
+            .GetRequiredService<IOperation<ListIndependentAgents, Result<IndependentAgentList>>>().HandleAsync(new ListIndependentAgents(), Ct);
+        async Task<Guid[]> SeenAsync(string store, ClaimsPrincipal person) => [
+            .. (await InAsync(host, store, ListAsync, person)).Value.Agents.Select(static agent => agent.ServiceAccountId)
+        ];
+
+        (await SeenAsync("acme", Person("admin", "acme"))).Should().Equal(ofAcme);
+        (await SeenAsync("globex", Person("admin", "globex"))).Should().BeEmpty("the accounts are those of all stores");
+        (await SeenAsync("globex", Person("operator"))).Should().BeEquivalentTo([ofAcme, ofNobody]);
+
+        async Task<string?> TaskAsync(string store) => (await InAsync(host, store, services => services
+            .GetRequiredService<IOperation<GetAgentTask, Result<AgentTaskView>>>().HandleAsync(new GetAgentTask { Id = task }, Ct),
+            Person("admin", store))).Error?.Code;
+        (await TaskAsync("acme")).Should().BeNull();
+        (await TaskAsync("globex")).Should().Be(IndependentAgentErrorCodes.TaskNotFound);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -185,13 +212,23 @@ public sealed class IndependentAgentStoreTests(PostgreSqlMigrationsFixture fixtu
             })).Error?.Code;
         }
 
+        async Task<string?> ReadAsync<TQuery, TAnswer>(TQuery query, TAnswer? _) {
+            return (await InAsync(host, null, async services => {
+                using var entered = own ? services.GetRequiredService<ITenantContext>().OwnStore() : null;
+                return await services.GetRequiredService<IHandler<TQuery, Result<TAnswer>>>().HandleAsync(query, Ct);
+            })).Error?.Code;
+        }
+
         string?[] codes = [
             await CodeAsync(agents => agents.SetPurposeAsync(agent, 0, new AgentPurpose { Instructions = "Mine." }, Ct)),
             await CodeAsync(agents => agents.TurnOnAsync(agent, Ct)), await CodeAsync(agents => agents.TurnOffAsync(agent, Ct)),
-            await CodeAsync(agents => agents.RunNowAsync(agent, Ct)),
+            await CodeAsync(agents => agents.RunNowAsync(agent, Ct)), await CodeAsync(agents => agents.RepeatTaskAsync(agent, Ct)),
+            await ReadAsync(new ListIndependentAgents(), default(IndependentAgentList)),
+            await ReadAsync(new ListAgentOccasions(), default(AgentOccasionList)), await ReadAsync(new ListAgentTasks(), default(AgentTaskPage)),
+            await ReadAsync(new GetAgentTask { Id = agent }, default(AgentTaskView)),
             await CodeAsync<Unit>(async agents => await agents.CancelTaskAsync(agent, Ct) is { IsSuccess: false } failed ? failed.Error! : Unit.Value)
         ];
-        codes.Should().HaveCount(5).And.AllBe(IndependentAgentErrorCodes.StoreRequired);
+        codes.Should().HaveCount(10).And.AllBe(IndependentAgentErrorCodes.StoreRequired);
 
         Func<IServiceProvider, Task>[] without = [
             async services => await AnnounceAsync(services),

@@ -43,8 +43,7 @@ public static class AgentsServiceCollectionExtensions {
         services.TryAddSingleton<AgentTurnHost>();
         services.TryAddSingleton<AgentRuns>();
         // The parked turns' owner stops with the host: every open turn is cancelled (ADR-0211).
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentRuns>(
-            static sp => sp.GetRequiredService<AgentRuns>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentRunsAtStop>());
         services.TryAddScoped<AgentCaller>();
         services.TryAddScoped<AgentSessions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, AgentCallScopeInitializer>());

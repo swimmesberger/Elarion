@@ -6,6 +6,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Agents.Independent;
 using Elarion.AppPasswords;
 using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Agents;
 
@@ -55,6 +56,9 @@ public static class IndependentAgentErrorCodes {
 
     /// <summary>There is no such task in this store.</summary>
     public const string TaskNotFound = "independent_agents.task_not_found";
+
+    /// <summary>Only a task that has ended is repeated.</summary>
+    public const string TaskNotEnded = "independent_agents.task_not_ended";
 
     /// <summary>The call is in none of the host's stores, or in the application's own, which has no agents.</summary>
     public const string StoreRequired = "independent_agents.store_required";
@@ -244,8 +248,33 @@ public sealed class IndependentAgents {
     /// </summary>
     /// <param name="serviceAccountId">The agent.</param>
     /// <param name="ct">A cancellation token.</param>
-    public async ValueTask<Result<Guid>> RunNowAsync(Guid serviceAccountId, CancellationToken ct = default) {
+    public ValueTask<Result<Guid>> RunNowAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        return GiveAsync(serviceAccountId, null,
+            [new AgentTaskText(null, "Somebody asked you to look now, without a particular reason.", _time.GetUtcNow())], 0, ct);
+    }
+
+    /// <summary>
+    /// Gives the agent of a task that ended a new one with the same texts and key, also when another one of the key waits. It runs with the
+    /// instructions in force then, counts for the limits, and answers its id.
+    /// </summary>
+    /// <param name="taskId">The task to repeat.</param>
+    /// <param name="ct">A cancellation token.</param>
+    public async ValueTask<Result<Guid>> RepeatTaskAsync(Guid taskId, CancellationToken ct = default) {
         if (AgentStore.Refuse(_services) is { } refused) return refused;
+        if (await _tasks.FindAsync(taskId, ct).ConfigureAwait(false) is not { } task) return NoSuchTask();
+        if (task.IsOpen)
+            return AppError.BusinessRule("The task has not ended. Cancel it first, or wait for its end.", IndependentAgentErrorCodes.TaskNotEnded);
+
+        return await GiveAsync(task.ServiceAccountId, task.TaskKey, AgentTaskTexts.Read(task.Texts), task.TextsLeftOut, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<Result<Guid>> GiveAsync(Guid serviceAccountId, string? key, IReadOnlyList<AgentTaskText> texts, int textsLeftOut,
+        CancellationToken ct) {
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
+        // Its task would end as cancelled, which nobody who asks for one wants to find out later.
+        if (!_services.GetRequiredService<AgentAccounts>().Enabled)
+            return AppError.BusinessRule("The configuration of the application keeps its independent agents off.", IndependentAgentErrorCodes.Off);
+
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         if (await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false) is not { } agent) return NoSuchAgent();
         if (!agent.IsOn) return AppError.BusinessRule("The agent is off. Turn it on first.", IndependentAgentErrorCodes.Off);
@@ -256,8 +285,8 @@ public sealed class IndependentAgents {
             return AppError.BusinessRule("An agent does not give itself a task.", IndependentAgentErrorCodes.CausedByItself);
 
         var ranBy = _user is { IsAuthenticated: true } user ? user.UserId : null;
-        var task = await _tasks.AddAsync(serviceAccountId, AgentWokenBy.Person, ranBy, null,
-            "Somebody asked you to look now, without a particular reason.", cause, ct).ConfigureAwait(false);
+        var task = await _tasks.AddAsync(serviceAccountId, AgentWokenBy.Person, ranBy, key, texts, textsLeftOut, cause, ct)
+            .ConfigureAwait(false);
         await unit.CommitAsync(ct).ConfigureAwait(false);
         return task!.Value;
     }
@@ -271,7 +300,7 @@ public sealed class IndependentAgents {
         if (AgentStore.Refuse(_services) is { } refused) return refused;
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         if (await _tasks.FindAsync(taskId, ct).ConfigureAwait(false) is not { } task)
-            return AppError.NotFound("There is no such task.", IndependentAgentErrorCodes.TaskNotFound);
+            return NoSuchTask();
 
         // Agent before task, as every other statement; a start of the task holds the agent's row until it has begun.
         await _tasks.LockAgentAsync(task.ServiceAccountId, ct).ConfigureAwait(false);
@@ -307,6 +336,8 @@ public sealed class IndependentAgents {
             }
         };
     }
+
+    internal static AppError NoSuchTask() => AppError.NotFound("There is no such task.", IndependentAgentErrorCodes.TaskNotFound);
 
     private static AppError NoSuchAgent() {
         return AppError.NotFound("There is no such agent. An agent is a service account that refuses app passwords.",

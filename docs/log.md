@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+* **Update**: the module `IndependentAgents` is built: its operations set agents up and show what they did, and the report of a task has a permission of its own. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says what was decided while building, and [modules](concepts/modules.mdx) lists it
 * **Update**: [spec 0167](../specs/0167-independent-agents.md) says who gives an account its first purpose in a store, and its [plan](../specs/0167-independent-agents.plan.md) how a host tells an operator who named a tenant from the tenant's own people
 * **Update**: an independent agent can wake by a schedule and be run once. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says what was decided while building
 * **Update**: independent agents stop by themselves: no task from their own work, limits, an expiry and a clean-up. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says why the id of a task is its trace id, and [telemetry](capabilities/telemetry.mdx) names the new span

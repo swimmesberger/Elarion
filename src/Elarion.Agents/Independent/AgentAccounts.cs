@@ -48,6 +48,14 @@ internal sealed class AgentAccounts(
         return principal;
     }
 
+    /// <summary>
+    /// The principal of an account for the question what it may do, also while it is disabled: it acts as nobody, and enabling the account
+    /// gives it the same rights.
+    /// </summary>
+    public async ValueTask<ClaimsPrincipal> DescribeAsync(ServiceAccount account, CancellationToken ct) {
+        return (await principals.CreateAsync(account with { DisabledAt = null }, AuthenticationType, ct).ConfigureAwait(false))!;
+    }
+
     /// <summary>Runs <paramref name="ask"/> with the permission checker of a scope of this store signed in as the principal.</summary>
     public async ValueTask<T> AskAsync<T>(ClaimsPrincipal principal, Func<IPermissionChecker, T> ask) {
         await using var scope = StoreScope.In(services).ScopesOf(services).CreateAsyncScope();

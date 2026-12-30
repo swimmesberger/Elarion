@@ -57,6 +57,21 @@ public sealed record AgentSchedule(string Cron, string TimeZone) {
         return null;
     }
 
+    /// <summary>How often it comes on a day on which it does; 0 when it does not come within five years.</summary>
+    /// <param name="now">The time from which the day is looked for.</param>
+    public int TimesPerDay(DateTimeOffset now) {
+        var cron = CronExpression.Parse(Cron);
+        try {
+            var day = new DateTimeOffset(cron.GetNextOccurrence(now).Date, TimeSpan.Zero);
+            var times = 0;
+            for (var time = cron.GetNextOccurrence(day.AddTicks(-1)); time < day.AddDays(1); time = cron.GetNextOccurrence(time)) times++;
+            return times;
+        }
+        catch (InvalidOperationException) {
+            return 0;
+        }
+    }
+
     /// <summary>The next time it comes after <paramref name="after"/>, or <see langword="null"/> when it does not within five years.</summary>
     /// <param name="after">The time after which it is looked for.</param>
     public DateTimeOffset? NextAfter(DateTimeOffset after) {

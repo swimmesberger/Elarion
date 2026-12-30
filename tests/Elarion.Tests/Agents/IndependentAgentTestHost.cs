@@ -15,6 +15,7 @@ using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Results;
 using Elarion.Agents;
 using Elarion.Agents.Independent;
+using Elarion.Agents.Independent.Operations;
 using Elarion.AppPasswords;
 using Elarion.Auditing;
 using Elarion.Queues;
@@ -247,6 +248,7 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
         Ask<AskSignedIn>(services, static user => user.IsAuthenticated);
         services.AddElarionAgents(options, Path.GetTempPath());
         services.AddElarionPostgreSqlAgentSessions();
+        IndependentAgentsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }
 
     private static void Ask<TRequest>(IServiceCollection services, Func<ICurrentUser, bool> rule) where TRequest : notnull {
