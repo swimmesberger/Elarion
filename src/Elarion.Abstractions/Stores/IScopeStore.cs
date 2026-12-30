@@ -29,6 +29,13 @@ public interface IScopeStore {
     /// only then), so the answer is cheap.
     /// </summary>
     StoreScope Current { get; }
+
+    /// <summary>
+    /// Whether the scope's caller works for the whole application and not for one of its stores, also where they named the store the
+    /// scope is in. It is for a decision about something that belongs to all stores, such as which service account becomes an agent of this
+    /// one; it allows no operation by itself. <see langword="false"/> while nobody is signed in, and unless the implementation knows it.
+    /// </summary>
+    bool CallerWorksForAllStores => false;
 }
 
 /// <summary>Which of its forms a <see cref="StoreScope"/> has.</summary>

@@ -75,6 +75,7 @@ public static class TenantStoreServiceCollectionExtensions {
         // What the operations of the Tenants module record with.
         services.AddElarionAuditing();
         services.AddSingleton(new StoreClaim(options.TenantClaim));
+        services.AddSingleton<ChosenTenant>();
         services.TryAddScoped<ITenantResolver, ClaimsTenantResolver>();
         services.TryAddScoped<WholeApplicationCaller>();
         services.TryAddScoped<ITenantContext>(static sp => new TenantContext(

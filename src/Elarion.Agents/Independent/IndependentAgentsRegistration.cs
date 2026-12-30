@@ -32,7 +32,7 @@ internal static class IndependentAgentsRegistration {
         services.AddSingleton<AgentTaskUpkeep>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<AgentTaskUpkeep>());
         services.TryAddScoped<IAgentOccasions, SqlAgentOccasions>();
-        services.AddScoped(static sp => new IndependentAgents(sp.GetRequiredService<ISqlSession>(),
+        services.AddScoped(static sp => new IndependentAgents(sp, sp.GetRequiredService<ISqlSession>(),
             sp.GetRequiredService<IUnitOfWork>(), sp.GetRequiredService<AgentTaskStore>(),
             sp.GetRequiredService<AgentTaskMessages>(), sp.GetRequiredService<IServiceAccounts>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetService<ICurrentUser>(), sp.GetService<IAuditScope>()));

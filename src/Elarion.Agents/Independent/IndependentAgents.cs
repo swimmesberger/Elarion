@@ -56,6 +56,9 @@ public static class IndependentAgentErrorCodes {
     /// <summary>There is no such task in this store.</summary>
     public const string TaskNotFound = "independent_agents.task_not_found";
 
+    /// <summary>The call is in none of the host's stores, or in the application's own, which has no agents.</summary>
+    public const string StoreRequired = "independent_agents.store_required";
+
     /// <summary>An agent that is off gets no task.</summary>
     public const string Off = "independent_agents.off";
 
@@ -72,6 +75,7 @@ public static class IndependentAgentErrorCodes {
 /// </summary>
 [UsesCapability(ElarionCapability.Agents)]
 public sealed class IndependentAgents {
+    private readonly IServiceProvider _services;
     private readonly ISqlSession _session;
     private readonly IUnitOfWork _unitOfWork;
     private readonly AgentTaskStore _tasks;
@@ -81,8 +85,9 @@ public sealed class IndependentAgents {
     private readonly ICurrentUser? _user;
     private readonly IAuditScope? _audit;
 
-    internal IndependentAgents(ISqlSession session, IUnitOfWork unitOfWork, AgentTaskStore tasks, AgentTaskMessages messages,
+    internal IndependentAgents(IServiceProvider services, ISqlSession session, IUnitOfWork unitOfWork, AgentTaskStore tasks, AgentTaskMessages messages,
         IServiceAccounts accounts, TimeProvider time, ICurrentUser? user, IAuditScope? audit) {
+        _services = services;
         _session = session;
         _unitOfWork = unitOfWork;
         _tasks = tasks;
@@ -96,7 +101,9 @@ public sealed class IndependentAgents {
     /// <summary>Finds an agent, or <see langword="null"/> when the account has no purpose in this store.</summary>
     /// <param name="serviceAccountId">The service account.</param>
     /// <param name="ct">A cancellation token.</param>
+    /// <exception cref="InvalidOperationException">The host has several stores, and the scope is in none or in the application's own.</exception>
     public async ValueTask<IndependentAgent?> FindAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        AgentStore.Require(_services);
         return await _session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
                 $"""
                  SELECT {IndependentAgentRow.Columns} FROM elarion_independent_agents
@@ -108,6 +115,10 @@ public sealed class IndependentAgents {
     /// <summary>
     /// Gives a service account its purpose, or changes it. The next task runs with it; one that runs keeps the text it began with.
     /// </summary>
+    /// <remarks>
+    /// In a host with several stores the first purpose makes the account an agent of the scope's store. Only code of the application and
+    /// a caller who works for the whole application can give it; for everybody else the account is not found (ADR-0329).
+    /// </remarks>
     /// <param name="serviceAccountId">The service account, which must refuse app passwords.</param>
     /// <param name="version">The version the change is based on; 0 for the first purpose.</param>
     /// <param name="purpose">The purpose, which replaces the one before.</param>
@@ -115,6 +126,7 @@ public sealed class IndependentAgents {
     public async ValueTask<Result<IndependentAgent>> SetPurposeAsync(Guid serviceAccountId, long version, AgentPurpose purpose,
         CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(purpose);
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
         if (purpose.Instructions.Length > AgentPurpose.MaxInstructionsLength)
             return AppError.Validation("The instructions are too long.", new Dictionary<string, string[]> {
                 ["instructions"] = [$"The instructions have up to {AgentPurpose.MaxInstructionsLength} characters."]
@@ -127,6 +139,8 @@ public sealed class IndependentAgents {
         var muted = purpose.MutedOccasions.Distinct(StringComparer.Ordinal).ToArray();
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var before = await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false);
+        // Before the version: one that does not fit would tell that the account exists.
+        if (before is null && !AgentStore.MayGiveFirstPurpose(_services)) return NoSuchAgent();
         if ((before?.Version ?? 0) != version) return Changed();
 
         // It counts from now when it is another one; one that stays keeps its time, which may have come already.
@@ -169,10 +183,12 @@ public sealed class IndependentAgents {
     /// <param name="serviceAccountId">The agent.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<IndependentAgent>> TurnOnAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
         if (!await CanBeAgentAsync(serviceAccountId, ct).ConfigureAwait(false)) return NoSuchAgent();
 
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var before = await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false);
+        if (before is null && !AgentStore.MayGiveFirstPurpose(_services)) return NoSuchAgent();
         if (string.IsNullOrWhiteSpace(before?.Instructions))
             return AppError.BusinessRule("Write instructions before you turn the agent on.", IndependentAgentErrorCodes.NoInstructions);
 
@@ -203,6 +219,7 @@ public sealed class IndependentAgents {
     /// <param name="serviceAccountId">The agent.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<IndependentAgent>> TurnOffAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         if (await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false) is not { } before) return NoSuchAgent();
         if (!before.IsOn) return ToAgent(before);
@@ -228,6 +245,7 @@ public sealed class IndependentAgents {
     /// <param name="serviceAccountId">The agent.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result<Guid>> RunNowAsync(Guid serviceAccountId, CancellationToken ct = default) {
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         if (await _tasks.LockAgentAsync(serviceAccountId, ct).ConfigureAwait(false) is not { } agent) return NoSuchAgent();
         if (!agent.IsOn) return AppError.BusinessRule("The agent is off. Turn it on first.", IndependentAgentErrorCodes.Off);
@@ -250,6 +268,7 @@ public sealed class IndependentAgents {
     /// <param name="taskId">The task.</param>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<Result> CancelTaskAsync(Guid taskId, CancellationToken ct = default) {
+        if (AgentStore.Refuse(_services) is { } refused) return refused;
         await using var unit = await _unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         if (await _tasks.FindAsync(taskId, ct).ConfigureAwait(false) is not { } task)
             return AppError.NotFound("There is no such task.", IndependentAgentErrorCodes.TaskNotFound);

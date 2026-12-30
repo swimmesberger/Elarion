@@ -69,6 +69,9 @@ public sealed class InboxState {
     /// <summary>Whether writing a draft announces it: not at all, in the operation, or in the handler of a message it sends.</summary>
     public string? Announces { get; set; }
 
+    /// <summary>Told of each draft in the scope of the operation that writes it.</summary>
+    public Action<IServiceProvider>? Wrote { get; set; }
+
     /// <summary>What the last announcement of a draft answered.</summary>
     public OccasionAnnouncement? Announced { get; set; }
 
@@ -176,7 +179,10 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
     public const string Write = "drafts.create";
     public const string Send = "drafts.send";
 
-    protected override void AddStore(IServiceCollection services) {
+    protected override void AddStore(IServiceCollection services) => AddApplication(services);
+
+    /// <summary>The test application, without its database.</summary>
+    internal static void AddApplication(IServiceCollection services) {
         var options = new AgentsOptions();
         options.ModelEndpoint.BaseUrl = new Uri("http://127.0.0.1:9/");
         options.Models["auto"] = new AgentModelLimits { ContextTokens = 150_000, MaxOutputTokens = 4096 };
@@ -222,6 +228,7 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
             audit.Begin("drafts.create", "Mail", user.UserId, null);
             state.Records.Enqueue(audit.BuildRecord(AuditOutcome.Succeeded, null));
             state.Traces.Enqueue(System.Diagnostics.Activity.Current?.TraceId.ToHexString());
+            state.Wrote?.Invoke(sp);
             if (!request.Preview) await DraftNews.TellAsync(sp, request.Text, ct);
             return new DraftCreated(request.Text);
         });

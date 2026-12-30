@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Stores;
+using Elarion.MultiTenancy;
 using Elarion.Sql.Tenancy;
 using Elarion.Tenancy.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
@@ -55,7 +56,8 @@ namespace Microsoft.Extensions.DependencyInjection {
             var inner = services.Last(static service => service.ServiceType == typeof(IAuthenticationService) && !service.IsKeyedService);
             services.Remove(inner);
             services.Add(new ServiceDescriptor(typeof(IAuthenticationService), provider => new TenantAuthenticationService(
-                Create(provider, inner), provider.GetRequiredService<StoreClaim>()), ServiceLifetime.Scoped));
+                Create(provider, inner), provider.GetRequiredService<StoreClaim>(),
+                provider.GetRequiredService<ChosenTenant>()), ServiceLifetime.Scoped));
             return services;
         }
 

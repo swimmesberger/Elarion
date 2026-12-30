@@ -412,7 +412,8 @@ three days, and draft one."
   MUST be listed, given a purpose, woken and stopped in that store only, and each of its operations MUST run in it, wherever the
   application takes the store of a request from.
 - **FR-061**: In a host with several stores the first purpose of an account in a store MUST be refused to a caller whose sign-in
-  names a store, as if the account did not exist. The application's code MUST be able to give it.
+  names a store, and to every other signed-in caller who does not work for the whole application, as if the account did not exist. A
+  caller who works for the whole application and named the store with the request, and the application's code, MUST be able to give it.
 - **FR-062**: In a host with several stores a call that announces an occasion, changes a purpose, or turns an agent on or off MUST
   fail in no store and in the application's own.
 - **FR-063**: In a host with several stores each operation of the module MUST be refused with `independent_agents.store_required` in
