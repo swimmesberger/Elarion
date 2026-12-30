@@ -65,7 +65,8 @@ gets none. The [MCP server](/docs/capabilities/transports/mcp#choosing-the-tools
 selection. A selection that names a module, a client tag or an operation the composition does not declare fails the
 start, as does one that chooses by name an operation whose transports leave agents out; a module switched off by
 configuration still counts as declared. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
-and the JSON schema of its request.
+and the JSON schema of its request, without the `Decisions` of an `IDecidingRequest`: those are the user's to give
+(see [Approvals](#approvals)).
 
 `OperationTransports.Agent` is a transport like the others and part of `All`. An operation no agent may ever call opts
 out, as it opts out of MCP:
@@ -95,13 +96,17 @@ how long to wait.
 | --- | --- |
 | A query | It runs without asking. |
 | A command | The user is asked (a `tool_call` interrupt); it runs only when they approve. |
-| A previewable command (`IPreviewableRequest`) | It runs as a preview first; the user is asked with the preview's outcome, and an approved call commits with the preview's fingerprint. |
-| An operation that answers `[RequiresDecision]` | The decision goes to the user (an `elarion:decision` interrupt), not the model. |
+| A previewable command (`IPreviewableRequest`) | It runs as a preview first; the user is asked with the preview's outcome, and an approved call commits with the preview's fingerprint. A call in which the model sets `preview` itself is answered with the preview: it writes nothing, so nobody is asked. |
+| An operation that answers `[RequiresDecision]` | The decision goes to the user (an `elarion:decision` interrupt), not the model. An answer the model puts into its call is dropped, whatever the approval policy says, and the operation asks. |
 | A tool of a remote MCP server | The user is asked, unless the server sets `AskBeforeCalls = false`. |
 
 The user answers by resuming the run (see [The run endpoint](#the-run-endpoint)). A declined call answers the model
 with the code `approval.declined` and the user's reason; a cancelled approval is a decline. The policy is replaceable:
 register an `IAgentApprovalPolicy`.
+
+A preview needs its members in the JSON of the request and the outcome, under any name your
+[JSON options](/docs/capabilities/serialization) give them. A command that hides one with `[JsonIgnore]` cannot be previewed
+by an agent and asks like any other command.
 
 ## Access mode
 

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-30
+
+* **Update**: a model cannot answer a decision that is the user's: an answer in its tool call is dropped and its tool schema does not offer the member, a call that asks for a preview itself is answered with it, and the preview and decision members have the names of the application's JSON options. FR-007 and FR-009 of [spec 0058](../specs/0058-agents.md), [ADR-0207](decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md) (decisions 2 and 8) and [agents](capabilities/agents.mdx) say so
+
 ## 2026-12-29
 
 * **Update**: [plan 0152](../specs/0152-ef-core-is-an-adapter.plan.md) says that `db dump --adopted` keeps a stream with `RunsFirst` in its first run, now that search has one

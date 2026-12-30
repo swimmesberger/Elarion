@@ -51,6 +51,8 @@ opened it, and it survives a crash of the agent runtime and, with the database s
   dropped and nothing runs.
 - Given a previewable command, when the model calls it, then the preview runs first and the interrupt carries the
   preview's outcome; on approval the command commits with the preview's fingerprint.
+- Given a previewable command, when the model's call asks for the preview itself, then the model reads the preview,
+  nobody is asked and nothing is written.
 - Given a resume whose approval payload carries `editedArgs`, then the run ends with `RUN_ERROR`
   `agui.edited_arguments_unsupported` and nothing acts.
 - Given a command waiting for approval, when Ed loses the right to call it and then approves it, then the command is
@@ -87,6 +89,8 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - Given an operation that fails with a declared `[RequiresDecision]`, then the run ends with an `elarion:decision`
   interrupt whose response schema lists the declared options; the tool call waits, as for an approval, and a resume
   with an option runs the operation as the user with that decision, and the model receives that result.
+- Given such an operation, when the model's call already carries an answer to the decision, then the answer is dropped
+  and the user is asked all the same, also under a policy that runs the call without asking.
 - Given an agent whose questions are on, when the model asks the user (`ask_user`, or a remote MCP server's
   elicitation), then the run ends with an `input_required` interrupt, and the resume's answer reaches the model.
 - Given a session with a conversation and an open interrupt, when the page reloads and reads the session, then it gets
@@ -135,13 +139,18 @@ opened it, and it survives a crash of the agent runtime and, with the database s
   `[Idempotent]` operation an agent calls.
 - **FR-006**: An operation an agent runs MUST record the agent session id and that key on its audit record.
 - **FR-007**: The default approval policy MUST run a query without asking, ask before a command, preview a previewable
-  command before asking and commit it with the preview's fingerprint; the policy MUST be replaceable.
+  command before asking and commit it with the preview's fingerprint; the policy MUST be replaceable. Where the
+  preview comes first, a call that itself asks for the preview MUST be answered with it, without an approval. The preview,
+  its fingerprint and a decision's answer MUST travel under the names the application's JSON options give them; a command
+  whose preview members are not in its JSON MUST ask like any other command.
 - **FR-008**: An open approval MUST end when a resume answers it, when its turn is aborted, or when its `expiresAt`
   (`InterruptTimeout`, default ten minutes after it opened) passes; at expiry the turn MUST be cancelled, not
   continued. Only an approval MUST let the operation run.
 - **FR-009**: A `[RequiresDecision]` failure MUST reach the user as an `elarion:decision` interrupt whose response
-  schema lists the options `[RequiresDecision]` declares, and MUST NOT be answerable by the model; a resume that picks
-  an option MUST run the operation as the user with that decision, and the model MUST receive that run's result.
+  schema lists the options `[RequiresDecision]` declares, and MUST NOT be answerable by the model: an answer in
+  the model's arguments MUST NOT reach the policy, the approval or the operation, and the tool's input schema MUST NOT
+  offer it. A resume that picks an option MUST run the operation as the user with that decision, and the model MUST
+  receive that run's result.
 - **FR-010**: Every session operation MUST check that the session belongs to the calling user and tenant, and MUST
   answer not-found when it does not.
 - **FR-011**: A run MUST speak AG-UI 1.0 and nothing else: `RUN_STARTED`, the text, tool calls, and for each finished
