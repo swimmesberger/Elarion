@@ -92,8 +92,8 @@ A default tenant that is always there would remove the null, and keep the column
    on until the list is the same twice. `backup restore` takes all of it or one tenant, with the application stopped, and keeps the files
    it replaces. The catalog names a tenant's file and not its path, so an archive can be restored in another directory. The command is in
    `Elarion.Sql.Sqlite` and serves an application without tenants the same way. PostgreSQL has its own tools.
-8. **The columns go by a migration that looks first.** A table that holds the rows of more than one tenant stops the plan before anything
-   changes. One with the rows of a single tenant, which is a tenant's store of a preview, loses the column. No release had these columns
+8. **The columns go by a migration that looks first.** A table that holds the rows of more than one tenant stops the plan before that
+   table changes; tables whose step ran before it stay migrated. One with the rows of a single tenant, which is a tenant's store of a preview, loses the column. No release had these columns
    but previews did, so this protects those. A host cannot have a tenant context without stores any more, so there is no start check for it.
 9. **The audit trail keeps the tenant's name,** in each tenant's trail and in the application's own. The digest of a seal covers it, so
    without the column no old seal could be verified; and a refused call to an unknown or suspended tenant has no other place to be

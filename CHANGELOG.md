@@ -2201,7 +2201,7 @@ the upgrade. The second step comes before every other: put each context on the s
   | the codes `jobs.tenant_required`, `workflows.…`, `mail.…`, `webhooks.…`, `audit_trail.…`, `settings.…` | the same with `store_required` |
 
   **Tables.** The next `db migrate` drops the column `tenant_id` of the framework's tables, but for that of the audit trail, which the seals cover. A
-  table that holds rows of more than one tenant stops the migration before it changes anything: move those rows into the tenants' stores or delete
+  table that holds rows of more than one tenant stops the migration before that table changes, and the steps that ran before it stay: move those rows into the tenants' stores or delete
   them first. In a tenant's store that a preview made, entries of a journal written before the upgrade are not found by their key, and the order of a key does
   not reach across the upgrade: let the consumers finish before you deploy.
 
