@@ -78,6 +78,58 @@ internal sealed class AgentTaskStore(
              """, ct);
     }
 
+    /// <summary>The task the current work follows from, or <see langword="null"/> (FR-024, FR-025).</summary>
+    public async ValueTask<AgentTaskCause?> FindCauseAsync(CancellationToken ct) {
+        return AgentTaskTelemetry.PossibleTask() is { } possible
+            ? await session.QueryFirstOrDefaultAsync<AgentTaskCause>(
+                $"SELECT {AgentTaskCause.Columns} FROM elarion_agent_tasks WHERE id = {possible}", ct).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>Gives an agent the task of its schedule, unless one waits, and sends its message (FR-021).</summary>
+    public async ValueTask AddScheduledAsync(Guid serviceAccountId, CancellationToken ct) {
+        var last = await session.QueryValuesAsync<DateTimeOffset>(
+                $"""
+                 SELECT started_at FROM elarion_agent_tasks
+                 WHERE service_account_id = {serviceAccountId} AND woken_by = {AgentWokenBy.Schedule}
+                     AND state = {AgentTaskStates.Completed}
+                 ORDER BY started_at DESC LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false);
+        await AddAsync(serviceAccountId, AgentWokenBy.Schedule, null, null, last is [var started]
+            ? $"Your schedule woke you. The last time it did and you came to an end, you started at {started.ToUniversalTime():u}."
+            : "Your schedule woke you, for the first time that is known.", null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Gives an agent a task that no occasion led to; <see langword="null"/> when one of its schedule waits already.</summary>
+    public async ValueTask<Guid?> AddAsync(Guid serviceAccountId, string wokenBy, string? ranBy, string? key, string text,
+        AgentTaskCause? cause, CancellationToken ct) {
+        var now = time.GetUtcNow();
+        var id = Guid.CreateVersion7(now);
+        Guid[] chain = [serviceAccountId, .. cause?.Chain ?? []];
+        var written = await session.ExecuteAsync(
+                $"""
+                 INSERT INTO elarion_agent_tasks (id, service_account_id, woken_by, ran_by, task_key, texts, texts_left_out, follows_from,
+                     chain, times_turned_off, state, attempt, stop_asked, given_at, input_tokens, output_tokens, ran_ms)
+                 SELECT {id}, service_account_id, {wokenBy}, {ranBy}, {key}, {AgentTaskTexts.Write([new AgentTaskText(null, text, now)])}::jsonb,
+                     0, {cause?.Id}, {SqlArray.Of(chain)}, times_turned_off, {AgentTaskStates.Waiting}, 0, false, {now}, 0, 0, 0
+                 FROM elarion_independent_agents WHERE service_account_id = {serviceAccountId}
+                 ON CONFLICT (service_account_id, woken_by, task_key) WHERE state = 'waiting' AND woken_by <> 'person' DO NOTHING
+                 """, ct)
+            .ConfigureAwait(false);
+        if (written == 0) return null;
+
+        await messages.SendAsync(id, now, ct).ConfigureAwait(false);
+        return id;
+    }
+
+    /// <summary>Writes the next time of an agent's schedule.</summary>
+    public async ValueTask SetNextAsync(Guid serviceAccountId, DateTimeOffset? next, CancellationToken ct) {
+        await session.ExecuteAsync(
+            $"UPDATE elarion_independent_agents SET next_at = {next} WHERE service_account_id = {serviceAccountId}", ct)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The limit a task has to wait for, under the lock of its agent's row, so two starts never take one place (FR-035, FR-036).
     /// </summary>

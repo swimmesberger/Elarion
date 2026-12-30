@@ -15,6 +15,7 @@ internal sealed class SqlAgentOccasions(
     IUnitOfWork unitOfWork,
     AgentsOptions options,
     AgentAccounts accounts,
+    AgentTaskStore tasks,
     AgentTaskMessages messages,
     TimeProvider time) : IAgentOccasions {
     /// <summary>How many texts a task keeps, the latest ones (FR-014).</summary>
@@ -56,10 +57,7 @@ internal sealed class SqlAgentOccasions(
         if (hearing.Count == 0) return OccasionAnnouncement.Unheard;
 
         // FR-024: no agent hears of what follows from a task of its own, also through tasks of others.
-        var cause = AgentTaskTelemetry.PossibleTask() is { } possible
-            ? await session.QueryFirstOrDefaultAsync<AgentTaskCause>(
-                $"SELECT {AgentTaskCause.Columns} FROM elarion_agent_tasks WHERE id = {possible}", ct).ConfigureAwait(false)
-            : null;
+        var cause = await tasks.FindCauseAsync(ct).ConfigureAwait(false);
         Guid[] causedBy = cause?.Chain ?? [];
         var themselves = hearing.Select(static agent => agent.ServiceAccountId).Where(id => causedBy.Contains(id)).ToArray();
         hearing.RemoveAll(agent => themselves.Contains(agent.ServiceAccountId));
@@ -67,7 +65,7 @@ internal sealed class SqlAgentOccasions(
 
         var now = time.GetUtcNow();
         var added = AgentTaskTexts.Write([new AgentTaskText(occasion, text, now)]);
-        var tasks = new List<AnnouncedAgentTask>(hearing.Count);
+        var given = new List<AnnouncedAgentTask>(hearing.Count);
         await using var unit = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         foreach (var agent in hearing) {
             var id = Guid.CreateVersion7(now);
@@ -91,11 +89,11 @@ internal sealed class SqlAgentOccasions(
                 .ConfigureAwait(false);
             // Sent also for a task that waits already: it may wait without a message for the task before it.
             await messages.SendAsync(written!.Id, now, ct).ConfigureAwait(false);
-            tasks.Add(new AnnouncedAgentTask(agent.ServiceAccountId, written.Id, written.Id == id));
+            given.Add(new AnnouncedAgentTask(agent.ServiceAccountId, written.Id, written.Id == id));
         }
 
         await unit.CommitAsync(ct).ConfigureAwait(false);
-        return new OccasionAnnouncement { Tasks = tasks, CausedByThemselves = themselves };
+        return new OccasionAnnouncement { Tasks = given, CausedByThemselves = themselves };
     }
 }
 

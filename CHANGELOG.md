@@ -37,7 +37,8 @@ the upgrade. The second step comes before every other: put each context on the s
   .Occasion("inbox.mailArrived", "A customer's mail arrived", "inbox.get")))`, and tell them from a handler with
   `IAgentOccasions.AnnounceAsync("inbox.mailArrived", key, text)`, which commits with the handler: each agent whose account holds the
   permission of the occasion gets a task. A task is never repeated once it began a command, records each operation it called, and ends with `AgentTaskEnded`.
-  `IndependentAgents` sets the instructions and turns an agent on and off, `ICurrentUser.GetAgentTaskId()` tells a handler that an agent calls,
+  `IndependentAgents` sets the instructions and turns an agent on and off, runs it once, and gives it a schedule (`new AgentSchedule("0 8 * * *",
+  "Europe/Vienna")`, five fields, at least 15 minutes between two times), `ICurrentUser.GetAgentTaskId()` tells a handler that an agent calls,
   and `Agents:IndependentAgents:Enabled=false` keeps all of them off. An agent never gets a task from what follows from its own work, also
   through events, jobs and workflows. `Limits(new IndependentAgentLimits { … })` changes how many tasks it starts a day (100) and for one key
   (10), and what a task may use (500,000 tokens, 15 minutes); a task expires after three days without a start and is deleted 30 days after its

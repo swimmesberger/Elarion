@@ -283,12 +283,23 @@ internal sealed class AgentTaskQueue : IQueueHandlerSource {
             DispatchAsync = static (services, request, ct) => services.GetRequiredService<AgentTaskRunner>()
                 .RunAsync(((AgentTaskRequest)request).TaskId, ct),
             EndedAsync = static (services, end, ct) => services.GetRequiredService<AgentTaskStore>().MessageEndedAsync(end, ct)
+        },
+        // A message that is lost for good is sent again by the upkeep: the row has the next time.
+        new QueueHandlerDescriptor {
+            Name = AgentTaskMessages.ScheduleName, Queues = [AgentTaskMessages.Queue], OwnPlaces = 2, ExclusiveKeys = true,
+            KeepDead = false,
+            OpenAsync = static (_, messages, _) => new ValueTask<object>(new AgentScheduleRequest(Guid.Parse(messages[0].Key!))),
+            DispatchAsync = static (services, request, ct) => services.GetRequiredService<AgentScheduleRunner>()
+                .RunAsync(((AgentScheduleRequest)request).ServiceAccountId, ct)
         }
     ];
 }
 
 /// <summary>What a message asks for: that the task goes on.</summary>
 internal sealed record AgentTaskRequest(Guid TaskId);
+
+/// <summary>What a message of a schedule asks for: that somebody looks whether its time has come.</summary>
+internal sealed record AgentScheduleRequest(Guid ServiceAccountId);
 
 /// <summary>What the model reads of a task: the instructions in the system prompt, and the texts as its message (FR-030).</summary>
 internal static class AgentTaskPrompt {

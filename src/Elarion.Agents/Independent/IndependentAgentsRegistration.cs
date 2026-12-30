@@ -28,11 +28,13 @@ internal static class IndependentAgentsRegistration {
         services.AddScoped<AgentTaskStore>();
         services.AddScoped<AgentTaskConversations>();
         services.AddScoped<AgentTaskRunner>();
+        services.AddScoped<AgentScheduleRunner>();
         services.AddSingleton<AgentTaskUpkeep>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<AgentTaskUpkeep>());
         services.TryAddScoped<IAgentOccasions, SqlAgentOccasions>();
         services.AddScoped(static sp => new IndependentAgents(sp.GetRequiredService<ISqlSession>(),
-            sp.GetRequiredService<IUnitOfWork>(), sp.GetRequiredService<AgentTaskStore>(), sp.GetRequiredService<IServiceAccounts>(),
+            sp.GetRequiredService<IUnitOfWork>(), sp.GetRequiredService<AgentTaskStore>(),
+            sp.GetRequiredService<AgentTaskMessages>(), sp.GetRequiredService<IServiceAccounts>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetService<ICurrentUser>(), sp.GetService<IAuditScope>()));
         StoreDatabase.AddStream(services, AgentTaskMigrations.Stream);
         services.AddCodeMigration<AgentTaskTablesMigration>();
