@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Hosting;
+using Elarion.Agents.Independent;
 
 namespace Elarion.Agents;
 
@@ -134,6 +135,9 @@ public sealed class AgentTurn {
     /// <summary>The skill folders the agent may use, absolute; empty for none.</summary>
     public required IReadOnlyList<string> Skills { get; init; }
 
+    // What records and allows the calls of a turn nobody watches (ADR-0328); null for a turn of a signed-in user.
+    internal IUnattendedCalls? Unattended { get; init; }
+
     /// <summary>Whether the turn emitted its end item.</summary>
     public bool HasEnded => Volatile.Read(ref _ended) == 1;
 
@@ -219,6 +223,9 @@ public sealed class AgentTurnHost(
 
     internal async Task<AgentToolReply> CallToolAsync(AgentTurn turn, string toolName, JsonElement arguments,
         string toolCallId, CancellationToken ct) {
+        if (turn.Unattended is { } calls)
+            return await CallUnattendedAsync(turn, calls, toolName, arguments, toolCallId, ct).ConfigureAwait(false);
+
         // A command a read-only turn was not offered (ADR-0212) is still the agent's: the mode check below answers it, so
         // the model learns why it cannot run rather than that it does not exist, and it runs if the owner has since
         // switched the session to read/write.
@@ -278,6 +285,51 @@ public sealed class AgentTurnHost(
             effectiveArguments = WithMember(effectiveArguments, tool.DecisionsMember!, decisions.DeepClone());
         var reply = await InvokeDecidingAsync(turn, tool, effectiveArguments, call, decisions, ct).ConfigureAwait(false);
         return Finish(turn, toolCallId, reply);
+    }
+
+    // A call nobody watches (ADR-0328): no approval and no question. What the model sends as an answer to a decision is dropped,
+    // the call is recorded, and it runs as the agent's service account as that stands now. A tool the turn was not offered is
+    // tried all the same when the host offers it: the account may have got the right since, and otherwise the operation refuses
+    // it as it refuses anybody, which the task then shows.
+    private async Task<AgentToolReply> CallUnattendedAsync(AgentTurn turn, IUnattendedCalls calls, string toolName,
+        JsonElement arguments, string toolCallId, CancellationToken ct) {
+        var tool = catalog.For(turn.Agent).FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.Ordinal));
+        if (tool is null)
+            return AgentToolReply.Error("tool.unknown", $"There is no tool named '{toolName}'.");
+
+        turn.Emit(new AgentToolCallStarted {
+            ToolCallId = toolCallId, Tool = tool.Name, Operation = tool.Operation, Arguments = arguments.Clone()
+        });
+        if (tool.DecisionsMember is { } decisions)
+            arguments = WithMember(arguments, decisions, null);
+
+        var kind = tool.IsQuery ? AgentCallKind.Query
+            : tool.PreviewMembers is { } members && IsPreview(arguments, members.Preview) ? AgentCallKind.Preview
+            : AgentCallKind.Command;
+        if (await calls.BeginAsync(tool, kind, ct).ConfigureAwait(false) is not { } call)
+            return Finish(turn, toolCallId, AgentToolReply.Error(AgentTaskErrors.Stopped, "The task was stopped; nothing ran."));
+
+        var (reply, error) = await invoker.InvokeUnattendedAsync(tool, arguments, call,
+            new AgentCall { SessionId = turn.Session.Id, ToolCallId = toolCallId, Agent = turn.Agent.Name }, ct).ConfigureAwait(false);
+        if (error is ErrorKind.DecisionRequired)
+            reply = AgentToolReply.Error(AgentTaskErrors.NeedsPerson,
+                "A person has to decide something before this can run; nothing changed. Do not try another way: say in your report " +
+                "that a person has to do it.");
+        // Refused before it changed anything: it does not keep the task from being tried again (FR-032).
+        var refused = error is ErrorKind.Forbidden or ErrorKind.Unauthorized or ErrorKind.Validation or ErrorKind.RateLimited
+            or ErrorKind.DecisionRequired;
+        await calls.EndAsync(call, reply.ErrorCode, refused).ConfigureAwait(false);
+        return Finish(turn, toolCallId, reply);
+    }
+
+    // Only a call the serializer surely reads as a preview is one: the member once, by its exact name, and true. Everything else
+    // may write.
+    private static bool IsPreview(JsonElement arguments, string preview) {
+        if (arguments.ValueKind is not JsonValueKind.Object) return false;
+        var named = arguments.EnumerateObject()
+            .Where(property => string.Equals(property.Name, preview, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return named is [var only] && string.Equals(only.Name, preview, StringComparison.Ordinal)
+                                   && only.Value.ValueKind is JsonValueKind.True;
     }
 
     internal async Task<AgentApprovalAnswer> ApproveMcpCallAsync(AgentTurn turn, string server, string toolName,

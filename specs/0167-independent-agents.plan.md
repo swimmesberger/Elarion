@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Nothing here is built or measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. Slices 1 and 2 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -146,7 +146,7 @@ Each is one transaction. The order of the locks is always: agent, then task.
 | --- | --- | --- |
 | **Announce** | The configuration keeps agents off: nothing. Read the agents of the store that are on and for which the occasion is not muted, their accounts, and the task whose trace this call is in. For each agent whose account holds the permission and that is not in that task's chain, in the order of their ids: `INSERT … ON CONFLICT … WHERE state = 'waiting' DO UPDATE` adds the text. A task that several announcements fed keeps in its chain only the agents that every one of them had. Send its message, with `Keep`, also when a text was added | FR-011 to FR-018, FR-024, FR-025 |
 | **The schedule comes** | `FOR UPDATE` on the agent's row. Off or without a schedule: nothing, and no next message. The next time is still ahead: send the message for it. Otherwise make the task without a key, `ON CONFLICT DO NOTHING` when one waits, unless the account cannot act or the configuration keeps agents off. Write the next time counted from now, and send its message | FR-020 to FR-022 |
-| **Start an attempt** | `FOR UPDATE` on the agent's row. The configuration keeps agents off, the agent is off or was turned off since the task was given, its account cannot act, or occasions led to the task and the agent does not hear any of them any more: end as `Cancelled`. Leave out the texts of occasions it does not hear any more. Past its time: end as `Expired`. Lock the open task of the same key, or without one as this one, that has started, if there is one, and read it again: still open means wait. A limit is reached: wait. Then lock the task with `NOWAIT` (one that is locked is being announced to: give up this transaction and send the message again for a second later), raise its attempt, and only then read the steps of the one before: a command begun means `Interrupted` | FR-011, FR-016, FR-019, FR-032 to FR-036, FR-038, FR-044 |
+| **Start an attempt** | `FOR UPDATE` on the agent's row. The configuration keeps agents off, the agent is off or was turned off since the task was given, its account cannot act, or occasions led to the task and the agent does not hear any of them any more: end as `Cancelled`. Leave out the texts of occasions it does not hear any more. Past its time: end as `Expired`. Lock the open task of the same key, or without one as this one, that has started, if there is one, and read it again: still open means wait. A limit is reached: wait. Then lock the task with `SKIP LOCKED` (one that is locked is being announced to: give up this transaction and send the message again for a second later), raise its attempt, and only then read the steps of the one before: a command begun means `Interrupted` | FR-011, FR-016, FR-019, FR-032 to FR-036, FR-038, FR-044 |
 | **Before each operation** | Insert the step from a `SELECT … FOR SHARE` on the task: running, this attempt, no stop asked for. No row inserted: the operation does not run. Then read the account and make its principal. The account cannot act, accepts app passwords, or the configuration keeps agents off: the operation does not run and the task ends | FR-003, FR-004, FR-006, FR-011, FR-034, FR-043, FR-044 |
 | **Turn on, change the schedule** | `FOR UPDATE` on the agent's row, write the next time counted from now, send its message | FR-022, FR-041, FR-042 |
 | **Turn off, cancel** | `FOR UPDATE` on the agent's row, clear the next time, count that it was turned off, end what waits, ask what runs to stop | FR-043, FR-044 |
@@ -263,12 +263,22 @@ the tests with two stores and two nodes.
 
 1. Whether the Copilot runtime counts tokens read from the endpoint's cache in `InputTokens`. The code hands the numbers of
    the SDK on, so it has to be measured. The limit has to mean the same for each runtime, and 500,000 is a guess until then.
-2. What `Elarion.Agents` brings along with `Elarion.AppPasswords`, which references Npgsql, and whether ADR-0305 lets an
-   application with only the existing kind carry it. If not, the lookup of an account and its principal becomes a contract in
-   `Elarion.Abstractions`.
-3. Whether .NET finds every time zone a browser names on each image an application runs on. Some small images have no time
+2. Whether .NET finds every time zone a browser names on each image an application runs on. Some small images have no time
    zone data; the form must then say so and not fall back to UTC.
-4. How the upkeep reaches the store of each tenant, for an open task or a schedule whose message is gone.
+3. How the upkeep reaches the store of each tenant, for an open task or a schedule whose message is gone.
+
+## Answered while building
+
+- `Elarion.Agents` references `Elarion.AppPasswords`, and so an application with only the existing kind of agent carries Npgsql.
+  ADR-0305 has another package of Elarion as no reason to split, and `Elarion.WebDav` does the same. The host without independent
+  agents registers nothing of it.
+- A start locks its task with `SKIP LOCKED` instead of `NOWAIT`: a row that is not there is an answer, and an error would end the
+  transaction that has to send the message again.
+- Whether a call was refused comes from the kind of its error, which `RpcToolResult.ErrorKind` carries now. A code is the
+  application's own and does not say it.
+- The conversation is deleted at the end of each attempt, not of the task: the next attempt starts without it (FR-031). The
+  clean-up of slice 3 finds what a dead process left.
+- A failed attempt that is tried again waits 30 seconds, then two minutes.
 
 ## Answered by the reviews
 

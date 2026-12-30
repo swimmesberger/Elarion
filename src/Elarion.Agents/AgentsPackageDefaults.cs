@@ -18,14 +18,22 @@ public sealed class AgentsPackageDefaults : IElarionPackageDefaults {
     /// not call it.</remarks>
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
-        if (!elarion.Uses(ElarionCapability.Agents))
+        var options = elarion.Options<AgentsOptions>();
+        // Independent agents run without anything of the application injecting an agents' contract: turning them on is the use.
+        if (!elarion.Uses(ElarionCapability.Agents) && options.Independent is null)
             return;
 
-        var options = elarion.Options<AgentsOptions>();
+        if (options.Independent is not null && elarion.Database is not { Kind: ElarionDatabaseKind.PostgreSql }) {
+            elarion.CheckAtStart(static _ =>
+                "The independent agents need PostgreSQL: name such a database with UsePostgreSql, or remove IndependentAgents.");
+            return;
+        }
+
         elarion.Services.AddElarionAgents(options, elarion.Environment.ContentRootPath);
         // What an agent lacks matters only where the module runs.
         elarion.CheckAtStart(static services =>
-            services.GetServices<ElarionCapabilityUse>().Any(static use => use is { Capability: ElarionCapability.Agents, IsRequired: true })
+            services.GetRequiredService<AgentsOptions>().Independent is not null
+            || services.GetServices<ElarionCapabilityUse>().Any(static use => use is { Capability: ElarionCapability.Agents, IsRequired: true })
                 ? AgentsStartCheck.Check(services)
                 : null);
     }

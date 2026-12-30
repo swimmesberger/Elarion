@@ -251,6 +251,23 @@ public sealed class AgentsBuilder {
         return this;
     }
 
+    /// <summary>
+    /// Turns independent agents on (ADR-0328): service accounts to which an administrator gives instructions while the
+    /// application runs. The host says which operations it offers them and which occasions can wake them.
+    /// </summary>
+    /// <param name="configure">The operations, the occasions, skills and a model.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="InvalidOperationException">They are turned on already.</exception>
+    public AgentsBuilder IndependentAgents(Action<IndependentAgentsBuilder> configure) {
+        ArgumentNullException.ThrowIfNull(configure);
+        if (Options.Independent is not null)
+            throw new InvalidOperationException("The independent agents are turned on already: configure them in one call.");
+        var builder = new IndependentAgentsBuilder();
+        configure(builder);
+        Options.Independent = builder.Build();
+        return this;
+    }
+
     /// <summary>Sets the model endpoint, from configuration and in code.</summary>
     /// <param name="configure">Sets the endpoint's options.</param>
     /// <returns>The builder.</returns>

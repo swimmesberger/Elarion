@@ -228,49 +228,15 @@ public sealed class AgentSessions(
             ModelWithoutTools);
     }
 
-    private async ValueTask<(AgentTurn Turn, Channel<AgentTurnItem> Items)> PrepareAsync(AgentSession session,
+    private ValueTask<(AgentTurn Turn, Channel<AgentTurnItem> Items)> PrepareAsync(AgentSession session,
         AgentDefinition agent, string message, CancellationToken ct) {
-        var principal = caller.Principal;
-        var context = new AgentHeaderContext { User = principal, SessionId = session.Id, Agent = agent.Name };
-        var endpoint = options.ModelEndpoint;
-        if (endpoint.BaseUrl is not { } baseUrl)
-            throw new InvalidOperationException(
-                "The agents have no model endpoint: set AgentsOptions.ModelEndpoint.BaseUrl with UseAgents.");
-
-        var servers = new List<AgentMcpServer>();
-        foreach (var (name, tools) in agent.McpTools) {
-            if (!options.McpServers.TryGetValue(name, out var server) || server.Url is null)
-                throw new InvalidOperationException(
-                    $"Agent '{agent.Name}' names the remote MCP server '{name}', which has no URL in AgentsOptions.McpServers.");
-            servers.Add(new AgentMcpServer {
-                Name = name, Url = server.Url, Headers = Merge(server.Headers, server.SessionHeaders?.Invoke(context)),
-                Tools = tools
-            });
-        }
-
-        var items = Channel.CreateUnbounded<AgentTurnItem>(new UnboundedChannelOptions { SingleReader = true });
-        var turn = new AgentTurn(host, items.Writer) {
-            Session = session,
-            Agent = agent,
-            Message = message,
-            User = principal,
-            // The second layer of a read-only session (ADR-0212): the model is offered only queries. The first is the
-            // refusal when a call runs, which also covers a turn whose tools were set before the mode changed.
-            Tools = Bounded(session.AccessMode, agent.MaxAccessMode) >= AgentAccessMode.ReadWrite
-                ? catalog.For(agent)
-                : catalog.For(agent).Where(static tool => tool.IsQuery).ToArray(),
-            SystemPrompt = AgentPrompt.Compose(options.BasePrompt, agent.Instructions),
-            Model = await models.ResolveAsync(agent.Model ?? options.DefaultModel, ct).ConfigureAwait(false),
-            Endpoint = new AgentEndpoint {
-                BaseUrl = baseUrl, ApiKey = endpoint.ApiKey,
-                Headers = Merge(endpoint.Headers, endpoint.SessionHeaders?.Invoke(context))
-            },
-            McpServers = servers,
-            Skills = agent.Skills
-                .Select(folder => Path.GetFullPath(folder, environment?.ContentRootPath ?? AppContext.BaseDirectory))
-                .ToArray()
-        };
-        return (turn, items);
+        // The second layer of a read-only session (ADR-0212): the model is offered only queries. The first is the
+        // refusal when a call runs, which also covers a turn whose tools were set before the mode changed.
+        var tools = Bounded(session.AccessMode, agent.MaxAccessMode) >= AgentAccessMode.ReadWrite
+            ? catalog.For(agent)
+            : catalog.For(agent).Where(static tool => tool.IsQuery).ToArray();
+        return AgentTurns.CreateAsync(host, models, options, environment, session, agent, message, caller.Principal,
+            AgentPrompt.Compose(options.BasePrompt, agent.Instructions), tools, unattended: null, ct);
     }
 
     private async IAsyncEnumerable<BaseEvent> Run(RunAgentInput input, AgentSession session, AgentDefinition agent,
@@ -419,14 +385,5 @@ public sealed class AgentSessions(
 
     private bool Owns(AgentSession session) {
         return string.Equals(session.OwnerId, user.UserId, StringComparison.Ordinal);
-    }
-
-    private static Dictionary<string, string> Merge(IDictionary<string, string> fixedHeaders,
-        IReadOnlyDictionary<string, string>? sessionHeaders) {
-        var headers = new Dictionary<string, string>(fixedHeaders, StringComparer.OrdinalIgnoreCase);
-        if (sessionHeaders is not null)
-            foreach (var (name, value) in sessionHeaders)
-                headers[name] = value;
-        return headers;
     }
 }

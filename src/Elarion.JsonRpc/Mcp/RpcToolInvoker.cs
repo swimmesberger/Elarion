@@ -26,6 +26,12 @@ public readonly record struct RpcToolResult {
     /// and the failure came from a handler. Adapters serialize it with the dispatcher's options.
     /// </summary>
     public RpcErrorData? ErrorData { get; init; }
+
+    /// <summary>
+    /// What kind of failure it was, when a handler or what runs before it answered an error; <see langword="null"/> for an
+    /// exception and for a method that does not exist. Codes are the application's own words, and a kind is not.
+    /// </summary>
+    public ErrorKind? ErrorKind { get; init; }
 }
 
 /// <summary>
@@ -157,7 +163,8 @@ public static class RpcToolInvoker {
 
             RecordError(system, activity, route.Name, "-32602", "Invalid params", startTimestamp);
             return new RpcToolResult { IsError = true, Text = invalidParamsText, ErrorCode = -32602,
-                ErrorData = new RpcErrorData { Code = RpcErrorCodes.InvalidParams, Data = invalidParamsData } };
+                ErrorData = new RpcErrorData { Code = RpcErrorCodes.InvalidParams, Data = invalidParamsData },
+                ErrorKind = Abstractions.ErrorKind.Validation };
         }
 
         // Per-call idempotency key: the caller's explicit key (an agent runtime's tool-call id), else the tool arguments'
@@ -197,7 +204,8 @@ public static class RpcToolInvoker {
                 IsError = true,
                 Text = rpcError.Message,
                 ErrorCode = rpcError.Code,
-                ErrorData = rpcError.Data
+                ErrorData = rpcError.Data,
+                ErrorKind = result.Error.Kind
             };
         }
 
@@ -232,7 +240,8 @@ public static class RpcToolInvoker {
             var error = (scope.ServiceProvider.GetService<IAppErrorTranslator<RpcError>>()
                          ?? JsonRpcAppErrorTranslator.Default).Translate(denial);
             RecordError(system, activity, route.Name, error.Code.ToString(), error.Message, startTimestamp);
-            return new RpcToolResult { IsError = true, Text = error.Message, ErrorCode = error.Code, ErrorData = error.Data };
+            return new RpcToolResult { IsError = true, Text = error.Message, ErrorCode = error.Code, ErrorData = error.Data,
+                ErrorKind = denial.Kind };
         }
     }
 

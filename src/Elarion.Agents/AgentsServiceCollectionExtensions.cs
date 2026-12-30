@@ -2,6 +2,7 @@ using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
 using Elarion.Agents;
+using Elarion.Agents.Independent;
 using Elarion.JsonRpc.Mcp;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -49,6 +50,8 @@ public static class AgentsServiceCollectionExtensions {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, AgentCallScopeInitializer>());
         var directory = Path.GetFullPath(options.SessionDirectory, contentRoot);
         services.TryAddSingleton<IAgentSessionStore>(new SessionDirectory(directory).CreateStore);
+        // ADR-0328: tables, a queue and services of the independent agents, only where the host turned them on.
+        if (options.Independent is not null) IndependentAgentsRegistration.Add(services);
         return services;
     }
 }
