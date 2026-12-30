@@ -1,0 +1,1132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "AppPasswords",
+  "methods": {
+    "serviceAccounts.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name, at most 200 characters, which no other service account has."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for and who runs it, at most 1000 characters."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The permissions it gets, each one that you hold yourself. Permissions, not permission sets."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The roles it gets, each one that you have yourself."
+          },
+          "allowsAppPasswords": {
+            "type": "boolean",
+            "description": "Whether it signs in with app passwords. An account for an agent refuses them."
+          }
+        },
+        "required": [
+          "name",
+          "allowsAppPasswords"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.invalid_request": {
+          "kind": "validation"
+        },
+        "service_account.name_taken": {
+          "kind": "conflict"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "service_account.right_not_held": {
+          "kind": "forbidden"
+        },
+        "service_account.unknown_permission": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.create"
+        ]
+      }
+    },
+    "serviceAccounts.delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.delete"
+        ]
+      }
+    },
+    "serviceAccounts.disable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.disable"
+        ]
+      }
+    },
+    "serviceAccounts.enable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.enable"
+        ]
+      }
+    },
+    "serviceAccounts.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A part of the name, without regard to case."
+          },
+          "isDisabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true for the disabled ones, false for the enabled ones."
+          },
+          "allowsAppPasswords": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true for those that sign in with app passwords, false for those that refuse them."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "allowsAppPasswords": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "disabledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "allowsAppPasswords",
+                "createdAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "accounts"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.permissions.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string"
+                },
+                "sets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "canGive": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "permissions",
+                      "canGive"
+                    ]
+                  }
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "permission": {
+                        "type": "string"
+                      },
+                      "canGive": {
+                        "type": "boolean"
+                      },
+                      "roles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "isOfEverybody": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "permission",
+                      "canGive",
+                      "roles",
+                      "isOfEverybody"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "module",
+                "sets",
+                "permissions"
+              ]
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "canGive": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "role",
+                "canGive"
+              ]
+            }
+          }
+        },
+        "required": [
+          "modules",
+          "roles"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.permissions.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.update": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version of the account the change is based on. The call is refused when somebody changed the account since."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, at most 200 characters."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for and who runs it. Leaving it out removes it."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All permissions it has from now on. One that it has not yet must be one that you hold yourself."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All roles it has from now on. One that it has not yet must be one that you have yourself."
+          },
+          "allowsAppPasswords": {
+            "type": "boolean",
+            "description": "Whether it signs in with app passwords."
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "permissions",
+          "roles",
+          "allowsAppPasswords"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.changed": {
+          "kind": "conflict"
+        },
+        "service_account.invalid_request": {
+          "kind": "validation"
+        },
+        "service_account.name_taken": {
+          "kind": "conflict"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "service_account.right_not_held": {
+          "kind": "forbidden"
+        },
+        "service_account.unknown_permission": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.update"
+        ]
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "AppPasswords": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "serviceAccounts.create",
+        "resource": "serviceAccounts",
+        "verb": "create"
+      },
+      {
+        "permission": "serviceAccounts.delete",
+        "resource": "serviceAccounts",
+        "verb": "delete"
+      },
+      {
+        "permission": "serviceAccounts.disable",
+        "resource": "serviceAccounts",
+        "verb": "disable"
+      },
+      {
+        "permission": "serviceAccounts.enable",
+        "resource": "serviceAccounts",
+        "verb": "enable"
+      },
+      {
+        "permission": "serviceAccounts.get",
+        "resource": "serviceAccounts",
+        "verb": "get"
+      },
+      {
+        "permission": "serviceAccounts.list",
+        "resource": "serviceAccounts",
+        "verb": "list"
+      },
+      {
+        "permission": "serviceAccounts.permissions.list",
+        "resource": "serviceAccounts.permissions",
+        "verb": "list"
+      },
+      {
+        "permission": "serviceAccounts.update",
+        "resource": "serviceAccounts",
+        "verb": "update"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "appPasswords:operate",
+        "module": "AppPasswords",
+        "name": "operate",
+        "label": "Manage service accounts",
+        "description": "Make service accounts, give them rights that you hold yourself, take rights away, disable, enable and delete them. Each change is recorded.",
+        "permissions": [
+          "serviceAccounts.create",
+          "serviceAccounts.delete",
+          "serviceAccounts.disable",
+          "serviceAccounts.enable",
+          "serviceAccounts.get",
+          "serviceAccounts.list",
+          "serviceAccounts.permissions.list",
+          "serviceAccounts.update"
+        ]
+      },
+      {
+        "id": "appPasswords:read",
+        "module": "AppPasswords",
+        "name": "read",
+        "label": "Look at service accounts",
+        "description": "List the service accounts and see what each may do and why. Changes nothing.",
+        "permissions": [
+          "serviceAccounts.get",
+          "serviceAccounts.list",
+          "serviceAccounts.permissions.list"
+        ]
+      }
+    ]
+  }
+}

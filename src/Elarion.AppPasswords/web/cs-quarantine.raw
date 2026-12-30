@@ -1,0 +1,70 @@
+---
+title: Use the Power Platform API to quarantine agents - Microsoft Copilot Studio | Microsoft Learn
+description: Prevent noncompliant or insecure Microsoft Copilot Studio agents from being used while you investigate and remediate issues.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/admin-api-quarantine
+updated_at: 2026-10-07T01:04:00.0000000Z
+platformId: a5d98e2b-ab56-bd09-80e1-d265cf5aa751
+---
+
+# Use the Power Platform API to quarantine agents - Microsoft Copilot Studio
+
+Copilot Studio provides administrators with [robust tools to manage agent security and compliance](guidance/sec-gov-intro), including quarantine actions for agents through the [Power Platform API](/en-us/rest/api/power-platform).
+
+Quarantining agents is part of Copilot Studio's broader security framework and [works in tandem with your overall security approach in Copilot Studio](guidance/sec-gov-intro).
+
+For example, agents that [violate data policies](admin-data-loss-prevention) or [lack compliance documentation](security-agent-runtime-view) can be flagged as part of audits, runtime protection, or other admin reports or notifications. Admins can then use the quarantine APIs to isolate the noncompliant agents while investigating and remediating security and compliance issues.
+
+Agent users and makers can still see quarantined agents in Copilot Studio. Makers can interact with the agents during testing, but they can't interact with quarantined agents in any other channel.
+
+Important
+
+The `powervirtualgents` namespace is deprecated. Use the `copilotstudio` namespace in your API calls.
+
+## Prerequisites
+
+- You have the Bot ID and Environment ID for the target agent.
+- You must obtain a user access token issued by Microsoft Entra ID OAuth2. To obtain a token, see [Authentication](/en-us/power-platform/admin/programmability-authentication-v2).
+    - The user associated with the token must have one of the following admin roles:
+        - Global tenant administrator
+        - AI administrator
+        - Power Platform administrator
+    - You must acquire the access token using the client ID of an app registration that has the **CopilotStudio.AdminActions.Invoke** scope granted under the Power Platform API.
+
+## API operations for agent quarantine management
+
+Copilot Studio supports three key REST API operations for managing agent quarantine, as part of the Power Platform API.
+
+Note
+
+The **SetAsQuarantined** and **SetAsUnquarantined** APIs don't support classic chatbots. The API returns `405 Method Not Allowed` when you try to quarantine or unquarantine a classic chatbot.
+
+For more information on how and when to use the Power Platform API, see:
+
+- [Power Platform API and SDKs: From UX-first to API-first (Blog)](https://devblogs.microsoft.com/powerplatform/power-platform-api-and-sdks-from-ux-first-to-api-first/) (Power Platform Developer Blog)
+- [Programmability and extensibility overview](/en-us/power-platform/admin/programmability-extensibility-overview) (Power Platform documentation)
+- [Get started with Power Platform API](/en-us/power-platform/admin/powerplatform-api-getting-started) (Power Platform documentation)
+- [Power Platform API operations reference documentation](/en-us/rest/api/power-platform/copilotstudio/bots)
+
+### Get agent quarantine status
+
+- **Endpoint**: `GET https://api.powerplatform.com/copilotstudio/environments/{EnvironmentId}/bots/{BotId}/api/botQuarantine?api-version=1`
+- **Purpose**: Retrieve the current quarantine status of an agent
+- **Response**: Returns a boolean `isBotQuarantined` and `lastUpdateTimeUtc`
+
+Learn more in [Get Bot Quarantine Status API reference documentation](/en-us/rest/api/power-platform/copilotstudio/bots/get-bot-quarantine-status).
+
+### Set agent as quarantined
+
+- **Endpoint**: `POST https://api.powerplatform.com/copilotstudio/environments/{EnvironmentId}/bots/{BotId}/api/botQuarantine/SetAsQuarantined?api-version=1`
+- **Purpose**: Mark an agent as quarantined, restricting its availability and interactions
+- **Response**: Confirms quarantine status update
+
+Learn more in [Set Bot As Quarantined API reference documentation](/en-us/rest/api/power-platform/copilotstudio/bots/set-bot-as-quarantined).
+
+### Set agent as unquarantined
+
+- **Endpoint**: `POST https://api.powerplatform.com/copilotstudio/environments/{EnvironmentId}/bots/{BotId}/api/botQuarantine/SetAsUnquarantined?api-version=1`
+- **Purpose**: Remove an agent from quarantine after risk assessment and remediation
+- **Response**: Confirms quarantine status update
+
+Learn more in [Set Bot As Unquarantined API reference documentation](/en-us/rest/api/power-platform/copilotstudio/bots/set-bot-as-unquarantined).

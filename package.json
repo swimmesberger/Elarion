@@ -9,6 +9,7 @@
     "src/elarion-webpush",
     "src/elarion-ui-headless",
     "src/elarion-ui",
+    "src/Elarion.AppPasswords/web",
     "src/Elarion.Jobs/web",
     "src/Elarion.Devices/web",
     "src/Elarion.Devices.Updates/web",

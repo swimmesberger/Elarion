@@ -239,6 +239,7 @@ call 409 POST /rpc/serviceAccounts.update "${person[@]}" "${as_json[@]}" --data 
 call 400 POST /rpc/serviceAccounts.create "${person[@]}" "${as_json[@]}" \
   --data '{"name":"Other","permissions":["nobody.knows"],"allowsAppPasswords":false}'
 equal "the code of an unknown permission" service_account.unknown_permission "$(json .code)"
+call 204 POST /rpc/serviceAccounts.delete "${person[@]}" "${as_json[@]}" --data "$(jq -cn --arg id "$agent_id" '{id: $id}')"
 
 # A service account signs in as itself until it is disabled.
 call 200 POST /service-accounts "${person[@]}" "${as_json[@]}" --data '{"name":"Build","roles":["robot"]}'

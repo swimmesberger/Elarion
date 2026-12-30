@@ -1,0 +1,196 @@
+---
+title: Event triggers overview - Microsoft Copilot Studio | Microsoft Learn
+description: Event triggers allow Microsoft Copilot Studio agents to act autonomously by taking action in response to events.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/authoring-triggers-about
+updated_at: 2026-11-04T19:08:00.0000000Z
+platformId: d5bdcc09-c05d-0f7f-010a-f0ab3ab9b75c
+---
+
+# Event triggers overview - Microsoft Copilot Studio
+
+Note
+
+This article describes features used in agents or agent flows powered by the [standard harness](harnesses-overview#standard-harness).
+
+Use *event triggers* to make custom agents perform actions or call topics in response to something happening. Unlike topic triggers, which require input from a user, event triggers allow an agent to act autonomously in response to the specified event.
+
+Important
+
+Event triggers can affect [how billing is calculated](requirements-messages-management#copilot-credits-billing-rates).
+
+Note
+
+This feature is only available for agents with [generative orchestration](advanced-generative-actions#turn-on-generative-orchestration-for-an-agent) turned on.
+
+## How event triggers work
+
+Event triggers require a chosen event that generates a *trigger payload* and sends it to the agent through a connector. The payload contains information about the event, including variables for specific kinds of data. When the agent receives the payload, it executes the directions provided by the agent author in the agent's instructions and instructions sent through the trigger payload.
+
+Agents only act based on their author's design and instructions. For example, you can add a trigger for *when a new team member is added*, and designate the response to be the action *send the new employee a welcome message with onboarding resources*.
+
+Event triggers activate based on events external to the agent. They're different from [topic triggers](authoring-triggers), which are used for activating topics or actions based on trigger phrases entered by users.
+
+This article explains how event triggers work, their limitations, and troubleshooting strategies. Learn more in [Add an event trigger](authoring-trigger-event).
+
+Other examples of event triggers include:
+
+- When an item is created in SharePoint
+- When a file is created in OneDrive
+- When a task is completed in Planner
+- A set amount of time passed (a **Recurrence** trigger)
+
+Important
+
+What triggers are available depends on your organization's [data policies](admin-data-loss-prevention), configured in Power Automate by an administrator.
+
+## Billing and usage for event triggers
+
+Event trigger activity counts toward Copilot Credit consumption. Each trigger payload that an event trigger sends to an agent is processed like a message from a user, and the agent's response is billed at the [Copilot Credits billing rates](requirements-messages-management#copilot-credits-billing-rates). For example, a recurrence trigger set to activate every 10 minutes sends a trigger payload to the agent every 10 minutes.
+
+For users that have a Microsoft 365 Copilot license, footnote 1 of the [Copilot Credits billing rates](requirements-messages-management#copilot-credits-billing-rates) table provides more details. Agent flows that an agent calls while it responds to a trigger payload consume Copilot Credits at the standard rate, even for users in your organization who have a Microsoft 365 Copilot license, and they're blocked when the environment has no Copilot Credits available.
+
+## The trigger workflow
+
+A trigger is one part of a workflow containing multiple parts:
+
+1. An event trigger registers that a specific *event* occurred.
+2. The trigger sends a *payload* containing information about the event and instructions.
+3. The agent has *instructions* to choose one or more *actions* or *topics* based on the payload.
+
+### Find the trigger that fits your event
+
+Copilot Studio has a library of triggers for a range of events that can occur in Microsoft and partner services. The trigger configuration determines the parameters of the event that initiates the trigger. It also determines the contents of the trigger payload.
+
+![Screenshot of the event triggers library.](media/authoring-triggers-event/trigger-triggers-library.png)
+
+Most triggers allow you to specify parameters about the event that activates the trigger. For example, in the *When a row is added, modified or deleted* trigger for Dataverse, you select which table's changes activate the trigger.
+
+### Define the trigger payload
+
+The trigger payload is a JSON or plain text message that contains information about an event and is sent to your agent as a message. When [adding a trigger](authoring-trigger-event), you can keep the default payload contents for that trigger, or add your own instructions. Later, you can [modify the payload contents](authoring-trigger-event#modify-a-trigger), including adding variables and string operators, in Power Automate.
+
+For example, the default message in the *When a row is added, modified or deleted* trigger is *Use content from `Body`*. When the agent receives the payload, it has the content from the row, and instructions to use that content.
+
+![Screenshot of the fields for defining a trigger.](media/authoring-triggers-event/add-trigger-parameters.png)
+
+You can add instructions to send to your agent inside the payload that direct the agent on how to act when activated by the trigger. If you have multiple triggers, each trigger payload can have specific and detailed instructions. As a result, you can avoid writing long and complicated guidance in the agent's general instructions or confusing the agent about which instructions apply to which trigger.
+
+For example, in a *When a row is added, modified or deleted* trigger payload, you can add *Send a summary of the changes in the chat*. When the agent receives the payload, it summarizes the changes for the user in the agent chat.
+
+However, avoid writing payload instructions that conflict with the agent's general instructions. Conflicts in instructions can cause an error or unexpected results. Make sure to [test all changes involving event triggers](authoring-trigger-event#test-a-trigger).
+
+After creating a trigger, you can [add or change variables or string operators](authoring-trigger-event#modify-a-trigger) in a trigger payload and modify existing payload instructions [using Power Automate](/en-us/power-automate/triggers-introduction).
+
+### Agent instructions versus payload instructions
+
+Payload instructions are specific to how to react to one event. You can also use agent instructions to direct your agent in how to handle information from a trigger and how to act when it receives a trigger payload, as well as for determining your agent's general behavior. For example, for an agent that checks for duplicate account names in new Dataverse table rows, the instructions could be: *When a new row is added, check if it's a duplicate account. If there's a duplicate, create a To Do task to investigate, and include details about the changes and duplicates.*
+
+![Screenshot of the agent instructions field.](media/authoring-triggers-event/dataverse-trigger-example.png)
+
+However, agent instructions might not work best for all situations. If your agent has multiple triggers or multiple complex goals, you should use instructions in the trigger payload instead.
+
+Continuing the last example, you could add an instruction in the trigger payload to *Look for duplicate account names in the same Dataverse table.* When the agent receives the payload, it's instructed to look for duplicate account names. The agent's general instructions then says, *If there's a duplicate, create a To Do task to investigate, and include details about the changes and duplicates.*
+
+![Screenshot of the field for adding trigger payload instructions when you create a trigger.](media/authoring-triggers-event/dataverse-trigger-trigger-instructions.png)
+
+Creating instructions for agents takes practice. Review the [writing guidance](advanced-generative-actions#writing-style) and always test all changes you make to your agent.
+
+### Call an action or topic
+
+When an agent receives a trigger payload, the instructions you provide determine the action or topic it calls in response, based on the information it has available.
+
+Your agent doesn't create a new action or topic on the spot. As the agent author, you need to define the actions or topics it can select from. Learn more in [Orchestrate agent behavior with generative AI](advanced-generative-actions).
+
+If your agent isn't reacting as expected, use the [activity map](authoring-review-activity) to see if it's missing any key input information.
+
+![Screenshot of an activity map showing an action with a missing input.](media/authoring-triggers-event/activity-map-missing-input.png)
+
+Some improvements you can make to instructions include:
+
+- Adding more detailed instructions in the trigger payload or agent instructions. Your agent might need more direction, like what information to use in a specific input field for action.
+- Including instructions in the trigger payload.
+- Instructing your agent to call a specific action or topic.
+- Checking for conflicting instructions between trigger payload and agent instructions.
+- Adding to the descriptions of the actions, so the agent has more information to determine when to call it.
+- Adding descriptions to the action input fields to help your agent fill in the parameters correctly. If an action's inputs are the same every time, you can set the value yourself.
+- Calling fewer than 15 actions or topics consecutively. Complex agents that run many actions or topics as a single sequence can struggle to run them reliably.
+
+If your agent still struggles to call the expected action, consider adding a [Power Automate flow](advanced-flow-create) that fulfills your goal as an action for your agent.
+
+## Publishing agents with event triggers
+
+Before you publish your agent with a new event trigger, the agent doesn't automatically react to that trigger. Ensure you test the agent thoroughly before publication, because after you [publish an agent](publication-fundamentals-publish-channels) with a new trigger, your agent reacts automatically each time its triggers are activated. You can see a step-by-step record of your agent's triggers and reactions in the [Activity](authoring-review-activity) page.
+
+Learn how to [activate triggers during testing](authoring-trigger-event#test-a-trigger).
+
+Event triggers can only use the agent maker's credentials for authentication (that is, the credentials you used to [authorize the connections](authoring-trigger-event)) for a trigger. These credentials might allow users of an agent to use the agent to access data and systems. Review the data protection guidance for agents with triggers.
+
+### Authenticating actions after publishing
+
+If your agent isn't authenticated to perform an action or is set up to request user authentication, it sends a message to the user asking for credentials. If an agent flow can't receive information or an action fails, the agent can't continue the session. If you want your agent to run autonomously, configure each action with maker authentication that doesn't require user input. You can also instruct your agent not to request credentials from users.
+
+Because triggers use maker authentication, be aware of what data users could access through a published agent that has triggers. Review the data protection guidance for agents with triggers.
+
+## Activity and knowledge source usage
+
+Agents built in Copilot Studio can connect to Teams via channels. When you use this connection, some cases arise in Teams where, depending on the trigger used and the tools used by the agent, it can cause some [variables](authoring-variables-about#system-variables) like `Activity.Text` to be empty. This emptiness happens because some tools are activities by design. `Activity.Text` is a variable that you can use to log what your agent is doing. However, `Activity.Text` doesn't always have previous messages. In this scenario, use the `LastMessage.Text` variable instead.
+
+When an agent calls a [knowledge source](knowledge-copilot-studio) due to insufficient context clues, the resulting `Activity.Text` variable for that turn is empty. This value occurs because the agent doesn't construct a natural-language response when the decision is delegated to the knowledge source. If you're expecting the `Activity.Text` variable to be the user's previous message as it typically is, use the `LastMessage.Text` variable instead. The `Activity.Text` variable picks up on *any* activity given to the agent.
+
+### Interaction with the `OnPlanComplete` trigger
+
+The `OnPlanComplete` trigger is designed to execute only after the tool completes its operation. When an agent uses a knowledge source, the knowledge source output is written directly into the activity. Because the `Activity.Text` variable was originally empty, the activity ends up being populated with the tool usage details rather than a conversational message.
+
+This behavior differs from scenarios where other triggers, for example, intent-based or natural-language triggers, fire earlier. In those cases, the activity typically already contains a constructed message, so tool output doesn't replace or define the `Activity.Text` variable.
+
+### Difference between Teams and Copilot Studio behavior
+
+Teams doesn't abstract or normalize activity objects in the same way Copilot Studio does. As a result:
+
+- In Copilot Studio, system activities might be transformed or handled in a way that hides this underlying detail.
+- In Teams, activity objects are surfaced more directly, making this discrepancy more visible.
+
+This difference leads to different observable behaviors even when the underlying agent logic is identical.
+
+## Troubleshooting and limitations
+
+### Quota limitations
+
+If triggers activate too frequently, your agent might use more resources than expected. Your agent might then exceed service load [quota limits](requirements-quotas), and your service could be throttled.
+
+Administrators can [monitor resource usage through Power Platform](/en-us/power-platform/admin/api-request-limits-allocations#view-detailed-power-platform-request-usage-information-in-the-power-platform-admin-center-preview). They can also [block event triggers](admin-data-loss-prevention) from being used in an environment.
+
+To avoid exceeding quota limits:
+
+- Be careful when adding very frequent triggers, or triggers that recur indefinitely. For example, a recurrence trigger activates whenever a set amount of time passes. The smaller the amount of time between activations, the more resources the trigger uses.
+- Keep track of how many triggers are active in an environment.
+
+### Data protection for agents with triggers
+
+Currently, event triggers can use only the agent author's credentials for authentication. To run autonomously, the agent must use your credentials for all triggers and actions that require authentication.
+
+If you publish an agent with authenticated event triggers, users might access information or prompt the agent to perform actions by using the author's credentials. If you configure an agent with an authenticated event trigger, Copilot Studio reminds you of this limitation before you publish the agent.
+
+![Screenshot showing a warning about author credentials before publishing an agent with triggers.](media/authoring-triggers-event/event-trigger-publish-warning.png)
+
+Trigger payloads can potentially contain sensitive information that an agent can output in other locations through actions. For example, if you built an agent that uses information from incoming emails to populate new rows in Dataverse tables.
+
+Administrators can block Copilot Studio users from using event triggers with their agents. Learn more in [Configure data policies for agents](admin-data-loss-prevention).
+
+#### Data protection best practices
+
+To help prevent users from accessing sensitive data:
+
+- Evaluate whether and how agents with event triggers use data and systems that require authentication.
+- Understand what information triggers might include in their payloads, and what information actions output by using those payload inputs through [testing](authoring-trigger-event#test-a-trigger).
+- Narrow the scope of what activates a trigger by using the trigger parameters, and provide instructions to your agent for how to handle payload data.
+
+### Solution-aware cloud flow sharing must be turned on
+
+You can add event triggers to agents only in environments where [solution-aware cloud flow sharing](/en-us/power-platform/admin/managed-environment-sharing-limits#solution-aware-cloud-flow-sharing-rules) is turned on.
+
+If you can't add triggers, and your organization's [data policies](admin-data-loss-prevention) allow for triggers, your environment might have this option turned off. Contact your environment's admin to turn on solution-aware cloud sharing.
+
+### Troubleshoot connector issues
+
+Agents might not be able to run every connector successfully. If an agent repeatedly fails to call a connector, consider creating a [Power Automate flow action](advanced-flow) that uses the problematic connector to complete the action.

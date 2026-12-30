@@ -1,0 +1,62 @@
+---
+title: Overview of usage-based billing - Microsoft Copilot Studio | Microsoft Learn
+description: Learn how Copilot Credits measure usage in Copilot Studio, how billing differs across harnesses, and how to estimate and manage consumption.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/billing-credit-overview
+updated_at: 2026-12-05T01:03:00.0000000Z
+platformId: 5b8ac526-a032-f7d2-bf2f-27b5b1721fb6
+---
+
+# Overview of usage-based billing - Microsoft Copilot Studio
+
+Usage-based billing measures consumption in Copilot Credits. The number of credits you consume depends on the work you perform and the rate of consumption. For credit value and pricing, see [Copilot Studio pricing](https://go.microsoft.com/fwlink/?LinkId=2373156) and the [Copilot Credit Guide](https://go.microsoft.com/fwlink/?linkid=2368800).
+
+This article explains how credits are measured for agents, workflows, and apps powered by the Microsoft Copilot harness and for agents powered by the Customer Conversation harness. It also describes how to estimate and manage consumption, with a comparison to billing for the standard harness.
+
+## How Copilot Credits are measured
+
+Copilot Credits measure usage across agents, workflows, apps, and customer conversations. You calculate the total cost based on the sum of the Copilot Credits your organization uses. The number of Copilot Credits these experiences consume depends on how they're designed, how often they run, and the features they use.
+
+## How billing differs across harnesses
+
+The activities that consume credits differ by harness.
+
+| Harness | How usage is billed |
+| --- | --- |
+| **Microsoft Copilot** | Creating and using agents, workflows, and apps consumes credits. Charges cover large language model (LLM) tokens, tools such as knowledge and Model Context Protocol (MCP) tools, and the harness itself. Any experience that uses one of these consumes credits. |
+| **Customer Conversation** | Agents consume credits for customer conversations based on their complexity and modality, including digital, GenAI voice, and premium voice. |
+| **Standard** | Billing starts after publishing, unlike the Microsoft Copilot harness, which charges credits from the moment you start building. |
+
+For the Microsoft Copilot harness, creating an automated solution with natural language, previewing and testing an agent, and generating and creating agent evaluations all consume credits.
+
+## Estimate credit consumption
+
+Use the [Copilot Studio agent-use estimator](https://microsoft.github.io/copilot-studio-estimator/) to estimate how many credits your agent will consume. The following diagrams show estimated ranges based on task or conversation complexity.
+
+### Microsoft Copilot harness
+
+Credits charged for each task vary with task complexity. The following diagram shows estimated Copilot Credit ranges for light, medium, and heavy agent scenarios.
+
+[![Diagram showing task complexity tiers and their estimated Copilot Credit consumption ranges.](media/billing-credit-overview/github-copilot-harness-estimated-credits.png)](media/billing-credit-overview/github-copilot-harness-estimated-credits.png#lightbox)
+
+### Customer Conversation harness
+
+For agents powered by the Customer Conversation harness, credit consumption varies by conversation complexity and modality. The following diagram shows estimated Copilot Credit ranges for light, medium, and heavy customer conversation scenarios across digital, GenAI voice, and premium voice modalities.
+
+[![Diagram showing light, medium, and heavy customer conversation scenarios and estimated Copilot Credit ranges for digital, GenAI voice, and premium voice modalities.](media/billing-credit-overview/customer-conversation-harness-estimated-credits.png)](media/billing-credit-overview/customer-conversation-harness-estimated-credits.png#lightbox)
+
+## How to purchase and manage Copilot Credits
+
+Manage Copilot Credits through the [Power Platform admin center](/en-us/power-platform/admin/admin-documentation). Administrators can allocate credits to environments and monitor usage to ensure that sufficient credits are available. If you need credits assigned to your environment, contact your administrator. Learn more in:
+
+- [Purchase and manage Copilot Credits](billing-manage-buy-credits)
+- [Manage Copilot Credits and capacity for Copilot Studio](/en-us/power-platform/admin/manage-copilot-studio-copilot-credits-capacity)
+- [Manage costs for agents powered by the Microsoft Copilot harness](/en-us/power-platform/admin/manage-usage-microsoft-copilot-harness)
+- [Manage costs for agents powered by the Customer Conversation harness](/en-us/power-platform/admin/manage-usage-customer-conversation-harness)
+
+## View consumed credits
+
+You can view the total Copilot Credits an agent consumes on its **Monitor** page in Copilot Studio. When a breakdown is available, **Monitor** also shows which activities or outcomes consumed the credits. Learn more in [Monitor agent performance overview](analytics-overview).
+
+To view credit consumption across an environment or your tenant, go to **Licensing** &gt; **Copilot Studio** in the Power Platform admin center. Learn more in [Manage Copilot Credits and capacity for Copilot Studio](/en-us/power-platform/admin/manage-copilot-studio-messages-capacity).
+
+Learn more about [how Copilot Credits consumption is enforced](enforcement-policy-credits). Find guidance on how to [govern Copilot Credit consumption for agents powered by the Microsoft Copilot harness](../guidance/govern-credit-consumption).

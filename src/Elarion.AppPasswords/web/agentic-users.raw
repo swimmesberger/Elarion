@@ -1,0 +1,36 @@
+---
+title: Does an agent need to appear in the org chart? | Microsoft Learn
+description: Learn when an agent needs a user account for organizational and collaborative work, and how that differs from its agent identity.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-agent-365/guidance/agentic-users
+updated_at: 2026-10-30T19:04:00.0000000Z
+platformId: 6e4f47e2-adf8-ba5a-1010-652cd83aa365
+---
+
+# Does an agent need to appear in the org chart?
+
+[!\[Diagram contrasting an agent identity accessing technical resources with an agent user account placed in a team hierarchy for collaboration.\](media/agentic-users.png)
+ The upper half shows an agent identity card connected to a dashed group of database, cloud, and application resources. Below a dividing line, a manager icon branches to two people and an agent. The agent has an added-user badge and connects to a second dashed group containing mail, conversation, and document icons. The contrast illustrates the difference between an agent identity used for resource access and an optional agent user account used for user-oriented services and collaboration. The reporting relationship adds organizational context; it doesn't itself grant permissions. An agent doesn't need an org-chart position simply to be governed through its agent identity.](media/agentic-users.png#lightbox)
+
+An agent needs an identity to access protected resources; a place in the org chart serves a different purpose. Some tasks require an agent to use resources or collaboration experiences designed for user accounts. Microsoft Agent 365 distinguishes the agent identity from an optional agent user account, so an organization can choose the account model that fits the work.
+
+An organizational relationship can provide context about where an agent's work belongs. It doesn't define the agent's permissions by itself; access still depends on the identity and controls that govern the relevant resource.
+
+## Identity and user account serve different roles
+
+A Microsoft Entra Agent ID is the identity an agent uses to authenticate as an agent. When an agent must access a service that requires a user account, an organization can associate it with an optional agent user account.
+
+That account can provide user-oriented resources such as a mailbox or OneDrive storage, and can appear in organizational metadata. It remains linked to the agent identity for authentication. The distinction lets an organization provide a user-compatible resource without confusing the agent's account with a person's identity.
+
+## Placement adds organizational context
+
+A manager relationship places an agent within an organizational hierarchy. In Microsoft Entra, a manager can see agents that report to them and request access packages for those agents. This relationship describes organizational oversight; it is separate from the technical permissions that control what an agent can access.
+
+For an agent that works alongside a team through user-oriented services, that context can help people understand where the work belongs. For agents that use only their agent identity to access resources, the reporting relationship might not be necessary to the task.
+
+## Create an account for a defined need
+
+An organization can consider an agent user account when the agent needs a mailbox, a user-only service, or participation in a collaborative workflow. An agent whose work uses its agent identity and existing tools can be governed through that identity without adding a separate user account.
+
+The two identities require clear policy coverage. Microsoft Entra evaluates access according to the identity used in a request, so administrators should account for both the agent identity and user account when both take part in the agent's work.
+
+An org-chart placement is an organizational choice, not a prerequisite for governing an agent. Agent 365 supports a separate user account for work that needs user-oriented resources, while the agent identity remains the anchor for identifying and governing the agent.

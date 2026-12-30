@@ -1,0 +1,106 @@
+---
+title: Publish an agent (Microsoft Copilot) - Microsoft Copilot Studio | Microsoft Learn
+description: Publish an agent built with the Microsoft Copilot harness in Microsoft Copilot Studio so it is available to users across supported channels.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/publication-publish-agent
+updated_at: 2026-12-25T01:03:00.0000000Z
+platformId: 7acd77be-b8ad-efa8-99fe-b069bf423628
+---
+
+# Publish an agent (Microsoft Copilot) - Microsoft Copilot Studio
+
+## Prerequisites
+
+- You drafted and saved your agent after configuring its name, description, and instructions.
+- You tested your agent in the **Preview** pane before publishing. Learn more in [Preview and test an agent (Microsoft Copilot)](preview-overview).
+
+## Publish your agent for the first time
+
+1. Open your agent in Copilot Studio.
+2. Select **Publish**.
+3. In the **Publish agent** dialog, review the agent details. [Select and configure each channel](publication-channels-overview) you want to publish your agent to.
+
+    Note
+
+    If your organization has [blocked a channel due to data policies](../admin-data-loss-prevention#block-publishing-to-specific-channels) or due to the type of [authentication configuration](../configuration-end-user-authentication), you can't select it. Learn more in How data policies affect publishing.
+4. If your agent isn't ready because it's missing a name, description, or instructions, the dialog shows what you need to complete. Address the issues before continuing.
+5. Select **Publish** to confirm.
+6. Wait for the publish process to complete. The dialog shows the progress.
+7. When publishing succeeds, the dialog shows a confirmation with options to share your agent or add it to the organization catalog.
+
+## Activate an autonomous agent (preview)
+
+An autonomous agent (agent with trigger) needs an extra step after publishing.
+
+After successfully publishing your agent with triggers, you have the following options for activation:
+
+- **Activate this agent for me**: The agent runs on your behalf and only runs by using connections authenticated with your credentials.
+- **Share with others**: The agent runs by using the connections of the users you share the agent with. They can set up their connections by using the [agent management](end-user-manage-shared-agent).
+
+Learn more in [Share agents with other users and makers](authoring-share-agent).
+
+## Publish updates to your agent
+
+After you publish your agent for the first time, any changes you make require republishing before users can access them.
+
+Note
+
+The harness used to build this agent uses usage-based billing. Using, building, testing, and evaluating agents might consume Copilot Credits. Learn more in [Overview of usage-based billing](billing-credit-overview).
+
+1. Make your changes in the **Build** tab.
+2. Select **Publish** in the upper-right corner.
+3. In the **Publish your changes** dialog, review the changes.
+4. Select **Publish** to confirm. The new version replaces the previous published version.
+
+## Update an agent that's part of a managed solution
+
+If you add an agent to an environment as part of a managed solution, such as through a pipeline or a solution import, you might not be able to change the agent in that environment. If the managed solution doesn't allow customizations of the agent, the agent opens as read-only and you can't save changes to it. To update the agent, change it in the environment where you created it, and then import the updated solution into the target environment. Learn more in [Upgrade or update a solution with an agent](../authoring-solutions-overview#upgrade-or-update-a-solution-with-an-agent).
+
+### Edit app details for a managed agent
+
+Even if a managed agent opens as read-only, you might still be able to update its existing app details. If the managed agent is already published and has Microsoft Teams or Microsoft 365 Copilot app details configured, select **Edit details** in the channel configuration to update the editable app details, and then select **Save**. Publish the agent to apply the updated app details.
+
+This exception doesn't let you change the agent's instructions or other components that the managed solution protects. It also doesn't make channel availability editable. Continue to make those changes in the source environment and import an updated solution.
+
+If a save reports a conflict, reopen the app details, review the latest values, and apply your changes again.
+
+## Handle publish failures
+
+- If publishing fails, the dialog shows an error with a **Retry** option.
+- Select **Retry** to attempt publishing again.
+- If the issue persists, check your agent configuration and try again.
+
+## How data policies affect publishing
+
+Your organization can use data policies to restrict which connectors and channels an agent can use. When a data policy applies to a channel your agent publishes to, the publish flow evaluates the policy alongside the other readiness checks.
+
+Channels restricted by your organization's data policies aren't available for your agents. If a channel's usage is restricted but not outright blocked, the publish flow evaluates the policy alongside the other readiness checks and notifies you if it's failing.
+
+### The built-in test channel doesn't block publishing
+
+Note
+
+This feature is in public preview.
+
+Every new agent gets a built-in test channel that powers the **Preview** pane. This channel is provisioned automatically and can be affected by organization data policies. Copilot Studio doesn't count a policy violation on only the built-in test channel toward the publish-blocking gate.
+
+The behavior is as follows:
+
+- The channel status in the **Publish agent** dialog can still show the violation on the built-in test channel so you know it's there.
+- The **Publish** button remains enabled unless another channel you use to distribute the agent is blocked by policy, or every distribution channel is blocked.
+- The published agent still follows your organization's data policies. This publish behavior doesn't give the built-in test channel access to blocked connectors or endpoints.
+
+Publishing is still blocked when your agent uses another channel that's blocked by policy, or when every channel your agent publishes to other than the built-in test channel is blocked. In either case, the publish dialog shows the block and the connectors or channels that need attention. Ask your administrator to review the policy, or reconfigure the agent to use a channel and connector combination that's allowed.
+
+## Limitations
+
+- Some channels might behave differently or have limited availability.
+- Changes you make after publishing don't take effect until you publish again.
+
+## Related information
+
+- [Publish overview for agents](publication-fundamentals-publish-channels)
+- [Available channels for agents](publication-channels-overview)
+- [Add event triggers to an agent](authoring-add-event-trigger)
+- [Share agents with other users and makers](authoring-share-agent)
+- [Key concepts - Publish and deploy agents](../publication-fundamentals-publish-channels)
+- [Preview overview for agents](preview-overview)

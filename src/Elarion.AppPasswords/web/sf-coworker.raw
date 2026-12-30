@@ -1,0 +1,679 @@
+
+
+
+
+
+<!DOCTYPE html>
+<html lang="en-us">
+    <head>
+        
+        
+        
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <meta name="author" content="Salesforce" />
+        <meta name="theme-color" content="#ffffff" />
+        <meta name="salesforce-community" content="https://iis.digital.salesforce.com" />
+        <meta name="salesforce-mode" content="authprovider" />
+        <meta name="salesforce-redirect-uri" content="https://developer.salesforce.com/tbid/login" />
+        <meta name="salesforce-authprovider-login" content="https://developer.salesforce.com/tbid/dologin" />
+        <meta name="salesforce-authprovider-signup" content="" />
+        <meta name="salesforce-init-handler" content="__tbidHandleInit" />
+        <meta name="salesforce-login-handler" content="__tbidHandleLogin" />
+        <meta name="salesforce-logout-handler" content="__tbidHandleLogout" />
+        <meta name="salesforce-brand" content="dsc" />
+        <meta name="google-site-verification" content="pWMJx8-rcYCDKC3_WoEdgvQSDVvqM2cql0DcXogrpww" />
+
+        <!-- preconnect to resources always hit by the global nav on load -->
+        <link rel="preconnect" href="https://iis.digital.salesforce.com" />
+        <link rel="preconnect" href="https://wp.sfdcdigital.com" />
+        <link rel="preconnect" href="https://a.sfdcstatic.com" />
+
+        <script src="https://iis.digital.salesforce.com/resource/authProviderEmbeddedLogin_v1_3" async="true" defer="true"></script>
+        <script src="/1/asset/immutable/s/17973563210000000/assets/js/tbid-controller.js" data-tbid-api-base-url="https://developer.salesforce.com/tbid"></script>
+        
+            <title>Design Agents for AI Skills in Coworker | Salesforce Developers Blog</title>
+            
+                <meta property="og:title" content="Design Agents for AI Skills in Coworker"/>
+            
+                <meta property="og:type" content="article"/>
+            
+                <meta property="og:url" content="https://developer.salesforce.com/blogs/2026/12/design-agents-for-ai-skills-in-coworker"/>
+            
+                <meta property="og:image" content="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002220/SingleHeadshot-18-e1796718163588.png?w=1000"/>
+            
+                <meta property="og:description" content="Learn how to design Agentforce agents that AI Skills in Agentforce Coworker can orchestrate. Explore best practices for connecting existing Apex and Flow logic to reusable skills that developers and business users can create."/>
+            
+                <meta property="twitter:card" content="summary_large_image"/>
+            
+                <meta property="twitter:description" content="Learn how to design Agentforce agents that AI Skills in Agentforce Coworker can orchestrate. Explore best practices for connecting existing Apex and Flow logic to reusable skills that developers and business users can create."/>
+            
+                <meta property="twitter:title" content="Design Agents for AI Skills in Coworker"/>
+            
+                <meta property="twitter:image" content="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002220/SingleHeadshot-18-e1796718163588.png?w=1000"/>
+            
+                <meta property="article:section" content="Blog"/>
+            
+                <meta property="article:published_time" content="2026-12-08T16:00:12"/>
+            
+            
+                <meta name="title" content="Design Agents for AI Skills in Coworker | Salesforce Developers Blog"/>
+            
+                <meta name="description" content="Learn how to design Agentforce agents that AI Skills in Agentforce Coworker can orchestrate. Explore best practices for connecting existing Apex and Flow logic to reusable skills that developers and business users can create."/>
+            
+                <meta name="google-site-verification" content="9nBLHedRs97kceoTtOMsUGrVIhNfsJHbExzaKVARgAM"/>
+            
+            
+                <script type="application/ld+json">
+                    {"@context":"https://schema.org","headline":"Design Agents for AI Skills in Coworker","name":"Design Agents for AI Skills in Coworker","description":"Learn how to design Agentforce agents that AI Skills in Agentforce Coworker can orchestrate. Explore best practices for connecting existing Apex and Flow logic to reusable skills that developers and business users can create.","url":"https://developer.salesforce.com/blogs/2026/12/design-agents-for-ai-skills-in-coworker","image":"https://d259t2jj6zp7qm.cloudfront.net/images/20261208002220/SingleHeadshot-18-e1796718163588.png?w=1000","author":[{"@type":"Person","name":"Mohith Shrivastava"}],"mainEntityOfPage":{"@type":"WebPage","@id":"https://developer.salesforce.com/blogs/2026/12/design-agents-for-ai-skills-in-coworker"},"datePublished":"2026-12-08T16:00:12.000Z","dateModified":"2026-12-08T08:30:12.000Z","@type":"BlogPosting","inLanguage":"en-US"}
+                </script>
+            
+        
+
+        <link rel="stylesheet" href="/1/asset/immutable/s/17973561890000000/assets/css/main.css" />
+
+        
+
+        <script>
+            window.prerenderReady = false;
+            // wait for body element to exist
+            document.addEventListener("DOMContentLoaded", () => {
+                let mutationTimer;
+                let lastChangeTime = performance.now();
+
+                const observer = new MutationObserver(() => {
+                    lastChangeTime = performance.now();
+                    // clear the previous timer if it hasn't been a second
+                    clearTimeout(mutationTimer);
+
+                    // restart timer to detect a stable page
+                    mutationTimer = setTimeout(() => {
+                        const now = performance.now();
+                        // if there are no dom changes for a second, tell prerender we are ready
+                        if (now - lastChangeTime >= 1000) {
+                            window.prerenderReady = true;
+                            observer.disconnect();
+                        }
+                    }, 1000);
+                });
+
+                observer.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    characterData: true
+                });
+            });
+        </script>
+
+        
+            <script>
+                (function () {
+                window.Sprig = function () { U._queue.push(arguments); };
+                let U = window.Sprig; U._queue = [];
+                U.config = {
+                    /////// REQUIRED ///////
+                    envId: 'PZOIfnbk1ROP',
+                    controllerSDKURL: '/assets/js/sprig-web-controller.js',
+                    viewSDKURL: '/assets/js/sprig-web-view.js',
+                };
+                let s = document.createElement('script'); s.async = 1; s.src = U.config.controllerSDKURL;
+                let x = document.getElementsByTagName('script')[0]; x.parentNode.insertBefore(s, x);
+                })();
+                hashCode = function(s){
+                    return s.split("").reduce(function(a,b){a=((a<<5)-a)+b.charCodeAt(0);return a&a},0);
+                }
+                triggerPageLoadSprigEvent = () => {
+                    if(Sprig.visitorId) {
+                        if(hashCode(Sprig.visitorId) % 20 === 0) { // 5% sample rate for this event
+                            Sprig("track", "ManualPageLoadEvent");
+                        }
+                    } else {
+                        setTimeout(triggerPageLoadSprigEvent, "500")
+                    }
+                }
+                triggerPageLoadSprigEvent();
+            </script>
+        
+
+        
+            <!-- Load OneTrust script only for DSC Prod app -->
+            <link rel="preconnect" href="https://geolocation.onetrust.com" />
+            
+                <script src="https://a.sfdcstatic.com/digital/one-trust/core/stable/scripttemplates/otSDKStub.js" async type="text/javascript" data-domain-script="8e783e8c-0ad0-475d-8fca-4a03afa0a02a" crossorigin></script>
+            
+        
+
+        <!-- OptanonWrapper() runs on page load and every time user updates cookie preferences -->
+        <script type="text/javascript">
+        function OptanonWrapper() {
+            // Push a oneTrust group update event to dataLayer
+            window.dataLayer = window.dataLayer || [];
+            window.dataLayer.push({
+            event: 'OneTrustGroupsUpdated'
+            });
+        }
+        </script>
+        <!-- OneTrust Cookies Consent Notice end -->
+
+        
+        <!-- Google Tag Manager and Traffic Labeler -->
+        <link rel="preload" href="https://api.ipify.org/?format=json" /> <!-- ipify is only called if GTM is being loaded -->
+        <link rel="preconnect" href="https://www.googletagmanager.com" />
+        <script>
+            (function (w, d, s, l, i) {
+                w[l] = w[l] || [];
+                w[l].push({ "gtm.start": new Date().getTime(), event: "gtm.js" });
+                var f = d.getElementsByTagName(s)[0],
+                    j = d.createElement(s),
+                    dl = l != "dataLayer" ? "&l=" + l : "";
+                j.async = true;
+                j.src = "https://www.googletagmanager.com/gtm.js?id=" + i + dl;
+                f.parentNode.insertBefore(j, f);
+            })(window, document, "script", "dataLayer", "GTM-MWZCN8");
+        </script>
+        <!-- End Google Tag Manager -->
+        
+
+        <!-- Use stable global nav on prod and latest global nav everywhere else -->
+        
+            <!-- Global Navigation (stable) -->
+            <script type="module" src="https://a.sfdcstatic.com/digital/xsf/components/v1-stable/navs.js"></script>
+        
+
+        
+        
+        
+        <link rel="canonical" href="https://developer.salesforce.com/blogs/2026/12/design-agents-for-ai-skills-in-coworker"/>
+        
+
+        
+        <link rel="icon" href="https://developer.salesforce.com/ns-assets/favicon.ico" />
+    <meta name="traceparent" content="00-2bd6d1d57842e16168058877085b7630-933328596784e281-01">
+
+                                <script>!function(e){var n="https://s.go-mpulse.net/boomerang/";if("False"=="True")e.BOOMR_config=e.BOOMR_config||{},e.BOOMR_config.PageParams=e.BOOMR_config.PageParams||{},e.BOOMR_config.PageParams.pci=!0,n="https://s2.go-mpulse.net/boomerang/";if(window.BOOMR_API_key="96ZND-LJLSH-JXHC9-F8GQP-6WCGS",function(){function e(){if(!i){var e=document.createElement("script");e.id="boomr-scr-as",e.src=window.BOOMR.url,e.async=!0,o.parentNode.appendChild(e),i=!0}}function t(e){i=!0;var n,t,a,r,d=document,O=window;if(window.BOOMR.snippetMethod=e?"if":"i",t=function(e,n){var t=d.createElement("script");t.id=n||"boomr-if-as",t.src=window.BOOMR.url,BOOMR_lstart=(new Date).getTime(),e=e||d.body,e.appendChild(t)},!window.addEventListener&&window.attachEvent&&navigator.userAgent.match(/MSIE [67]\./))return window.BOOMR.snippetMethod="s",void t(o.parentNode,"boomr-async");a=document.createElement("IFRAME"),a.src="about:blank",a.title="",a.role="presentation",a.loading="eager",r=(a.frameElement||a).style,r.width=0,r.height=0,r.border=0,r.display="none",o.parentNode.appendChild(a);try{O=a.contentWindow,d=O.document.open()}catch(_){n=document.domain,a.src="javascript:var d=document.open();d.domain='"+n+"';void(0);",O=a.contentWindow,d=O.document.open()}if(n)d._boomrl=function(){this.domain=n,t()},d.write("<bo"+"dy onload='document._boomrl();'>");else if(O._boomrl=function(){t()},O.addEventListener)O.addEventListener("load",O._boomrl,!1);else if(O.attachEvent)O.attachEvent("onload",O._boomrl);d.close()}function a(e){window.BOOMR_onload=e&&e.timeStamp||(new Date).getTime()}if(!window.BOOMR||!window.BOOMR.version&&!window.BOOMR.snippetExecuted){window.BOOMR=window.BOOMR||{},window.BOOMR.snippetStart=(new Date).getTime(),window.BOOMR.snippetExecuted=!0,window.BOOMR.snippetVersion=12,window.BOOMR.url=n+"96ZND-LJLSH-JXHC9-F8GQP-6WCGS";var o=document.currentScript||document.getElementsByTagName("script")[0],i=!1,r=document.createElement("link");if(r.relList&&"function"==typeof r.relList.supports&&r.relList.supports("preload")&&"as"in r)window.BOOMR.snippetMethod="p",r.href=window.BOOMR.url,r.rel="preload",r.as="script",r.addEventListener("load",e),r.addEventListener("error",function(){t(!0)}),setTimeout(function(){if(!i)t(!0)},3e3),BOOMR_lstart=(new Date).getTime(),o.parentNode.appendChild(r);else t(!1);if(window.addEventListener)window.addEventListener("load",a,!1);else if(window.attachEvent)window.attachEvent("onload",a)}}(),"".length>0)if(e&&"performance"in e&&e.performance&&"function"==typeof e.performance.setResourceTimingBufferSize)e.performance.setResourceTimingBufferSize();!function(){if(BOOMR=e.BOOMR||{},BOOMR.plugins=BOOMR.plugins||{},!BOOMR.plugins.AK){var n=""=="true"?1:0,t="",a="fib4cahsacfackqce3yacgqaabvtjzdm-f-5a78165fe-clienttons-s.akamaihd.net",o="false"=="true"?2:1,i={"ak.v":"41","ak.cp":"1836958","ak.ai":parseInt("1224868",10),"ak.ol":"0","ak.cr":8,"ak.ipv":6,"ak.proto":"h2","ak.rid":"4f9131f","ak.r":31933,"ak.a2":n,"ak.m":"dsca","ak.n":"essl","ak.cport":49382,"ak.gh":"95.101.23.93","ak.quicv":"","ak.tlsv":"tls1.3","ak.0rtt":"","ak.0rtt.ed":"","ak.csrc":"-","ak.acc":"","ak.t":"1798628460","ak.ak":"hOBiQwZUYzCg5VSAfCLimQ==2B0Eo8KLZiJrq/55bRShlBFNM6aOpX2Kwx+ipBjgdNyrsZZGs4S6fcTQTgVbP3zzzPH+nsskXFXCmOwNZbRg0Eber33uxecIfeDhNE1jLCbJfGChSC5CYQvGpbKq8ycw3kVAlOtOD+rmA5Bz+axOgAS/qXqAKz9CnxC9yZ3+ERb4QIwkjbaYuelTYoMSK524xW9DB4zyHpwuX59pysr7V5i0mJTIpBKwsn3SivghYFcGAqPR34d2kQ6ff0bmZ3W0D6qrtPOw2vIr5bbaR1Pyjpv2h8rW08kJzs9mGVdfWyU0dfRTydIUIqq546suWj0PkpjyNP55dpcjDBiOA++JY4TzzVzDree+2+Q5Edp3siUPYqzQCCvT8zlqyE1pa2hug0a9jzHX5A9vewMqB3gYIhrgf0ghNsVs46+CIaYM0aE=","ak.pv":"133","ak.dpoabenc":"","ak.tf":o};if(""!==t)i["ak.ruds"]=t;var r={i:!1,av:function(n){var t="http.initiator";if(n&&(!n[t]||"spa_hard"===n[t]))i["ak.feo"]=void 0!==e.aFeoApplied?1:0,BOOMR.addVar(i)},rv:function(){var e=["ak.cport","ak.cr","ak.csrc","ak.gh","ak.ipv","ak.m","ak.n","ak.ol","ak.proto","ak.quicv","ak.tlsv","ak.0rtt","ak.0rtt.ed","ak.r","ak.acc","ak.t","ak.tf"];BOOMR.removeVar(e)}};BOOMR.plugins.AK={akVars:i,akDNSPreFetchDomain:a,init:function(){if(!r.i){var e=BOOMR.subscribe;e("before_beacon",r.av,null,null),e("onbeacon",r.rv,null,null),r.i=!0}return this},is_complete:function(){return!0}}}}()}(window);</script></head>
+
+    <body>
+        <dx-scroll-manager></dx-scroll-manager>
+        
+        <!-- Google Tag Manager (noscript) -->
+        <noscript>
+            <iframe
+                src="https://www.googletagmanager.com/ns.html?id=GTM-MWZCN8"
+                height="0"
+                width="0"
+                style="display: none; visibility: hidden"
+            ></iframe>
+        </noscript>
+        <!-- End Google Tag Manager (noscript) -->
+        
+
+        <div class="slds-grid slds-grid_vertical">
+            
+                
+                    
+
+
+
+
+    
+    
+
+
+
+
+
+
+
+<!-- global/context nav -->
+<div class="global-nav-container">
+    
+    
+    <dx-global-header domain="https://developer.salesforce.com" locale="en-us"></dx-global-header>
+    
+    <dx-search-redirect></dx-search-redirect>
+</div>
+<!-- end global/context nav -->
+
+
+
+
+
+<doc-banner
+    message='The Trailblazer Community is live in Slack! Get answers faster, connect with fellow Trailblazers, and learn from experts. <a href="https://sforce.co/trailblazercommunity" style="color: inherit; font-size: var(--banner-link-size); font-weight: var(--dx-g-font-bold); text-decoration: underline; white-space: nowrap">Join the Community</a>'
+    centered="true"
+    dismiss-storage-key="trailblazer-community-live-in-slack"
+></doc-banner>
+
+
+
+
+<!-- doc header -->
+<div class="sticky-doc-header context-nav-active">
+    <doc-header
+        
+        subtitle="Developers"
+        brand=""
+        
+        
+        
+        hide-doc-header="false"
+        ></doc-header>
+</div>
+<!-- end doc header -->
+
+                
+            
+
+            <div class="slds-col main-container">
+                <div class="slds-is-relative">
+                    <main role="main" id="maincontent">
+                        
+                        
+                        <link rel="stylesheet" href="/1/asset/immutable/s/17973561890000000/assets/css/pages/blogs-post.css"/>
+<link rel="stylesheet" href="/1/asset/immutable/s/17973561890000000/assets/css/components/subscribe.css"/>
+
+<dx-dark-mode-manager></dx-dark-mode-manager>
+<div class="post-page-container blog-page-container">
+    <dx-featured-content-header
+        class="featured-content-header-padding-lg"
+        header="Design Agents for AI Skills in Coworker"
+        body="Learn how to design Agentforce agents that AI Skills in Agentforce Coworker can orchestrate. Explore best practices for connecting existing Apex and Flow logic to reusable skills that developers and business users can create."
+        img-src="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002220/SingleHeadshot-18-e1796718163588.png?w=1000"
+        img-alt="Design Agents for AI Skills in Coworker"
+        authors="[{&quot;name&quot;:&quot;Mohith Shrivastava&quot;,&quot;image_src&quot;:&quot;https://secure.gravatar.com/avatar/6e0b4ae22883cfc39cc1442233de807a7444e2d8c6b8bfe9895ff375c59950b9?s=24&amp;d=mm&amp;r=g&quot;}]"
+        label="Salesforce Developers Blog"
+        img-placement="below"
+        enable-dark-mode-toggle="true"
+    >
+    
+    <div slot="language-selector">
+        <dw-language-selector
+            post-acf="{&quot;canonicalid&quot;:&quot;&quot;,&quot;language&quot;:&quot;english&quot;,&quot;audio_url&quot;:&quot;&quot;,&quot;hash&quot;:&quot;&quot;,&quot;transcription_id&quot;:&quot;&quot;,&quot;ready&quot;:false}"
+            post-id="207437"
+        >
+        </dw-language-selector>
+    </div>
+    
+    </dx-featured-content-header>
+
+    <dx-section class="section-padding-lg no-top-padding">
+        <dx-socials details="&quot;December 08, 2026&quot;" class='post-socials'></dx-socials>
+
+        
+
+        <article class="prose">
+            <html><head>
+                                <script>!function(e){var n="https://s.go-mpulse.net/boomerang/";if("False"=="True")e.BOOMR_config=e.BOOMR_config||{},e.BOOMR_config.PageParams=e.BOOMR_config.PageParams||{},e.BOOMR_config.PageParams.pci=!0,n="https://s2.go-mpulse.net/boomerang/";if(window.BOOMR_API_key="96ZND-LJLSH-JXHC9-F8GQP-6WCGS",function(){function e(){if(!i){var e=document.createElement("script");e.id="boomr-scr-as",e.src=window.BOOMR.url,e.async=!0,o.parentNode.appendChild(e),i=!0}}function t(e){i=!0;var n,t,a,r,d=document,O=window;if(window.BOOMR.snippetMethod=e?"if":"i",t=function(e,n){var t=d.createElement("script");t.id=n||"boomr-if-as",t.src=window.BOOMR.url,BOOMR_lstart=(new Date).getTime(),e=e||d.body,e.appendChild(t)},!window.addEventListener&&window.attachEvent&&navigator.userAgent.match(/MSIE [67]\./))return window.BOOMR.snippetMethod="s",void t(o.parentNode,"boomr-async");a=document.createElement("IFRAME"),a.src="about:blank",a.title="",a.role="presentation",a.loading="eager",r=(a.frameElement||a).style,r.width=0,r.height=0,r.border=0,r.display="none",o.parentNode.appendChild(a);try{O=a.contentWindow,d=O.document.open()}catch(_){n=document.domain,a.src="javascript:var d=document.open();d.domain='"+n+"';void(0);",O=a.contentWindow,d=O.document.open()}if(n)d._boomrl=function(){this.domain=n,t()},d.write("<bo"+"dy onload='document._boomrl();'>");else if(O._boomrl=function(){t()},O.addEventListener)O.addEventListener("load",O._boomrl,!1);else if(O.attachEvent)O.attachEvent("onload",O._boomrl);d.close()}function a(e){window.BOOMR_onload=e&&e.timeStamp||(new Date).getTime()}if(!window.BOOMR||!window.BOOMR.version&&!window.BOOMR.snippetExecuted){window.BOOMR=window.BOOMR||{},window.BOOMR.snippetStart=(new Date).getTime(),window.BOOMR.snippetExecuted=!0,window.BOOMR.snippetVersion=12,window.BOOMR.url=n+"96ZND-LJLSH-JXHC9-F8GQP-6WCGS";var o=document.currentScript||document.getElementsByTagName("script")[0],i=!1,r=document.createElement("link");if(r.relList&&"function"==typeof r.relList.supports&&r.relList.supports("preload")&&"as"in r)window.BOOMR.snippetMethod="p",r.href=window.BOOMR.url,r.rel="preload",r.as="script",r.addEventListener("load",e),r.addEventListener("error",function(){t(!0)}),setTimeout(function(){if(!i)t(!0)},3e3),BOOMR_lstart=(new Date).getTime(),o.parentNode.appendChild(r);else t(!1);if(window.addEventListener)window.addEventListener("load",a,!1);else if(window.attachEvent)window.attachEvent("onload",a)}}(),"".length>0)if(e&&"performance"in e&&e.performance&&"function"==typeof e.performance.setResourceTimingBufferSize)e.performance.setResourceTimingBufferSize();!function(){if(BOOMR=e.BOOMR||{},BOOMR.plugins=BOOMR.plugins||{},!BOOMR.plugins.AK){var n=""=="true"?1:0,t="",a="fib4cahsacfackqce3yacgqaabvtjzdm-f-5a78165fe-clienttons-s.akamaihd.net",o="false"=="true"?2:1,i={"ak.v":"41","ak.cp":"1836958","ak.ai":parseInt("1224868",10),"ak.ol":"0","ak.cr":8,"ak.ipv":6,"ak.proto":"h2","ak.rid":"4f9131f","ak.r":31933,"ak.a2":n,"ak.m":"dsca","ak.n":"essl","ak.cport":49382,"ak.gh":"95.101.23.93","ak.quicv":"","ak.tlsv":"tls1.3","ak.0rtt":"","ak.0rtt.ed":"","ak.csrc":"-","ak.acc":"","ak.t":"1798628460","ak.ak":"hOBiQwZUYzCg5VSAfCLimQ==2B0Eo8KLZiJrq/55bRShlBFNM6aOpX2Kwx+ipBjgdNyrsZZGs4S6fcTQTgVbP3zzzPH+nsskXFXCmOwNZbRg0Eber33uxecIfeDhNE1jLCbJfGChSC5CYQvGpbKq8ycw3kVAlOtOD+rmA5Bz+axOgAS/qXqAKz9CnxC9yZ3+ERb4QIwkjbaYuelTYoMSK524xW9DB4zyHpwuX59pysr7V5i0mJTIpBKwsn3SivghYFcGAqPR34d2kQ6ff0bmZ3W0D6qrtPOw2vIr5bbaR1Pyjpv2h8rW08kJzs9mGVdfWyU0dfRTydIUIqq546suWj0PkpjyNP55dpcjDBiOA++JY4TzzVzDree+2+Q5Edp3siUPYqzQCCvT8zlqyE1pa2hug0a9jzHX5A9vewMqB3gYIhrgf0ghNsVs46+CIaYM0aE=","ak.pv":"133","ak.dpoabenc":"","ak.tf":o};if(""!==t)i["ak.ruds"]=t;var r={i:!1,av:function(n){var t="http.initiator";if(n&&(!n[t]||"spa_hard"===n[t]))i["ak.feo"]=void 0!==e.aFeoApplied?1:0,BOOMR.addVar(i)},rv:function(){var e=["ak.cport","ak.cr","ak.csrc","ak.gh","ak.ipv","ak.m","ak.n","ak.ol","ak.proto","ak.quicv","ak.tlsv","ak.0rtt","ak.0rtt.ed","ak.r","ak.acc","ak.t","ak.tf"];BOOMR.removeVar(e)}};BOOMR.plugins.AK={akVars:i,akDNSPreFetchDomain:a,init:function(){if(!r.i){var e=BOOMR.subscribe;e("before_beacon",r.av,null,null),e("onbeacon",r.rv,null,null),r.i=!0}return this},is_complete:function(){return!0}}}}()}(window);</script></head><body><p><a href="https://www.salesforce.com/blog/ai-skills-in-coworker/"><span>AI Skills in Agentforce Coworker</span></a><span> are now generally available (GA). Your business users can build a skill by describing a repeatable task in plain language. Sooner or later, one of those skills will need deterministic logic you’ve built in Apex or Flow, like scoring renewal risk or assigning a case owner.</span></p>
+<p><span>At first glance, skills hit a natural wall: a skill for Coworker cannot call Apex, Flow, or prompt templates directly. To bridge this gap, developers can build specialized Agentforce agents that act as tools for these skills. When a user makes a request, Coworker evaluates the intent and hands off execution to your agent only when a clear match is found. Because this handoff relies entirely on precise alignment, getting an agent’s description or a skill’s reference wrong means Coworker may bypass your agent altogether.</span></p>
+<p><span>This post covers the developer’s side of that handoff. You’ll learn how to design Agentforce agents that skills can orchestrate. Then you’ll see two ways to get an agent to users: publish a skill yourself, or let business users build their own. The example described in this post has two agents, owned by two teams, that one skill calls.</span></p>
+<h2><span>Developers build agents, and skills come from you or your users</span></h2>
+<p><span>A Coworker skill is a set of instructions that guides</span><a href="https://developer.salesforce.com/docs/data/agentforce-coworker/guide/agentforce-coworker-a-home.html"> <span>Agentforce Coworker</span></a><span> through a repeatable task. You can edit and manage every skill in</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_intro.htm&amp;type=5"> <span>Skill Builder</span></a><span>.</span></p>
+<p><span>Your agents always come from you. The skill that calls them can come from either side:</span></p>
+<table>
+<tbody>
+<tr>
+<td><b>&nbsp;</b></td>
+<td><b>You publish the skill</b></td>
+<td><b>Users build their own skill</b></td>
+</tr>
+<tr>
+<td><b>Who writes it</b></td>
+<td><span>A developer or admin, in Agentforce Studio</span></td>
+<td><span>A business user, in Coworker or Agentforce Studio</span></td>
+</tr>
+<tr>
+<td><b>How users get it</b></td>
+<td><span>You share it. Users add it to </span><b>My Skills</b><span> from </span><b>Browse</b><span>, or you </span><b>distribute it </b><span>to their My Skills</span></td>
+<td><span>It’s in their My Skills when they create it, and it stays private until they share it</span></td>
+</tr>
+<tr>
+<td><b>What you ship</b></td>
+<td><span>Agents, a permission set, and the published skill</span></td>
+<td><span>Agents with clear descriptions, a permission set, and a published skill to copy</span></td>
+</tr>
+<tr>
+<td><b>Best for</b></td>
+<td><span>A team-wide task that must work the same way for everyone</span></td>
+<td><span>Personal variations, like a different brief format or an extra step</span></td>
+</tr>
+</tbody>
+</table>
+<p><span>You can use both: publish the standard skill, and let users copy it when they want a variation. Either way, the deterministic logic stays in your agents, so no one needs a code change to reuse it.</span></p>
+<p><span>Access follows the same split. Assign the </span><b>AI Skill User</b><span> permission set to people who create, share, and run skills. Assign </span><b>AI Skill Manager</b><span> to the admins who</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_give_users_access.htm&amp;type=5"> <span>govern all skills in the org</span></a><span>.</span></p>
+<h2><span>How a skill orchestrates your agents</span></h2>
+<p><span>The example skill helps a Customer Success Manager (CSM) prepare for an executive sponsor call. Two teams own two agents:</span></p>
+<ul>
+<li><b>Renewal Desk</b><span> (Customer Success) scores renewal risk with Apex, answers from the renewal playbook in a Data 360 </span><a href="https://help.salesforce.com/s/articleView?id=ai.data_library_concept.htm&amp;type=5"><span>data library</span></a><span>, and creates a save plan with a flow.</span></li>
+<li><b>Escalation Desk</b><span> (Support) lists an account’s escalated cases with Apex and assigns an executive owner with a flow.</span></li>
+</ul>
+<p>
+			  <span>
+			    <img loading="lazy" decoding="async" src="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002353/image2-e1796718247222.png" width="1000" height="563" alt="Diagram showing Agentforce Coworker sending a request to the Renewal Risk Review skill, which calls the Renewal Desk agent and the Escalation Desk agent, each with its own Apex, flow, or Data 360 tools.">
+			  </span>
+			</p>
+<p><span>Here is the Steps section of the instructions in Skill Builder. It names each agent exactly as it appears under </span><b>Tools</b><span>:</span></p>
+<dx-code-block header="" language="markdown" code-block="## Steps
+1. Call `Renewal_Desk` with the user's request.
+2. If step 1 shows escalated cases for one account, or the user is preparing for a sponsor call, call `Escalation_Desk` for that account.
+3. Reply with the `Renewal_Desk` answer, then an **Escalations** section with the `Escalation_Desk` table. Say which escalated cases still need an executive owner or a target date.
+4. When either agent asks a question, ask the user and send the reply to that same agent.
+"></dx-code-block>
+<p><span>The skill holds only the orchestration. Scoring rules, record queries, and policy text live in the agents, so if Support changes how escalations work, the skill doesn’t change.</span></p>
+<p><span>Say you prompt Coworker, “Prep me for the Harborview Bank sponsor call.” Here’s an example sequence of events:</span></p>
+<ol>
+<li><span>Coworker searches Salesforce records for Harborview Bank.</span></li>
+<li><span>It loads the Renewal Risk Review skill.</span></li>
+<li><span>It calls Renewal Desk and Escalation Desk in parallel.</span></li>
+<li><span>It combines both answers into one brief: a High risk score of 95 with the factors behind it, and an Escalations table that flags the case with no executive owner.</span></li>
+<li><span>When you ask to assign an owner, Coworker asks who should own the case and by when.</span></li>
+</ol>
+<p>
+			  <span>
+			    <img loading="lazy" decoding="async" src="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002500/image4-e1796718312761.png" width="1000" height="490" alt="Agentforce Coworker conversation for &quot;Prep me for the Harborview Bank sponsor call.&quot; Coworker searches Salesforce records, loads the Renewal Risk Review skill, and hears back from the Escalation Desk and Renewal Desk agents.">
+			  </span>
+			</p>
+<h2><span>Best practices for building agents that Coworker can invoke</span></h2>
+<p><span>You build each agent the way you build any Agentforce agent. The two agents described in this post are </span><a href="https://www.salesforce.com/agentforce/agentforce-for-employees/employee-agents/"><span>employee agents</span></a><span> built with Agent Script, with actions that point at existing Apex and Flow. If you’re new to Agent Script, start with</span><a href="https://developer.salesforce.com/blogs/2026/02/agent-script-decoded-intro-to-agent-script-language-fundamentals"> <span>Intro to Agent Script Language Fundamentals</span></a><span> and</span><a href="https://developer.salesforce.com/blogs/2026/03/agent-script-decoded-how-to-debug-agent-script"> <span>How to Debug Agent Script</span></a><span>. To build, test, and deploy agents from the </span><a href="https://developer.salesforce.com/tools/salesforcecli"><span>Salesforce CLI</span></a><span> and via coding agents, see </span><a href="https://developer.salesforce.com/blogs/2026/06/master-the-agentic-development-lifecycle-for-agentforce"><span>Master the Agentic Development Lifecycle for Agentforce</span></a><span>.</span></p>
+<p><b>Give each agent one job, and describe it precisely.</b><span> The agent’s description has two readers. Coworker uses agent and topic descriptions to decide</span><a href="https://developer.salesforce.com/docs/data/agentforce-coworker/guide/agentforce-coworker-customize-delegate-agent.html"> <span>where to hand off a request</span></a><span>, and it doesn’t read topic instructions. Skill authors need the same information to know when to call the agent. Say what the agent does, for which records, and what it needs from the user. Don’t give two agents overlapping capabilities.</span><span><br>
+</span><span><br>
+</span><span>Here’s the description for Escalation Desk:</span></p>
+<dx-code-block header="" language="yaml" code-block="description: &quot;Reports open escalated and high-priority cases for an account and assigns an executive owner and target resolution date to escalated cases.Ask the user the account name if it is not clear from the context&quot;
+"></dx-code-block>
+<p><b>Put the facts that matter at the top of your agent’s answer.</b><span> Coworker rewrites agent answers into one combined brief. Make the agent lead with the facts the user must see.</span></p>
+<p><b>Return text when a skill needs to combine answers.</b><span> When an agent returns a custom Lightning type, Coworker shows that interactive card as is. It doesn’t merge the card into a combined answer.</span></p>
+<p><b>Keep actions fast.</b><span> Coworker times out if it can’t hand off a request within 90 seconds. My two-agent run took about a minute end to end, so every action needs to return quickly.</span></p>
+<p><b>Ask before you write.</b><span> Set </span><span><code>require_user_confirmation</code>: True</span><span> on every action that changes data. Coworker shows the agent’s confirmation and waits for the user to approve it.</span></p>
+<p><b>Fail honestly.</b><span> Tell the agent what to do when an action fails. Before I added an instruction for failed actions, Renewal Desk filled a failed renewal playbook search with generic “best practices” instead of saying the search failed.</span></p>
+<p><b>Grant access with a permission set.</b><span> Coworker only hands off to agents that a user can access. Put agent access in the same permission set as your Apex classes and fields, so it deploys with your project:</span></p>
+<dx-code-block header="" language="xml" code-block="<PermissionSet xmlns=&quot;http://soap.sforce.com/2006/04/metadata&quot;>
+    <agentAccesses>
+        <agentName>Renewal_Desk</agentName>
+        <enabled>true</enabled>
+    </agentAccesses>
+    <agentAccesses>
+        <agentName>Escalation_Desk</agentName>
+        <enabled>true</enabled>
+    </agentAccesses>
+</PermissionSet>
+"></dx-code-block>
+<h2><span>Publish a skill for your users</span></h2>
+<p><span>To</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_create_studio.htm&amp;type=5"> <span>create the skill in Agentforce Studio</span></a><span>, follow these steps:</span></p>
+<ol>
+<li><span>From the App Launcher, open Agentforce Studio, select </span><b>Skills</b><span>, and click </span><b>New</b><span>.</span></li>
+<li><span>Enter a name and description, and choose </span><b>Agentforce Coworker</b><span> as where the skill is available.</span></li>
+<li><span>Write the instructions. Say when to call each agent, then add the steps.</span></li>
+<li><span>Under </span><b>Resources</b><span>, add each agent as a tool.</span></li>
+<li><span>Click </span><b>Save</b><span>, and then click </span><b>Publish</b><span>.</span></li>
+</ol>
+<p>
+			  <span>
+			    <img loading="lazy" decoding="async" src="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002552/image3-e1796718364173.png" width="1000" height="629" alt="Skill Builder showing version 4 of the Renewal Risk Review skill. The instructions describe when to call Renewal_Desk and Escalation_Desk, and the Tools panel lists both agents.">
+			  </span>
+			</p>
+<p><span>Skills are private until you share them.</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_manage.htm&amp;type=5"> <span>Share the skill</span></a><span> with users, groups, or roles. Users then find it on the </span><b>Browse</b><span> tab under </span><b>Skills</b><span> in Coworker and toggle </span><b>Add to My Skills</b><span>. To skip that step,</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_distribute.htm&amp;type=5"> <span>distribute the skill</span></a><span> from the additional options menu in Skill Builder. Click the “</span><b>Distribute to My Skills”</b><span> option menu and add it for every user who can access it.</span></p>
+<p>
+			  <span>
+			    <img loading="lazy" decoding="async" src="https://d259t2jj6zp7qm.cloudfront.net/images/20261208002634/image1-e1796718414392.png" width="1000" height="409" alt="The Browse tab under Skills in Agentforce Coworker, showing the Renewal Risk Review skill card with the Add to My Skills toggle.">
+			  </span>
+			</p>
+<p><span>To change a published skill, click </span><b>Save as a New Version</b><span>, and then publish that version.</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_versions.htm&amp;type=5"> <span>Only one version runs at a time</span></a><span>, so the new version replaces the one that ran before.</span></p>
+<h2><span>Let users build their own skills</span></h2>
+<p><span>Business users</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_create_coworker.htm&amp;type=5"> <span>create a skill from Coworker</span></a><span> by describing it. In Ask mode, they open the </span><b>Skills</b><span> tab, click </span><b>New</b><span>, and Coworker drafts the skill from their description. Two things help their skills call your agents reliably:</span></p>
+<ul>
+<li><b>Start from your published skill.</b><span> A user opens it in Skill Builder and clicks </span><b>Make a Copy</b><span>. If you share the skill as read only, the</span><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_copy.htm&amp;type=5"> <span>copy is an editable skill they own</span></a><span>, with your steps already in place.</span></li>
+<li><b>Keep agent names stable.</b><span> Users’ skills live in their orgs, not in your repo, so you can’t update them from source control. If you rename an agent, every skill that calls it has to be fixed by hand.</span></li>
+</ul>
+<h2><span>Conclusion</span></h2>
+<p><span>Coworker skills can’t run your Apex or Flow, but your agents can. Build each agent with one precise job, safe actions, and answers that stand on their own. Then choose how users reach it through a skill. Publish a skill when a task must work the same way for everyone, and let users copy it when they need their own version. The complete example, including both agents, the Apex, the flows, and the skill, is available on GitHub.</span></p>
+<p><span>Have questions? Join the conversation in the</span><a href="https://trailblazers.enterprise.slack.com/"> <span>Trailblazer Community on Slack</span></a><span>.</span></p>
+<h2><span>Resources</span></h2>
+<ul>
+<li><a href="https://github.com/msrivastav13/coworker-multi-agent-skills"><span>Example code on GitHub</span></a></li>
+<li><a href="https://www.salesforce.com/blog/ai-skills-in-coworker/"><span>Introducing AI Skills in Coworker</span></a></li>
+<li><a href="https://help.salesforce.com/s/articleView?id=ai.skill_builder_intro.htm&amp;type=5"><span>Skills and Skill Builder in Salesforce Help</span></a></li>
+<li><a href="https://developer.salesforce.com/docs/data/agentforce-coworker/guide/agentforce-coworker-customize-delegate-agent.html"><span>Search Agent and Agent Delegation in Agentforce Coworker</span></a></li>
+<li><a href="https://developer.salesforce.com/docs/ai/agentforce/guide/agent-dx.html"><span>Build Agents with Agentforce DX</span></a></li>
+</ul>
+<h2><span>About the author</span></h2>
+<p><b>Mohith Shrivastava</b><span> is a Principal Developer Advocate at Salesforce. Mohith focuses on AI-assisted development and shares practical patterns for building Salesforce apps and agents with coding agents. Follow Mohith on</span><a href="https://www.linkedin.com/in/mohith-shrivastava/"> <span>LinkedIn</span></a><span> and </span><a href="https://github.com/msrivastav13"><span>GitHub</span></a><span>.</span></p>
+<script type="text/javascript"  src="/3W9Cci9f/tY-lgDT/FjcK6Hb/L2/t3z5hwE3J9O5VXEEN7/I2UNAQ/QgNSKHE5/eD0"></script></body></html>
+        </article>
+    </dx-section>
+
+    
+
+    
+
+    
+        <dx-hr spacing="2xl" text="More Blog Posts"></dx-hr>
+
+        <dx-section class="section-reduced-padding">
+            <dx-grid columns="three" class="recent-posts">
+        
+            <dx-card-blog-post
+                authors="[{&quot;name&quot;:&quot;Prathyusha Jwalapuram&quot;,&quot;image_src&quot;:&quot;https://secure.gravatar.com/avatar/359ab570b0c25e79c2a182ceb6b7a3edc18aabb9ac2d6eff2017c1badb9588d5?s=24&amp;d=mm&amp;r=g&quot;},{&quot;name&quot;:&quot;Mayuresh Verma&quot;,&quot;image_src&quot;:&quot;https://secure.gravatar.com/avatar/ec167e2c9137a5d153f511fb24719dc1f7bf4361c114298702268217848e448f?s=24&amp;d=mm&amp;r=g&quot;}]"
+                body="ApexGuru is not just an assistant that tells you what’s wrong — it’s a system that can propose, validate, and refine fixes you can trust."
+                datetime="2025-09-25 15:00:25"
+                href="/blogs/2025/09/inside-apexguru-agentic-code-fixing"
+                img-alt="Inside ApexGuru: Agentic Code Fixing"
+                img-src="https://d259t2jj6zp7qm.cloudfront.net/images/20250918125137/Double-Headshot-%E2%80%93-Light-4.png?w=1200"
+                header="Inside ApexGuru: Agentic Code Fixing"
+            ></dx-card-blog-post>
+            <dx-hr 
+                class="mobile-divider_posts"
+                spacing="2xs" 
+            ></dx-hr>
+        
+            <dx-card-blog-post
+                authors="[{&quot;name&quot;:&quot;Mohith Shrivastava&quot;,&quot;image_src&quot;:&quot;https://secure.gravatar.com/avatar/6e0b4ae22883cfc39cc1442233de807a7444e2d8c6b8bfe9895ff375c59950b9?s=24&amp;d=mm&amp;r=g&quot;},{&quot;name&quot;:&quot;&quot;,&quot;image_src&quot;:&quot;https://d259t2jj6zp7qm.cloudfront.net/images/20260513113245/headshot-parvinder-e1778697186805.png?w=25&quot;}]"
+                body="Use Custom Lightning Types to embed LWCs directly into Agentforce. Build validated forms and rich cards to handle complex enterprise workflows with ease, ensuring a structured and high-fidelity user experience."
+                datetime="2026-05-19 15:00:49"
+                href="/blogs/2026/05/use-custom-lightning-types-in-agent-script-for-rich-agent-ui"
+                img-alt="Use Custom Lightning Types in Agent Script for Rich Agent UI"
+                img-src="https://d259t2jj6zp7qm.cloudfront.net/images/20260513110616/Thumbnail_Headshot-2-e1778695588316.png?w=1000"
+                header="Use Custom Lightning Types in Agent Script for Rich Agent UI"
+            ></dx-card-blog-post>
+            <dx-hr 
+                class="mobile-divider_posts"
+                spacing="2xs" 
+            ></dx-hr>
+        
+            <dx-card-blog-post
+                authors="[{&quot;name&quot;:&quot;Mohith Shrivastava&quot;,&quot;image_src&quot;:&quot;https://secure.gravatar.com/avatar/6e0b4ae22883cfc39cc1442233de807a7444e2d8c6b8bfe9895ff375c59950b9?s=24&amp;d=mm&amp;r=g&quot;}]"
+                body="Summer ’26 developer highlights: Hosted MCP Servers, LWC State Managers, Apex user-mode defaults, Agentforce Mobile SDK, and CLI updates with code examples."
+                datetime="2026-06-08 15:00:21"
+                href="/blogs/2026/06/the-salesforce-developers-guide-to-the-summer-26-release"
+                img-alt="The Salesforce Developer’s Guide to the Summer ’26 Release"
+                img-src="https://d259t2jj6zp7qm.cloudfront.net/images/20260605092828/Dev-BlogImage-1000x563-1.png?w=1000"
+                header="The Salesforce Developer’s Guide to the Summer ’26 Release"
+            ></dx-card-blog-post>
+            <dx-hr 
+                class="mobile-divider_posts"
+                spacing="2xs" 
+            ></dx-hr>
+        
+    </dx-grid>
+        </dx-section>
+    
+</div>
+                        
+                    </main>
+                </div>
+            </div>
+        </div>
+
+        
+            
+                <div class="footer-container">
+                    
+                    
+                    
+                    
+                    <dx-footer
+                        variant="large-signup"
+                        mfe-config-origin="https://developer.salesforce.com/developer/en-us/wp-json"
+                    ></dx-footer>
+                </div>
+            
+        
+
+    </body>
+
+    
+
+    <script type="application/javascript">/* This script is generated */
+/* Client Bootstrap configuration */
+globalThis.LWR = globalThis.LWR || {};
+Object.assign(globalThis.LWR, {"appId":"wordpress_route_/blogs","bootstrapModule":"@lwrjs/app-service/wordpress_route_/blogs/module/esm/v/0_24_4","autoBoot":true,"imports":{"/1/bundle/esm/l/en-US/bi/0/module/mi/%40lwrjs%2Fapp-service%2Fwordpress_route_%2Fblogs%2Fmodule%2Fesm%2Fv%2F0_24_4/s/sha256-wlY9mI8jOSqBPbg7KugvleSGYN9tcWElSq6ptHpuWnM/bundle_@lwrjs_app-service_wordpress_route__blogs_module_esm.js":["@lwrjs/app-service/wordpress_route_/blogs/module/esm/v/0_24_4"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FscrollManager%2Fv%2F1_51_1/s/sha256-tiMwJVPxcIqUcEKyjw5b2xVW5yJe-oAlg7p5rCyhsYk/bundle_dx_scrollManager.js":["dx/scrollManager/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FglobalHeader%2Fv%2F1_51_1/s/sha256-F7VetulUpZb2UCRjJrjLlGmrBTBH6BFNteTVXM9enIo/bundle_dx_globalHeader.js":["dx/globalHeader/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FsearchRedirect%2Fv%2F1_51_1/s/sha256-b0d8HW3xWUA8OTyuFPaamiggDmAEqhTD9VIGlp68HGw/bundle_dx_searchRedirect.js":["dx/searchRedirect/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/doc%2Fbanner%2Fv%2F1_41_0/s/sha256-1IsyR0IEirxf3ntFPNtfNHwiIeaHF9ciw_6cZCxYtzQ/bundle_doc_banner.js":["doc/banner/v/1_41_0"],"/1/bundle/esm/l/en-US/bi/0/module/mi/doc%2Fheader%2Fv%2F1_41_0/s/sha256-69sQIDTL4kDUFC1cIChLp_y7QLsNiP7EKvlHYPEzehs/bundle_doc_header.js":["doc/header/v/1_41_0"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FdarkModeManager%2Fv%2F1_51_1/s/sha256-q2Z1b9Q9EaH9UrdrSNO968R8CIr-B4-uUKP9-nPnhG0/bundle_dx_darkModeManager.js":["dx/darkModeManager/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FfeaturedContentHeader%2Fv%2F1_51_1/s/sha256-MnMXUX_WD1Kpzx_Bf8JhFtcKqv3lQGKy2UdRoEMfWjA/bundle_dx_featuredContentHeader.js":["dx/featuredContentHeader/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dw%2FlanguageSelector%2Fv%2F1_29_9/s/sha256-PMp-16WL_GYTcBZ2ofSIIXHQ2lqZmSojKPl431B0Byg/bundle_dw_languageSelector.js":["dw/languageSelector/v/1_29_9"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fsection%2Fv%2F1_51_1/s/sha256-jK21obu90HNtsfAM8uMhvxC8mR2DRYxs21GA9W7L8SE/bundle_dx_section.js":["dx/section/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fsocials%2Fv%2F1_51_1/s/sha256-1rGQwqNKVXlBGscYmel7Jp8HlT3gav1DSieXUxpQsDQ/bundle_dx_socials.js":["dx/socials/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FcodeBlock%2Fv%2F1_51_1/s/sha256-bd5uVFInSf5iS8IE9m93HWGmFSQLFgQsiJFJfbbM-Tg/bundle_dx_codeBlock.js":["dx/codeBlock/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/shiki%2Fv%2F3_13_0/s/sha256-XCRg-LZHj7ebKXJdvC2ZJ8JrweamWNTugtZG4JYujvM/bundle_shiki.js":["shiki/v/3_13_0"],"/1/bundle/esm/l/en-US/bi/0/module/mi/%40shikijs%2Fcolorized-brackets%2Fv%2F3_13_0/s/sha256-8IMWmbHybtNtv1gE8vQEWZbNLJLAkvlP5mbnBhFRF1M/bundle_@shikijs_colorized-brackets.js":["@shikijs/colorized-brackets/v/3_13_0"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fhr%2Fv%2F1_51_1/s/sha256-TheSY6STdrtvU5fctLRPTgIbmrpJamVKOgy90IN1YIY/bundle_dx_hr.js":["dx/hr/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fgrid%2Fv%2F1_51_1/s/sha256-BSY4E747STwPfRPOSuZQLgKNe9IzLbX9QN5h-kvQqYo/bundle_dx_grid.js":["dx/grid/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FcardBlogPost%2Fv%2F1_51_1/s/sha256-udVSEHx2M_N1Hi0gtqCMt1qoPM98RLVQXUx9ZqLMC5k/bundle_dx_cardBlogPost.js":["dx/cardBlogPost/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Ffooter%2Fv%2F1_51_1/s/sha256-vevchktqbkPj_7vWJjqc_akNhNKMrbIn8YWgwDP3Oqs/bundle_dx_footer.js":["dx/footer/v/1_51_1"],"/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Finstrumentation%2Fv%2F1_51_1/s/sha256-fjZXVGcY-mRcbIsUrm1AKB_UK702ujHbOeMUvkIBsgE/bundle_dx_instrumentation.js":["dx/instrumentation/v/1_51_1"]},"index":{"@lwrjs/app-service/wordpress_route_/blogs/module/esm/v/0_24_4":"/1/module/esm/0/l/en-US/mi/%40lwrjs%2Fapp-service%2Fwordpress_route_%2Fblogs%2Fmodule%2Fesm%2Fv%2F0_24_4/latest/@lwrjs_app-service_wordpress_route__blogs_module_esm.js","dx/scrollManager/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FscrollManager%2Fv%2F1_51_1/latest/dx_scrollManager.js","dx/globalHeader/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FglobalHeader%2Fv%2F1_51_1/latest/dx_globalHeader.js","dx/searchRedirect/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FsearchRedirect%2Fv%2F1_51_1/latest/dx_searchRedirect.js","doc/banner/v/1_41_0":"/1/module/esm/0/l/en-US/mi/doc%2Fbanner%2Fv%2F1_41_0/latest/doc_banner.js","doc/header/v/1_41_0":"/1/module/esm/0/l/en-US/mi/doc%2Fheader%2Fv%2F1_41_0/latest/doc_header.js","dx/darkModeManager/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FdarkModeManager%2Fv%2F1_51_1/latest/dx_darkModeManager.js","dx/featuredContentHeader/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FfeaturedContentHeader%2Fv%2F1_51_1/latest/dx_featuredContentHeader.js","dw/languageSelector/v/1_29_9":"/1/module/esm/0/l/en-US/mi/dw%2FlanguageSelector%2Fv%2F1_29_9/latest/dw_languageSelector.js","dx/section/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Fsection%2Fv%2F1_51_1/latest/dx_section.js","dx/socials/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Fsocials%2Fv%2F1_51_1/latest/dx_socials.js","dx/codeBlock/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FcodeBlock%2Fv%2F1_51_1/latest/dx_codeBlock.js","shiki/v/3_13_0":"/1/module/esm/0/l/en-US/mi/shiki%2Fv%2F3_13_0/latest/shiki.js","@shikijs/colorized-brackets/v/3_13_0":"/1/module/esm/0/l/en-US/mi/%40shikijs%2Fcolorized-brackets%2Fv%2F3_13_0/latest/@shikijs_colorized-brackets.js","dx/hr/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Fhr%2Fv%2F1_51_1/latest/dx_hr.js","dx/grid/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Fgrid%2Fv%2F1_51_1/latest/dx_grid.js","dx/cardBlogPost/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2FcardBlogPost%2Fv%2F1_51_1/latest/dx_cardBlogPost.js","dx/footer/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Ffooter%2Fv%2F1_51_1/latest/dx_footer.js","dx/instrumentation/v/1_51_1":"/1/module/esm/0/l/en-US/mi/dx%2Finstrumentation%2Fv%2F1_51_1/latest/dx_instrumentation.js"},"rootComponents":["dx/scrollManager/v/1_51_1","dx/globalHeader/v/1_51_1","dx/searchRedirect/v/1_51_1","doc/banner/v/1_41_0","doc/header/v/1_41_0","dx/darkModeManager/v/1_51_1","dx/featuredContentHeader/v/1_51_1","dw/languageSelector/v/1_29_9","dx/section/v/1_51_1","dx/socials/v/1_51_1","dx/codeBlock/v/1_51_1","dx/hr/v/1_51_1","dx/grid/v/1_51_1","dx/cardBlogPost/v/1_51_1","dx/footer/v/1_51_1","dx/instrumentation/v/1_51_1"],"serverData":{},"endpoints":{"uris":{"mapping":"/1/mapping/esm/0/l/en-US/bi/0/mp/","module":"/1/bundle/esm/l/en-US/bi/0/module/mi/"}}});
+globalThis.LWR = {...globalThis.LWR, env: {"SSR":false,"SSREnabled":false,"basePath":"","locale":"en-US","assetBasePath":"","uiBasePath":""}};
+globalThis.process={...globalThis.process,env:{...globalThis.process?.env,...{"NODE_ENV":"prod"}}};
+globalThis.lwcRuntimeFlags = { ENABLE_MIXED_SHADOW_MODE: false, ENABLE_WIRE_SYNC_EMIT: false };</script>
+<script type="module" src="/1/bundle/esm/l/en-US/bi/0/module/mi/%40lwrjs%2Fapp-service%2Fwordpress_route_%2Fblogs%2Fmodule%2Fesm%2Fv%2F0_24_4/s/sha256-wlY9mI8jOSqBPbg7KugvleSGYN9tcWElSq6ptHpuWnM/bundle_@lwrjs_app-service_wordpress_route__blogs_module_esm.js"></script>
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FscrollManager%2Fv%2F1_51_1/s/sha256-tiMwJVPxcIqUcEKyjw5b2xVW5yJe-oAlg7p5rCyhsYk/bundle_dx_scrollManager.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FglobalHeader%2Fv%2F1_51_1/s/sha256-F7VetulUpZb2UCRjJrjLlGmrBTBH6BFNteTVXM9enIo/bundle_dx_globalHeader.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FsearchRedirect%2Fv%2F1_51_1/s/sha256-b0d8HW3xWUA8OTyuFPaamiggDmAEqhTD9VIGlp68HGw/bundle_dx_searchRedirect.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/doc%2Fbanner%2Fv%2F1_41_0/s/sha256-1IsyR0IEirxf3ntFPNtfNHwiIeaHF9ciw_6cZCxYtzQ/bundle_doc_banner.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/doc%2Fheader%2Fv%2F1_41_0/s/sha256-69sQIDTL4kDUFC1cIChLp_y7QLsNiP7EKvlHYPEzehs/bundle_doc_header.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FdarkModeManager%2Fv%2F1_51_1/s/sha256-q2Z1b9Q9EaH9UrdrSNO968R8CIr-B4-uUKP9-nPnhG0/bundle_dx_darkModeManager.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FfeaturedContentHeader%2Fv%2F1_51_1/s/sha256-MnMXUX_WD1Kpzx_Bf8JhFtcKqv3lQGKy2UdRoEMfWjA/bundle_dx_featuredContentHeader.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dw%2FlanguageSelector%2Fv%2F1_29_9/s/sha256-PMp-16WL_GYTcBZ2ofSIIXHQ2lqZmSojKPl431B0Byg/bundle_dw_languageSelector.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fsection%2Fv%2F1_51_1/s/sha256-jK21obu90HNtsfAM8uMhvxC8mR2DRYxs21GA9W7L8SE/bundle_dx_section.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fsocials%2Fv%2F1_51_1/s/sha256-1rGQwqNKVXlBGscYmel7Jp8HlT3gav1DSieXUxpQsDQ/bundle_dx_socials.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FcodeBlock%2Fv%2F1_51_1/s/sha256-bd5uVFInSf5iS8IE9m93HWGmFSQLFgQsiJFJfbbM-Tg/bundle_dx_codeBlock.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fhr%2Fv%2F1_51_1/s/sha256-TheSY6STdrtvU5fctLRPTgIbmrpJamVKOgy90IN1YIY/bundle_dx_hr.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Fgrid%2Fv%2F1_51_1/s/sha256-BSY4E747STwPfRPOSuZQLgKNe9IzLbX9QN5h-kvQqYo/bundle_dx_grid.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2FcardBlogPost%2Fv%2F1_51_1/s/sha256-udVSEHx2M_N1Hi0gtqCMt1qoPM98RLVQXUx9ZqLMC5k/bundle_dx_cardBlogPost.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Ffooter%2Fv%2F1_51_1/s/sha256-vevchktqbkPj_7vWJjqc_akNhNKMrbIn8YWgwDP3Oqs/bundle_dx_footer.js" />
+<link rel="modulepreload" href="/1/bundle/esm/l/en-US/bi/0/module/mi/dx%2Finstrumentation%2Fv%2F1_51_1/s/sha256-fjZXVGcY-mRcbIsUrm1AKB_UK702ujHbOeMUvkIBsgE/bundle_dx_instrumentation.js" />
+
+     
+    <dx-instrumentation use-google-tag-manager="true"></dx-instrumentation>
+    
+
+    <script type="text/javascript">
+        // Make all exposed ENV variables accessible on `process.env` in client modules. Note that
+        // only ENV variables explicitly listed in .themerc.js will be exposed. Note also that this
+        // has to come at the end of the HTML body, because otherwise LWR overwrites
+        // `globalThis.process.env` completely.
+        globalThis.process = globalThis.process || {};
+        globalThis.process.env = Object.freeze({
+            ...globalThis.process.env,
+            ...JSON.parse(`{"GTM_CONTAINER":"GTM-MWZCN8","SPRIG_ENV":"PZOIfnbk1ROP","SSG_ENABLED":"true","BASE_URL":"https://developer.salesforce.com","MODE":"prod","SENTRY_DSN":"https://08de7a2b0e544ae4b424cd668add2010@rbw-sentry-a2001ba9852f.herokuapp.com/2","SENTRY_TUNNEL_URL":"/_monitoring/error-envelope","SENTRY_ENVIRONMENT":"production","TBID_BASE_URL":"https://iis.digital.salesforce.com","TBID_API_BASE_URL":"https://developer.salesforce.com/tbid","DRM_J2S_HANDLER_BASE_URL":"https://sapi-th-ms-form-handler-infra-v1.salesforce-business.api.sfdcbt.net","DRM_RECAPTCHA_SITE_KEY":"6LdnxQEVAAAAAEci-AbfPj8ZK-z1EAE-yeoyHlgd","SIGNUP_RECAPTCHA_SITE_KEY":"6Lf9RBArAAAAANofnM_5_k_-6v5c6FlwT5Xm67zC","DARK_MODE":"true","FEATURED_BLOG_POST_ID":"204875","SHOW_PRERELEASE_TRIALS":"true","PRERELEASE_TRIAL_VERSION":"Winter '27","PAGEBUILDER_ENVIRONMENT":"wp"}` || null),
+        });
+    </script>
+
+    
+
+    
+    <script
+        
+        src="https://browser.sentry-cdn.com/6.19.3/bundle.min.js"
+        integrity="sha384-nPdevhdd3kzoE6qSkQOcxINaeJgCo/0OZ+Q8WV3rnT3Z95tbfSmkVRlYbDV6iKpl"
+        
+        crossorigin="anonymous"
+    ></script>
+    <script
+        type="text/javascript"
+        data-sentry-dsn="https://08de7a2b0e544ae4b424cd668add2010@rbw-sentry-a2001ba9852f.herokuapp.com/2"
+        data-sentry-tunnel="/_monitoring/error-envelope"
+        data-sentry-environment="production"
+    >
+        (() => {
+            const configElement = document.currentScript;
+            const stripQueryAndFragment = (value) => {
+                if (typeof value !== "string") {
+                    return value;
+                }
+                return value.split(/[?#]/, 1)[0];
+            };
+
+            const removeSensitiveHeaders = (headers) => {
+                if (!headers || typeof headers !== "object") {
+                    return;
+                }
+                const sensitiveHeaders = new Set([
+                    "authorization",
+                    "cookie",
+                    "proxy-authorization",
+                    "x-api-key",
+                    "x-auth-token",
+                    "x-csrf-token",
+                    "x-xsrf-token",
+                ]);
+                Object.keys(headers).forEach((header) => {
+                    if (sensitiveHeaders.has(header.toLowerCase())) {
+                        delete headers[header];
+                    }
+                });
+            };
+
+            const beforeSend = (event) => {
+                delete event.user;
+                if (event.request) {
+                    delete event.request.cookies;
+                    delete event.request.data;
+                    delete event.request.query_string;
+                    event.request.url = stripQueryAndFragment(event.request.url);
+                    removeSensitiveHeaders(event.request.headers);
+                }
+                return event;
+            };
+
+            const beforeBreadcrumb = (breadcrumb) => {
+                if (!breadcrumb || breadcrumb.category === "console") {
+                    return null;
+                }
+                if (
+                    breadcrumb.data &&
+                    typeof breadcrumb.data === "object" &&
+                    ["fetch", "navigation", "xhr"].includes(breadcrumb.category)
+                ) {
+                    ["url", "from", "to"].forEach((field) => {
+                        if (field in breadcrumb.data) {
+                            breadcrumb.data[field] = stripQueryAndFragment(
+                                breadcrumb.data[field]
+                            );
+                        }
+                    });
+                }
+                return breadcrumb;
+            };
+
+            const options = {
+                dsn: configElement.dataset.sentryDsn,
+                sampleRate: 1.0,
+                sendDefaultPii: false,
+                autoSessionTracking: false,
+                sendClientReports: false,
+                beforeSend,
+                beforeBreadcrumb,
+            };
+            
+                options.tunnel = configElement.dataset.sentryTunnel;
+            
+            
+                options.environment = configElement.dataset.sentryEnvironment;
+            
+            
+            Sentry.init(options);
+            
+        })();
+    </script>
+
+
+
+    
+    <script>
+        document.addEventListener('www_track', (e) => {
+          try {
+            if(window.dataLayer) {
+              window.dataLayer.push(e.detail);
+            }
+          } catch {
+            console.log('Could not push event detail to GTM');
+          }
+        });
+    </script>
+    
+</html>

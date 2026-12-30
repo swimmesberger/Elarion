@@ -1,0 +1,62 @@
+---
+title: Configure agent details and instructions (Microsoft Copilot) - Microsoft Copilot Studio | Microsoft Learn
+description: Configure the name, icon, tone, and behavior of an agent powered by the Microsoft Copilot harness.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/authoring-instructions
+updated_at: 2026-12-19T01:03:00.0000000Z
+platformId: 34e20347-13b9-fdaf-2cf0-eb16ff7e1a1b
+---
+
+# Configure agent details and instructions (Microsoft Copilot) - Microsoft Copilot Studio
+
+The details and instructions you specify for an agent define the agent and its behavior. This definition shapes the agent's tone, scope, and response style.
+
+Agents powered by the Microsoft Copilot harness use instructions as the primary mechanism for controlling agent behavior. The enhanced orchestration runtime interprets these instructions when responding to users. Instructions tell the agent what to do, how to respond, and what to avoid.
+
+Configure the following elements from the **Build** tab:
+
+- Agent name: An editable name field where you set the agent's display name.
+- Agent icon: An icon for your agent. You can replace the default icon and its color with something more representative.
+- Instructions: Natural language guidance that shapes the agent's behavior, tone, and scope.
+
+## Configure your agent's details and instructions
+
+1. Open your agent in Copilot Studio.
+2. Select the **Build** tab.
+3. To update the agent name, select the name field and enter the name you want.
+4. To replace or customize the agent icon, select the existing icon.
+
+    1. In the **Change agent icon** dialog, select a new icon from the catalog or upload the icon you want. The icon must be in PNG format, and its size must be 100 KB or less.
+    2. Select **Colors** to choose a different color or add an accent color.
+    3. Select **Apply** to save your changes.
+5. In the **Instructions** section, select the space under **Instructions** and begin typing. Enter natural language instructions that guide the agent's behavior. Be specific about the agent's purpose, tone, and boundaries.
+6. Select **Save**.
+
+## Upload instructions from a Markdown file
+
+You can replace your agent's instructions with text from a Markdown (`.md`) file. Keep a copy of any instructions you might want to reuse before uploading.
+
+1. On the **Build** tab, in the **Instructions** section, select **Upload**.
+2. In **Upload instructions**, drag a `.md` file onto the upload area or select the area to browse for a file. The upload accepts one UTF-8 Markdown file, up to 1 MB. If the file can't be read, has no text, or exceeds a limit, correct the file and upload it again.
+3. Review the selected file and the warning that its contents replace the existing instructions.
+4. Select **Add instructions**.
+5. Review and edit the imported instructions, and then select **Save**.
+
+## Write effective instructions
+
+Instructions are the most important tool for shaping agent behavior. Well-written instructions help the agent stay on topic, respond in the right tone, and handle edge cases appropriately.
+
+Consider including:
+
+- The agent's primary role and purpose.
+- The tone and style the agent should use (formal, friendly, concise).
+- Subjects or tasks the agent should decline or redirect.
+- How the agent should handle unclear or ambiguous user input.
+- Any escalation or handoff triggers.
+
+Tip
+
+Start with a clear, simple description of the agent's purpose and expand from there. You can update instructions iteratively as you test the agent's behavior.
+
+Learn more in [Write agent instructions](../authoring-instructions). Some guidance in that article is specific to the standard harness's topic-based model.
+
+You can also use instructions to help your agent decide whether it should delegate work to task agents or handle requests directly, and which model to use for delegated work. Learn more in [Use task agents](task-agents-overview).

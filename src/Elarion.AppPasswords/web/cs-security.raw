@@ -1,0 +1,77 @@
+---
+title: Security and governance - Microsoft Copilot Studio | Microsoft Learn
+description: Use the security and governance controls in Power Platform and Microsoft 365 to manage the security of your data when creating, publishing, and using agents built with Microsoft Copilot Studio.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/security-and-governance
+updated_at: 2026-11-17T01:03:00.0000000Z
+platformId: 970a3815-c6b1-7c10-3176-8f8c33d9a1b9
+---
+
+# Security and governance - Microsoft Copilot Studio
+
+Copilot Studio follows a number of security and governance controls and processes, including geographic data residency, data loss prevention (DLP), multiple standards certifications, regulatory compliance, [environment routing](/en-us/power-platform/admin/default-environment-routing), and regional customization. For details on data residency and handling practices for Copilot Studio agents, see [Geographic data residency in Copilot Studio](geo-data-residency).
+
+This article provides an overview of the security practices followed by Copilot Studio, a list of security and governance controls and features, and examples and suggestions for employing safety and security within Copilot Studio for your agent makers and users.
+
+[Microsoft Agent 365](/en-us/microsoft-agent-365/overview) serves as a central control plane to observe, govern, and secure Copilot Studio agents. For organizations that onboard Agent 365, Copilot Studio agents can be represented as identities in Microsoft Entra. These identities can be governed with controls such as Conditional Access, role-based and attribute-based access controls, and access governance workflows. Admins can use Agent 365 for centralized observability and policy enforcement across Copilot Studio agents, in addition to existing Power Platform and Microsoft 365 governance mechanisms.
+
+## Security and governance controls
+
+| Control | Core scenario | Related content |
+| --- | --- | --- |
+| Agent runtime protection status | Makers can see the security status of their agents from the Agents page. For organizations that onboard Agent 365, this status is complemented by centralized agent inventory and ownership telemetry in Agent 365 experiences. | [Agent runtime protection status](security-agent-runtime-view) |
+| Data policy controls | Admins can use data policies in the Power Platform admin center to govern the use and availability of Copilot Studio features and agent capabilities, including:<br>- Maker and user authentication<br>- Knowledge sources<br>- Actions, connectors, and Azure Bot Service skills<br>- HTTP requests<br>- Publication to channels<br>- Azure Monitor Application Insights<br>- Triggers | [Configure data policies for agents](admin-data-loss-prevention) |
+| Usage visibility and Copilot credit governance | Admins can monitor agent usage and Copilot adoption trends, and set pay-as-you-go Copilot credit caps to manage spend. | [Copilot Hub in the Power Platform admin center](/en-us/power-platform/admin/copilot/copilot-hub)[Manage Copilot Studio credits and capacity](/en-us/power-platform/admin/manage-copilot-studio-messages-capacity) |
+| Connector dependency insights | Admins can review connector dependencies used by agents to understand data movement risk and apply governance controls before deployment. | [Configure data policies for agents](admin-data-loss-prevention) |
+| GitHub integration and deploy-from-Git with audit trails | Admins and makers can use GitHub-backed source control and deploy-from-Git with auditable deployment history. | [Application lifecycle management (ALM) guidance](guidance/alm) |
+| Makers audit logs in Microsoft Purview for admins | Admins have full visibility into maker audit logs in Microsoft Purview. Agent 365 complements this with centralized agent inventory and lifecycle context that can be correlated with audit records. | [Use Microsoft Purview to manage data security and compliance for Microsoft Copilot Studio](/en-us/purview/ai-copilot-studio) |
+| Audit logs in Microsoft Sentinel for admins | Admins can monitor and receive alerts on agent activities through Microsoft Sentinel. Agent 365 complements Sentinel monitoring with unified agent governance telemetry and ownership context. | [Relate Alerts to Incidents in Microsoft Sentinel in the Azure Portal](/en-us/azure/sentinel/relate-alerts-to-incidents) |
+| Run tools with user credentials | Agent makers can configure tools to use the user's credentials by default. | [Use tools with custom agents](add-tools-custom-agent#authentication-considerations-for-tools) |
+| User authentication with certificates | Admins and makers can configure agents to use Entra ID manual authentication with certificate provider. | [Configure user authentication](configuration-end-user-authentication#authenticate-manually) |
+| Maker security warning | Makers can see security alerts for their agent before publishing it when security and governance default configurations are modified. | [Automatic security scan in Copilot Studio](security-scan) |
+| Real-time risk assessment | Makers can review continuously updated risk findings while configuring knowledge, tools, and actions so they can remediate potential data exfiltration or security issues before publishing. | [Automatic security scan in Copilot Studio](security-scan) |
+| Environment routing | Admins can configure environment routing to provide their makers a safe space to build agents. | [Work with Power Platform environments](environments-first-run-experience) |
+| Maker welcome message | Admins can configure a maker welcome message to inform makers about important privacy and compliance requirements. | [Work with Power Platform environments](environments-first-run-experience) |
+| Autonomous agents governance with data policies | Admins can manage agent capabilities with triggers using data policies, ensuring protection against data exfiltration and other risks. | [Configure data policies for agents](admin-data-loss-prevention) |
+| CMK | Admins can enable customer-managed encryption keys (CMK) for their Copilot Studio environments. | [Configure customer-managed encryption keys](admin-customer-managed-keys) |
+| Microsoft Entra network controls (via Agent 365) | Admins can apply Microsoft Entra network egress and ingress controls to Copilot Studio agents through [Microsoft Agent 365](/en-us/microsoft-agent-365/overview). This capability is generally available. | [Microsoft Agent 365 documentation](/en-us/microsoft-agent-365/overview) |
+
+## Security Development Lifecycle
+
+Copilot Studio follows the Security Development Lifecycle (SDL). The SDL is a set of strict practices that support security assurance and compliance requirements. Learn more at [Microsoft Security Development Lifecycle Practices](https://www.microsoft.com/securityengineering/sdl/practices).
+
+## Data processing and license agreements
+
+Your commercial license agreements, including the [Microsoft Product Terms](https://go.microsoft.com/fwlink/?linkid=2182773) and the [Data Protection Addendum](https://go.microsoft.com/fwlink/?linkid=2153219), govern the Copilot Studio service. For the location of data processing, refer to [Dynamics 365, Power Platform, and Copilot Studio product availability](https://aka.ms/d365-product-availability).
+
+## Compliance with standards and practices
+
+The [Microsoft Trust Center](https://www.microsoft.com/trustcenter) is the primary resource for Power Platform compliance information.
+
+Learn more at [Copilot Studio compliance offerings](admin-certification).
+
+## Data loss prevention and governance
+
+Note
+
+Copilot Studio provides content moderation for predefined harmful-content categories, but Microsoft 365 Copilot governance and safety controls don't provide a tenant-configurable policy that blocks conversations based on arbitrary administrator-defined subjects or ethical categories. Learn more in [Troubleshoot error messages](agents-experience/troubleshooting-error-codes).
+
+Copilot Studio supports an extensive set of [data loss prevention features](admin-data-loss-prevention) to help you manage the security of your data, along with [Power Platform data policies](/en-us/power-platform/admin/prevent-data-loss).
+
+Additionally, to further govern and secure Copilot Studio using generative AI features in your organization, you can:
+
+- Disable agent publishing: Your admin can use the Power Platform admin center to turn off the ability to publish agents that use generative AI features for your tenant.
+
+    ![Screenshot of the Power Platform admin center showing the option to turn off the ability to publish agents that use generative AI features.](media/security-governance/disable-ai-bot-publishing.png)
+- [Disable data movement across geographic locations](manage-data-movement-outside-us) for Copilot Studio generative AI features outside the United States.
+- [Use the Microsoft 365 admin center to govern the conversational and AI actions and agents that show in Microsoft Copilot](copilot-plugins-enable-admin).
+
+Finally, Copilot Studio supports securely accessing customer data using [Customer Lockbox](/en-us/power-platform/admin/about-lockbox).
+
+Important
+
+The configured Lockbox doesn't cover all outbound data sent from Copilot Studio. Two categories of outbound data are excluded from Lockbox coverage:
+
+- **Copilot Studio security audit logging**: Telemetry such as agent invocation events, tool and action calls, policy enforcement decisions, and runtime activity signals is processed by the Microsoft Purview audit logging pipeline rather than the Copilot Studio service. Customer Lockbox protections don't apply to this telemetry.
+- **Agent 365 governance and audit events**: Certain governance, telemetry, and audit events for agent operations flow through [Microsoft Agent 365](/en-us/microsoft-agent-365/overview)—a separate governance control plane for Copilot Studio agents that provides identity management and centralized observability. These events aren't covered by the configured Lockbox.
+
+Learn more in [Configure data policies for agents](admin-data-loss-prevention).

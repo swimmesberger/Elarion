@@ -1,0 +1,363 @@
+---
+title: Multistage and AI approvals in agent flows - Microsoft Copilot Studio | Microsoft Learn
+description: Learn about multistage approvals in agent flows.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/flows-advanced-approvals
+updated_at: 2026-10-15T19:04:00.0000000Z
+platformId: cc432528-419b-8929-9ebd-4346c8832fb1
+---
+
+# Multistage and AI approvals in agent flows - Microsoft Copilot Studio
+
+Note
+
+This article describes features used in agents or agent flows powered by the [standard harness](harnesses-overview#standard-harness).
+
+[This article is prerelease documentation and is subject to change.]
+
+This article describes how to use *multistage and AI approvals* in agent flows.
+
+Important
+
+This article contains Microsoft Copilot Studio preview documentation and is subject to change.
+
+Preview features aren't meant for production use and might have restricted functionality. These features are available before an official release so that you can get early access and [provide feedback](https://community.powerplatform.com/forums/thread/?groupid=db8f53c2-767d-47d6-a1ae-fe4c828a6553).
+
+If you're building a production-ready agent, see [Copilot Studio overview](fundamentals-what-is-copilot-studio).
+
+## Access multistage approvals
+
+Multistage approvals are available exclusively in *agent flows*. Agent flows are automations or flows built in Copilot Studio and used standalone or with Copilot Studio agents. Learn more about agent flows in [agent flows overview](flows-overview).
+
+## What are multistage approvals?
+
+A multistage approval is a capability that caters to more complex approval processes. It offers a rich set of capabilities that allow organizations to build robust approval workflows for their business processes, now enhanced with AI-powered decision-making.
+
+Multistage approvals combine human and AI reviews to make approval decisions based on given instructions, documents, and images. This combination enables automated processing of routine requests while maintaining human oversight for complex decisions, significantly accelerating approval cycles while ensuring compliance with organizational policies.
+
+Multistage approvals build upon standard approvals found in cloud flows. Before getting into multistage approvals, you should familiarize yourself with *standard approvals* first. Here are some resources to get you started:
+
+- [Get started with approvals](/en-us/power-automate/get-started-approvals)
+- [Microsoft Power Platform and Azure Logic Apps approvals connector reference](/en-us/connectors/approvals/)
+
+## Key functionalities of multistage approvals
+
+Multistage approvals offer the following key functionalities that set them apart from standard approvals:
+
+- **Manual approval stages**: Request approval decisions from human stakeholders at various stages of the process.
+- **AI approval stages**: Implement automated decision-making at key points in your approval workflow using AI models.
+- **Conditions/conditional approvals**: Place conditions between stages to dynamically control the approval workflow based on specific criteria.
+
+All of these capabilities are in preview.
+
+### Manual approval stages
+
+Manual stages in your multistage approval let you request approval decisions from different *human* stakeholders at various stages of the process. In these stages, you can define the approval type to be either "First to respond" or "Everyone must approve," the title of the approval request, who the approval should be assigned to, and the relevant details with which the human approver needs to make a decision.
+
+### AI approval stages
+
+AI stages in your multistage approval enable you to implement automated decision-making at key points in your approval workflow. In these stages, you provide the AI model with specific instructions and relevant inputs such as documents, images, text, and organizational knowledge, and the AI produces a clear Approve or Reject decision with clear rationale based on your instructions. You can configure approval decisions from AI stages for review and approval by human approvers in subsequent stages. The human review ensures that humans remain in control while still benefiting from faster processing of routine evaluations.
+
+### Conditions and conditional approvals
+
+Conditions can be placed between stages in your multistage approval to provide dynamic workflow control by evaluating specific criteria to determine the next action in your approval process. With conditions, you can define logical rules based on inputs and configure the workflow to automatically approve, reject, route to another stage, or skip stages entirely based on whether those conditions are met. Conditions enable flexible decision-making that adapts your approval workflow to different scenarios without manual intervention.
+
+## Set up your multistage approval
+
+There are a few steps to set up a multistage approval.
+
+### Add the multistage action
+
+In your flow, you can add *Run a multistage approval* as an action via the new *Human review* connector.
+
+1. Open the designer of the flow into which you want to add a multistage approval.
+2. Select the **+** button in the location between nodes where you want to add the multistage approval.
+3. From the **Add an action** card or pane, look for the *Run a multistage approval* action in the **Human review** section. You can also find the same action in the *Human review* connector from the list. If you don't see the action or connector, search for them.
+4. For easy access next time, favorite the action by selecting the star icon on the action card.
+5. Select *Run a multistage approval* action. This action starts an approval, sends it to the required assignees, and waits for the approval requests to be completed before the rest of the flow continues.
+
+![Screenshot of the Run a multistage approval action in the AI capabilities section of the flow designer.](media/flows-advanced-approvals/run-multistage-approval.png)
+
+1. By default, the name of your multistage approval is the action name, "Run a multistage approval." To rename your approval, do so in the left pane. If you're using the new inline designer, select the button to open the left pane.
+
+![Screenshot of the inline designer showing the button to open the left pane for renaming the approval action.](media/flows-advanced-approvals/rename-multistage-approval.png)
+
+1. In the left pane, select the action name and rename it as needed.
+
+![Screenshot of the left pane in the flow designer with the approval renamed.](media/flows-advanced-approvals/approval-renamed.png)
+
+1. Select **Set up the approval** to open the modal.
+
+### Add and configure a manual stage
+
+Approvals are configured in *stages*. Stages represent different gate points in the approval process where the flow pauses and waits for a *designated approver* to review and approve before continuing. You can configure each stage independently, customizing it to meet the needs of each group of stakeholders.
+
+Let's start with how to configure a manual stage.
+
+1. In the modal, select **Create**, and then select **Manual stage** from the dropdown. A single tile appears in the approval viewer.
+2. On the right side of the dialog, select the approval type you want. Check out [approval types and their behaviors](/en-us/power-automate/all-assigned-must-approve#approval-types-and-their-behaviors) to learn about the different types of approvals and how they work.
+3. Other configuration options appear. Configure these fields as you would configure a standard approval. The three main fields are **Title**, **Assigned to**, and **Details**.
+
+Note
+
+In the **Assigned to** field, don't assign the same approver to multiple stages because doing so causes the flow to fail.
+
+![Screenshot of the manual stage configuration dialog in the approval viewer, showing fields for title, assigned to, and details.](media/flows-advanced-approvals/manual-stage-approval-details.png)
+
+#### Using inputs in a manual stage
+
+If you have tokens or variables created in your flow that you want to use in your manual stage approval, you need to create inputs. You can't directly use tokens or variables inside the approval without creating inputs first. In the previous image, three inputs were created: *Expense ID*, *Expense amount*, and *Manager approval details*. To add an input, type a slash (**/**) where you want the input, choose one of these types, `String`, `Number`, and `Boolean`, and then give your input a name. After you save the approval process, fields for the inputs you created appear in the flow designer, where you can map tokens or variables from the flow to those inputs.
+
+![Screenshot of the manual stage input configuration, showing how to add and map inputs such as Expense ID, Expense amount, and Manager approval details.](media/flows-advanced-approvals/manual-stage-inputs.png)
+
+### Add and configure an AI stage
+
+Important
+
+Before you add an AI stage to your multistage approval, ensure that you have Copilot Studio Copilot Credits assigned to the environment you're working in. For more information on licenses and billing, see [Copilot Studio licensing](billing-licensing). If you don't have sufficient Copilot Credits, your approval stalls and doesn't proceed.
+
+Let's now configure an AI stage.
+
+![Screenshot of the AI stage configuration in the approval viewer, showing how to add and configure an AI stage with instructions and model selection.](media/flows-advanced-approvals/ai-approval-stage-example.png)
+
+1. In the approval viewer on the left pane, select the plus button (**+**) above the manual stage that you created.
+2. Select **AI stage** from the dropdown. A single tile for the AI stage appears in the approval viewer.
+3. Select the text in the tile and rename the stage.
+4. In the **Instructions** pane, write the instructions and criteria that you want the AI stage to use to make a decision.
+
+Important
+
+See How to write instructions in your AI stage for better results to learn how to craft your instructions well.
+
+1. If you want the AI stage to use inputs such as documents, images, text, and knowledge to make an approval decision, type **/** where you want that input in the instructions or select **Add content**. A menu appears where you can select an input type and upload a sample input for testing.
+2. If you used inputs in your instructions, be sure to upload samples before testing.
+3. From the model picker, select the AI model you want to use to make the approval decision.
+
+Note
+
+Where possible, favor the more powerful models for approval decisions. For example, favor GPT-o3 over GPT-4.1.
+
+1. Select **Test** to test the instructions.
+2. In the **Approval decision** pane, review the test result and the rationale.
+3. In **Next step based on decision**, configure how the approval routes based on the AI stage result. By default, if the AI stage approves, the approval continues to the next stage. If the AI stage rejects, the approval ends as rejected. If the approval fails to give an approve or reject decision, it continues to the next stage.
+
+Note
+
+The **Next step based on decision** section ensures that humans remain in control by letting them make final decisions even after AI stages make decisions.
+
+1. After you save and close the multistage approval, fields for the inputs you configured in this AI stage appear in the flow designer.
+
+### Add and configure a condition
+
+Conditions are essential for routing approvals and automatically approving or rejecting based on specific criteria. If no conditions are set between stages, the default behavior is:
+
+- If a stage is approved, the process moves to the next stage.
+- If a stage is rejected, the approval process ends.
+
+However, with conditions you can customize the default behavior of your multistage approval.
+
+1. To add a condition, select **+** in the multistage viewer between the two stages.
+2. Select **Condition** from the dropdown.
+3. Add condition statements as needed.
+
+![Screenshot of the condition statement configuration in the multistage viewer, showing how to add and configure conditions for approval routing.](media/flows-advanced-approvals/add-conditional-statement.png)
+
+Note
+
+On the left side of the condition statement, you can only use an input. You can select from existing inputs or create new ones.
+
+1. Configure where the approval goes based on whether the condition is met:
+
+If the condition is met, you can continue to the next stage, approve or reject, or route to another stage.
+
+If the condition isn't met, you can continue to the next stage, approve or reject, or route to another stage.
+
+In this simple example, if the expense amount is greater than $5,000, the request continues to manager approval. If the amount is under $5,000 and the AI stage approves it, the request can bypass manager approval and automatically end as approved.
+
+## Mapping variables from your flow to inputs in the approval
+
+If you created inputs inside the approval, you need to map variables from your flow to those inputs. When you save and close the approval dialog, fields to perform these mappings appear in the action card.
+
+![Screenshot of action card showing mapping flow inputs to variables.](media/flows-advanced-approvals/map-flow-inputs-to-variables.png)
+
+Select the fields, and then select the items from preceding actions in the flow that you want to use in the approval at run time.
+
+### Document format requirements for approvals files
+
+Documents used in approvals must be in [base64 format](https://en.wikipedia.org/wiki/Base64). Some connectors return outputs that are already in base 64. If you're using outputs from connectors that don't, use the string function from Power Fx on the file as shown in the following image:
+
+![Screenshot showing how to apply the string function from Power Fx to convert files to base64 format.](media/flows-advanced-approvals/convert-base-64-pfx.png)
+
+## Bringing it all together
+
+Let's look at an example of how this approval process works with manual and AI stages, and conditions. The following image shows a complete approval process with four stages and a condition check.
+
+![Screenshot of a complete approval process diagram with four stages and a condition check. The AI stage instructions are displayed.](media/flows-advanced-approvals/complete-approval-process.png)
+
+1. The approval request reaches the *AI expense screening* stage first when the approval runs.
+
+If approved, the request moves to the condition check.
+
+If rejected, the approval process ends without reaching the condition check.
+
+1. At the condition check:
+
+If the expense amount is greater than 5000, the approval continues to the Manager approval stage.
+
+If the expense amount isn't greater than 5000, the approval ends as approved.
+
+1. For expenses over 5000 that reach the *Manager approval* stage:
+
+If approved, the request moves to the AI budget verification stage for final compliance checks.
+
+If rejected, the approval process ends as rejected.
+
+1. The *AI budget verification* stage performs final budget and compliance validation:
+
+If the AI approves, the request continues to Finance review for processing.
+
+If the AI rejects, the approval process ends as rejected.
+
+1. Finally, the finance professionals in the *Finance review* stage perform their own evaluation based on accounting rules, budget availability, and payment processing requirements:
+
+If approved, the approval process ends as approved and payment is initiated inside the flow.
+
+If rejected, the approval process ends as rejected.
+
+This demonstrates how you can build intelligent approval workflows that combine AI efficiency with human oversight, automatically routing requests based on specific business rules like expense amounts.
+
+Note
+
+In each AI stage, you can configure whether the approval should continue to the next stage even when the AI approves, giving you full control over your workflow routing.
+
+## Responding to approvals
+
+Responding to approvals remains consistent between standard and advanced approvals. Users assigned to approvals can respond through:
+
+- Microsoft Teams approvals app
+- Outlook
+- Power Automate portal
+
+## More on AI stages
+
+### Using AI approvals for sensitive cases
+
+While AI approvals can streamline many business processes, exercise care when implementing them for highly sensitive approvals such as financial transactions, legal decisions, personnel actions, or compliance-critical processes. For these scenarios, ensure that human approval stages are reached in the flow so that humans remain in ultimate control of important decisions. Review these terms for more guidance: https://www.microsoft.com/en-us/business-applications/legal/legal-landing-page/
+
+For more information on responsible use of AI for approvals, see [FAQ for AI approvals](faqs-ai-approvals).
+
+### What happens when the AI stage is unsure of the decision to make
+
+Sometimes, the AI stage might return a response labeled "Analysis failed." This typically occurs when the AI model is unable to determine an appropriate approval decision. Common causes include contradictory or off-topic instructions, or insufficient information provided to support a clear decision.
+
+Here's an example where the AI returned an "Analysis failed" response due to conflicting input.
+
+![Screenshot of an AI stage returning an Analysis failed response due to conflicting approval criteria.](media/flows-advanced-approvals/ai-stage-analysis-failure.png)
+
+In this example, the AI stage is instructed to approve expenses under $500 and reject those over $300. However, the attached expense is $400, which falls within both criteria. As a result, the AI can't confidently determine whether to approve or reject the request.
+
+Important
+
+To avoid the "Analysis failed" response, follow the guidelines in How to write instructions in your AI stage for better results.
+
+### Viewing AI stage decision and rationale in Power Automate
+
+There are two ways to see the decision and rationale of the AI stage after it runs:
+
+- Approvals center
+- Prompt builder activity screen
+
+#### View in approvals center
+
+If you're an approver in a completed multistage approval, you should see the decision and rationale of the AI stages in Power Automate.
+
+1. Sign in to make.powerautomate.com.
+2. From the environment picker, select the environment that the approval was run from.
+3. From the left navigation pane, select **Approvals**.
+4. In the **History** tab, select the approval that was completed and that includes the AI stage.
+5. View the approval decision and rationale from the preceding AI stages in the right pane that opens.
+
+#### View in prompt builder activity screen
+
+1. Sign in to make.powerautomate.com.
+2. From the environment picker, select the environment that the approval was run from.
+3. From the left navigation pane, select **prompt builder activity**. If you don't see that option, select the three dots (**…**) &gt; **Discover all**.
+4. Under the monitor header in the **Discover** screen, select **prompt builder activity**. You can pin this screen to your navigation for easier access in the future.
+
+![Screenshot of the prompt builder activity screen showing a list of AI prompt runs including those from AI stages.](media/flows-advanced-approvals/power-auto-discover-ai-builder.png)
+
+In this screen, you can see all the runs of your AI prompts, including the runs from the AI stages.
+
+![Screenshot of the prompt builder activity screen showing details of AI stage runs, including inputs and outputs.](media/flows-advanced-approvals/ai-builder-activities.png)
+
+1. Select the **Processed time** part of one of the rows to see the decision and rationale of that run.
+
+![Screenshot of the prompt builder activity details showing the input and output for a specific AI stage run.](media/flows-advanced-approvals/ai-builder-activity-specific-run.png)
+
+Here you see the **Input**, which is the piece of text, document, or image that was given in the instruction, and the **Output**, which contains the decision and rationale of the AI stage in JSON format.
+
+![Screenshot of the prompt builder activity output section, displaying the decision and rationale in JSON format for an AI stage run.](media/flows-advanced-approvals/ai-builder-activity-input-output-details.png)
+
+### How to write instructions in your AI stage for better results
+
+Approvals are a critical component of business processes, so it's essential that your instructions are clearly written and consistently yield accurate results. Follow these best practices to ensure your AI approval stages deliver reliable and consistent decisions.
+
+1. **Keep instructions focused on the business process:** Ensure your approval instructions relate to legitimate business process approvals such as expense approvals, purchase order approvals, contract reviews, and similar processes.
+2. **Use more powerful models for complex tasks**: Because accurate approval decisions are critical to your business, use the most capable AI models available whenever possible. For example, prefer GPT-o3 over GPT-4.1 for improved reasoning and consistency.
+3. **Focus on either reasons to reject or reasons to approve:** Focus on either approval criteria or rejection criteria, and avoid both.
+
+**Good:** "Reject if the expense amount exceeds $500 or if no receipt is attached"
+
+**Avoid:** "Approve if under $500 but reject if over $500 unless it's travel expenses"
+
+1. **Reference your inputs specifically**: When using uploaded inputs, documents, or data, reference them by name and specify exactly where the AI should look for information.
+
+**Good:** "Check the 'Budget\_Report.pdf' file and approve if the Q3 revenue exceeds $100,000."
+
+**Avoid:** "Check the budget file for revenue numbers."
+
+1. **Be specific and measurable**: Avoid subjective terms that can be interpreted differently.
+
+**Good:** "Approve if delivery date is within five business days of request date"
+
+**Avoid:** "Approve if the timeline is reasonable"
+
+1. **Ensure file quality:** Verify that inputs such as images and documents are clear, unprotected, and readable.
+2. **Test with realistic data**: To validate that your instructions work as expected, use representative examples that mirror your actual approval scenarios.
+3. **Define edge cases and fallback behavior**: Specify what should happen when the AI encounters unclear, incomplete, or unexpected information.
+4. **Set clear thresholds and ranges**: Avoid ambiguous boundaries by defining exact cutoff points.
+
+**Good:** "Approve if satisfaction score is 4.0 or higher on a 5-point scale"
+
+**Avoid:** "Approve high satisfaction scores"
+
+1. **Use structured formats for complex criteria**: For multistep evaluations, break down your logic into numbered steps or decision trees.
+
+> 
+> Reject the expense report if ANY of the following conditions are true:
+> 
+> - Amount in the "Total" field exceeds $500.00
+> - No receipt image file is uploaded
+> - Expense date is more than 60 days before the date due date found in the expense guidelines
+> - Manager signature field in the expense form is blank
+> - Employee ID field is empty or doesn't match format XXX-XXXX (three numbers, dash, four numbers)
+> 
+
+1. **Include relevant organizational context:** Reference specific company policies, compliance requirements, or business rules that the AI should enforce.
+2. **Avoid time-sensitive references:** Don't use relative dates or time references that become outdated.
+
+**Good:** Approve if submission date is within 30 days of expense date
+
+**Avoid:** "Approve if submitted this month"
+
+1. **Use consistent terminology:** Stick to the same terms throughout your instructions.
+
+## Known limitations
+
+The following are known limitations:
+
+- Only base64-encoded file contents in file inputs for AI stages are supported.
+- If a user in a different environment from which an approval was sent responds to the approval, the approval might fail. To prevent the failure, identify the user you want to send the approval to, go to the Power Platform admin center, and add the user to that environment.
+- You can't assign the same approver to different stages.
+- File attachments aren't currently supported.
+- Application lifecycle management (ALM) isn't currently supported for advanced approvals, meaning that if you import a flow with an advanced approval, you need to recreate the multistage approval in the flow.
+- Sharing isn't currently supported, meaning that if you share a flow that has the Human review connector, the recipient needs to recreate the multistage approval in the flow.

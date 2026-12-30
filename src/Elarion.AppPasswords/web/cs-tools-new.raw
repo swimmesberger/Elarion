@@ -1,0 +1,82 @@
+---
+title: Add a tool to an agent (Microsoft Copilot) - Microsoft Copilot Studio | Microsoft Learn
+description: Add a tool to an agent powered by the Microsoft Copilot harness in Microsoft Copilot Studio to let your agent perform actions and connect to external services.
+canonicalUrl: https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/add-tools-custom-agent
+updated_at: 2026-12-22T19:04:00.0000000Z
+platformId: 98c05b27-3ef7-308c-29d6-b63b54512d2a
+---
+
+# Add a tool to an agent (Microsoft Copilot) - Microsoft Copilot Studio
+
+You can add tools to your agent from the **Build** tab. Tools let your agent perform actions, connect to external services, and retrieve real-time data during conversations.
+
+Note
+
+The harness used to build this agent uses usage-based billing. Using, building, testing, and evaluating agents might consume Copilot Credits. Learn more in [Overview of usage-based billing](billing-credit-overview).
+
+## Prerequisites
+
+- An agent powered by the Microsoft Copilot harness. Learn more in [Create an agent](authoring-first-bot).
+
+## Add an existing tool from the Build tab
+
+1. Sign in to [Copilot Studio](https://copilotstudio.com/) and open your agent.
+2. Select the **Build** tab.
+3. In the components panel, select **Plugins**.
+4. In the **Plugins** dialog, browse or search for the tool you want to add. Use the **All**, **Connectors**, **Workflows**, or **Skills** tabs to filter by plugin type.
+5. Select the tool you want to view its details, including a description and the actions it provides.
+
+    Note
+
+    If your organization blocked a tool due to data policies, you can't select it.
+6. Select **Add** to add the tool to your agent.
+
+## Tools blocked by your organization's policies
+
+Your organization can use governance policies to restrict which tools and connectors are available in Copilot Studio.
+
+When a data policy blocks a tool, the tool appears unavailable in the **Plugins** dialog and you can't select it. Hover over the cross ![](media/tools/cross-icon.png) icon next to the unavailable tool to see why the tool isn't available. In some environments, an info icon appears instead. Select the icon to see a message.
+
+The message explains that your organization's data policy blocks the tool, so the tool can't be used, even by an agent, and publishing or running an agent that uses it can fail. If you need access to a blocked tool, contact your administrator.
+
+Learn more in [Configure data policies for agents](../admin-data-loss-prevention).
+
+## Configure a tool after adding it
+
+After adding a tool, you might need to:
+
+- **Authenticate**: Some tools require you to sign in or provide credentials before you can use them. Follow the authentication prompts when they appear. When a tool signs in with each user's own account, users set up their connection the first time the agent needs it. Learn more in [Set up your connections when an agent asks](end-user-connections).
+- **Select actions**: For connectors that provide multiple actions, you can select which specific actions to make available to your agent.
+- **Review the description**: Make sure the tool's description accurately reflects what it does. The agent's orchestration runtime uses the description to determine when to invoke the tool.
+
+## Add a new custom tool
+
+If the tool you need isn't listed in the **Plugins** dialog, you can add it as a custom tool. Agents powered by the Microsoft Copilot harness support the following custom tools:
+
+- [MCP tools](tools-add-mcp-server) from an existing Model Context Protocol (MCP) server. Use MCP tools to connect to custom services, databases, or APIs that expose capabilities as tools through the MCP standard.
+- [Workflows](tools-add-workflow) that you create in Copilot Studio's flow designer. Use workflows to define multi-step processes that your agent can run on demand.
+
+To start, select **Add new** in the **Plugins** dialog, and then select **Skills**, **Model Context Protocol (MCP)** or **Workflow**.
+
+## Files your agent creates
+
+Some tools produce files as their output—for example, a generated report, spreadsheet, or image. Each file is capped at 10 MB, and files that exceed the cap aren't returned to the user. Learn more in [Files the agent creates (Microsoft Copilot) (preview)](created-files-overview).
+
+## Tips for effective tool descriptions
+
+Tip
+
+The tool name and description are important for accurate tool invocation. The enhanced orchestration runtime uses them to decide when to invoke a tool, so:
+
+- Use clear, specific names that describe the tool (for example, "Create support ticket" rather than "Ticket tool").
+- Write descriptions that explain when to use the tool and what it returns.
+- Avoid vague or overlapping descriptions between tools.
+
+## Related information
+
+- [Tools overview for agents](tools-overview)
+- [Available tools for agents (Microsoft Copilot)](tools-available)
+- [Manage and delete tools in an agent (Microsoft Copilot)](tools-manage)
+- [Files the agent creates (Microsoft Copilot) (preview)](created-files-overview)
+- [Add a tool to an agent (Customer Conversation)](add-tools-custom-agent-customer-conversation)
+- [About agents powered by the Microsoft Copilot harness](overview)
