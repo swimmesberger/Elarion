@@ -416,6 +416,41 @@ package; the store, journal and request limits are `WebDav`'s.
 
 See [CardDAV](/docs/capabilities/carddav#configuration).
 
+## Agents
+
+One key is read by `Elarion.Agents` itself. A changed value applies without a restart:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Agents:IndependentAgents:Enabled` | `true` | `false` keeps every [independent agent](/docs/capabilities/independent-agents#stop-it) off, whatever the database says: none gets a task, and what waits ends as cancelled. Set it on a test system with a copy of the production database. |
+
+The model endpoint and a remote MCP server are read from the section the host names, with `endpoint.Bind(section)` and `server.Bind(section)`. The
+pages use `Agents:ModelEndpoint`:
+
+| Key | Meaning |
+| --- | --- |
+| `Agents:ModelEndpoint:BaseUrl` | The [URL of the endpoint](/docs/capabilities/agents#which-api-the-endpoint-speaks). A host with agents and without it does not start. |
+| `Agents:ModelEndpoint:ApiKey` | Its key. Keep it in a secret store. |
+| `Agents:ModelEndpoint:Headers:{name}` | A header of every request to it. |
+
+For an MCP server the section has `Url` and `Headers:{name}`.
+
+The rest is set in code, on `agents.Options` in `UseAgents`:
+
+| Option | Default |
+| --- | --- |
+| `DefaultModel` | `auto` |
+| `Models` | empty: the limits of a model by its name, `ContextTokens` and `MaxOutputTokens` |
+| `ModelListCacheDuration` | 1 minute |
+| `InterruptTimeout` | 10 minutes |
+| `MaxTurnsPerUser` | `5` |
+| `BasePrompt` | `AgentPrompt.DefaultBaseText` |
+| `SessionDirectory` | `agent-sessions`, for a host without a PostgreSQL database |
+
+How many tasks of independent agents run at once is set on the [queue](#queues) `agents`. See [Agents](/docs/capabilities/agents), with the options
+of the [agent runtime](/docs/capabilities/agents#the-agent-runtime), and [Independent agents](/docs/capabilities/independent-agents), with their
+[limits](/docs/capabilities/independent-agents#what-it-may-use).
+
 ## App passwords
 
 `AppPasswordOptions` (package `Elarion.AppPasswords`) are read from the `AppPasswords` section

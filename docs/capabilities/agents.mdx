@@ -145,11 +145,38 @@ A model's limits (its context window and its largest answer) come from the first
 3. the agent runtime's own defaults.
 
 Supply the limits whenever they are known: for a model the runtime does not know, which `auto` always is, the
-runtime falls back to small defaults of its own (an 8,192-token answer).
+runtime falls back to small defaults of its own (an 8,192-token answer):
+
+```csharp
+agents.Options.DefaultModel = "large";
+agents.Options.Models["large"] = new AgentModelLimits { ContextTokens = 200_000, MaxOutputTokens = 32_000 };
+```
 
 `agents.models.list` lists the endpoint's models with these limits. A model the endpoint marks `"supports_tools":
 false` cannot use the application's operations: it is not listed, and opening a session with an agent on it is
 refused (`agents.model_without_tools`). A model without the member is offered.
+
+### Which API the endpoint speaks
+
+`Elarion.Agents.Copilot` speaks **Anthropic's Messages API** unless you say otherwise. For an endpoint with an OpenAI-compatible API, set it in code:
+
+```csharp
+.UseCopilotAgentRuntime(runtime => runtime.EndpointType = "openai")
+```
+
+| `EndpointType` | API | `BaseUrl` |
+| --- | --- | --- |
+| `anthropic`, the default | Messages | Without `v1`: `https://models.example.com/`. One with a path ends with a slash: `https://example.com/gateway/`. |
+| `openai` | Chat Completions | With `v1` and without a slash at the end: `https://models.example.com/v1`. |
+
+**A wrong slash does not stop the host.** Elarion looks for the model list beside the last segment of a `BaseUrl` that has no slash at the
+end. So `https://example.com/gateway` asks `https://example.com/v1/models`. When the list cannot be read, the log has the warning *The model
+endpoint's model list could not be read*, `agents.models.list` answers only the models of `AgentsOptions.Models`, and turns run without the
+endpoint's limits.
+
+The request for the list carries `ApiKey` as `x-api-key`. For an endpoint that takes no such header there, set the limits yourself.
+
+### The system prompt
 
 The runtime's system prompt is replaced by Elarion's base text and the agent's instructions. The base text tells the
 model that it acts for the signed-in user, that its tools run with that user's rights, that a failed call answers
@@ -292,12 +319,54 @@ still inside its tool calls. `AgentRuns`, a hosted service, owns parked turns.
 | --- | --- | --- |
 | `Connection` | `Spawned` | A child process over standard input and output. `InProcess` loads the runtime's library into the host; `Tcp` connects to a runtime started elsewhere (`TcpHost`, `TcpPort`, `TcpConnectionToken`). |
 | `RuntimePath` | The runtime in the output, or `COPILOT_CLI_PATH` | The runtime to spawn. |
+| `EndpointType` | `anthropic` | [Which API](#which-api-the-endpoint-speaks) the model endpoint speaks: `anthropic` or `openai`. |
 | `BaseDirectory` | `agent-runtime` | The runtime's own directory, under the content root; its home is there, never the host user's. |
 | `Environment` | empty | Variables for the child. It gets `PATH`, the proxy variables and these, nothing else of the host's environment. |
 | `HealthCheckInterval` | 5 s | How often a runtime with open turns is asked whether it still answers. |
 
 Elarion supervises the runtime. When it stops answering, or its process ends, every open turn ends with
 `RUN_ERROR` (`agent.runtime_lost`), a parked one is closed with that code, and the next turn starts a new runtime that resumes the session from the store.
+
+### A runtime of your own
+
+Another model loop, or a script in a test, is an `IAgentRuntime` that the host registers. It then takes the place of the one of
+`Elarion.Agents.Copilot`:
+
+```csharp
+public sealed class ScriptedRuntime : IAgentRuntime {
+    public Func<AgentTurn, CancellationToken, Task<string>> Script { get; set; } = static (_, _) => Task.FromResult("Nothing to do.");
+
+    public async Task RunTurnAsync(AgentTurn turn, CancellationToken ct) {
+        var answer = await Script(turn, ct);
+        turn.Emit(new AgentUsage { Model = "script", InputTokens = 0, OutputTokens = 0 });
+        turn.Emit(new AgentTurnEnded { Text = answer });
+    }
+
+    public ValueTask ForgetSessionAsync(string sessionId, CancellationToken ct) => ValueTask.CompletedTask;
+}
+```
+
+```csharp
+builder.Services.AddSingleton<IAgentRuntime, ScriptedRuntime>();
+```
+
+`RunTurnAsync` runs one turn, and the `AgentTurn` holds what it needs: the `SystemPrompt`, the `Message`, the `Tools` with their JSON
+schemas, the `Model`, the `Endpoint`, the `McpServers` and the `Skills`. What a runtime has to do:
+
+- **Call an operation with `turn.CallToolAsync` only.** It applies the approvals and the access mode, runs the operation with the rights of the
+  user or of the independent agent, records the call, and answers the text the model reads. It returns once the user has decided.
+- **Ask before a tool of a remote MCP server** with `turn.ApproveMcpCallAsync`, and run the tool only when the answer is `Approved`. Ask the
+  user a question with `turn.AskAsync`.
+- **Emit what happens:** `AgentToolCallsRequested` with the ids of all tool calls of a model message before the first of them runs,
+  `AgentTextDelta` for text as it arrives, and `AgentUsage` for each model request. The limit of tokens of an
+  [independent agent](/docs/capabilities/independent-agents#what-it-may-use) counts what `AgentUsage` says, so a runtime that emits none has no
+  such limit.
+- **End the turn once,** with `AgentTurnEnded` or with `AgentTurnFailed` and a stable code. What is emitted after it is dropped.
+- **Stop when the token is cancelled:** the client left, an interrupt expired, a limit was reached, or the host stops.
+- **Keep a session's state in `IAgentSessionStore`,** so that another node or a new process can go on with it. `ForgetSessionAsync` closes a
+  session that is about to be deleted.
+
+One instance serves every session of the host, and turns of different sessions run at once.
 
 ### Shipping the runtime
 
