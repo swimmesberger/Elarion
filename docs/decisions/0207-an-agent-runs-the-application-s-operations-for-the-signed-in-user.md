@@ -42,7 +42,9 @@ takes them as given. Ten choices followed from them.
    the runtime's tool-call id seeds `[Idempotent]` operations, and the telemetry system name, so agent calls are not
    counted as MCP. A transport-neutral name for the two types is a follow-up. (Amended by
    [ADR-0208](0208-a-tool-s-input-schema-is-built-from-the-request-s-serializer-metadata.md): the schema is built from
-   the request's JSON metadata, so the agent packages are AOT-compatible; the generator emits no schema text.)
+   the request's JSON metadata, so the agent packages are AOT-compatible; the generator emits no schema text.) An agent's
+   schema leaves out the member for the answers to a decision (decision 8). MCP's keeps it, because an MCP client's caller
+   may answer.
 3. **The application redistributes the runtime.** `Elarion.Agents.Copilot` depends on the SDK, whose build downloads
    the runtime (a proprietary bundle under the GitHub Copilot CLI License, 427 to 437 MB per RID in the output) from
    GitHub at build time. The package puts the bundle's `LICENSE.md`, which the SDK's own targets leave out, back next
@@ -64,7 +66,10 @@ takes them as given. Ten choices followed from them.
 8. **Approvals are decided in Elarion, by a replaceable policy.** The runtime's own permission step is skipped for the
    application's operations; the tool function asks `IAgentApprovalPolicy`. The default: a query runs without asking;
    a command asks; a previewable command runs as a preview first and the approval carries the outcome, the commit then
-   sends its fingerprint; a `[RequiresDecision]` failure is answered by the person, never by the model. An approval
+   sends its fingerprint; a `[RequiresDecision]` failure is answered by the person, never by the model. An answer in the
+   model's arguments is therefore dropped before the policy, the person and the operation see the call. The two preview
+   members are not dropped: they only narrow a call, and without them the model's dry run would become a write under a
+   policy that does not ask. A call that asks for the preview itself is answered with it, without an approval. An approval
    stays open until answered, the turn is aborted (pending approvals are dropped), or the timeout (10 minutes) answers
    that no one is available. (ADR-0211: approvals are interrupts, and an expired one cancels the turn.) A remote MCP server's tools ask through the same broker.
 9. **Model limits come from configuration, then from the endpoint.** A limit configured for a model name wins;

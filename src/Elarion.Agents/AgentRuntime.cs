@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Hosting;
 
@@ -229,6 +231,11 @@ public sealed class AgentTurnHost(
             ToolCallId = toolCallId, Tool = tool.Name, Operation = tool.Operation, Arguments = arguments.Clone()
         });
 
+        // A decision is the user's (ADR-0207 decision 8): an answer the model sends is dropped before the policy, the user
+        // and the operation see the call. Only InvokeDecidingAsync adds answers.
+        if (tool.DecisionsMember is { } decisionsMember)
+            arguments = WithMember(arguments, decisionsMember, null);
+
         var call = new AgentCall { SessionId = turn.Session.Id, ToolCallId = toolCallId, Agent = turn.Agent.Name };
         var mode = policy.Decide(new AgentApprovalRequest {
             Agent = turn.Agent, User = turn.User, ToolName = tool.Name, Arguments = arguments, Tool = tool
@@ -243,17 +250,20 @@ public sealed class AgentTurnHost(
         var effectiveArguments = arguments;
         if (mode is AgentApprovalMode.Ask or AgentApprovalMode.PreviewFirst) {
             JsonElement? preview = null;
-            if (mode is AgentApprovalMode.PreviewFirst && tool.IsPreviewable) {
-                var previewReply = await InvokeDecidingAsync(turn, tool, WithMember(arguments, "preview", true),
+            if (mode is AgentApprovalMode.PreviewFirst && tool.PreviewMembers is { } members) {
+                var previewReply = await InvokeDecidingAsync(turn, tool, WithMember(arguments, members.Preview, true),
                     call with { ToolCallId = toolCallId + ":preview" }, decisions, ct).ConfigureAwait(false);
-                if (!previewReply.Succeeded)
+                // A model that asked for the preview itself has its answer; approving that call would write nothing. Both
+                // preview members stay the model's to send, because they only narrow a call: dropping them would turn its
+                // dry run into a write. Its fingerprint gives way to that of the preview the user sees.
+                if (!previewReply.Succeeded || AsksForPreview(arguments, members.Preview))
                     return Finish(turn, toolCallId, previewReply);
 
                 preview = previewReply.Data;
                 if (preview is { ValueKind: JsonValueKind.Object } outcome &&
-                    TryGetMember(outcome, "previewFingerprint", out var fingerprint) &&
+                    TryGetMember(outcome, members.OutcomeFingerprint, out var fingerprint) &&
                     fingerprint.ValueKind is JsonValueKind.String)
-                    effectiveArguments = WithMember(arguments, "previewFingerprint", fingerprint.GetString()!);
+                    effectiveArguments = WithMember(arguments, members.Fingerprint, fingerprint.GetString()!);
             }
 
             var answer = await AskApprovalAsync(turn, tool.Name, tool.Operation, arguments, preview, toolCallId, ct)
@@ -265,7 +275,7 @@ public sealed class AgentTurnHost(
         }
 
         if (decisions.Count > 0)
-            effectiveArguments = WithMember(effectiveArguments, "decisions", decisions.DeepClone());
+            effectiveArguments = WithMember(effectiveArguments, tool.DecisionsMember!, decisions.DeepClone());
         var reply = await InvokeDecidingAsync(turn, tool, effectiveArguments, call, decisions, ct).ConfigureAwait(false);
         return Finish(turn, toolCallId, reply);
     }
@@ -363,8 +373,8 @@ public sealed class AgentTurnHost(
                 return NoWriteAccessReply();
 
             foreach (var decided in DecisionAnswers(code, answer.Payload!.Value))
-                decisions.Add(decided);
-            arguments = WithMember(arguments, "decisions", decisions.DeepClone());
+                decisions.Add(catalog.ToJson(decided));
+            arguments = WithMember(arguments, tool.DecisionsMember!, decisions.DeepClone());
             reply = await invoker.InvokeAsync(tool, arguments, turn.User,
                 call with { ToolCallId = $"{call.ToolCallId}:decided:{round}" }, ct).ConfigureAwait(false);
         }
@@ -373,14 +383,13 @@ public sealed class AgentTurnHost(
     }
 
     // The payload the run checked: {option} for the whole request, {answers:[{item, option}]} per item.
-    private static IEnumerable<JsonNode> DecisionAnswers(string code, JsonElement payload) {
+    private static IEnumerable<DecisionAnswer> DecisionAnswers(string code, JsonElement payload) {
         if (payload.TryGetProperty("option", out var option))
-            yield return new JsonObject { ["code"] = code, ["option"] = option.GetString() };
+            yield return new DecisionAnswer { Code = code, Option = option.GetString()! };
         if (payload.TryGetProperty("answers", out var answers))
             foreach (var answer in answers.EnumerateArray())
-                yield return new JsonObject {
-                    ["code"] = code, ["item"] = answer.GetProperty("item").GetString(),
-                    ["option"] = answer.GetProperty("option").GetString()
+                yield return new DecisionAnswer {
+                    Code = code, Item = answer.GetProperty("item").GetString(), Option = answer.GetProperty("option").GetString()!
                 };
     }
 
@@ -420,15 +429,32 @@ public sealed class AgentTurnHost(
         return false;
     }
 
+    // Any member of that name counts: which one binds when the model wrote several is the serializer's choice.
+    private static bool AsksForPreview(JsonElement arguments, string preview) {
+        return arguments.ValueKind is JsonValueKind.Object && arguments.EnumerateObject().Any(property =>
+            string.Equals(property.Name, preview, StringComparison.OrdinalIgnoreCase) &&
+            property.Value.ValueKind is JsonValueKind.True);
+    }
+
+    // The arguments with that member, or without it when the value is null. Every member of the name goes, whatever its
+    // casing and however often the model wrote it; a JsonObject would throw on a name written twice.
     private static JsonElement WithMember(JsonElement arguments, string name, JsonNode? value) {
-        var node = arguments.ValueKind is JsonValueKind.Object
-            ? JsonNode.Parse(arguments.GetRawText())!.AsObject()
-            : new JsonObject();
-        foreach (var existing in node.Select(static pair => pair.Key).ToArray())
-            if (string.Equals(existing, name, StringComparison.OrdinalIgnoreCase))
-                node.Remove(existing);
-        node[name] = value;
-        using var document = JsonDocument.Parse(node.ToJsonString());
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer)) {
+            writer.WriteStartObject();
+            if (arguments.ValueKind is JsonValueKind.Object)
+                foreach (var property in arguments.EnumerateObject())
+                    if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                        property.WriteTo(writer);
+            if (value is not null) {
+                writer.WritePropertyName(name);
+                value.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
     }
 }
