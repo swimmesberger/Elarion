@@ -30,7 +30,7 @@ export function TrailPage({address, onAddress}: {
   // The page the list has read, for the time it looked at.
   const {data: result} = useQuery<TrailPageResult>({queryKey: [list.method, list.params], queryFn: skipToken})
   const mayGet = useCanCall(client, "auditTrail.get").allowed
-  // Without a tenant and the permission for all of them nothing here answers, whatever the filter.
+  // In no tenant, where each has a store of its own, nothing here answers, whatever the filter.
   const refusal = refusalText(list.error)
 
   const columns = defineColumns<TrailItem>((c) => [

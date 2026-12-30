@@ -14,6 +14,7 @@
     <ProjectReference Include="../../src/Elarion.Auditing/Elarion.Auditing.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Tenancy/Elarion.Tenancy.csproj"/>
     <ProjectReference Include="../../src/Elarion.Workflows/Elarion.Workflows.csproj"/>
   </ItemGroup>
 

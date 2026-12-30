@@ -43,7 +43,7 @@ export interface RpcMethods {
   }
     errors: {
       "audit_trail.not_found": { kind: "not_found"; data: undefined }
-      "audit_trail.tenant_required": { kind: "forbidden"; data: undefined }
+      "audit_trail.store_required": { kind: "forbidden"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -93,7 +93,7 @@ export interface RpcMethods {
     errors: {
       "audit_trail.invalid_filter": { kind: "validation"; data: undefined }
       "audit_trail.malformed_cursor": { kind: "validation"; data: undefined }
-      "audit_trail.tenant_required": { kind: "forbidden"; data: undefined }
+      "audit_trail.store_required": { kind: "forbidden"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -439,7 +439,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -473,7 +473,7 @@ export interface RpcMethods {
       "jobs.empty_filter": { kind: "validation"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -502,7 +502,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.dead_message_not_found": { kind: "not_found"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -540,7 +540,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -556,7 +556,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -572,7 +572,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -597,7 +597,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.empty_filter": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -651,7 +651,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.not_found": { kind: "not_found"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -721,7 +721,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -745,7 +745,7 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -770,9 +770,8 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -796,9 +795,8 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -818,7 +816,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -853,7 +851,7 @@ export interface RpcMethods {
       "jobs.empty_filter": { kind: "validation"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.malformed_cursor": { kind: "validation"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -902,10 +900,9 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -931,10 +928,9 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -951,10 +947,9 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
-      "jobs.tenant_required": { kind: "forbidden"; data: undefined }
+      "jobs.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -972,7 +967,7 @@ export interface RpcMethods {
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "mail.not_found": { kind: "not_found"; data: undefined }
-      "mail.tenant_required": { kind: "forbidden"; data: undefined }
+      "mail.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1029,7 +1024,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "mail.not_found": { kind: "not_found"; data: undefined }
-      "mail.tenant_required": { kind: "forbidden"; data: undefined }
+      "mail.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1076,7 +1071,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "mail.malformed_cursor": { kind: "validation"; data: undefined }
-      "mail.tenant_required": { kind: "forbidden"; data: undefined }
+      "mail.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1098,7 +1093,7 @@ export interface RpcMethods {
       "mail.not_undelivered": { kind: "business_rule"; data: undefined }
       "mail.receipt_unknown": { kind: "business_rule"; data: undefined }
       "mail.sent_meanwhile": { kind: "business_rule"; data: undefined }
-      "mail.tenant_required": { kind: "forbidden"; data: undefined }
+      "mail.store_required": { kind: "forbidden"; data: undefined }
       "mail.uncertain": { kind: "business_rule"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
@@ -1118,7 +1113,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "mail.not_found": { kind: "not_found"; data: undefined }
       "mail.not_uncertain": { kind: "business_rule"; data: undefined }
-      "mail.tenant_required": { kind: "forbidden"; data: undefined }
+      "mail.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1227,7 +1222,7 @@ export interface RpcMethods {
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
       "settings.application_wide": { kind: "forbidden"; data: undefined }
-      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "settings.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1300,7 +1295,7 @@ export interface RpcMethods {
       "settings.pinned": { kind: "business_rule"; data: {
         key: string
       } }
-      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "settings.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1375,7 +1370,7 @@ export interface RpcMethods {
       "settings.pinned": { kind: "business_rule"; data: {
         key: string
       } }
-      "settings.tenant_required": { kind: "forbidden"; data: undefined }
+      "settings.store_required": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -1542,7 +1537,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.delivery_not_found": { kind: "not_found"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.deliveries.list": {
@@ -1586,7 +1581,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.malformed_cursor": { kind: "validation"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.deliveries.replay": {
@@ -1624,7 +1619,7 @@ export interface RpcMethods {
       "webhooks.endpoint_off": { kind: "business_rule"; data: undefined }
       "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
       "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.create": {
@@ -1659,7 +1654,7 @@ export interface RpcMethods {
       "webhooks.invalid_description": { kind: "validation"; data: undefined }
       "webhooks.invalid_event_type": { kind: "validation"; data: undefined }
       "webhooks.invalid_url": { kind: "validation"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
       "webhooks.too_many_endpoints": { kind: "business_rule"; data: undefined }
     }
   }
@@ -1675,7 +1670,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.disable": {
@@ -1704,7 +1699,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.enable": {
@@ -1736,7 +1731,7 @@ export interface RpcMethods {
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
       "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
       "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.get": {
@@ -1762,7 +1757,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.list": {
@@ -1796,7 +1791,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.malformed_cursor": { kind: "validation"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.replay": {
@@ -1818,7 +1813,7 @@ export interface RpcMethods {
       "webhooks.endpoint_off": { kind: "business_rule"; data: undefined }
       "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
       "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.rotateSecret": {
@@ -1853,7 +1848,7 @@ export interface RpcMethods {
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
       "webhooks.event_type_forbidden": { kind: "forbidden"; data: undefined }
       "webhooks.event_type_gone": { kind: "business_rule"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.test": {
@@ -1870,7 +1865,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "webhooks.endpoint_not_found": { kind: "not_found"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.endpoints.update": {
@@ -1905,7 +1900,7 @@ export interface RpcMethods {
       "webhooks.invalid_description": { kind: "validation"; data: undefined }
       "webhooks.invalid_event_type": { kind: "validation"; data: undefined }
       "webhooks.invalid_url": { kind: "validation"; data: undefined }
-      "webhooks.tenant_required": { kind: "forbidden"; data: undefined }
+      "webhooks.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "webhooks.eventTypes.list": {
@@ -2024,7 +2019,7 @@ export interface RpcMethods {
       "workflows.run_advancing": { kind: "conflict"; data: undefined }
       "workflows.step_job_open": { kind: "conflict"; data: undefined }
       "workflows.step_undone": { kind: "conflict"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.acceptChangeMany": {
@@ -2059,7 +2054,7 @@ export interface RpcMethods {
       "workflows.empty_filter": { kind: "validation"; data: undefined }
       "workflows.invalid_request": { kind: "validation"; data: undefined }
       "workflows.malformed_cursor": { kind: "validation"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.cancel": {
@@ -2076,7 +2071,7 @@ export interface RpcMethods {
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.cancelMany": {
@@ -2112,7 +2107,7 @@ export interface RpcMethods {
       "workflows.empty_filter": { kind: "validation"; data: undefined }
       "workflows.invalid_request": { kind: "validation"; data: undefined }
       "workflows.malformed_cursor": { kind: "validation"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.get": {
@@ -2124,7 +2119,6 @@ export interface RpcMethods {
       id: string
       workflow: string
       key: string
-      tenantId?: string | null | undefined
       state: "Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled"
       advances: number
       startedAt: string
@@ -2197,7 +2191,7 @@ export interface RpcMethods {
       "forbidden": { kind: "forbidden"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "workflows.not_found": { kind: "not_found"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.list": {
@@ -2222,7 +2216,6 @@ export interface RpcMethods {
       id: string
       workflow: string
       key: string
-      tenantId?: string | null | undefined
       state: "Running" | "Succeeded" | "Failed" | "Cancelled" | "Stalled"
       advances: number
       startedAt: string
@@ -2257,7 +2250,7 @@ export interface RpcMethods {
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "workflows.invalid_request": { kind: "validation"; data: undefined }
       "workflows.malformed_cursor": { kind: "validation"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.retry": {
@@ -2294,7 +2287,7 @@ export interface RpcMethods {
       "workflows.run_advancing": { kind: "conflict"; data: undefined }
       "workflows.step_job_open": { kind: "conflict"; data: undefined }
       "workflows.step_undone": { kind: "conflict"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.retryFrom": {
@@ -2332,7 +2325,7 @@ export interface RpcMethods {
       "workflows.step_job_open": { kind: "conflict"; data: undefined }
       "workflows.step_not_found": { kind: "not_found"; data: undefined }
       "workflows.step_undone": { kind: "conflict"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.retryMany": {
@@ -2367,7 +2360,7 @@ export interface RpcMethods {
       "workflows.empty_filter": { kind: "validation"; data: undefined }
       "workflows.invalid_request": { kind: "validation"; data: undefined }
       "workflows.malformed_cursor": { kind: "validation"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
   "workflows.runs.signal": {
@@ -2391,7 +2384,7 @@ export interface RpcMethods {
       "workflows.not_found": { kind: "not_found"; data: undefined }
       "workflows.signal_not_found": { kind: "not_found"; data: undefined }
       "workflows.signal_unreadable": { kind: "validation"; data: undefined }
-      "workflows.tenant_required": { kind: "forbidden"; data: undefined }
+      "workflows.store_required": { kind: "forbidden"; data: undefined }
     }
   }
 }

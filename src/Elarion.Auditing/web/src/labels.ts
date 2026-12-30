@@ -8,7 +8,7 @@ export const labels = {
   "auditTrail.title": "Audit trail",
   "auditTrail.description": "Who did what, and when. Looking at it leaves an entry too.",
   "auditTrail.none": "–",
-  "auditTrail.tenantRequired": "You are in no tenant. Enter one to see its entries, or ask for the permission to see those of every tenant.",
+  "auditTrail.storeRequired": "Each tenant has a trail of its own. Choose the tenant whose entries you want to see.",
 
   "auditTrail.status.sealed": "Sealed: a later change shows.",
   "auditTrail.status.notSealed": "Not sealed: nothing shows whether an entry was changed.",

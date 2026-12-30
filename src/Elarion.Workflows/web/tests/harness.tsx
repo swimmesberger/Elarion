@@ -59,7 +59,7 @@ export const idOf = (number: number) => `0190f3a2-0000-7000-8000-${String(number
 export function run(overrides: Partial<Run> = {}): Run {
   sequence++
   return {
-    id: idOf(sequence), workflow: "orders.fulfil", key: `2026-${sequence}`, tenantId: null, state: "Running", advances: 1,
+    id: idOf(sequence), workflow: "orders.fulfil", key: `2026-${sequence}`, state: "Running", advances: 1,
     startedAt: "2026-06-01T14:00:00Z", endedAt: null, stalledAt: null, undoIncomplete: false, error: null, trouble: null, waitsFor: null,
     ...overrides,
   }

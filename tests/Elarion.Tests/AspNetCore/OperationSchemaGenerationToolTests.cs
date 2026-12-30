@@ -375,6 +375,7 @@ public sealed class OperationSchemaGenerationToolTests {
     [InlineData("Elarion.Jobs")]
     [InlineData("Elarion.Auditing")]
     [InlineData("Elarion.Settings")]
+    [InlineData("Elarion.Tenancy")]
     [InlineData("Elarion.Workflows")]
     public async Task TheSchemaOfAnOperatorPage_IsTheModules(string package) {
         var root = FindRepositoryRoot();

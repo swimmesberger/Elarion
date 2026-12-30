@@ -105,7 +105,7 @@ describe("the settings page", () => {
 
   it.each([
     ["settings.application_wide", "These settings are those of the whole application, and you are working for one tenant."],
-    ["settings.tenant_required", "Each tenant has settings of its own. Choose the tenant whose settings you want to see."],
+    ["settings.store_required", "Each tenant has settings of its own. Choose the tenant whose settings you want to see."],
   ])("says why it shows nothing for %s", async (code, text) => {
     open("/admin/settings", {fetch: fakeServer([], {"settings.list": () => problem(403, code, "Refused.")}).fetch})
     expect(await screen.findByText(text)).toBeTruthy()

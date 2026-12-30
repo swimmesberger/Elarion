@@ -70,7 +70,7 @@ export function retentionText(labels: Labels, list: WorkflowList | undefined): s
 // The refusals that name a step (`workflows.step_undone`, `workflows.step_job_open`) keep the server's sentence.
 const CODES: Readonly<Record<string, string>> = {
   "workflows.not_found": "workflows.error.notFound",
-  "workflows.tenant_required": "workflows.error.tenantRequired",
+  "workflows.store_required": "workflows.error.storeRequired",
   "workflows.invalid_request": "workflows.error.invalidRequest",
   "workflows.malformed_cursor": "workflows.error.malformedCursor",
   "workflows.empty_filter": "workflows.error.emptyFilter",

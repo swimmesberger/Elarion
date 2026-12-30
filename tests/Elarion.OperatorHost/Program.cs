@@ -1,7 +1,8 @@
 using Elarion;
 using Elarion.OperatorHost;
+using Elarion.Sql.PostgreSql;
 
-[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Jobs", "Settings", "Workflows")]
+[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Jobs", "Settings", "Tenants", "Workflows")]
 
 // The operator modules in one host, for the schemas of the pages their packages carry. After a change to an operation, write
 // them again from the repository root (one --ui-package per page) and commit them:
@@ -12,7 +13,7 @@ using Elarion.OperatorHost;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddElarion(elarion => elarion
-    .UsePostgreSql(builder.Configuration.GetConnectionString("Default") ?? "Host=unused")
+    .UseTenantStores(PostgreSqlTenantStores.On(builder.Configuration.GetConnectionString("Default") ?? "Host=unused;Database=unused"))
     .UseAuthorization(static grants => grants.GrantAll("operator")));
 
 var app = builder.Build();

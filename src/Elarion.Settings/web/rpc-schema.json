@@ -305,7 +305,7 @@
         "settings.application_wide": {
           "kind": "forbidden"
         },
-        "settings.tenant_required": {
+        "settings.store_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -658,7 +658,7 @@
             ]
           }
         },
-        "settings.tenant_required": {
+        "settings.store_required": {
           "kind": "forbidden"
         },
         "unauthorized": {
@@ -1015,7 +1015,7 @@
             ]
           }
         },
-        "settings.tenant_required": {
+        "settings.store_required": {
           "kind": "forbidden"
         },
         "unauthorized": {

@@ -484,7 +484,7 @@
         "workflows.step_undone": {
           "kind": "conflict"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -650,7 +650,7 @@
         "workflows.malformed_cursor": {
           "kind": "validation"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -714,7 +714,7 @@
         "unauthorized": {
           "kind": "unauthorized"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -882,7 +882,7 @@
         "workflows.malformed_cursor": {
           "kind": "validation"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -922,12 +922,6 @@
               },
               "key": {
                 "type": "string"
-              },
-              "tenantId": {
-                "type": [
-                  "string",
-                  "null"
-                ]
               },
               "state": {
                 "enum": [
@@ -1315,7 +1309,7 @@
         "workflows.not_found": {
           "kind": "not_found"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -1445,12 +1439,6 @@
                 },
                 "key": {
                   "type": "string"
-                },
-                "tenantId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
                 },
                 "state": {
                   "enum": [
@@ -1632,7 +1620,7 @@
         "workflows.malformed_cursor": {
           "kind": "validation"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -1781,7 +1769,7 @@
         "workflows.step_undone": {
           "kind": "conflict"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -1934,7 +1922,7 @@
         "workflows.step_undone": {
           "kind": "conflict"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -2100,7 +2088,7 @@
         "workflows.malformed_cursor": {
           "kind": "validation"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -2192,7 +2180,7 @@
         "workflows.signal_unreadable": {
           "kind": "validation"
         },
-        "workflows.tenant_required": {
+        "workflows.store_required": {
           "kind": "forbidden"
         }
       },
@@ -2211,11 +2199,6 @@
       }
     },
     "permissions": [
-      {
-        "permission": "workflows.allTenants",
-        "resource": "workflows",
-        "verb": "allTenants"
-      },
       {
         "permission": "workflows.list",
         "resource": "workflows",
@@ -2273,16 +2256,6 @@
       }
     ],
     "permissionSets": [
-      {
-        "id": "workflows:allTenants",
-        "module": "Workflows",
-        "name": "allTenants",
-        "label": "Reach the workflow runs of every tenant",
-        "description": "For people who work for the whole application and not in a tenant, beside one of the other sets, which say whether they look or also change. Never for a role that people of a tenant have.",
-        "permissions": [
-          "workflows.allTenants"
-        ]
-      },
       {
         "id": "workflows:operate",
         "module": "Workflows",

@@ -60,7 +60,7 @@ function Workflows({list, mayListRuns}: { readonly list: WorkflowList; readonly 
   const counted = workflows.some(({runs}) => has(runs))
   return (
     <div className="flex flex-col gap-4">
-      {counted ? <NoRuns workflows={workflows} mayListRuns={mayListRuns}/> : <p className="text-sm text-muted-foreground">{labels.t("workflows.perTenant")}</p>}
+      {counted ? <NoRuns workflows={workflows} mayListRuns={mayListRuns}/> : <p className="text-sm text-muted-foreground">{labels.t("workflows.inStore")}</p>}
       <div className="rounded-lg border">
         <Table aria-label={labels.t("workflows.title")}>
           <TableHeader>

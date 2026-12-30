@@ -1,8 +1,10 @@
+using System.Text.Json.Serialization;
 using Elarion.Migrations;
 
 namespace Elarion.Sql.Tenancy;
 
 /// <summary>Where a tenant is in its life, as the tenant catalog records it (ADR-0160).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TenantState>))]
 public enum TenantState {
     /// <summary>
     /// The tenant's row exists and its store is being made: created, migrated, given its required data. Not served.

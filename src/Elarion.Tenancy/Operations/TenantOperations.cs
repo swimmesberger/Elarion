@@ -55,7 +55,7 @@ internal sealed class ListTenantsHandler(TenantOperator tenants, IServiceProvide
 /// <summary>Creates a tenant.</summary>
 public sealed record CreateTenant : ICommand {
     /// <summary>The new tenant's id. It names the store and is never given out again.</summary>
-    [Description("The new tenant's id: lowercase letters, digits and dashes. It names the store and is never given out again.")]
+    [Description("The new tenant's id: lowercase letters, digits, '-' and '_', at most 40 characters. It names the store and is never given out again.")]
     public required string Id { get; init; }
 
     /// <summary>A name for people.</summary>

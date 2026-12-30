@@ -30,7 +30,6 @@ export function RunsPage({address, onAddress}: {
   const {data: workflows} = useWorkflows()
   const mayListWorkflows = useCanCall(client, "workflows.list").allowed
   const mayGet = useCanCall(client, "workflows.runs.get").allowed
-  const hasTenants = list.page.rows.some(({tenantId}) => has(tenantId))
 
   const columns = defineColumns<Run>((c) => [
     c.custom("key", {
@@ -40,7 +39,6 @@ export function RunsPage({address, onAddress}: {
         : <span className="wrap-anywhere">{run.key}</span>,
     }),
     c.custom("workflow", {label: "workflows.runs.column.workflow", cell: (run) => <span title={run.workflow}>{workflowTitle(labels, run.workflow)}</span>}),
-    ...(hasTenants ? [c.custom("tenantId", {label: "workflows.runs.column.tenant", cell: (run) => run.tenantId ?? labels.t("workflows.none")})] : []),
     c.custom("state", {label: "workflows.runs.column.state", cell: (run) => <RunBadge run={run}/>}),
     c.custom("now", {label: "workflows.runs.column.now", className: "max-w-sm whitespace-normal text-muted-foreground", cell: (run) => <Now run={run}/>}),
     c.relativeTime("startedAt", {label: "workflows.runs.column.startedAt"}),

@@ -54,7 +54,7 @@ export function matches(labels: Labels, setting: Setting, text: string): boolean
 export function refusalText(error: unknown): string | undefined {
   const {code} = classifyError(error)
   if (code === "settings.application_wide") return "settings.applicationWide"
-  return code === "settings.tenant_required" ? "settings.tenantRequired" : undefined
+  return code === "settings.store_required" ? "settings.storeRequired" : undefined
 }
 
 export function has<T>(value: T | null | undefined): value is T {
