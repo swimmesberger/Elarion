@@ -7,6 +7,7 @@ using Elarion.Devices;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
@@ -262,7 +263,7 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();

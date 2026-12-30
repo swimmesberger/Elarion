@@ -477,8 +477,8 @@ the scale tier that means small pools, opened on first use and closed when idle,
 front once tenants reach the hundreds. Past that, the seam is replaced, not tuned.
 
 Built (2026-12-07, [spec 0033](../specs/0033-sql-store-per-tenant.md),
-[ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md)), as the new package `Elarion.Sql.Tenancy` with
-`AddElarionPostgreSqlTenantStores` and `AddElarionSqliteTenantStores`: the catalog with the logins of each tenant,
+[ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md)), as the new package `Elarion.Sql.Tenancy`, now
+`Elarion.Tenancy` ([ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md)): the catalog with the logins of each tenant,
 provisioning that resumes, the plan per store (a stream says which set it belongs to, `MigrationStream.Store`; the
 position recorded per tenant is the highest version per stream, and a node refuses a store behind its plan), the
 session that refuses a scope without an active and current tenant, `ISqlCatalogSession` beside `ISqlSession`, the loop

@@ -283,7 +283,7 @@ public sealed class KeyRingStoreTests(KeyRingFixture fixture) : IClassFixture<Ke
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddElarionPostgreSqlKeyRing(configure: options => options.MasterKey = _masterKey);
         });
         await host.MigrateAsync(Ct);

@@ -549,7 +549,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         services.AddLogging();
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
         services.AddSeveralNodes();
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlClientCommands();

@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -285,7 +286,7 @@ public sealed class JobChangedTenantStoreTests(SqliteMigrationsFixture fixture) 
     public async Task Spec0082_FR042_UnderAStorePerTenant_ATenantsJob_IsPublishedForTheStoresTenantOnly() {
         var publisher = new RecordingPublisher();
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript());
             JobsClientEventExtensions.AddJobsClientEvents(services);

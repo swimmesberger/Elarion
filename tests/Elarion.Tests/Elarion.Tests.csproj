@@ -105,6 +105,7 @@
     <ProjectReference Include="../../src/Elarion.Journals/Elarion.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Journals/Elarion.Messaging.Journals.csproj"/>
     <ProjectReference Include="../../src/Elarion.Queues/Elarion.Queues.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Tenancy/Elarion.Tenancy.csproj"/>
     <ProjectReference Include="../../src/Elarion.ClientCommands/Elarion.ClientCommands.csproj"/>
     <ProjectReference Include="../../src/Elarion.Mail/Elarion.Mail.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebhookReceivers.AspNetCore/Elarion.WebhookReceivers.AspNetCore.csproj"/>

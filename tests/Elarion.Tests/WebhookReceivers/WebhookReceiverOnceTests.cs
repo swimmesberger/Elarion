@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -142,7 +143,7 @@ public sealed class WebhookReceiverTenantTests(ReceiverFixture fixture) : IClass
         protected override async ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             var app = ReceiverTestHost.Build(services => {
                 services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
                 services.AddSingleton<IWebhookSources>(new Accounts(true));
             }, []);
             _host = await ReceiverTestHost.StartAsync(app, database.ConnectionString);

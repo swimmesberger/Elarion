@@ -5,6 +5,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Actors;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Actors.Blocks;
@@ -138,7 +139,7 @@ public sealed class ActorBlocksTests(ActorBlocksFixture fixture) : IClassFixture
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             _provider = TenantHost.Register(services => {
                 services.AddLogging();
-                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
                 services.AddElarionQueues(configure: static options => options.RunWorker = false);
                 services.AddElarionDurableObjects();
                 services.AddKeyedSingleton<IRoleLease>("line", new MutableRoleLease { Role = "line", IsHeld = true });

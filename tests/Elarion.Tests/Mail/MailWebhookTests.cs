@@ -4,6 +4,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Webhooks;
 using Elarion.Mail;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
@@ -347,7 +348,7 @@ public sealed class MailWebhookTests(ReceiverFixture fixture) : IClassFixture<Re
                 Settings = { ["Receipts"] = "Webhook" }
             });
             var app = ReceiverTestHost.Build(services => {
-                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
                 plan.Configure(services);
             }, [], clock: plan.Clock, hasModule: false);
             _host = new MailWebhookHost(await ReceiverTestHost.StartAsync(app, database.ConnectionString), plan.Clock, plan.Service, plan.Log);

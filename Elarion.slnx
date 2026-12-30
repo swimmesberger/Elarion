@@ -70,6 +70,7 @@
     <Project Path="src/Elarion.Schema/Elarion.Schema.csproj"/>
     <Project Path="src/Elarion.Validation/Elarion.Validation.csproj"/>
     <Project Path="src/Elarion.Templates/Elarion.Templates.csproj"/>
+    <Project Path="src/Elarion.Tenancy/Elarion.Tenancy.csproj"/>
     <Project Path="src/Elarion.Testing/Elarion.Testing.csproj"/>
     <Project Path="src/Elarion.Testing.AspNetCore/Elarion.Testing.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>

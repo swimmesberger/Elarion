@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
@@ -580,7 +581,7 @@ public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture f
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();

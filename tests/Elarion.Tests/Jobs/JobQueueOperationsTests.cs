@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -386,7 +387,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     public async Task Spec0082_FR036_UnderAStorePerTenant_ATenantPausesTheQueueInItsStoreOnly_AndNoTenantInTheCatalog() {
         var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
@@ -432,7 +433,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
             ? Result.Failure(AppError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
             : Result.Success()));
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
@@ -469,7 +470,7 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     [Fact]
     public async Task Spec0082_FR037_UnderAStorePerTenant_ATenantPausesTheScheduleOfItsOwnStore_AndNoOtherTenantsSchedule() {
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript(), runWorker: false);
             ScheduleStoreTests.AddScheduled<ScheduledJob>(services, "test.scheduled",

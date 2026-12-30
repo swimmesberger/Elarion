@@ -4,6 +4,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Settings;
 using Elarion.Settings.Sql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Settings;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,7 +69,7 @@ public sealed class TenantSettingsNotificationTests(TenantSettingsNotificationTe
             CancellationToken cancellationToken) {
             var services = TenantHost.Register(s => {
                 s.AddLogging();
-                s.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+                s.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
                 s.AddElarionSqlSettings();
             });
             _provider = services.BuildServiceProvider();

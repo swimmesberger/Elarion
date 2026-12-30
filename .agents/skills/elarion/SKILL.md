@@ -844,7 +844,7 @@ the Vite dev server and proxy the operations to the host.
   `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
 - **Add tenancy only when one instance serves several tenants.** Most applications run an instance per tenant: each
   deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add a
-  tenant column, `AddElarionTenantScoping()` or `UsePostgreSqlTenantStores`
+  tenant column, `AddElarionTenantScoping()` or the package `Elarion.Tenancy`
   ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
@@ -856,7 +856,7 @@ the Vite dev server and proxy the operations to the host.
   `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
   tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
   and connect with a login that is no superuser, to the server itself: a connection pooler such as PgBouncer is refused.
-  A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
+  A store per tenant (`Elarion.Tenancy`: `UseTenantStores(PostgreSqlTenantStores.On(…))`) needs none of this.
 - **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
   request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
   SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",

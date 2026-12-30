@@ -27,14 +27,14 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
     private string Directory => Path.Combine(_root, "tenants");
 
     private ServiceCollection Services(bool newer = false) {
-        var services = TenantHost.Register(s => s.AddElarionSqliteTenantStores(_catalog, Directory), newer);
+        var services = TenantHost.Register(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)), newer);
         services.AddSeedData<SeededContact>();
         return services;
     }
 
     /// <summary>The catalog migrated, and acme and globex provisioned on the older plan (Contacts at version 2).</summary>
     private async Task ProvisionAsync() {
-        await using var host = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory));
+        await using var host = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)));
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
         await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
@@ -48,7 +48,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
 
         exitCode.Should().Be(0, output);
         output.Should().Contain("Tenant 'acme':").And.Contain("[Contacts]").And.NotContain("globex").And.NotContain("Catalog:");
-        await using var host = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory), newer: true);
+        await using var host = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)), newer: true);
         (await host.Catalog.FindAsync("acme", Ct))!.Position.Streams["Contacts"].Should().Be("3");
         (await host.Catalog.FindAsync("globex", Ct))!.Position.Streams["Contacts"].Should().Be("2");
     }
@@ -90,7 +90,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
     [Fact]
     public async Task ResetWithATenantRebuildsThatStoreAndSeedsIt() {
         await ProvisionAsync();
-        await using (var host = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory))) {
+        await using (var host = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)))) {
             await host.AddContactAsync("acme", "wile", Ct);
             await host.AddContactAsync("globex", "wile", Ct);
         }
@@ -98,7 +98,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
         var (exitCode, output) = await RunAsync(Services(), "db", "reset", "--tenant", "acme", "--seed");
 
         exitCode.Should().Be(0, output);
-        await using var after = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory));
+        await using var after = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)));
         (await after.ContactsAsync("acme", Ct)).Should().Equal("owner", "seeded");
         (await after.ContactsAsync("globex", Ct)).Should().Equal("owner", "wile");
     }
@@ -113,7 +113,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
         output.Should().Contain("Dropped every tenant store.");
         File.Exists(Path.Combine(Directory, "acme.db")).Should().BeFalse();
         File.Exists(Path.Combine(Directory, "globex.db")).Should().BeFalse();
-        await using var host = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory));
+        await using var host = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)));
         (await host.Catalog.ListAsync(cancellationToken: Ct)).Should().BeEmpty();
     }
 
@@ -124,7 +124,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
         var (exitCode, output) = await RunAsync(Services(), "db", "seed", "--all-tenants");
 
         exitCode.Should().Be(0, output);
-        await using var host = TenantHost.Create(s => s.AddElarionSqliteTenantStores(_catalog, Directory));
+        await using var host = TenantHost.Create(s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory)));
         (await host.ContactsAsync("acme", Ct)).Should().Equal("owner", "seeded");
         (await host.ContactsAsync("globex", Ct)).Should().Equal("owner", "seeded");
     }
@@ -172,7 +172,7 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
     [Fact]
     public async Task AnInstancePerTenantTakesItsOneTenantAndKeepsTheConfiguredDatabase() {
         var instance = TenantHost.Register(
-            s => s.AddElarionSqliteTenantStores(_catalog, Directory, options => options.Tenant = "acme"));
+            s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory), options => options.Tenant = "acme"));
 
         (await RunAsync(instance, "db", "migrate", "--catalog")).ExitCode.Should().Be(0);
         var migrated = await RunAsync(instance, "db", "migrate", "--tenant", "acme");

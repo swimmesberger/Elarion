@@ -102,7 +102,7 @@ public sealed class TenantScheduleTests(SqliteMigrationsFixture fixture) : IClas
 
     private async Task<TenantHost> StartAsync(JobScript script) {
         var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             ScheduleStoreTests.AddScheduled<ScheduledJob>(services, Name,

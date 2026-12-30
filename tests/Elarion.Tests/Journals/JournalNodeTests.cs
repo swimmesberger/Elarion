@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
@@ -514,7 +515,7 @@ public sealed class JournalTenantStoreTests(SqliteMigrationsFixture sqlite) : IC
         var catalog = sqlite.CreateConnectionString();
         var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_journals_" + Guid.CreateVersion7().ToString("N"));
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(catalog, directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(catalog, directory));
             services.AddLogging();
             JournalSetup.Add(services);
         });
@@ -547,7 +548,7 @@ public sealed class JournalTenantStoreTests(SqliteMigrationsFixture sqlite) : IC
         var catalog = sqlite.CreateConnectionString();
         var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_streams_" + Guid.CreateVersion7().ToString("N"));
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(catalog, directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(catalog, directory));
             services.AddLogging();
             JournalSetup.Add(services);
         });

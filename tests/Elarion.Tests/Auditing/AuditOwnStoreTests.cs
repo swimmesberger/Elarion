@@ -40,7 +40,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddElarionPostgreSqlDevices();
             services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
             DeviceKindsUnderTest.Add(services);
@@ -261,7 +261,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var services = new ServiceCollection();
         services.AddElarionAuditSealing(static seals => seals.SignWith("k", new byte[32]));
         services.AddElarionPostgreSqlAuditing(static options => options.RetainFor = TimeSpan.FromDays(30));
-        services.AddElarionPostgreSqlTenantStores("Host=localhost;Database=none");
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On("Host=localhost;Database=none"));
         CatalogStreams(services).Should().BeEmpty();
 
         services.AddElarionPostgreSqlAuditing();
@@ -286,7 +286,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlAuditing();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
         });
         await host.MigrateAsync(Ct);
         await using var scope = host.Enter(null);

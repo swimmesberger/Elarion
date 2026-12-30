@@ -658,7 +658,7 @@ migrations, and a host can run as one module, whose connections the database the
 ```csharp
 builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)          // or UsePostgreSqlTenantStores(…)
+    .UsePostgreSql(connectionString)          // or UseTenantStores(PostgreSqlTenantStores.On(…))
     .UseModuleRoles());                       // roles => roles.RolePrefix = "shop" to name the roles yourself
 ```
 

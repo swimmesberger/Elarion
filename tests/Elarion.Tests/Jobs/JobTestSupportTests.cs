@@ -12,6 +12,7 @@ using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Migrations;
 using Elarion.Testing.PostgreSql;
@@ -38,7 +39,7 @@ public sealed class SqliteJobTestSupportTests : JobTestSupportScenarios {
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -56,7 +57,7 @@ public sealed class PostgreSqlJobTestSupportTests : JobTestSupportScenarios {
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 

@@ -77,8 +77,8 @@ A host written before the composition entry called `builder.Services.AddElarion(
 | --- | --- | --- |
 | `UsePostgreSql(connectionString, configure, schema, advisoryLockKey)` | `Elarion.Sql.PostgreSql` | The database: a data source and the scoped [SQL session](/docs/capabilities/sql-mapping) that is the unit of work of every request. The stores of referenced packages live in it. |
 | `UseSqlite(connectionString)` | `Elarion.Sql.Sqlite` | The same, on SQLite. |
-| `UsePostgreSqlTenantStores(catalogConnectionString, configure, configurePostgreSql, advisoryLockKey)` | `Elarion.Sql.PostgreSql` | The database is the tenant catalog of [a store per tenant](/docs/capabilities/tenant-stores): the scope's SQL session is its tenant's database, and the catalog session the catalog. The stores of referenced packages live where they belong, a tenant's in its store, the others in the catalog; the handler cache keeps no second level there. |
-| `UseSqliteTenantStores(catalogConnectionString, directory, configure)` | `Elarion.Sql.Sqlite` | The same, on SQLite: a file per tenant in `directory`. |
+| `UseTenantStores(PostgreSqlTenantStores.On(catalogConnectionString, configurePostgreSql, advisoryLockKey), configure)` | `Elarion.Tenancy` with `Elarion.Sql.PostgreSql` | The database is the tenant catalog of [a store per tenant](/docs/capabilities/tenant-stores): the scope's SQL session is its tenant's database, and the catalog session the catalog. The stores of referenced packages live where they belong, a tenant's in its store, the others in the catalog; the handler cache keeps no second level there. |
+| `UseTenantStores(SqliteTenantStores.In(catalogConnectionString, directory), configure)` | `Elarion.Tenancy` with `Elarion.Sql.Sqlite` | The same, on SQLite: a file per tenant in `directory`. |
 | `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
 | `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
 | `UseDbContextProvider((options, connection) => …)` | `Elarion.EntityFrameworkCore` | The EF Core provider of every context registered without one: `UseDbContext<T>()` and the packaged modules' `AddElarionDbContext<T>()` ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider)). Name the database first; a host that composes such a context without it does not start. |
@@ -249,7 +249,7 @@ Three rules hold for every default, and the checks enforce them:
 - **A declared capability is never skipped silently.** A handler that declares one has its provider, or the host does
   not start.
 - **Nothing touches infrastructure before the host starts.** `UsePostgreSql(null)` builds, and so does
-  `UsePostgreSqlTenantStores(null)`, so the [schema export](/docs/capabilities/transports/schema-generation) runs the
+  `UseTenantStores(PostgreSqlTenantStores.On(null))`, so the [schema export](/docs/capabilities/transports/schema-generation) runs the
   host without the connection string and never connects; started for real, such a host refuses to start. The export
   runs the code between `Build()` and `Run()`, so work that needs infrastructure belongs in a hosted service, which
   the export does not start.

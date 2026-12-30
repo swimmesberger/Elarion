@@ -30,7 +30,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
     private async Task<TenantHost> HostAsync() {
         var host = TenantHost.Create(services => {
             services.AddElarionNodeHints();
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         });
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("north", cancellationToken: Ct);

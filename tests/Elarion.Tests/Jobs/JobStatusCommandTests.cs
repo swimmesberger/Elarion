@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -379,7 +380,7 @@ public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fix
     }
 
     private void Register(IServiceCollection services) {
-        services.AddElarionSqliteTenantStores(_catalog, _directory);
+        services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         services.AddLogging();
         JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript { Default = static _ => Task.FromResult(Result.Success()) },
             runWorker: false);

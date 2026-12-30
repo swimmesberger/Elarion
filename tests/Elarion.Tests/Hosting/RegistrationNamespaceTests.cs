@@ -35,8 +35,6 @@ public sealed class RegistrationNamespaceTests {
         ["Elarion.AspNetCore.ElarionHttpResults"] = "result helper",
         // The tenant stores are the SQL tier's tenancy, left to its own change.
         ["Elarion.Sql.Tenancy.TenantStoreServiceCollectionExtensions"] = "SQL-tier tenancy",
-        ["Elarion.Sql.PostgreSql.PostgreSqlTenantStoreServiceCollectionExtensions"] = "SQL-tier tenancy",
-        ["Elarion.Sql.Sqlite.SqliteTenantStoreServiceCollectionExtensions"] = "SQL-tier tenancy",
     };
 
     [Fact]

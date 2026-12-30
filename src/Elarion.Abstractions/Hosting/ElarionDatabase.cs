@@ -2,10 +2,10 @@ namespace Elarion.Abstractions.Hosting;
 
 /// <summary>The kind of database a host names in the composition entry (ADR-0152).</summary>
 public enum ElarionDatabaseKind {
-    /// <summary>PostgreSQL, named with <c>UsePostgreSql</c> or <c>UsePostgreSqlTenantStores</c>.</summary>
+    /// <summary>PostgreSQL, named with <c>UsePostgreSql</c> or <c>UseTenantStores(PostgreSqlTenantStores.On(…))</c>.</summary>
     PostgreSql,
 
-    /// <summary>SQLite, named with <c>UseSqlite</c> or <c>UseSqliteTenantStores</c>.</summary>
+    /// <summary>SQLite, named with <c>UseSqlite</c> or <c>UseTenantStores(SqliteTenantStores.In(…))</c>.</summary>
     Sqlite,
 
     /// <summary>
@@ -32,7 +32,7 @@ public sealed record ElarionDatabase {
 
     /// <summary>
     /// Whether the database is the <b>tenant catalog</b> of a store per tenant (ADR-0160), named with
-    /// <c>UsePostgreSqlTenantStores</c> or <c>UseSqliteTenantStores</c>: the scope's SQL session is then its tenant's
+    /// <c>UseTenantStores</c>: the scope's SQL session is then its tenant's
     /// store, and only the stores that belong to no tenant live in this database. A package default whose store holds
     /// a tenant's data and does not run on the SQL session reads it, so as not to put that data in the catalog.
     /// </summary>

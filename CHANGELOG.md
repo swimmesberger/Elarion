@@ -1588,7 +1588,7 @@ the upgrade. The second step comes before every other: put each context on the s
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
 - **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   `Elarion.EntityFrameworkCore`, `Elarion.Testing`, ADR-0172, ADR-0248, spec 0089).
-  `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
+  `UsePostgreSql(…).UseModuleRoles()` (or after `UseTenantStores`) gives every module with a schema a
   `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
   `PostgreSqlModuleRoleOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants the
@@ -1801,10 +1801,10 @@ the upgrade. The second step comes before every other: put each context on the s
   `NULLS LAST` and orders NULLs alike on PostgreSQL and SQLite; `Reversed()` gives the exact reverse of an order, and
   `SqlOrderTerm` carries `Nulls` and `Reversed()`. A nullable column still cannot be a `SqlSortMap` key. See
   [Sorting by a column a request names](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names).
-- **A store per tenant on the SQL tier** (`Elarion.Sql`, ADR-0160, spec 0033). Each tenant's data lives in a
+- **A store per tenant on the SQL tier** (`Elarion.Tenancy`, ADR-0160, spec 0033). Each tenant's data lives in a
   database (PostgreSQL) or a file (SQLite) of its own inside one instance: register
-  `AddElarionPostgreSqlTenantStores(catalogConnectionString)` or
-  `AddElarionSqliteTenantStores(catalogConnectionString, directory)` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
+  `AddElarionTenantStores(PostgreSqlTenantStores.On(catalogConnectionString))` or
+  `AddElarionTenantStores(SqliteTenantStores.In(catalogConnectionString, directory))` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
   The configured database is the tenant catalog (`ITenantCatalog`: tenants, their state, their store, the tenants a
   login may enter); `ITenantStores` provisions a tenant as one operation that resumes after a failure, and suspends,
   activates, exports (`pg_dump`, `VACUUM INTO`) and erases one; the host's migration plan runs the catalog's steps and
@@ -1814,9 +1814,9 @@ the upgrade. The second step comes before every other: put each context on the s
   active tenant with bounded concurrency and one result each. Pools per tenant are small, opened on first use and
   closed when idle. `TenantStoreOptions.Tenant` runs the same application as an instance for one tenant. See
   [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
-- **A store per tenant in the composition entry** (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, ADR-0152,
-  ADR-0160): `builder.AddElarion(e => e.UsePostgreSqlTenantStores(catalogConnectionString))` and
-  `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
+- **A store per tenant in the composition entry** (`Elarion.Tenancy`, ADR-0152,
+  ADR-0160): `builder.AddElarion(e => e.UseTenantStores(PostgreSqlTenantStores.On(catalogConnectionString)))` and
+  `e.UseTenantStores(SqliteTenantStores.In(catalogConnectionString, directory))` name the tenant catalog as the host's database, so a
   host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
   `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
   the outbox, idempotency keys and the audit trail on the tenant's store; the handler cache's
@@ -2189,6 +2189,19 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A store per tenant is a package of its own** (`Elarion.Tenancy`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`,
+  ADR-0327) **[BREAKING]** for a host with tenant stores on a preview; no release had them. An application without tenants has nothing to do and
+  no longer gets their code. **What to do:** reference `Elarion.Tenancy` and replace the call. Namespaces, the other types, the migration
+  streams and the tables stay, so an existing database has nothing to migrate.
+
+  | Remove | Write instead |
+  |---|---|
+  | `elarion.UsePostgreSqlTenantStores(catalog, configure, configurePostgreSql, advisoryLockKey)` | `elarion.UseTenantStores(PostgreSqlTenantStores.On(catalog, configurePostgreSql, advisoryLockKey), configure)` |
+  | `elarion.UseSqliteTenantStores(catalog, directory, configure)` | `elarion.UseTenantStores(SqliteTenantStores.In(catalog, directory), configure)` |
+  | `services.AddElarionPostgreSqlTenantStores(…)`, `services.AddElarionSqliteTenantStores(…)` | `services.AddElarionTenantStores(…)` with the same source |
+
+  `PostgreSqlTenantStores` is in `Elarion.Sql.PostgreSql` and `SqliteTenantStores` in `Elarion.Sql.Sqlite`. A source of your own derives from
+  `TenantStoreSource`. See [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#1-register-it).
 - **A person in no tenant needs a permission to operate the jobs, workflows, mails and webhooks of all tenants** (`Elarion.Jobs`,
   `Elarion.Workflows`, `Elarion.Mail`, `Elarion.Webhooks`, `Elarion.Abstractions`, `Elarion.ClientEvents`, ADR-0326) **[BREAKING]** in a host
   with tenants. A sign-in that names no tenant, or two, counted as somebody who works for the whole application, so with a role meant for their
@@ -2292,7 +2305,8 @@ the upgrade. The second step comes before every other: put each context on the s
 
   | Remove the reference to | Reference instead |
   |---|---|
-  | `Elarion.Paging`, `Elarion.Migrations`, `Elarion.Sql.Tenancy` | `Elarion.Sql` |
+  | `Elarion.Paging`, `Elarion.Migrations` | `Elarion.Sql` |
+  | `Elarion.Sql.Tenancy` | `Elarion.Tenancy` |
   | `Elarion.Idempotency.PostgreSql`, `Elarion.Authorization.PostgreSql`, `Elarion.Coordination.PostgreSql` | `Elarion.Sql.PostgreSql` |
   | `Elarion.Settings.Sql`, `Elarion.Settings.Configuration` | `Elarion.Settings` |
   | `Elarion.AppPasswords.PostgreSql` | `Elarion.AppPasswords` |

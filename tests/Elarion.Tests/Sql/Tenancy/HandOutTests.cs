@@ -683,7 +683,7 @@ public sealed class PostgreSqlHandOutTests(PostgreSqlMigrationsFixture fixture)
 
     protected override void AddStores(IServiceCollection services, string catalog,
         Action<TenantStoreOptions>? configure = null) {
-        services.AddElarionPostgreSqlTenantStores(catalog, configure);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog), configure);
     }
 }
 
@@ -703,7 +703,7 @@ public sealed class SqliteHandOutTests(SqliteMigrationsFixture fixture)
 
     protected override void AddStores(IServiceCollection services, string catalog,
         Action<TenantStoreOptions>? configure = null) {
-        services.AddElarionSqliteTenantStores(catalog, _directory, configure);
+        services.AddElarionTenantStores(SqliteTenantStores.In(catalog, _directory), configure);
     }
 }
 

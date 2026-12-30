@@ -10,6 +10,7 @@ using Elarion.Migrations;
 using Elarion.Queues;
 using Elarion.Queues.Migrations;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -94,7 +95,7 @@ public sealed class DeviceRegistrationTests {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSqlDevices();
-        services.AddElarionPostgreSqlTenantStores("Host=localhost;Database=none");
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On("Host=localhost;Database=none"));
 
         services.AddElarionQueues();
         services.AddElarionQueues();

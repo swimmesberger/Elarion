@@ -17,9 +17,9 @@ namespace Elarion.Testing.Sql;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Start the host with a store per tenant over the leased database: <c>AddElarionPostgreSqlTenantStores</c> with
-/// <see cref="ElarionTestDatabase.ConnectionString"/>, or <c>AddElarionSqliteTenantStores</c> with it and
-/// <see cref="ElarionTestDatabase.TenantDirectory"/>. The fixture provisions the declared tenants after the plan ran.
+/// Start the host with a store per tenant over the leased database: <c>AddElarionTenantStores</c> with
+/// <c>PostgreSqlTenantStores.On</c> and <see cref="ElarionTestDatabase.ConnectionString"/>, or with <c>SqliteTenantStores.In</c>,
+/// it and <see cref="ElarionTestDatabase.TenantDirectory"/>. The fixture provisions the declared tenants after the plan ran.
 /// </para>
 /// <para>
 /// A test scope (<see cref="BeginScopeAsync(string, ClaimsPrincipal, CancellationToken)"/>) is inside one tenant and
@@ -185,7 +185,7 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
     private protected override async Task ResetDatabaseAsync(CancellationToken cancellationToken) {
         var stores = Services.GetService<ITenantStores>()
                      ?? throw new InvalidOperationException(
-                         "The host keeps no store per tenant; register AddElarionPostgreSqlTenantStores or AddElarionSqliteTenantStores over the test database, or derive from ElarionTestFixture.");
+                         "The host keeps no store per tenant; register AddElarionTenantStores over the test database, or derive from ElarionTestFixture.");
         var migrator = Services.GetRequiredService<ITenantStoreMigrator>();
         var catalog = Services.GetRequiredService<ITenantCatalog>();
 

@@ -26,7 +26,7 @@ seeds or resets one tenant's store, every tenant's or the catalog from the comma
 
 An application on a store per tenant has a stateful actor.
 
-- Given a host on `AddElarionPostgreSqlTenantStores` with `Elarion.Actors.PostgreSql`, when an actor with
+- Given a host on `AddElarionTenantStores(PostgreSqlTenantStores.On(…))` with `Elarion.Actors.PostgreSql`, when an actor with
   `IActorState` writes its state from a turn that has no tenant, then the write succeeds, the snapshot is a row of the
   catalog, and no tenant's store holds the snapshot table.
 - Given the plan of that host, when it runs, then the actor stream's steps run on the catalog and not on a tenant's

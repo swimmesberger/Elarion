@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-30
+
+* **Decision**: proposed [ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md): a tenant inside one application is a store of its own, and tenancy is the opt-in package `Elarion.Tenancy`. The package is built, so tenant stores leave `Elarion.Sql`, where [ADR-0305](decisions/0305-a-package-is-a-battery-and-keeps-its-internals.md) had put them; the end of shared tables is not. A review before the first step changed the order of work and the seams. [A store per tenant](capabilities/tenant-stores.mdx), [packages](reference/packages.mdx) and [spec 0033](../specs/0033-sql-store-per-tenant.md) say the new calls
+
 ## 2026-12-29
 
 * **Update**: [plan 0152](../specs/0152-ef-core-is-an-adapter.plan.md) says that `db dump --adopted` keeps a stream with `RunsFirst` in its first run, now that search has one

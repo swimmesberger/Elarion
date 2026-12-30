@@ -42,7 +42,7 @@ internal sealed class AuditStores(
     internal const string OwnTablesMissing =
         "The call is in no tenant and its audit record belongs in the application's own store, which has no audit tables: "
         + "the audit trail adds them when the host keeps a store per tenant, and it was added before the stores. Add the "
-        + "stores first (UsePostgreSqlTenantStores or AddElarionPostgreSqlTenantStores), then the trail "
+        + "stores first (UseTenantStores or AddElarionTenantStores), then the trail "
         + "(AddElarionPostgreSqlAuditing) and its sealing.";
 
     /// <summary>The store of the scope's trail.</summary>

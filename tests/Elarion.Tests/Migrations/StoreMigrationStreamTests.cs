@@ -99,7 +99,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         var connectionString = await CreateDatabaseAsync();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddElarionPostgreSqlTenantStores(connectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(connectionString));
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         // As the database commands build a throwaway database: the whole plan on one database.
@@ -176,7 +176,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         await using var host = services.BuildServiceProvider();
@@ -286,8 +286,8 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
         var catalog = fixture.CreateConnectionString();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddElarionSqliteTenantStores(catalog,
-            Path.Combine(Path.GetTempPath(), "elarion_job_streams_" + Guid.CreateVersion7().ToString("N")));
+        services.AddElarionTenantStores(SqliteTenantStores.In(catalog,
+            Path.Combine(Path.GetTempPath(), "elarion_job_streams_" + Guid.CreateVersion7().ToString("N"))));
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
         OneDatabaseRegistration.ApplyAll(services);

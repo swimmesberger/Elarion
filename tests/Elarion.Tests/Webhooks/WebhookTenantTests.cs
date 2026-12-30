@@ -5,6 +5,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Webhooks;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Jobs;
@@ -182,7 +183,7 @@ public sealed class WebhookTenantStoreTests {
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             var plan = WebhookTestHost.Plan(time: TimeProvider.System, shared: Servers);
             _provider = TenantHost.Register(services => {
-                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
                 services.AddSingleton<IPermissionChecker, HoldsEverything>();
                 plan.Configure(services);
             }).BuildServiceProvider();

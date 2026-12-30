@@ -3,6 +3,8 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Migrations;
 using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,7 +49,7 @@ public sealed class PostgreSqlTenantStoreOptions {
     /// <remarks>
     /// The catalog's connection string names the server itself. What needs a session of its own always goes there: the
     /// catalog, on which a node listens for the others, a tenant's migrations with their lock (at start, by <c>db
-    /// migrate</c>, in <see cref="ITenantStores"/>), the database commands, and creating, exporting and dropping a store.
+    /// migrate</c>, in <c>ITenantStores</c>), the database commands, and creating, exporting and dropping a store.
     /// An instance for one tenant serves from the catalog's connections, so this has no effect there.
     /// <para>
     /// Give <c>Max Auto Prepare=64</c> to prepare the statements a connection runs often, as on the server itself, once the
@@ -231,15 +233,14 @@ internal sealed class PostgreSqlTenantStoreProvider(
     }
 }
 
-/// <summary>Registers a store per tenant on PostgreSQL (ADR-0160).</summary>
-public static class PostgreSqlTenantStoreServiceCollectionExtensions {
+/// <summary>A store per tenant on PostgreSQL (ADR-0160), for <c>UseTenantStores</c> of <c>Elarion.Tenancy</c>.</summary>
+public static class PostgreSqlTenantStores {
     /// <summary>
-    /// Picks PostgreSQL with a database per tenant: <paramref name="catalogConnectionString"/> is the tenant catalog's
-    /// database (and, as for <c>AddElarionPostgreSql</c>, the one the migration plan connects to first); each tenant's
-    /// store is a database of its own on the same server, named <c>{catalog}_{tenantId}</c>, made at provisioning,
-    /// opened through a small pool on first use, dropped at erasure. Use it instead of <c>AddElarionPostgreSql</c>. With
-    /// <see cref="TenantStoreOptions.Tenant"/> set, the catalog's database is that one tenant's store, an instance per
-    /// tenant.
+    /// A database per tenant: <paramref name="catalogConnectionString"/> is the tenant catalog's database (and, as for
+    /// <c>AddElarionPostgreSql</c>, the one the migration plan connects to first); each tenant's store is a database of its own
+    /// on the same server, named <c>{catalog}_{tenantId}</c>, made at provisioning, opened through a small pool on first use,
+    /// dropped at erasure. An instance for one tenant (<c>TenantStoreOptions.Tenant</c>) keeps that tenant in the catalog's
+    /// database.
     /// </summary>
     /// <remarks>
     /// The login of the connection string needs the <c>CREATEDB</c> privilege to provision and erase. Each tenant a node
@@ -248,81 +249,77 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
     /// (<see cref="PostgreSqlTenantStoreOptions.PoolerConnectionString"/>). <paramref name="catalogConnectionString"/>
     /// names the server itself, never the pooler: the nodes listen and migrate on it.
     /// </remarks>
-    /// <param name="services">The service collection.</param>
-    /// <param name="catalogConnectionString">The catalog's database.</param>
-    /// <param name="configure">Configures the stores: an instance's one tenant, the migration concurrency, the timings.</param>
-    /// <param name="configurePostgreSql">Configures the databases: their names, their pools, the dump tool.</param>
+    /// <param name="catalogConnectionString">
+    /// The catalog's database. <see langword="null"/> or blank is for <c>UseTenantStores</c> only: the host is built without it
+    /// and refuses to start.
+    /// </param>
+    /// <param name="configure">Configures the databases: their names, their pools, the dump tool.</param>
     /// <param name="advisoryLockKey">The migration plan's advisory lock, on the catalog and on every tenant database.</param>
-    /// <returns>The service collection.</returns>
-    public static IServiceCollection AddElarionPostgreSqlTenantStores(
-        this IServiceCollection services,
-        string catalogConnectionString,
-        Action<TenantStoreOptions>? configure = null,
-        Action<PostgreSqlTenantStoreOptions>? configurePostgreSql = null,
-        long advisoryLockKey = PostgreSqlMigrationRunner.DefaultAdvisoryLockKey) {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentException.ThrowIfNullOrWhiteSpace(catalogConnectionString);
-        return services.AddTenantStores(catalogConnectionString, configure, configurePostgreSql, advisoryLockKey);
-    }
-
-    /// <summary>
-    /// The registration behind <see cref="AddElarionPostgreSqlTenantStores"/> and the composition entry's
-    /// <c>UsePostgreSqlTenantStores</c>, which accepts a missing connection string: the host is then built and never
-    /// connected (the schema export), and the composition's start check refuses to start it.
-    /// </summary>
-    internal static IServiceCollection AddTenantStores(
-        this IServiceCollection services,
+    /// <returns>What <c>UseTenantStores</c> and <c>AddElarionTenantStores</c> take.</returns>
+    public static TenantStoreSource On(
         string? catalogConnectionString,
-        Action<TenantStoreOptions>? configure,
-        Action<PostgreSqlTenantStoreOptions>? configurePostgreSql,
-        long advisoryLockKey) {
+        Action<PostgreSqlTenantStoreOptions>? configure = null,
+        long advisoryLockKey = PostgreSqlMigrationRunner.DefaultAdvisoryLockKey) {
         var options = new PostgreSqlTenantStoreOptions();
-        configurePostgreSql?.Invoke(options);
+        configure?.Invoke(options);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxPoolSize, 1, nameof(options.MaxPoolSize));
         if (options.HasPooler && string.IsNullOrWhiteSpace(
                 new NpgsqlConnectionStringBuilder(options.PoolerConnectionString).Host))
             throw new ArgumentException(
                 "PostgreSqlTenantStoreOptions.PoolerConnectionString names no Host: it is the pooler's address, for " +
-                "example Host=pgbouncer;Port=6432.", nameof(configurePostgreSql));
+                "example Host=pgbouncer;Port=6432.", nameof(configure));
 
-        services.AddSingleton(options);
+        return new Source(string.IsNullOrWhiteSpace(catalogConnectionString) ? null : catalogConnectionString, options,
+            advisoryLockKey);
+    }
 
-        services.AddElarionTenantScoping();
-        if (catalogConnectionString is null) {
-            services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
-            services.AddProviderOverDataSource(advisoryLockKey, false);
-            return services.AddElarionTenantStores(static _ => throw MissingCatalog(), configure);
+    private sealed class Source(string? catalogConnectionString, PostgreSqlTenantStoreOptions options, long advisoryLockKey)
+        : TenantStoreSource {
+        public override ElarionDatabaseKind Kind => ElarionDatabaseKind.PostgreSql;
+
+        public override string? CatalogConnectionString => catalogConnectionString;
+
+        public override void AddCatalog(IServiceCollection services) {
+            services.AddSingleton(options);
+            if (catalogConnectionString is null) {
+                services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
+                services.AddProviderOverDataSource(advisoryLockKey, false);
+                return;
+            }
+
+            services.AddElarionPostgreSql(catalogConnectionString, options.ConfigureDataSource,
+                advisoryLockKey: advisoryLockKey);
         }
 
-        services.AddElarionPostgreSql(catalogConnectionString, options.ConfigureDataSource,
-            advisoryLockKey: advisoryLockKey);
-        return services.AddElarionTenantStores(
-            sp => new PostgreSqlTenantStoreProvider(sp, catalogConnectionString, options, advisoryLockKey), configure);
-    }
+        public override ITenantStoreProvider CreateProvider(IServiceProvider services) {
+            return new PostgreSqlTenantStoreProvider(services, catalogConnectionString ?? throw MissingCatalog(), options,
+                advisoryLockKey);
+        }
 
-    /// <summary>
-    /// What stops a host whose tenants are served through a pooler at start, in one sentence, or <see langword="null"/>: it
-    /// also gives its sessions a setting, which a pooler in transaction mode does not keep from one transaction to the next.
-    /// </summary>
-    internal static string? PoolerGap(IServiceProvider services) {
-        if (services.GetService<PostgreSqlTenantStoreOptions>() is not { HasPooler: true }
-            || services.GetService<TenantStoreOptions>()?.Tenant is not null) return null;
+        // A host whose tenants are served through a pooler and that also gives its sessions a setting, which a pooler in
+        // transaction mode does not keep from one transaction to the next.
+        public override string? StartGap(IServiceProvider services) {
+            // An instance for one tenant has no loop across stores; it serves from the catalog's connections, past the pooler.
+            if (!options.HasPooler
+                || services.GetService<IServiceProviderIsService>()?.IsService(typeof(IStoreLoop)) == false) return null;
 
-        const string pooler = "The tenants are served through a pooler (PostgreSqlTenantStoreOptions.PoolerConnectionString), ";
-        if (RunAsModuleRole.Module(services) is { } module)
-            return pooler + $"and UseModuleRoles runs the host as module '{module}'. The module's role is a start-up option " +
-                   "of a session, which a pooler in transaction mode refuses or drops: serve the tenants without the pooler, " +
-                   "or do not run the host as a module.";
+            const string pooler =
+                "The tenants are served through a pooler (PostgreSqlTenantStoreOptions.PoolerConnectionString), ";
+            if (RunAsModuleRole.Module(services) is { } module)
+                return pooler + $"and UseModuleRoles runs the host as module '{module}'. The module's role is a start-up " +
+                       "option of a session, which a pooler in transaction mode refuses or drops: serve the tenants without " +
+                       "the pooler, or do not run the host as a module.";
 
-        return services.GetService<SqlTenantRowsSetting>() is not null
-            ? pooler + "and EnforceTenantRows sets the tenant for a session, which a pooler in transaction mode does not keep " +
-              "for the next transaction: leave out EnforceTenantRows, since each tenant has a database of its own, or serve " +
-              "the tenants without the pooler."
-            : null;
-    }
+            return services.GetService<SqlTenantRowsSetting>() is not null
+                ? pooler + "and EnforceTenantRows sets the tenant for a session, which a pooler in transaction mode does not " +
+                  "keep for the next transaction: leave out EnforceTenantRows, since each tenant has a database of its own, " +
+                  "or serve the tenants without the pooler."
+                : null;
+        }
 
-    private static InvalidOperationException MissingCatalog() {
-        return new InvalidOperationException(
-            "The host keeps a store per tenant on PostgreSQL without the tenant catalog's connection string.");
+        private static InvalidOperationException MissingCatalog() {
+            return new InvalidOperationException(
+                "The host keeps a store per tenant on PostgreSQL without the tenant catalog's connection string.");
+        }
     }
 }

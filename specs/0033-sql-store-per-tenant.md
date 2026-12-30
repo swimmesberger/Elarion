@@ -27,7 +27,7 @@ tenant with one tenant configured, and nothing in its code changes between the t
 
 An operator adds a customer.
 
-- Given a host on `AddElarionSqliteTenantStores(catalog, directory)` whose plan has a tenant stream and required data,
+- Given a host on `AddElarionTenantStores(SqliteTenantStores.In(catalog, directory))` whose plan has a tenant stream and required data,
   when `ITenantStores.ProvisionAsync("acme")` runs, then the file `acme.db` exists, holds the tenant stream's tables and
   the required data, the catalog does not hold them, and the tenant is active.
 - Given a provisioning that failed in a step of the plan, when `ProvisionAsync("acme")` is called again, then it
@@ -87,7 +87,7 @@ A customer pauses, asks for their data, and leaves.
 
 ### Run as an instance per tenant (P1)
 
-- Given the same application on `AddElarionSqliteTenantStores(catalog, directory, o => o.Tenant = "acme")`, when its
+- Given the same application on `AddElarionTenantStores(SqliteTenantStores.In(catalog, directory), o => o.Tenant = "acme")`, when its
   plan runs, then the configured database holds the catalog and the tenant's tables, the tenant is active, every scope
   writes there without entering a tenant, the catalog session is the scope's session, and provisioning another tenant
   or erasing this one is refused.
@@ -96,8 +96,8 @@ A customer pauses, asks for their data, and leaves.
 
 A host composes with the [composition entry](0025-composition-entry.md).
 
-- Given `builder.AddElarion(e => e.UseSqliteTenantStores(catalog, directory))` or
-  `e.UsePostgreSqlTenantStores(catalog)`, when the host is built, then it is not refused as naming no database, its
+- Given `builder.AddElarion(e => e.UseTenantStores(SqliteTenantStores.In(catalog, directory)))` or
+  `e.UseTenantStores(PostgreSqlTenantStores.On(catalog))`, when the host is built, then it is not refused as naming no database, its
   catalog session is the catalog, a scope inside a tenant has that tenant's store as its session, and the referenced
   packages' stores are registered on the store ADR-0160 places them in.
 - Given the tenant-store form with a `null` catalog connection string, when the host is built, then it builds; when it

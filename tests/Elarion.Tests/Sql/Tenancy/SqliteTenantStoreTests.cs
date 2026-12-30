@@ -23,7 +23,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "elarion_tenants_" + Guid.NewGuid().ToString("N"));
 
     private TenantHost Host(bool newer = false, Action<TenantStoreOptions>? configure = null) {
-        return TenantHost.Create(services => services.AddElarionSqliteTenantStores(_catalog, _directory, configure), newer);
+        return TenantHost.Create(services => services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory), configure), newer);
     }
 
     private string FileOf(string tenantId) {
@@ -364,7 +364,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
     [Fact]
     public async Task OnOneDatabaseTheWholePlanRunsOnTheCatalog() {
         var services = new ServiceCollection();
-        services.AddElarionSqliteTenantStores(_catalog, _directory);
+        services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;
             options.AddStream(Steps.TenantSteps.Stream);

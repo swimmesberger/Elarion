@@ -15,6 +15,7 @@ using Elarion.Settings;
 using Elarion.Settings.DataProtection;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Sqlite;
 using Elarion.Sql.Tenancy;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy.Steps;
@@ -30,8 +31,9 @@ using Xunit;
 namespace Elarion.Tests.SqlTenancy;
 
 /// <summary>
-/// A store per tenant named in the composition entry (ADR-0152, ADR-0160): <c>UsePostgreSqlTenantStores</c> and
-/// <c>UseSqliteTenantStores</c> name the tenant catalog as the host's database, the package defaults put each store on
+/// A store per tenant named in the composition entry (ADR-0152, ADR-0160): <c>UseTenantStores</c>
+/// with <c>PostgreSqlTenantStores.On</c> or <c>SqliteTenantStores.In</c> names the tenant
+/// catalog as the host's database, the package defaults put each store on
 /// the database ADR-0160 places it in, and the start check names a missing catalog, directory or migration plan.
 /// </summary>
 public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture) : IClassFixture<SqliteMigrationsFixture> {
@@ -41,9 +43,9 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "elarion_tenants_" + Guid.CreateVersion7().ToString("N"));
 
     [Fact]
-    public async Task UseSqliteTenantStores_ComposesAHost_WhoseCatalogSessionIsTheCatalog_AndWhoseSessionIsTheTenantsStore() {
+    public async Task UseTenantStoresOnSqlite_ComposesAHost_WhoseCatalogSessionIsTheCatalog_AndWhoseSessionIsTheTenantsStore() {
         var builder = Builder();
-        var elarion = Compose(builder, e => e.UseSqliteTenantStores(_catalog, _directory), static _ => { });
+        var elarion = Compose(builder, e => e.UseTenantStores(SqliteTenantStores.In(_catalog, _directory)), static _ => { });
         Plan(builder.Services);
 
         using var host = builder.Build();
@@ -76,9 +78,10 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     }
 
     [Fact]
-    public async Task UsePostgreSqlTenantStores_ComposesAHost_WhoseCatalogIsTheNamedDatabase_AndWhoseSessionIsTheTenantsStore() {
+    public async Task UseTenantStoresOnPostgreSql_ComposesAHost_WhoseCatalogIsTheNamedDatabase_AndWhoseSessionIsTheTenantsStore() {
         var builder = Builder();
-        var elarion = Compose(builder, static e => e.UsePostgreSqlTenantStores("Host=unused;Database=app"), static _ => { });
+        var elarion = Compose(builder, static e => e.UseTenantStores(PostgreSqlTenantStores.On("Host=unused;Database=app")),
+            static _ => { });
         Plan(builder.Services);
 
         using var host = builder.Build();
@@ -109,7 +112,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         var builder = Builder();
         Compose(builder,
             e => {
-                if (tenantStores) e.UsePostgreSqlTenantStores("Host=unused;Database=app");
+                if (tenantStores) e.UseTenantStores(PostgreSqlTenantStores.On("Host=unused;Database=app"));
                 else e.UsePostgreSql("Host=unused;Database=app");
             },
             static e => {
@@ -153,9 +156,10 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
 
     // The schema export builds the host without its configuration and never connects; the start refuses.
     [Fact]
-    public async Task UsePostgreSqlTenantStoresWithoutTheCatalog_Builds_AndRefusesToStart() {
+    public async Task UseTenantStoresOnPostgreSqlWithoutTheCatalog_Builds_AndRefusesToStart() {
         var builder = Builder();
-        Compose(builder, static e => e.UsePostgreSqlTenantStores(null), static e => Use(e, ElarionCapability.Transactions));
+        Compose(builder, static e => e.UseTenantStores(PostgreSqlTenantStores.On(null)),
+            static e => Use(e, ElarionCapability.Transactions));
         Plan(builder.Services);
 
         using var host = builder.Build();
@@ -166,9 +170,10 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     }
 
     [Fact]
-    public async Task UseSqliteTenantStoresWithoutTheCatalogOrTheDirectory_Builds_AndRefusesToStart_NamingBoth() {
+    public async Task UseTenantStoresOnSqliteWithoutTheCatalogOrTheDirectory_Builds_AndRefusesToStart_NamingBoth() {
         var builder = Builder();
-        Compose(builder, static e => e.UseSqliteTenantStores(null, " "), static e => Use(e, ElarionCapability.Transactions));
+        Compose(builder, static e => e.UseTenantStores(SqliteTenantStores.In(null, " ")),
+            static e => Use(e, ElarionCapability.Transactions));
         Plan(builder.Services);
 
         using var host = builder.Build();
@@ -180,9 +185,9 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     }
 
     [Fact]
-    public async Task UseSqliteTenantStoresWithoutTheDirectory_RefusesToStart() {
+    public async Task UseTenantStoresOnSqliteWithoutTheDirectory_RefusesToStart() {
         var builder = Builder();
-        Compose(builder, e => e.UseSqliteTenantStores(_catalog, null), static _ => { });
+        Compose(builder, e => e.UseTenantStores(SqliteTenantStores.In(_catalog, null)), static _ => { });
         Plan(builder.Services);
 
         using var host = builder.Build();
@@ -196,7 +201,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     [Fact]
     public async Task AStorePerTenantWithoutAMigrationPlan_RefusesToStart() {
         var builder = Builder();
-        Compose(builder, e => e.UseSqliteTenantStores(_catalog, _directory), static _ => { });
+        Compose(builder, e => e.UseTenantStores(SqliteTenantStores.In(_catalog, _directory)), static _ => { });
 
         using var host = builder.Build();
         var act = () => host.StartAsync(Ct);
@@ -208,7 +213,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
     [Fact]
     public async Task WebPush_KeepsTheKeyPairInTheCatalog_AndTheSubscriptionsInTheTenantsStore() {
         var builder = Builder();
-        Compose(builder, e => e.UseSqliteTenantStores(_catalog, _directory), static _ => { });
+        Compose(builder, e => e.UseTenantStores(SqliteTenantStores.In(_catalog, _directory)), static _ => { });
         Plan(builder.Services);
         builder.Services.AddSingleton<ISettingValueProtector>(
             new DataProtectionSettingValueProtector(new EphemeralDataProtectionProvider()));
@@ -250,10 +255,22 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         var builder = Builder();
 
         var act = () => Compose(builder,
-            static e => e.UsePostgreSql("Host=unused;Database=app").UsePostgreSqlTenantStores("Host=unused;Database=app"),
+            static e => e.UsePostgreSql("Host=unused;Database=app").UseTenantStores(PostgreSqlTenantStores.On("Host=unused;Database=app")),
             static _ => { });
 
         act.Should().Throw<InvalidOperationException>().WithMessage("The host names its database twice*");
+    }
+
+    // Without the composition entry nothing checks the host at start, so the registration itself refuses.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void AddElarionTenantStores_WithoutTheCatalogsConnectionString_IsRefused(string? catalog) {
+        var postgreSql = () => new ServiceCollection().AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
+        var sqlite = () => new ServiceCollection().AddElarionTenantStores(SqliteTenantStores.In(catalog, "tenants"));
+
+        postgreSql.Should().Throw<ArgumentException>().WithMessage("The tenant catalog has no connection string.*");
+        sqlite.Should().Throw<ArgumentException>().WithMessage("The tenant catalog has no connection string.*");
     }
 
     // Development, so the container validates every registration on build and refuses a scoped store in a singleton.

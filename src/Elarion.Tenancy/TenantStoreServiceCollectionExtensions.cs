@@ -14,30 +14,47 @@ namespace Elarion.Sql.Tenancy;
 /// <summary>Registers a store per tenant (ADR-0160).</summary>
 public static class TenantStoreServiceCollectionExtensions {
     /// <summary>
-    /// Keeps a store per tenant over the database the provider registered, which becomes the tenant catalog: the scope's
-    /// <see cref="ISqlSession"/> is its tenant's store, opened through <paramref name="provider"/>, and refused without a
-    /// tenant; the <see cref="ISqlCatalogSession"/> is the catalog; the migration plan runs the catalog's steps there and
-    /// then the tenant's on every active tenant's store. With <see cref="TenantStoreOptions.Tenant"/> set, the configured
-    /// database is that one tenant's store and the catalog both, and nothing else changes for the application.
+    /// Keeps a store per tenant in the database <paramref name="source"/> names, which becomes the tenant catalog. Use it
+    /// instead of <c>AddElarionPostgreSql</c> or <c>AddElarionSqlite</c>: the scope's <see cref="ISqlSession"/> is its tenant's
+    /// store and refused without a tenant; the <see cref="ISqlCatalogSession"/> is the catalog; the migration plan runs the
+    /// catalog's steps there and then the tenant's on every active tenant's store. With
+    /// <see cref="TenantStoreOptions.Tenant"/> set, the source's database is that one tenant's store and the catalog both, and
+    /// nothing else changes for the application.
     /// </summary>
     /// <remarks>
-    /// Called by the provider's registration (<c>AddElarionPostgreSqlTenantStores</c>, <c>AddElarionSqliteTenantStores</c>)
-    /// after it registered the catalog's database and the tenant context (<c>AddElarionTenantScoping</c>), whose resolver
-    /// decides each request's tenant; an application calls those. It registers <see cref="ITenantCatalog"/>,
-    /// <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and <see cref="ITenantJobs"/>, and, for a store
-    /// per tenant, the loop across stores (<see cref="IStoreLoop"/>) through which the framework's background workers reach
-    /// every tenant store (ADR-0164).
+    /// It registers the catalog's database, the tenant context (<c>AddElarionTenantScoping</c>), whose resolver decides each
+    /// request's tenant, <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and
+    /// <see cref="ITenantJobs"/>, and, for a store per tenant, the loop across stores (<see cref="IStoreLoop"/>) through which
+    /// the framework's background workers reach every tenant store (ADR-0164). A host with the composition entry calls
+    /// <c>UseTenantStores</c> instead, which also checks the host at start.
     /// </remarks>
-    /// <param name="services">The service collection, with the catalog's database registered.</param>
-    /// <param name="provider">The provider half: where a tenant's store goes and how it is made.</param>
-    /// <param name="configure">Configures the stores.</param>
+    /// <param name="services">The service collection, with no database registered.</param>
+    /// <param name="source">
+    /// The database: <c>PostgreSqlTenantStores.On(connectionString)</c> or <c>SqliteTenantStores.In(catalog, directory)</c>.
+    /// </param>
+    /// <param name="configure">Configures the stores: an instance's one tenant, the migration concurrency, the timings.</param>
     /// <returns>The service collection.</returns>
+    /// <exception cref="ArgumentException">The source has no connection string.</exception>
     public static IServiceCollection AddElarionTenantStores(
         this IServiceCollection services,
-        Func<IServiceProvider, ITenantStoreProvider> provider,
+        TenantStoreSource source,
         Action<TenantStoreOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.CatalogConnectionString is null)
+            throw new ArgumentException("The tenant catalog has no connection string.", nameof(source));
+
+        return services.AddTenantStores(source, configure);
+    }
+
+    /// <summary>
+    /// The registration behind <see cref="AddElarionTenantStores"/> and <c>UseTenantStores</c>, which accepts a source without
+    /// its connection string: the host is then built and never connected, and its start check refuses to start it.
+    /// </summary>
+    internal static IServiceCollection AddTenantStores(
+        this IServiceCollection services,
+        TenantStoreSource source,
+        Action<TenantStoreOptions>? configure) {
         if (services.Any(descriptor => descriptor.ServiceType == typeof(TenantStoreOptions)))
             throw new InvalidOperationException("A store per tenant is registered once.");
 
@@ -52,12 +69,14 @@ public static class TenantStoreServiceCollectionExtensions {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PoolIdleTimeout, TimeSpan.Zero,
             nameof(options.PoolIdleTimeout));
 
+        services.AddElarionTenantScoping();
+        source.AddCatalog(services);
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
         StoreDatabase.AddStream(services, TenantCatalogMigrations.Stream);
         services.AddCodeMigration<TenantCatalogTablesMigration>();
 
-        services.AddSingleton<ITenantStoreProvider>(provider);
+        services.AddSingleton<ITenantStoreProvider>(source.CreateProvider);
         services.AddSingleton(sp => new SqlTenantCatalog(
             sp.GetRequiredService<ISqlCatalogDatabase>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ITenantCatalog>(sp => sp.GetRequiredService<SqlTenantCatalog>());

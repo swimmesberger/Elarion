@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
@@ -471,7 +472,7 @@ public sealed class SettingsModuleTenantStoreTests(SettingsModuleTenantStoreTest
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken cancellationToken) {
             _provider = TenantHost.Register(services => {
                 services.AddLogging();
-                services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+                services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
                 services.AddElarionSqlSettings();
                 SettingsModuleFixture.Compose(services);
             }).BuildServiceProvider();

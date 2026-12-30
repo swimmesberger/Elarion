@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>The way to data in Elarion (ADR-0058, ADR-0303), without a provider: [SqlRecord] generates an explicit row mapper per record (ADR-0058), the scoped SQL session with injection-safe SQL interpolation, offset and keyset paging, the migration plan with the db commands (ADR-0143, ADR-0150), and a store per tenant (ADR-0160). No reflection and no call-site interception. Pair it with Elarion.Sql.PostgreSql or Elarion.Sql.Sqlite.</Description>
+    <Description>The way to data in Elarion (ADR-0058, ADR-0303), without a provider: [SqlRecord] generates an explicit row mapper per record (ADR-0058), the scoped SQL session with injection-safe SQL interpolation, offset and keyset paging, the migration plan with the db commands (ADR-0143, ADR-0150). No reflection and no call-site interception. Pair it with Elarion.Sql.PostgreSql or Elarion.Sql.Sqlite.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <!-- The rule against spliced text is for the callers of the types that build statements, which are here. -->
     <NoWarn>$(NoWarn);ELSQL042</NoWarn>

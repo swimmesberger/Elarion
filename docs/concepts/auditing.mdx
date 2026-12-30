@@ -271,7 +271,7 @@ tenant or it is suspended, fails or is denied, and that record is in the catalog
 has its unit of work on the catalog, and its records commit with it.
 
 `AddElarion` adds the catalog's tables. A host that registers the trail without it calls `AddElarionPostgreSqlAuditing()`
-after `AddElarionPostgreSqlTenantStores(…)`; in the other order a call in no tenant is refused, and the message says so.
+after `AddElarionTenantStores(…)`; in the other order a call in no tenant is refused, and the message says so.
 
 ## Retention
 

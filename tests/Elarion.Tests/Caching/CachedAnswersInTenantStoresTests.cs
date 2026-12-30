@@ -4,6 +4,7 @@ using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Identity;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Authorization;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
@@ -52,7 +53,7 @@ public sealed class CachedAnswersInTenantStoresTests(PostgreSqlMigrationsFixture
         TenantHost Create(CacheProbe probe) {
             return TenantHost.Create(services => {
                 services.AddLogging();
-                services.AddElarionPostgreSqlTenantStores(catalog);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
                 services.AddSeveralNodes();
                 services.AddElarionHandlerCaching();
                 services.AddElarionHandlerSender();

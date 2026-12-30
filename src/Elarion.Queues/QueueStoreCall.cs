@@ -45,7 +45,7 @@ internal sealed class QueueStoreCall : IAsyncDisposable {
         if (services.GetService(typeof(QueuesOwnStoreTables)) is null)
             throw new InvalidOperationException(
                 "The application's own store has no queue tables, because AddElarionQueues was called before the stores were added. Add the "
-                + "stores first (UsePostgreSqlTenantStores, UseSqliteTenantStores or AddElarion…TenantStores).");
+                + "stores first (UseTenantStores or AddElarionTenantStores).");
 
         if (services.GetRequiredService<ISqlSession>().CurrentTransaction is not null)
             return new QueueStoreCall(services, QueueTables.Own, "", null, null);

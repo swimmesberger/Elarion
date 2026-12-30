@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Elarion.Abstractions;
@@ -444,7 +445,7 @@ public sealed class EventTenantStoreTests(SqliteMigrationsFixture sqlite) : ICla
         var catalog = sqlite.CreateConnectionString();
         var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_events_" + Guid.CreateVersion7().ToString("N"));
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(catalog, directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(catalog, directory));
             services.AddLogging();
             EventSetup.Add(services);
         });

@@ -31,7 +31,7 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
 
     private TenantHost Host(Action<IServiceCollection>? more = null) {
         return TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             more?.Invoke(services);
         });
@@ -141,7 +141,7 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
     public async Task AnInstanceForOneTenantHasNoLoop() {
         await using var host = Host(services => { });
         await using var single = TenantHost.Create(services =>
-            services.AddElarionSqliteTenantStores(fixture.CreateConnectionString(), _directory,
+            services.AddElarionTenantStores(SqliteTenantStores.In(fixture.CreateConnectionString(), _directory),
                 options => options.Tenant = "acme"));
 
         host.Services.GetService<IStoreLoop>().Should().NotBeNull();

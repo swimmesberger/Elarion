@@ -5,6 +5,7 @@ using Elarion.Abstractions.Workflows;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
@@ -26,7 +27,7 @@ public sealed class SqliteWorkflowTestHostTests : WorkflowTestHostScenarios {
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -40,7 +41,7 @@ public sealed class PostgreSqlWorkflowTestHostTests : WorkflowTestHostScenarios 
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 

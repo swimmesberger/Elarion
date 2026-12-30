@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Several tenants in one instance of an Elarion application (ADR-0327): each has a store of its own, a database on PostgreSQL or a file on SQLite, and the application's code names no tenant. UseTenantStores(PostgreSqlTenantStores.On(connectionString)) keeps the catalog of tenants, routes each request to its tenant's store, makes, migrates, suspends, exports and erases stores, and runs work in every tenant. An application that runs one instance per customer needs none of it.</Description>
+    <PackageTags>elarion;multitenancy;tenant;database-per-tenant;postgresql;sqlite;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The tenant context (AddElarionTenantScoping). -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

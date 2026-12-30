@@ -697,7 +697,7 @@ public sealed class PostgreSqlJobAcrossTenantsTests(PostgreSqlMigrationsFixture 
     }
 
     protected override void AddStores(IServiceCollection services, string catalog) {
-        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
     }
 }
 
@@ -716,7 +716,7 @@ public sealed class SqliteJobAcrossTenantsTests(SqliteMigrationsFixture fixture)
     }
 
     protected override void AddStores(IServiceCollection services, string catalog) {
-        services.AddElarionSqliteTenantStores(catalog, _directory);
+        services.AddElarionTenantStores(SqliteTenantStores.In(catalog, _directory));
     }
 }
 

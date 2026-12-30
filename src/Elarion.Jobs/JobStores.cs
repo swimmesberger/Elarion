@@ -39,8 +39,8 @@ internal static class JobStores {
     /// </summary>
     public static string OwnTablesMissing(string what) {
         return what + " The application's own store has no job tables: the job store adds them when the host keeps a "
-               + "store per tenant, and it was added before the stores. Add the stores first (UsePostgreSqlTenantStores, "
-               + "UseSqliteTenantStores or AddElarion…TenantStores), then the jobs.";
+               + "store per tenant, and it was added before the stores. Add the stores first (UseTenantStores or "
+               + "AddElarionTenantStores), then the jobs.";
     }
 
     /// <summary>

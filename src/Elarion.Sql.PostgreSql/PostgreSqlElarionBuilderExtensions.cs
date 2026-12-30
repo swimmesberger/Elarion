@@ -1,7 +1,6 @@
 using Elarion.Sql.PostgreSql;
 using Elarion.Abstractions.Hosting;
 using Elarion.Migrations;
-using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
@@ -53,51 +52,6 @@ public static class PostgreSqlElarionBuilderExtensions {
     }
 
     /// <summary>
-    /// Names the host's database: PostgreSQL with a store per tenant (ADR-0160). <paramref name="catalogConnectionString"/>
-    /// is the tenant catalog, the database that belongs to no tenant; each tenant's store is a database of its own on
-    /// the same server, <c>{catalog}_{tenantId}</c>. The scope's SQL session is its tenant's store and the unit of work
-    /// commits there; <c>ISqlCatalogSession</c> is the catalog. Every referenced package whose store belongs to a tenant
-    /// (the jobs, idempotency, the audit trail) registers it on the tenant's store; the stores that
-    /// belong to no tenant (role leases, app passwords, device identity) open the catalog. The handler
-    /// cache keeps no second level in the catalog. The host also calls <c>AddElarionMigrations</c>: the plan makes and
-    /// migrates every tenant's store. Nothing opens a connection before the first request.
-    /// </summary>
-    /// <param name="elarion">The composition.</param>
-    /// <param name="catalogConnectionString">
-    /// The tenant catalog's connection string. <see langword="null"/> is accepted so a host whose connection string is
-    /// injected at run time can be built without it (the schema export builds the host and never connects); such a host
-    /// refuses to start.
-    /// </param>
-    /// <param name="configure">
-    /// Configures the stores: an instance's one tenant (<see cref="TenantStoreOptions.Tenant"/>), the migration
-    /// concurrency, the timings.
-    /// </param>
-    /// <param name="configurePostgreSql">Configures the databases: their names, their pools, the dump tool.</param>
-    /// <param name="advisoryLockKey">The migration plan's advisory lock, on the catalog and on every tenant database.</param>
-    /// <returns>The composition, for chaining.</returns>
-    /// <example>
-    /// <code>
-    /// builder.Services.AddElarionMigrations();
-    /// builder.AddElarion(elarion =&gt; elarion.UsePostgreSqlTenantStores(builder.Configuration.GetConnectionString("app")));
-    /// </code>
-    /// </example>
-    public static IElarionBuilder UsePostgreSqlTenantStores(
-        this IElarionBuilder elarion,
-        string? catalogConnectionString,
-        Action<TenantStoreOptions>? configure = null,
-        Action<PostgreSqlTenantStoreOptions>? configurePostgreSql = null,
-        long advisoryLockKey = PostgreSqlMigrationRunner.DefaultAdvisoryLockKey) {
-        ArgumentNullException.ThrowIfNull(elarion);
-        var named = TenantStoreComposition.UseTenantCatalog(elarion, ElarionDatabaseKind.PostgreSql,
-            catalogConnectionString);
-        // Built, never connected, without the connection string: the start check names it before anything resolves the
-        // catalog.
-        elarion.Services.AddTenantStores(named, configure, configurePostgreSql, advisoryLockKey);
-        elarion.CheckAtStart(PostgreSqlTenantStoreServiceCollectionExtensions.PoolerGap);
-        return elarion;
-    }
-
-    /// <summary>
     /// Gives each module a database role (ADR-0172, ADR-0248): every module with a schema gets a database role of its own
     /// that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
     /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
@@ -105,7 +59,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// the role what the login created in the module's schema, so a migration script that reads another module's private
     /// table is refused by the database (SQLSTATE 42501). While the host serves it sends no role statement: its
     /// connections run as the login, which inherits every module's role. Call it after <c>UsePostgreSql</c> or
-    /// <c>UsePostgreSqlTenantStores</c>.
+    /// <c>UseTenantStores</c>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -143,7 +97,7 @@ public static class PostgreSqlElarionBuilderExtensions {
             throw new InvalidOperationException(
                 "UseModuleRoles gives each module a PostgreSQL role, and the host names " +
                 (elarion.Database is { } database ? $"a {database.Kind} database" : "no database yet") +
-                ". Call it after UsePostgreSql or UsePostgreSqlTenantStores. SQLite has no roles: there the build-time " +
+                ". Call it after UsePostgreSql or UseTenantStores. SQLite has no roles: there the build-time " +
                 "module checks (ELMOD020, ELMOD021, ELMOD025) are the guard.");
 
         var options = elarion.Options<PostgreSqlModuleRoleOptions>();

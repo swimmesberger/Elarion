@@ -27,7 +27,7 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static TenantHost Host(string catalog, bool newer = false) {
-        return TenantHost.Create(services => services.AddElarionPostgreSqlTenantStores(catalog), newer);
+        return TenantHost.Create(services => services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog)), newer);
     }
 
     [Fact]
@@ -66,7 +66,8 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var services = new ServiceCollection().AddLogging()
-            .AddElarionPostgreSqlTenantStores(new NpgsqlConnectionStringBuilder(catalog) { CommandTimeout = 1 }.ConnectionString)
+            .AddElarionTenantStores(PostgreSqlTenantStores.On(
+                new NpgsqlConnectionStringBuilder(catalog) { CommandTimeout = 1 }.ConnectionString))
             .BuildServiceProvider();
         var stores = services.GetRequiredService<ITenantStoreProvider>();
         var store = stores.Locate("acme");
@@ -105,7 +106,7 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddElarionSqlSettings();
             services.AddSeveralNodes();
         });

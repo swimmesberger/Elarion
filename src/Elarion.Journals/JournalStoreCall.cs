@@ -45,7 +45,7 @@ internal sealed class JournalStoreCall : IAsyncDisposable {
         if (services.GetService(typeof(JournalsOwnStoreTables)) is null)
             throw new InvalidOperationException(
                 "The application's own store has no journal tables, because AddElarionJournals was called before the stores were added. Add the "
-                + "stores first (UsePostgreSqlTenantStores, UseSqliteTenantStores or AddElarion…TenantStores).");
+                + "stores first (UseTenantStores or AddElarionTenantStores).");
 
         if (services.GetRequiredService<ISqlSession>().CurrentTransaction is not null)
             return new JournalStoreCall(services, JournalTables.Own, "", null, null);

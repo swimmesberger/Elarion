@@ -133,15 +133,17 @@ public sealed class PostgreSqlTenantPoolerTests {
 
     private static ServiceProvider Compose(Action<PostgreSqlTenantStoreOptions> configure) {
         return new ServiceCollection().AddLogging()
-            .AddElarionPostgreSqlTenantStores(Catalog, configurePostgreSql: configure)
+            .AddElarionTenantStores(PostgreSqlTenantStores.On(Catalog, configure))
             .BuildServiceProvider();
     }
 
     private static List<string> StartGaps(Action<IElarionBuilder> configure, bool pooler, string? tenant = null) {
         var host = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         var elarion = new ElarionBuilder(host.Services, host.Configuration, host.Environment);
-        elarion.UsePostgreSqlTenantStores(Catalog, stores => stores.Tenant = tenant,
-            postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null);
+        elarion.UseTenantStores(
+            PostgreSqlTenantStores.On(Catalog,
+                postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null),
+            stores => stores.Tenant = tenant);
         configure(elarion);
         using var services = host.Services.BuildServiceProvider();
         return [.. elarion.StartChecks.Select(check => check(services)).OfType<string>()];
@@ -162,8 +164,8 @@ public sealed class PostgreSqlTenantPoolerIntegrationTests(PostgreSqlMigrationsF
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         var server = new NpgsqlConnectionStringBuilder(catalog);
         await using var pooler = new Relay(server.Host!, server.Port);
-        await using var host = TenantHost.Create(services => services.AddElarionPostgreSqlTenantStores(catalog,
-            configurePostgreSql: postgres => postgres.PoolerConnectionString = $"Host=127.0.0.1;Port={pooler.Port}"));
+        await using var host = TenantHost.Create(services => services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog,
+            postgres => postgres.PoolerConnectionString = $"Host=127.0.0.1;Port={pooler.Port}")));
 
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);

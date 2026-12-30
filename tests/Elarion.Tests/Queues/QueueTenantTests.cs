@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
@@ -145,7 +146,7 @@ public sealed class QueueTenantTests(QueueFixture fixture, SqliteMigrationsFixtu
         var catalog = sqlite.CreateConnectionString();
         var directory = Path.Combine(Path.GetTempPath(), "elarion_tenant_queues_" + Guid.CreateVersion7().ToString("N"));
         var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(catalog, directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(catalog, directory));
             services.AddLogging();
             QueueFixture.Add(services);
         });

@@ -5,6 +5,7 @@ using Elarion.Mail;
 using Elarion.Mail.Operations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
@@ -96,7 +97,7 @@ public sealed class SqliteMailTenantStoreTests : MailTenantStoreScenarios {
     protected override TestDatabaseServer Server => SqliteTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -105,7 +106,7 @@ public sealed class PostgreSqlMailTenantStoreTests : MailTenantStoreScenarios {
     protected override TestDatabaseServer Server => PostgreSqlTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 

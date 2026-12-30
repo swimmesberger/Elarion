@@ -27,19 +27,22 @@ tenant by setting one option, and back. Moving to or from shared tables is a mig
 
 ## 1. Register it
 
-Name the **tenant catalog**, the database that belongs to no tenant, as the host's database in
-[`AddElarion`](/docs/capabilities/hosting), with the tenant-store form of `UsePostgreSql` or `UseSqlite`:
+Reference `Elarion.Tenancy` beside the database's package. An application that does not has none of this page. Then name the
+**tenant catalog**, the database that belongs to no tenant, as the host's database in
+[`AddElarion`](/docs/capabilities/hosting), with `UseTenantStores` instead of `UsePostgreSql` or `UseSqlite`:
 
 ```csharp
+using Elarion.Sql.PostgreSql;   // PostgreSqlTenantStores; SqliteTenantStores is in Elarion.Sql.Sqlite
+
 builder.Services.AddElarionMigrations();   // before AddElarion, as on any host
 
 // PostgreSQL: tenant "acme" lives in the database app_acme on the same server.
 builder.AddElarion(elarion => elarion
-    .UsePostgreSqlTenantStores(builder.Configuration.GetConnectionString("app")));   // Database=app
+    .UseTenantStores(PostgreSqlTenantStores.On(builder.Configuration.GetConnectionString("app"))));   // Database=app
 
 // SQLite: tenant "acme" lives in data/tenants/acme.db.
 builder.AddElarion(elarion => elarion
-    .UseSqliteTenantStores("Data Source=data/catalog.db", "data/tenants"));
+    .UseTenantStores(SqliteTenantStores.In("Data Source=data/catalog.db", "data/tenants")));
 ```
 
 The referenced packages register their stores where [they belong](#3-data-that-belongs-to-no-tenant): a tenant's in its
@@ -50,9 +53,8 @@ The host refuses to start without the catalog's connection string, without the d
 migration plan, which makes and migrates every tenant's store. A `null` connection string still builds the host, so
 the [schema export](/docs/capabilities/transports/schema-generation) runs without it.
 
-A host that does not compose with `AddElarion` calls the provider's registration instead of `AddElarionPostgreSql` or
-`AddElarionSqlite`, with the same arguments: `builder.Services.AddElarionPostgreSqlTenantStores(connectionString)`,
-`builder.Services.AddElarionSqliteTenantStores(catalog, directory)`.
+A host that does not compose with `AddElarion` calls `builder.Services.AddElarionTenantStores(…)` (in `Elarion.Sql.Tenancy`)
+instead of `AddElarionPostgreSql` or `AddElarionSqlite`, with the same arguments. It needs the connection string at once.
 
 Every tenant store gets the same schema: the application's migration steps, the steps of its
 [modules](/docs/capabilities/migrations#module-migration-streams) and the framework stores that belong to a tenant. The catalog
@@ -284,7 +286,9 @@ for an application built for a store per tenant that some tenants get as an inst
 same application runs for one tenant on one database:
 
 ```csharp
-builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(connectionString, options => options.Tenant = "acme"));
+builder.AddElarion(elarion => elarion.UseTenantStores(
+    PostgreSqlTenantStores.On(connectionString),
+    options => options.Tenant = "acme"));
 ```
 
 The configured database is then the tenant's store and the catalog both, every scope is inside `acme` without a
@@ -327,10 +331,10 @@ all nodes share a few connections to a tenant's database instead of holding a po
 connection string:
 
 ```csharp
-builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(
+builder.AddElarion(elarion => elarion.UseTenantStores(PostgreSqlTenantStores.On(
     builder.Configuration.GetConnectionString("app"),         // Host=db;Database=app;…: the server itself
-    configurePostgreSql: postgres =>
-        postgres.PoolerConnectionString = builder.Configuration.GetConnectionString("pooler")));   // Host=pgbouncer;Port=6432
+    postgres => postgres.PoolerConnectionString =
+        builder.Configuration.GetConnectionString("pooler"))));   // Host=pgbouncer;Port=6432
 ```
 
 Each setting the pooler's string gives replaces the catalog's (`SSL Mode`, `Username`), and what it leaves out stays. The
