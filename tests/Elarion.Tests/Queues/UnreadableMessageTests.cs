@@ -222,7 +222,7 @@ public abstract class UnreadableMessageScenarios(bool postgreSql) {
     }
 
     private Task<TwoBuilds> StartAsync() {
-        return new TwoBuilds(postgreSql, elarion => {
+        return new TwoBuilds(nameof(UnreadableMessageScenarios), postgreSql, elarion => {
             elarion.DeclareUse(ElarionCapability.Queues);
             elarion.DeclareUse(ElarionCapability.Jobs);
             QueuesPackageDefaults.Register(elarion);

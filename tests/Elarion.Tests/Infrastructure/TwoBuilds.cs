@@ -26,14 +26,18 @@ namespace Elarion.Tests.Infrastructure;
 /// newer build, <see cref="Older"/> the one of the build before. Neither runs a worker: a test says which node takes what is
 /// due, by the clock both share.
 /// </summary>
+/// <param name="pool">Which nodes share a database: those with the same packages, since a reset keeps the histories of the host's own plan only.</param>
 /// <param name="postgreSql">Whether the database is PostgreSQL rather than SQLite.</param>
 /// <param name="add">Adds the packages and the module to either node.</param>
 /// <param name="older">What is different in the build before.</param>
-internal sealed class TwoBuilds(bool postgreSql, Action<IElarionBuilder> add, Action<IServiceCollection> older)
+internal sealed class TwoBuilds(string pool, bool postgreSql, Action<IElarionBuilder> add, Action<IServiceCollection> older)
     : ElarionTestFixture(postgreSql ? PostgreSqlTestServer.Default : SqliteTestServer.Default) {
     private const int MaxCalls = 200;
+
     private IHost? _newer;
     private IHost? _older;
+
+    protected override string DatabasePool => pool;
 
     // PostgreSQL keeps microseconds.
     public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero));

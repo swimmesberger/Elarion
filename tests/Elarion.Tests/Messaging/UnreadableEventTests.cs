@@ -21,7 +21,7 @@ public sealed class UnreadableEventTests {
 
     [Fact]
     public async Task Spec0161_FR016_AnEventTheOlderBuildCannotRead_WaitsForTheNewer() {
-        await using var nodes = await new TwoBuilds(false, elarion => {
+        await using var nodes = await new TwoBuilds(nameof(UnreadableEventTests), false, elarion => {
             EventTestsModuleElarionModuleServices.RecordUses(elarion.Services, false);
             MessagingJournalsPackageDefaults.Register(elarion);
             elarion.Services.AddSingleton(_script);
