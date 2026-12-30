@@ -384,6 +384,38 @@ and jobs in turns until neither is left, and `host.Workflows.AdvanceAsync(time)`
 Turn both workers off.
 - Under a [store per tenant](#a-store-per-tenant), `QueuesIn(tenant)` gives the same calls for one tenant's store.
 
+## Agents
+
+A test of an agent needs no model. Register an [`IAgentRuntime` of your own](/docs/capabilities/agents#a-runtime-of-your-own) that calls the
+tools a model would call. Rights, approvals, limits and the record of the calls are then the real ones.
+
+A task of an [independent agent](/docs/capabilities/independent-agents) is a message of the queue `agents`, so `host.Queues` runs it. This test
+uses the `ScriptedRuntime` of that page, registered with `builder.ConfigureTestServices(services => services.AddSingleton<IAgentRuntime>(runtime))`,
+and a host whose worker is off:
+
+```csharp
+runtime.Script = async (turn, ct) => {
+    using var arguments = JsonDocument.Parse($$"""{"id":"{{mailId}}"}""");
+    var reply = await turn.CallToolAsync("mails_get", arguments.RootElement, "call-1", ct);
+    return reply.Succeeded ? "I read it." : $"I could not read it: {reply.ErrorCode}.";
+};
+
+var announced = await host.RunInScopeAsync(async (services, ct) => await services.GetRequiredService<IAgentOccasions>()
+    .AnnounceAsync("mails.arrived", $"thread {threadId}", $"The mail {mailId} arrived.", ct));
+announced.Tasks.Should().ContainSingle();        // the agents that heard it: test here who does and who does not
+
+var calls = await host.Queues.RunDueAsync();
+calls.Should().OnlyContain(call => call.Error == null);
+```
+
+- **A tool has the name of its operation with underscores:** `mails.get` is `mails_get`. One the agent's account may not call is not offered.
+- **`Error` is that of the message, not of the task.** A task that failed is an end like any other: look at its state and its code with
+  `independentAgents.tasks.get`, or at the [event](/docs/capabilities/independent-agents#what-a-task-does) `AgentTaskEnded`.
+- **The host still needs a `BaseUrl` for the model endpoint** to start. When nothing answers there, the log has a warning about the model list
+  and the test goes on.
+
+Whether the instructions are good shows only a real model.
+
 ## The mails
 
 `host.Mail` has the [mails](/docs/capabilities/mail#in-tests) the application sent. Set `Elarion:Mail:Service` to `Capture`, so

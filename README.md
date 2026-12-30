@@ -81,6 +81,10 @@ convention (here `clients.getClient`), while an explicit name is recommended for
   schemas are generated from your handlers and `[Description]` attributes at compile time — no separate tool layer,
   no duplicated schemas, no runtime reflection. Choose an operation's transports with
   `[Operation(Transports = …)]` (the operation wire, MCP, or both) and rename a tool with `[McpTool]`.
+- **Agents inside the application** — an [agent](https://elarion.wimmesberger.dev/docs/capabilities/agents) calls the application's
+  operations with the rights of the signed-in user and asks before a command runs. An
+  [independent agent](https://elarion.wimmesberger.dev/docs/capabilities/independent-agents) is a service account with instructions:
+  an administrator sets it up while the application runs, and it acts when something happens or its time comes.
 - **Feature flags & variants** — every flag is declared once with exactly one owner (a resolver class or
   the host's backend) and checked at compile time; gate any handler with `[FeatureGate]`; a generated decorator
   evaluates the flag before the handler runs and a closed gate returns **404 Not Found**, so a

@@ -40,7 +40,10 @@ builder.AddElarion(elarion => elarion
 [assembly: OptInModules("AppPasswords", "IndependentAgents")]
 ```
 
-Without the second part agents run, and code sets them up with `IServiceAccounts` and `IndependentAgents`.
+Without the second part agents run, and [code sets them up](#set-one-up-in-code).
+
+The runtime of `Elarion.Agents.Copilot` needs no line of its own, unless the model endpoint has an OpenAI-compatible API: then
+[say so](/docs/capabilities/agents#which-api-the-endpoint-speaks).
 
 | On the builder | |
 | --- | --- |
@@ -96,6 +99,42 @@ With the [page of the accounts](/docs/capabilities/operating-service-accounts) a
 A task runs with the instructions in force when it starts. Every change is in the [audit trail](/docs/concepts/auditing) of a host that has
 one, with the text before and after.
 
+### Set one up in code
+
+`IServiceAccounts` makes the account, and `IndependentAgents` gives it instructions and turns it on. Use them for an agent that comes with
+the application or with a new tenant:
+
+```csharp
+[Operation("agents.setUpClerk")]
+public sealed class SetUpClerk(IServiceAccounts accounts, IndependentAgents agents) : IHandler<SetUpClerk.Command, Result<Guid>> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        var account = await accounts.CreateAsync(new ServiceAccountDetails {
+            Name = "clerk", AllowsAppPasswords = false,                      // an account that takes them is no agent
+            Permissions = ["mails.get", "drafts.write"]
+        }, ct);
+        if (!account.IsSuccess) return account.Error;                        // service_account.name_taken
+
+        var id = account.Value.Id;
+        var agent = await agents.SetPurposeAsync(id, 0, new AgentPurpose {   // 0: the account has no instructions yet
+            Instructions = "Draft an answer to each mail of a customer. Leave advertising alone.",
+            Schedule = new AgentSchedule("0 7 * * 1-5", "Europe/Vienna")     // optional
+        }, ct);
+        if (!agent.IsSuccess) return agent.Error;
+
+        var on = await agents.TurnOnAsync(id, ct);
+        return on.IsSuccess ? id : on.Error;
+    }
+}
+```
+
+- **Neither service asks for a permission.** The handler that calls them decides who may.
+- **A later change names the version it read:** `FindAsync(id)` answers the agent with its `Purpose` and `Version`, and `SetPurposeAsync`
+  replaces the whole purpose. Do not write the instructions at each start of the application: that would undo what an administrator changed.
+- **Whoever calls `TurnOnAsync` is responsible for the agent.** Nobody is when code does it without a signed-in user.
+- `TurnOffAsync`, `RunNowAsync`, `CancelTaskAsync` and `RepeatTaskAsync` do what the [operations](#the-operations) of the same names do.
+
 ### Choose the rights for the worst text it can read
 
 A mail, a form or a document that a stranger wrote can talk a model into **anything the account may do**: a wrong draft, or a draft that
@@ -133,11 +172,31 @@ each call reads the account anew: a right that is taken away counts from the nex
   [decide](/docs/concepts/results-and-errors#asking-the-caller-to-decide) is refused with
   `agents.needs_person`, changes nothing, and the agent can say so in its report.
 - **What began to change something is not repeated.** A task that fails or loses its process before that is tried again, three attempts in
-  all. After it, the task ends as `Failed` or `Interrupted`, and a person looks and repeats it.
+  all. After it, the task ends as `Failed` or `Interrupted`, and a person looks and repeats it. The codes are
+  [below](#when-a-task-does-not-end-well).
 - **A handler can tell.** `ICurrentUser.GetAgentTaskId()` is the id of the task, to keep with the draft. The user id is that of the
   account. The audit record of the call has both.
 - **The end is an event.** Consume `AgentTaskEnded` to tell the person who is responsible (`ResponsibleUserId`) when a task did not end well
   (`State`, `ErrorCode`).
+
+### When a task does not end well
+
+The page of the task and `AgentTaskEnded` have the state and a code:
+
+| State | Code | What happened | What to do |
+| --- | --- | --- | --- |
+| `Failed` | `agent.model_error` | The model endpoint refused the request or failed. | Read the message: often the key, the name of the model or [the API the endpoint speaks](/docs/capabilities/agents#which-api-the-endpoint-speaks). |
+| `Failed` | `agent.runtime_lost`, `agent.session_unavailable` | The process of the agent runtime ended or did not answer, or it could not open the conversation. | Look at the log of the host. |
+| `Failed` | `agents.model_without_tools` | The endpoint says that the model cannot call tools. | Choose another with `Model(name)`. |
+| `Failed` | `agents.turn_failed` | The runtime threw or ended without an answer, or the process was lost in each attempt. | Look at the log, which has the exception and the id of the task. |
+| `Failed` | `agents.token_limit`, `agents.time_limit` | The task reached a [limit](#what-it-may-use). It is not tried again. | Look at its calls. Give a narrower task, or raise the limit. |
+| `Failed` | `agents.task_not_started` | No attempt could begin, for example because the database refused it each time. | Look at the log, then repeat the task. |
+| `Interrupted` | `agents.interrupted` | The process was lost after a command began, so nobody knows how far that came. | Look at what the task did before you repeat it. |
+| `Expired` | `agents.expired` | It waited longer than `ExpireAfter`, mostly for the limit per day. | Mute an occasion or raise the limit. |
+| `Cancelled` | `agents.stopped` | Somebody cancelled it or turned the agent off, the account cannot act or may no longer know of the occasion, or the configuration keeps all agents off. | The message says which. |
+
+`agent.model_error`, `agent.runtime_lost` and `agent.session_unavailable` come from `Elarion.Agents.Copilot`. A runtime of your own has the
+codes it gives.
 
 ## It does not wake itself
 
@@ -213,6 +272,19 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 - **What was done is not what the model says.** Whether a task changed something follows from the commands that succeeded. The calls are
   shown with their name, time and outcome, never with what was asked or answered.
 - **An update names the version it is based on.** When somebody else saved meanwhile, it is refused with `independent_agents.changed`.
+- **What is refused has a code:**
+
+| Code | Why |
+| --- | --- |
+| `independent_agents.not_found` | There is no such account, it takes app passwords, or nobody has given it instructions yet. In a tenant also when the account is no agent there and the caller may not make it one. |
+| `independent_agents.no_instructions` | An agent without instructions cannot be turned on. |
+| `independent_agents.off` | An agent that is off gets no task, and none gets one while the configuration keeps them all off. |
+| `independent_agents.changed` | Somebody saved the agent since the version the update names. |
+| `independent_agents.caused_by_itself` | A task of the agent, or one that follows from it, tried to give the agent a task. |
+| `independent_agents.task_not_found`, `independent_agents.task_not_ended` | There is no such task, or it still waits or runs and cannot be repeated. |
+| `independent_agents.store_required` | The host has a store per tenant, and the call is in none. |
+| `independent_agents.malformed_cursor` | The cursor is not one this list answered. |
+
 - **The user's own agent can answer "what did the agents do today?"** Give it `independentAgents.tasks.list`. It holds no text and no report
   of a task. No agent gets any other operation of the module.
 
@@ -246,15 +318,16 @@ that shows a draft links its author's work with `/independent-agents/tasks/` and
 
 An application without tenants has nothing to set. In one that gives each tenant [a store of its
 own](/docs/capabilities/multi-tenancy) an account is an agent in each tenant that has instructions for it, and works in that tenant only. The
-people of a tenant see and change their agents. The first instructions in a tenant come from code or from somebody who [works for the whole
-application](/docs/capabilities/multi-tenancy#manage-the-tenants). An occasion is announced in the store of a tenant, and outside of one the
+people of a tenant see and change their agents. The first instructions in a tenant come from [code](#set-one-up-in-code) or from somebody who
+[works for the whole application](/docs/capabilities/multi-tenancy#manage-the-tenants). Code makes the account once and calls `SetPurposeAsync`
+and `TurnOnAsync` in the scope of each tenant. An occasion is announced in the store of a tenant, and outside of one the
 call fails.
 
 ## Test it
 
-Register an `IAgentRuntime` of your own that calls the tools a model would, as the
+Register an [`IAgentRuntime` of your own](/docs/capabilities/agents#a-runtime-of-your-own) that calls the tools a model would, as the
 [sample's](https://github.com/swimmesberger/Elarion/blob/main/samples/Inbox/Inbox.Api/ScriptedAgentRuntime.cs) does. The rights, the limits
-and the record of the calls are then the real ones, and no model is needed. Whether the instructions are good shows only a real model: change
+and the record of the calls are then the real ones, and no model is needed. [Testing](/docs/capabilities/testing#agents) has a whole test. Whether the instructions are good shows only a real model: change
 them, repeat a task of yesterday, and compare.
 
 ## Related
