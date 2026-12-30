@@ -1,22 +1,21 @@
 ---
 type: Specification
 title: "Spec 0164: reading the audit trail"
-description: "What a person needs to answer questions with the audit trail: an opt-in module that finds what happened to a record, what a person did and what happened in a time, shows one entry with its changes and its seal, and exports a range; entries that name their tenant, reads that are recorded themselves, a page, and the links and the search that lead from any page to a record's entries and back."
+description: "What a person needs to answer questions with the audit trail: an opt-in module that finds what happened to a record, what a person did and what happened in a time, shows one entry with its changes and its seal, and exports a range; reads that are recorded themselves, a page, and the links and the search that lead from any page to a record's entries and back."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T19:00:00Z }
 status: stable
 ---
 # Spec 0164: reading the audit trail
 
-> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store.
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store. An entry names no tenant, since its store says whose it is, and a seal covers none.
 
 ## Intent
 
 [Auditing](../docs/concepts/auditing.mdx) is the baseline: a handler marked `[Auditable]` leaves an entry with who did
 what to which record, when and with what outcome, and a host can seal the trail so that a later change shows. Nothing
-reads it. Each application writes a statement over the table, and on a database that tenants share none can write it
-correctly, because an entry does not say in which tenant it was made. After this change a host that names the module
+reads it. Each application writes a statement over the table. After this change a host that names the module
 `AuditTrail` answers the questions the trail is kept for: what happened to this record, what did this person do, what
-happened yesterday evening. An entry names its tenant, a tenant's administrator sees that tenant's entries, and whoever
+happened yesterday evening. A tenant's administrator sees that tenant's entries, and whoever
 reads the trail leaves an entry too. The page links to the records an entry names, and other pages link to a record's
 entries. An application reads the trail through the same contract for a history tab of its own.
 
@@ -118,8 +117,6 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 - **Given** a sealed trail, **when** a caller in no tenant opens the page, **then** it shows when the last seal was made and
   how many entries wait, so that a trail that stopped sealing is noticed.
 - **Given** a trail that is not sealed, **when** it is shown, **then** the page says so once and claims nothing.
-- **Given** a deployment in which a node of the build before still seals entries that name a tenant, **when** a node of this
-  build verifies the trail, **then** it holds, and the answer counts the entries whose tenant no seal covers.
 
 ### An auditor takes a range away (P2)
 
@@ -144,12 +141,12 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ### Entries
 
-- **FR-001**: An entry MUST keep the tenant in force when it was made, and none in no tenant.
+- **FR-001**: Withdrawn (ADR-0327): the store an entry is in says whose it is.
 - **FR-002**: Under a store per tenant an audited call in no tenant MUST NOT fail for lack of a tenant's trail and MUST
   leave its entry in the application's own store, where retention and sealing MUST also run. A call that fails or is refused
-  in a tenant whose store is not served MUST leave its entry there too, with the tenant.
-- **FR-003**: A new seal MUST cover the tenant of its entries, and every seal made before this change MUST verify as
-  before.
+  in a tenant whose store is not served MUST leave its entry there too, with the tenant's name in its details.
+- **FR-003**: A seal made before this change MUST verify as before, unless it is of the second layout, which only builds of
+  `main` made and ADR-0327 took away.
 
 ### The module
 
@@ -251,6 +248,5 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ## Decisions
 
-- [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md): the tenant, the seal's second
-  layout, the reader, and the entry of a call in no tenant.
+- [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md): the reader, and the entry of a call in no tenant.
 - [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md): the module is opt-in, and what pages share.

@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+* **Update**: the audit trail names no tenant and a seal covers none: point 9 of [ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md) replaces points 1 and 3 of [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md), and [auditing](concepts/auditing.mdx) and [spec 0164](../specs/0164-reading-the-audit-trail.md) say so
 * **Update**: tenancy is a package over stores and no table is shared between tenants: [ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md) is accepted and built, ADR-0075, 0190, 0191, 0321 and 0326 are superseded, and the published pages, the glossary and the specs say what holds now
 * **Decision**: proposed [ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md): a tenant inside one application is a store of its own, and tenancy is the opt-in package `Elarion.Tenancy`. The package is built, so tenant stores leave `Elarion.Sql`, where [ADR-0305](decisions/0305-a-package-is-a-battery-and-keeps-its-internals.md) had put them; the end of shared tables is not. A review before the first step changed the order of work and the seams. [A store per tenant](capabilities/tenant-stores.mdx), [packages](reference/packages.mdx) and [spec 0033](../specs/0033-sql-store-per-tenant.md) say the new calls
 

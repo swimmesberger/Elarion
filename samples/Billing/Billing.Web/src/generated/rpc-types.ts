@@ -14,7 +14,6 @@ export interface RpcMethods {
       module?: string | null | undefined
       userId?: string | null | undefined
       userName?: string | null | undefined
-      tenantId?: string | null | undefined
       resource?: string | null | undefined
       resourceId?: string | null | undefined
       parentResource?: string | null | undefined
@@ -38,7 +37,6 @@ export interface RpcMethods {
       state: "NotSealed" | "Waiting" | "Holds" | "Broken"
       number?: number | null | undefined
       sealedAt?: string | null | undefined
-      tenantNotCovered: boolean
     }
   }
     errors: {
@@ -73,7 +71,6 @@ export interface RpcMethods {
       module?: string | null | undefined
       userId?: string | null | undefined
       userName?: string | null | undefined
-      tenantId?: string | null | undefined
       resource?: string | null | undefined
       resourceId?: string | null | undefined
       parentResource?: string | null | undefined

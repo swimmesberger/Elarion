@@ -24,8 +24,6 @@ internal sealed partial record AuditListRow {
 
     public string? UserId { get; init; }
 
-    public string? TenantId { get; init; }
-
     public string? ResourceType { get; init; }
 
     public string? ResourceId { get; init; }
@@ -47,7 +45,7 @@ internal sealed partial record AuditListRow {
     /// person from the rest of the list. <c>json</c>, not <c>jsonb</c>, which refuses the escaped zero character a value can hold.
     /// </summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(
-        "id, occurred_at_utc, action, module, user_id, tenant_id, resource_type, resource_id, parent_resource_type, "
+        "id, occurred_at_utc, action, module, user_id, resource_type, resource_id, parent_resource_type, "
         + "parent_resource_id, outcome, error_kind, correlation_id, "
         + "CASE WHEN changes IS JSON ARRAY THEN json_array_length(changes::json) ELSE 0 END AS change_count");
 }
@@ -140,7 +138,7 @@ internal sealed class PostgreSqlAuditTrailReader(
         return new AuditTrailEntry {
             Item = new AuditTrailItem {
                 Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-                UserName = NameOf(row.UserId, names), TenantId = row.TenantId, Resource = row.ResourceType,
+                UserName = NameOf(row.UserId, names), Resource = row.ResourceType,
                 ResourceId = row.ResourceId, ParentResource = row.ParentResourceType, ParentResourceId = row.ParentResourceId,
                 Outcome = record.Outcome, ErrorKind = row.ErrorKind, TraceId = row.CorrelationId,
                 ChangeCount = record.Changes.Count
@@ -285,14 +283,14 @@ internal sealed class PostgreSqlAuditTrailReader(
         if (seal is not { Kind: AuditSealRow.SealKind }) return new AuditTrailSeal { State = AuditSealState.Broken, Number = number };
 
         var broken = new AuditTrailSeal { State = AuditSealState.Broken, Number = number, SealedAt = seal.SealedAtUtc };
-        if (await PostgreSqlAuditTrailVerifier.LayoutOfAsync(signer, seal, cancellationToken).ConfigureAwait(false) is not { } layout)
+        if (!await PostgreSqlAuditTrailVerifier.IsSignedAsync(signer, seal, cancellationToken).ConfigureAwait(false))
             return broken;
 
-        var (_, finding) = await PostgreSqlAuditTrailVerifier.RecordsOfAsync(session, tables, seal, layout, cancellationToken)
+        var (_, finding) = await PostgreSqlAuditTrailVerifier.RecordsOfAsync(session, tables, seal, cancellationToken)
             .ConfigureAwait(false);
         return finding is not null
             ? broken
-            : broken with { State = AuditSealState.Holds, TenantNotCovered = layout == AuditSealLayout.V1 };
+            : broken with { State = AuditSealState.Holds };
     }
 
     private async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>?> NamesAsync(IEnumerable<string?> users,
@@ -311,7 +309,7 @@ internal sealed class PostgreSqlAuditTrailReader(
     private static AuditTrailItem ItemOf(AuditListRow row, IReadOnlyDictionary<string, DirectoryPerson>? names) {
         return new AuditTrailItem {
             Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-            UserName = NameOf(row.UserId, names), TenantId = row.TenantId, Resource = row.ResourceType,
+            UserName = NameOf(row.UserId, names), Resource = row.ResourceType,
             ResourceId = row.ResourceId, ParentResource = row.ParentResourceType, ParentResourceId = row.ParentResourceId,
             Outcome = OutcomeOf(row.Outcome), ErrorKind = row.ErrorKind, TraceId = row.CorrelationId, ChangeCount = row.ChangeCount
         };
@@ -352,7 +350,7 @@ internal sealed class PostgreSqlAuditTrailReader(
 
         return new AuditRecord {
             Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-            TenantId = row.TenantId, ResourceType = row.ResourceType, ResourceId = row.ResourceId,
+            ResourceType = row.ResourceType, ResourceId = row.ResourceId,
             ParentResourceType = row.ParentResourceType, ParentResourceId = row.ParentResourceId, Outcome = OutcomeOf(row.Outcome),
             ErrorKind = row.ErrorKind, CorrelationId = row.CorrelationId, Changes = changes ?? [],
             Details = details ?? new Dictionary<string, string>(0)

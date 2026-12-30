@@ -52,12 +52,6 @@
                   "null"
                 ]
               },
-              "tenantId": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
               "resource": {
                 "type": [
                   "string",
@@ -189,14 +183,10 @@
                   "null"
                 ],
                 "format": "date-time"
-              },
-              "tenantNotCovered": {
-                "type": "boolean"
               }
             },
             "required": [
-              "state",
-              "tenantNotCovered"
+              "state"
             ]
           }
         },
@@ -363,12 +353,6 @@
                   ]
                 },
                 "userName": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "tenantId": {
                   "type": [
                     "string",
                     "null"

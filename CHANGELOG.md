@@ -2200,7 +2200,7 @@ the upgrade. The second step comes before every other: put each context on the s
   | `ElarionPermissionSets.Jobs.AllTenants`, and those of Workflows, Mail, Webhooks and the audit trail | `TenancyPermissions.WholeApplication`, granted by name; `GrantAll` does not include it |
   | the codes `jobs.tenant_required`, `workflows.…`, `mail.…`, `webhooks.…`, `audit_trail.…`, `settings.…` | the same with `store_required` |
 
-  **Tables.** The next `db migrate` drops the column `tenant_id` of the framework's tables, but for that of the audit trail, which the seals cover. A
+  **Tables.** The next `db migrate` drops the column `tenant_id` of the framework's tables. A
   table that holds rows of more than one tenant stops the migration before that table changes, and the steps that ran before it stay: move those rows into the tenants' stores or delete
   them first. In a tenant's store that a preview made, entries of a journal written before the upgrade are not found by their key, and the order of a key does
   not reach across the upgrade: let the consumers finish before you deploy.
@@ -2243,16 +2243,17 @@ the upgrade. The second step comes before every other: put each context on the s
   the application mounted the module. Write `search: (text, { signal }) => …` where you used the signal. The navigation items of the Jobs,
   Devices and DeviceUpdates packages name the section `elarion.operations`: a shell that groups its items by section contributes
   `operationsSection` or uses `navigationTree`, which shows an item of an unknown section at the top.
-- **A record of the audit trail names its tenant** (`Elarion.Abstractions`, `Elarion`, `Elarion.Auditing`, spec 0164,
-  ADR-0318). `AuditRecord.TenantId` is the tenant in force when the record was made, and `null` in none; records from before keep none. The migration stream `Elarion.Auditing` adds the column `tenant_id` and two indexes, by
-  tenant and by trace id. The indexes are built without holding up a write, so the first start after the update takes longer on a
-  large trail. An audit seal covers the tenant from now on; seals made before verify as they did. **What to do:** nothing in a
-  host that does not seal. In one that does, pause a scheduled verification while the update is deployed: a node of the build
-  before does not know the new seals and calls them altered, in a host without tenants too. After a rollback it goes on to do so
-  for as long as such a seal is kept: verify with this build then. No release could seal, so this is for an application that runs a
-  build of `main` from before this change. `AuditTrailVerification.TenantNotCovered` counts the records whose
-  tenant such a node left out of a seal. See
-  [What a record contains](https://elarion.wimmesberger.dev/docs/concepts/auditing#what-a-record-contains).
+- **The audit trail is found by trace id** (`Elarion.Auditing`, spec 0164, ADR-0318). The migration stream `Elarion.Auditing` adds an index,
+  built without holding up a write, so the first start after the update takes longer on a large trail.
+- **A record of the audit trail names no tenant, and neither does its seal** (`Elarion.Abstractions`, `Elarion.Auditing`, ADR-0327)
+  **[BREAKING]** for an application that runs a build of `main` from 2026-12-29 or later; no release had it. `AuditRecord.TenantId`,
+  `AuditTrailItem.TenantId`, both `TenantNotCovered` and the column `tenant_id` of the CSV export are gone: the store a record is in says
+  whose it is. A call refused in an unknown or suspended tenant is in the application's own store, with the tenant's name as the detail
+  `tenant`. **Seals that such a build made no longer verify**, in a host without tenants too: `IAuditTrailVerifier` answers that the
+  signature of the first one does not verify. Seals from before 2026-12-29 do. No release could seal. **What to do** where you sealed
+  with such a build: verify and export the trail with it before you update. Then, if you accept a chain that starts anew, set `seal_no`
+  to `NULL` in `elarion_audit_log` and delete the rows of `elarion_audit_seals`, in each store, and in the application's own store in
+  `elarion_catalog_audit_log` and `elarion_catalog_audit_seals`.
 - **The id of a workflow's step is another one** (`Elarion.Workflows`, spec 0165), for an application that runs a build of `main` from
   before this change; no release had workflows. It has the time of its run in front, so a step's job is listed among the jobs of its time.
   Recorded steps keep theirs. A step that was tried before the update and is tried again after it, or after a rollback, has two ids,

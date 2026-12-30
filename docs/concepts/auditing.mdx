@@ -210,7 +210,6 @@ One append-only row per audited invocation, with the searchable facts as structu
 | --- | --- |
 | `Action` / `Module` | The handler's wire name (`properties.update`) — resolved at compile time exactly like the RPC schema name, so audit records and the exported schema agree. |
 | `UserId` | The actor from `ICurrentUser` (`null` for anonymous/system callers). |
-| `TenantId` | In an application that [serves several tenants](/docs/capabilities/multi-tenancy), the tenant the call was in; `null` otherwise. A fact for whoever reads the record: which trail it is in is decided by the store. |
 | `ResourceType` / `ResourceId` | What was acted on, from `IAuditScope.SetResource` or `SetResourceId` (the type falling back to `[Auditable(Resource = …)]`, then to the operation's resource). |
 | `ParentResourceType` / `ParentResourceId` | Optional aggregate reference — "fire extinguisher X **on property Y**" — so the record surfaces on the parent's audit view without joining domain tables. |
 | `Outcome` / `ErrorKind` | `Succeeded`, `Failed`, or `Denied` (unauthorized/forbidden), plus the error kind. |
@@ -267,7 +266,7 @@ With a [store per tenant](/docs/capabilities/tenant-stores) a record is kept whe
 recorded in that tenant's store, in the transaction of its change. A call in no tenant, such as that of an operator
 who suspends a tenant, is recorded in the application's own store, in `elarion_catalog_audit_log`. Its record is committed on its own,
 because that store is not part of the request's unit of work. A call in a tenant whose store is refused, since nobody provisioned the
-tenant or it is suspended, fails or is denied, and that record is in the application's own store too, with the tenant's name. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
+tenant or it is suspended, fails or is denied, and that record is in the application's own store too, with the tenant's name as the detail `tenant`. A record has no other field for a tenant: the store it is in says whose it is. A [job across tenants](/docs/capabilities/jobs#jobs-across-tenants)
 has its unit of work there, and its records commit with it.
 
 `AddElarion` adds the tables of the application's own store. A host that registers the trail without it calls `AddElarionPostgreSqlAuditing()`
@@ -330,8 +329,7 @@ if (!verification.Intact)
 
 It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
 answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
-keeps growing means sealing does not run), the newest seal (`Head`), and `TenantNotCovered`: the records whose tenant their
-seal does not cover, because a node of a build from before the trail kept tenants sealed them while a deployment ran. It reads the whole trail, so call it from a
+keeps growing means sealing does not run), and the newest seal (`Head`). It reads the whole trail, so call it from a
 maintenance operation or a [job with a schedule](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
 scoped: under a store per tenant it verifies the trail of the tenant in scope, or that of the application's own store.
 

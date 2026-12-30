@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.Stores;
 
 namespace Elarion.Auditing;
 
@@ -18,8 +17,7 @@ namespace Elarion.Auditing;
 /// is written sequentially by one logical request.
 /// </remarks>
 /// <param name="timeProvider">The clock the records are stamped by; the system's by default.</param>
-/// <param name="store">The store the scope is in, whose key the records name as their tenant; none in a host without tenants.</param>
-public sealed class AuditScope(TimeProvider? timeProvider = null, IScopeStore? store = null) : IAuditScope {
+public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope {
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Stack<Frame> _frames = new();
     private Dictionary<string, string>? _callDetails;
@@ -118,7 +116,6 @@ public sealed class AuditScope(TimeProvider? timeProvider = null, IScopeStore? s
             Action = frame.Action,
             Module = frame.Module,
             UserId = frame.UserId,
-            TenantId = store?.Current.Key,
             ResourceType = frame.ResourceType ?? frame.DefaultResourceType,
             ResourceId = frame.ResourceId,
             ParentResourceType = frame.ParentResourceType,

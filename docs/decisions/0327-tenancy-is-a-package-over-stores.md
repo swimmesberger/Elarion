@@ -17,7 +17,7 @@ status: stable
   [ADR-0240](0240-a-client-event-topic-can-be-cut-per-tenant.md) (a topic is cut by the store),
   [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (tenant scoping leaves the list),
   [ADR-0305](0305-a-package-is-a-battery-and-keeps-its-internals.md) (tenant stores are a battery, not core),
-  [ADR-0318](0318-the-audit-trail-names-the-tenant-and-has-a-reader.md) (who reads which trail),
+  [ADR-0318](0318-the-audit-trail-names-the-tenant-and-has-a-reader.md) (who reads which trail; a record and its seal name no tenant),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) and
   [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md) (their code is in the package, and the commands name a store)
 
@@ -63,7 +63,7 @@ A default tenant that is always there would remove the null, and keep the column
    migrating, suspending, exporting and erasing a store, work for every tenant, and the module and page to operate it. It references `Elarion`
    and `Elarion.Sql`, and no database package references it. A database package gives a `TenantStoreSource`, which is all it knows of
    tenants, and the host hands it over: `UseTenantStores(PostgreSqlTenantStores.On(connectionString))`. An application that does not
-   reference the package has no tenant in its tables and settings. `ResourceFilterAttribute.TenantProperty`, `AuditRecord.TenantId` and
+   reference the package has no tenant in its tables and settings. `ResourceFilterAttribute.TenantProperty` and
    `FeatureEvaluationContext.TenantId` stay, because they describe a claim or a fact and no store.
 4. **The door is per operation, not one for all requests.**
    - *Where the tenant comes from.* The accounts are in the tenants' stores, so the request says which one it is for, before anybody is
@@ -95,9 +95,13 @@ A default tenant that is always there would remove the null, and keep the column
 8. **The columns go by a migration that looks first.** A table that holds the rows of more than one tenant stops the plan before that
    table changes; tables whose step ran before it stay migrated. One with the rows of a single tenant, which is a tenant's store of a preview, loses the column. No release had these columns
    but previews did, so this protects those. A host cannot have a tenant context without stores any more, so there is no start check for it.
-9. **The audit trail keeps the tenant's name,** in each tenant's trail and in the application's own. The digest of a seal covers it, so
-   without the column no old seal could be verified; and a refused call to an unknown or suspended tenant has no other place to be
-   recorded. It is a fact in a record. Who sees an entry is decided by the store alone.
+9. **The audit trail names no tenant either.** The store a record is in says whose it is. One record would lose something: that of a
+   call refused in an unknown or suspended tenant, which is in the application's own store. It has the tenant's name as the detail
+   `tenant`, and the migration puts the name of earlier ones there. A seal is made of `elarion.audit.seal/v1` again, without a tenant, and
+   the second layout of ADR-0318 is gone with its count of records whose tenant no seal covers. No release could seal; builds of `main`
+   made seals of the second layout for a day, and those no longer verify. Rejected: keeping the column, which every application would carry
+   for good for seals that hardly anybody has; reading the second layout with an empty tenant, which is code for the same few seals; and
+   sealing those records anew in the migration, which would sign what nobody checked.
 10. **Devices are in their tenant's store,** so a pairing, a configuration or a command commits with the tenant's data. The index of
     point 2 knows the store of a device id and of a pairing code. The id is unique in the whole application. Releases of software are the
     application's, and a rollout is counted and driven per store. The device of a suspended tenant is told to come back later (503); that of an

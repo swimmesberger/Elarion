@@ -189,41 +189,6 @@ public sealed class AuditDecoratorTests {
     }
 
     [Fact]
-    public void Spec0164_FR001_ARecord_NamesTheStoreOfItsScope_AndNoneInTheApplicationsOwn() {
-        using var provider = AuditedHost(static services => services.AddTestStores());
-        using var services = provider.CreateScope();
-        var audit = services.ServiceProvider.GetRequiredService<AuditScope>();
-        audit.Begin("sales.createOrder", "Sales", "max", null);
-
-        TenantOfARecord().Should().BeNull("the call is in no store");
-        services.ServiceProvider.EnterStore(StoreScope.Of("north"));
-        TenantOfARecord().Should().Be("north");
-        services.ServiceProvider.EnterStore(StoreScope.Own);
-        TenantOfARecord().Should().BeNull();
-
-        string? TenantOfARecord() {
-            return audit.BuildRecord(AuditOutcome.Succeeded, null).TenantId;
-        }
-    }
-
-    [Fact]
-    public void Spec0164_FR001_AHostWithoutTenants_RecordsNone() {
-        using var provider = AuditedHost(static _ => { });
-        using var services = provider.CreateScope();
-        var audit = services.ServiceProvider.GetRequiredService<AuditScope>();
-        audit.Begin("sales.createOrder", "Sales", "max", null);
-
-        audit.BuildRecord(AuditOutcome.Succeeded, null).TenantId.Should().BeNull();
-    }
-
-    private static ServiceProvider AuditedHost(Action<IServiceCollection> configure) {
-        var services = new ServiceCollection();
-        services.AddElarionAuditing();
-        configure(services);
-        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    }
-
-    [Fact]
     public async Task Retry_ResetsAccumulatedChanges_SoTheRecordCarriesOnlyTheSucceedingAttempt() {
         // Chain shaped like the generated pipeline under resilience: the retrying wrapper sits between the
         // outer audit decorator and the inner commit decorator (resilience is outside the transaction).

@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Auditing.PostgreSql.Migrations;
 
@@ -127,5 +128,24 @@ internal sealed class AuditLogTenantIndexMigration : ICodeMigration {
                 ON elarion_audit_log (correlation_id) WHERE correlation_id IS NOT NULL;
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>
+/// Version 4 of the audit stream (ADR-0327): the tenant goes, with its index. A tenant has a store of its own, so the store says
+/// whose record it is.
+/// </summary>
+internal sealed class AuditLogWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant from the audit log";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_audit_log", cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync("ALTER TABLE elarion_audit_log DROP COLUMN tenant_id;", cancellationToken).ConfigureAwait(false);
     }
 }

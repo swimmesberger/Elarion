@@ -406,7 +406,6 @@ export const rpcResultSchemas = {
       module: z.string().nullish().optional(),
       userId: z.string().nullish().optional(),
       userName: z.string().nullish().optional(),
-      tenantId: z.string().nullish().optional(),
       resource: z.string().nullish().optional(),
       resourceId: z.string().nullish().optional(),
       parentResource: z.string().nullish().optional(),
@@ -430,7 +429,6 @@ export const rpcResultSchemas = {
       state: z.custom<"NotSealed" | "Waiting" | "Holds" | "Broken">((value) => typeof value === 'string'),
       number: z.number().nullish().optional(),
       sealedAt: z.string().nullish().optional(),
-      tenantNotCovered: z.boolean(),
     }),
   }),
   "auditTrail.list": z.object({
@@ -441,7 +439,6 @@ export const rpcResultSchemas = {
       module: z.string().nullish().optional(),
       userId: z.string().nullish().optional(),
       userName: z.string().nullish().optional(),
-      tenantId: z.string().nullish().optional(),
       resource: z.string().nullish().optional(),
       resourceId: z.string().nullish().optional(),
       parentResource: z.string().nullish().optional(),

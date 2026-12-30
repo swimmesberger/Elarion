@@ -30,9 +30,9 @@ internal sealed class AuditTables {
         return new SqlStatement(
             $"""
              INSERT INTO {Log}
-                 (id, occurred_at_utc, action, module, user_id, tenant_id, resource_type, resource_id, parent_resource_type,
+                 (id, occurred_at_utc, action, module, user_id, resource_type, resource_id, parent_resource_type,
                   parent_resource_id, outcome, error_kind, correlation_id, changes, details)
-             VALUES ({row.Id}, {row.OccurredAtUtc}, {row.Action}, {row.Module}, {row.UserId}, {row.TenantId},
+             VALUES ({row.Id}, {row.OccurredAtUtc}, {row.Action}, {row.Module}, {row.UserId},
                      {row.ResourceType}, {row.ResourceId}, {row.ParentResourceType}, {row.ParentResourceId}, {row.Outcome},
                      {row.ErrorKind}, {row.CorrelationId}, {row.Changes}, {row.Details})
              """);

@@ -6,30 +6,12 @@ using System.Text;
 namespace Elarion.Auditing.PostgreSql;
 
 /// <summary>
-/// A layout of the bytes a seal is made of. Its name is the first thing a seal signs, so the signature says which layout a
-/// seal has, and nobody without the key can pass one off as the other. A layout never changes: a new one is added, and the
-/// earlier ones stay for the seals that have them.
-/// </summary>
-internal enum AuditSealLayout {
-    /// <summary>The layout of ADR-0229, which knows no tenant.</summary>
-    V1 = 1,
-
-    /// <summary>The layout of ADR-0318: the digest covers the tenant of each record.</summary>
-    V2 = 2
-}
-
-/// <summary>
 /// The bytes a seal is made of (ADR-0229): the digest over a seal's records, and the content of a chain entry that is
-/// signed. Both are fixed per <see cref="AuditSealLayout"/>: a change to either makes every earlier seal fail.
+/// signed. Both are fixed: a change to either makes every earlier seal fail.
 /// </summary>
 internal static class AuditSealContent {
-    /// <summary>The layout of a new seal.</summary>
-    public const AuditSealLayout Current = AuditSealLayout.V2;
-
-    /// <summary>The layout's name, the first bytes of every signed content.</summary>
-    private static ReadOnlySpan<byte> NameOf(AuditSealLayout layout) {
-        return layout == AuditSealLayout.V1 ? "elarion.audit.seal/v1"u8 : "elarion.audit.seal/v2"u8;
-    }
+    /// <summary>The name of the format, the first bytes of every signed content.</summary>
+    private static ReadOnlySpan<byte> Format => "elarion.audit.seal/v1"u8;
 
     /// <summary>
     /// Orders records by their id as PostgreSQL orders a <c>uuid</c>, byte by byte, so sealing and verification digest
@@ -50,7 +32,7 @@ internal static class AuditSealContent {
     /// of its text columns with a marker for <see langword="null"/> and its length, so no two different records, and
     /// no two different sequences of records, share their bytes.
     /// </summary>
-    public static byte[] Digest(List<AuditLogRow> records, AuditSealLayout layout) {
+    public static byte[] Digest(List<AuditLogRow> records) {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new ArrayBufferWriter<byte>(512);
         foreach (var record in records) {
@@ -61,7 +43,6 @@ internal static class AuditSealContent {
             Write(buffer, record.Action);
             Write(buffer, record.Module);
             Write(buffer, record.UserId);
-            if (layout != AuditSealLayout.V1) Write(buffer, record.TenantId);
             Write(buffer, record.ResourceType);
             Write(buffer, record.ResourceId);
             Write(buffer, record.ParentResourceType);
@@ -78,9 +59,9 @@ internal static class AuditSealContent {
     }
 
     /// <summary>The content of a chain entry that its signature covers: every column but the signature.</summary>
-    public static byte[] Signed(AuditSealRow entry, AuditSealLayout layout) {
+    public static byte[] Signed(AuditSealRow entry) {
         var buffer = new ArrayBufferWriter<byte>(256);
-        buffer.Write(NameOf(layout));
+        buffer.Write(Format);
         Write(buffer, entry.SealNo);
         Write(buffer, entry.Kind);
         Write(buffer, entry.SealedAtUtc);

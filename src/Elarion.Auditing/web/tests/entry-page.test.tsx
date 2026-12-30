@@ -55,7 +55,7 @@ describe("an entry", () => {
     ["Waiting", "The entry waits for the next seal: nothing shows yet whether it was changed."],
     ["NotSealed", "The audit trail is not sealed: nothing shows whether the entry was changed."],
   ] as const)("says what its seal is worth: %s", async (state, text) => {
-    show(entry({}, {seal: {state, number: 42, sealedAt: "2026-06-01T15:00:00Z", tenantNotCovered: false}}))
+    show(entry({}, {seal: {state, number: 42, sealedAt: "2026-06-01T15:00:00Z"}}))
     expect(await screen.findByText(text)).toBeTruthy()
     expect(screen.queryByRole("alert")).toBeNull()
   })
@@ -63,14 +63,13 @@ describe("an entry", () => {
   it("warns of a seal that does not hold and of changes that cannot be read, first of all", async () => {
     show(entry({}, {
       unreadable: true, details: {"unreadable.changes": "[{"},
-      seal: {state: "Broken", number: 42, sealedAt: "2026-06-01T15:00:00Z", tenantNotCovered: true},
+      seal: {state: "Broken", number: 42, sealedAt: "2026-06-01T15:00:00Z"},
     }))
 
     const alerts = await screen.findAllByRole("alert")
     expect(alerts[0]!.textContent).toMatch(/^The seal does not holdThis entry or another of seal 42 was changed/)
     expect(alerts[1]!.textContent).toMatch(/^The changes or details of this entry cannot be read/)
     expect(screen.getByText("[{")).toBeTruthy()
-    expect(screen.getByText(/^The seal says nothing about the tenant/)).toBeTruthy()
   })
 
   it("says that an entry is gone", async () => {

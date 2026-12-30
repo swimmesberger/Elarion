@@ -330,7 +330,7 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         (await SealAsync(host, ids[0])).State.Should().Be(AuditSealState.Waiting);
         await SealNowAsync(host);
         var seal = await SealAsync(host, ids[0]);
-        (seal.State, seal.Number, seal.TenantNotCovered).Should().Be((AuditSealState.Holds, 1L, false));
+        (seal.State, seal.Number).Should().Be((AuditSealState.Holds, 1L));
         seal.SealedAt.Should().NotBeNull();
 
         // The other entry of the same seal was changed, so nothing the seal covers can be told apart from a change.
@@ -410,11 +410,11 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
             Cells(file, separator).SelectMany(static row => row).Where(static cell => cell.Length > 0 && "=+-@\t\r".Contains(cell[0]))
                 .Should().BeEmpty($"a spreadsheet may split at {(int)separator}");
         var row = Cells(file, ',')[1];
-        row.Should().HaveCount(15);
-        row[7].Replace("'", "").Should().Be(text, "the guard is the only thing added");
-        JsonDocument.Parse(row[13]).RootElement[0].GetProperty("newValue").GetString().Should().Be(text);
-        JsonDocument.Parse(row[13]).RootElement[0].GetProperty("oldValue").GetString().Should().Be("Bob;=HYPERLINK(1);x");
-        JsonDocument.Parse(row[14]).RootElement.GetProperty("filter;=5+5").GetString().Should().Be("\\;=6+6");
+        row.Should().HaveCount(14);
+        row[6].Replace("'", "").Should().Be(text, "the guard is the only thing added");
+        JsonDocument.Parse(row[12]).RootElement[0].GetProperty("newValue").GetString().Should().Be(text);
+        JsonDocument.Parse(row[12]).RootElement[0].GetProperty("oldValue").GetString().Should().Be("Bob;=HYPERLINK(1);x");
+        JsonDocument.Parse(row[13]).RootElement.GetProperty("filter;=5+5").GetString().Should().Be("\\;=6+6");
     }
 
     // As a spreadsheet reads a file: a quote opens a quoted part only at the start of a cell, and what follows its end is text.
@@ -503,10 +503,10 @@ public sealed class AuditTrailReadingTests(AuditTrailFixture fixture) : IClassFi
         await using var host = await HostAsync();
         await ExecuteAsync(host,
             """
-            INSERT INTO elarion_audit_log (id, occurred_at_utc, action, user_id, tenant_id, resource_type, resource_id,
+            INSERT INTO elarion_audit_log (id, occurred_at_utc, action, user_id, resource_type, resource_id,
                                            parent_resource_type, parent_resource_id, outcome, correlation_id)
             SELECT gen_random_uuid(), timestamptz '2026-12-28' - i * interval '10 seconds', 'orders.update', 'user-' || i % 500,
-                   'tenant-' || i % 200, 'orders', (i % 2000)::text, 'customers', (i % 1000)::text, 'Succeeded', md5(i::text)
+                   'orders', (i % 2000)::text, 'customers', (i % 1000)::text, 'Succeeded', md5(i::text)
             FROM generate_series(1, 60000) i;
             ANALYZE elarion_audit_log;
             """);

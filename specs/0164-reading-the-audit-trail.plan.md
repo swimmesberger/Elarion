@@ -7,6 +7,10 @@ status: stable
 ---
 # Plan 0164: reading the audit trail
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the tenant column, its index, `AuditRecord.TenantId`,
+> the second seal layout and `TenantNotCovered` are gone. Version 4 of `Elarion.Auditing` and version 2 of `Elarion.Auditing.Catalog` drop the
+> column. The tests of a changed and of an uncovered tenant went with them.
+
 Needs the opt-in module of [plan 0165](0165-operating-workflows.plan.md), slice 1. Creates
 [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md); relies on
 [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md),

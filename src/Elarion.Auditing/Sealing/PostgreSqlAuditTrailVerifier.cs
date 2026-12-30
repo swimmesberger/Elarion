@@ -20,14 +20,14 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
             .QueryValueAsync<long>($"SELECT count(*) FROM {tables.Log} WHERE seal_no IS NULL", cancellationToken)
             .ConfigureAwait(false);
 
-        long seals = 0, sealedRecords = 0, tenantNotCovered = 0, expected = 1;
+        long seals = 0, sealedRecords = 0, expected = 1;
         byte[]? previousSignature = null;
         AuditSealRow? head = null;
 
         AuditTrailVerification Broken(long? seal, string finding) {
             return new AuditTrailVerification {
                 Intact = false, Finding = finding, BrokenSeal = seal, Seals = seals, SealedRecords = sealedRecords,
-                UnsealedRecords = unsealed, TenantNotCovered = tenantNotCovered, Head = HeadOf(head)
+                UnsealedRecords = unsealed, Head = HeadOf(head)
             };
         }
 
@@ -47,19 +47,17 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
                     return Broken(entry.SealNo,
                         $"Seal {entry.SealNo} does not follow the seal before it: the chain was cut or rewritten.");
 
-                if (await LayoutOfAsync(signer, entry, cancellationToken).ConfigureAwait(false) is not { } layout)
+                if (!await IsSignedAsync(signer, entry, cancellationToken).ConfigureAwait(false))
                     return Broken(entry.SealNo,
                         $"The signature of seal {entry.SealNo} does not verify with the key '{entry.KeyId}': the seal "
                         + "was changed, or the key is not configured.");
 
                 if (entry.Kind == AuditSealRow.SealKind && entry.SealNo > purgedThrough) {
-                    var (records, finding) = await RecordsOfAsync(session, tables, entry, layout, cancellationToken)
+                    var (records, finding) = await RecordsOfAsync(session, tables, entry, cancellationToken)
                         .ConfigureAwait(false);
                     if (finding is not null) return Broken(entry.SealNo, finding);
 
                     sealedRecords += records.Count;
-                    if (layout == AuditSealLayout.V1)
-                        tenantNotCovered += records.Count(static record => record.TenantId is not null);
                 }
                 else if (entry.Kind == AuditSealRow.PurgeKind
                          && (entry.PurgedThrough is not { } through || through >= entry.SealNo)) {
@@ -94,13 +92,13 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
 
         return new AuditTrailVerification {
             Intact = true, Seals = seals, SealedRecords = sealedRecords, UnsealedRecords = unsealed,
-            TenantNotCovered = tenantNotCovered, Head = HeadOf(head)
+            Head = HeadOf(head)
         };
     }
 
     /// <summary>The records of a seal, and what does not hold about them; <see langword="null"/> when they are the ones it sealed.</summary>
     internal static async ValueTask<(List<AuditLogRow> Records, string? Finding)> RecordsOfAsync(
-        ISqlStatementSession session, AuditTables tables, AuditSealRow entry, AuditSealLayout layout,
+        ISqlStatementSession session, AuditTables tables, AuditSealRow entry,
         CancellationToken cancellationToken) {
         var records = await session.QueryAsync<AuditLogRow>(
                 $"SELECT * FROM {tables.Log} WHERE seal_no = {entry.SealNo}", cancellationToken)
@@ -110,24 +108,14 @@ internal sealed class PostgreSqlAuditTrailVerifier(AuditStores stores, IAuditSea
                              + $"{records.Count} of them: records were removed or added.");
 
         AuditSealContent.SortById(records);
-        return (records, SameBytes(AuditSealContent.Digest(records, layout), entry.RecordsDigest)
+        return (records, SameBytes(AuditSealContent.Digest(records), entry.RecordsDigest)
             ? null
             : $"A record of seal {entry.SealNo} was changed.");
     }
 
-    /// <summary>
-    /// The layout an entry was signed under, found by its signature; <see langword="null"/> when it verifies under none.
-    /// </summary>
-    internal static async ValueTask<AuditSealLayout?> LayoutOfAsync(
-        IAuditSealSigner signer, AuditSealRow entry, CancellationToken cancellationToken) {
-        // The newest first: every seal but those of an earlier build has it.
-        for (var layout = AuditSealContent.Current; layout >= AuditSealLayout.V1; layout--)
-            if (await signer
-                    .VerifyAsync(entry.KeyId, AuditSealContent.Signed(entry, layout), entry.Signature, cancellationToken)
-                    .ConfigureAwait(false))
-                return layout;
-
-        return null;
+    /// <summary>Whether the signature of an entry is that of its content.</summary>
+    internal static ValueTask<bool> IsSignedAsync(IAuditSealSigner signer, AuditSealRow entry, CancellationToken cancellationToken) {
+        return signer.VerifyAsync(entry.KeyId, AuditSealContent.Signed(entry), entry.Signature, cancellationToken);
     }
 
     private static AuditSealHead? HeadOf(AuditSealRow? entry) {

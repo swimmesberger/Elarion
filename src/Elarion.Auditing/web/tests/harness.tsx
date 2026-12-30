@@ -51,7 +51,7 @@ export function item(overrides: Partial<TrailItem> = {}): TrailItem {
   sequence++
   return {
     id: `0190f3a2-0000-7000-8000-${String(sequence).padStart(12, "0")}`, occurredAt: "2026-06-01T14:00:05Z", action: "invoices.send",
-    module: "Invoicing", userId: "u-1", userName: "Ada Lovelace", tenantId: null, resource: "invoices", resourceId: "7", parentResource: null,
+    module: "Invoicing", userId: "u-1", userName: "Ada Lovelace", resource: "invoices", resourceId: "7", parentResource: null,
     parentResourceId: null, outcome: "Succeeded", errorKind: null, traceId: TRACE, changeCount: 1, ...overrides,
   }
 }
@@ -68,7 +68,7 @@ export function page(items: readonly TrailItem[], overrides: Partial<TrailPageRe
 export function entry(shown: Partial<TrailItem> = {}, more: Partial<Omit<TrailEntry, "item">> = {}): TrailEntry {
   return {
     item: item(shown), changes: [], details: {}, unreadable: false,
-    seal: {state: "NotSealed", number: null, sealedAt: null, tenantNotCovered: false}, ...more,
+    seal: {state: "NotSealed", number: null, sealedAt: null}, ...more,
   }
 }
 

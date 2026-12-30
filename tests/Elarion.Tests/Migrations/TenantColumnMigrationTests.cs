@@ -28,6 +28,7 @@ public sealed class TenantColumnMigrationTests(PostgreSqlMigrationsFixture fixtu
         ["elarion_webhook_endpoints"] = static services => services.AddElarionQueues().AddElarionWebhooks(),
         ["elarion_webhook_events"] = static services => services.AddElarionQueues().AddElarionWebhooks(),
         ["elarion_durable_objects"] = static services => services.AddElarionDurableObjects(),
+        ["elarion_audit_log"] = static services => services.AddElarionPostgreSqlAuditing(),
         ["elarion_agent_sessions"] = static services => services.AddElarionPostgreSqlAgentSessions()
     };
 

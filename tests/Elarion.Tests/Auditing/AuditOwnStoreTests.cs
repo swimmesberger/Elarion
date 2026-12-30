@@ -88,7 +88,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var created = await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "North 3" });
 
         (await RecordsAsync(TenantOf(catalog), "elarion_audit_log"))
-            .Should().Equal($"devices.create {created.Value.Id} Succeeded op-1 north");
+            .Should().Equal($"devices.create {created.Value.Id} Succeeded op-1 -");
         (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().BeEmpty();
     }
 
@@ -156,19 +156,51 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     [Fact]
+    public async Task Adr0327_TheTenantOfAnEarlierRefusedCall_BecomesADetail() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var catalog = await fixture.CreateDatabaseAsync(Ct);
+        await MigrateAsync(withoutTenant: false);
+        await ExecuteAsync(catalog,
+            """
+            INSERT INTO elarion_catalog_audit_log (id, occurred_at_utc, action, outcome, tenant_id, details) VALUES
+                (gen_random_uuid(), '2026-12-29T08:00Z', 'a', 'Failed', 'ghost', NULL),
+                (gen_random_uuid(), '2026-12-29T09:00Z', 'b', 'Failed', 'no"rth', '{"note":"x\u0000y"}'),
+                (gen_random_uuid(), '2026-12-29T10:00Z', 'c', 'Succeeded', NULL, '{"note":"z"}');
+            """);
+
+        await MigrateAsync(withoutTenant: true);
+
+        (await ReadAsync(catalog, "SELECT coalesce(details, '-') FROM elarion_catalog_audit_log ORDER BY occurred_at_utc")).Should()
+            .Equal("""{"tenant":"ghost"}""", """{"tenant":"no\"rth","note":"x\u0000y"}""", """{"note":"z"}""");
+        (await ReadAsync(catalog, "SELECT column_name FROM information_schema.columns WHERE table_name = 'elarion_catalog_audit_log'"))
+            .Should().NotContain("tenant_id");
+
+        async Task MigrateAsync(bool withoutTenant) {
+            await using var host = TenantHost.Create(services => {
+                services.AddLogging();
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
+                services.AddElarionPostgreSqlAuditing();
+                if (withoutTenant) return;
+                foreach (var step in services.Where(static service => service.ServiceType == typeof(ICodeMigration)
+                                                                      && service.ImplementationType?.Name.Contains("WithoutTenant") == true).ToArray())
+                    services.Remove(step);
+            });
+            await host.MigrateAsync(Ct);
+        }
+    }
+
+    [Fact]
     public async Task Spec0164_FR022_FR023_ACallerReadsTheTrailOfTheStoreTheyAreIn() {
         var (host, catalog) = await HostAsync();
         await using var _1 = host;
         await PauseAsync(host, null);
         await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "B" });
-        // From before the trail kept the tenant: in the tenant's own store it is that tenant's all the same.
-        await ExecuteAsync(TenantOf(catalog), "UPDATE elarion_audit_log SET tenant_id = NULL");
 
         var own = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, null, new ListAuditTrail())).Value;
         var fromATenant = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail(), true)).Value;
         var north = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail())).Value;
 
-        own.Items.Should().ContainSingle().Which.TenantId.Should().BeNull();
+        own.Items.Should().ContainSingle();
         fromATenant.Items.Should().Equal(own.Items);
         north.Items.Should().ContainSingle().Which.Id.Should().NotBe(own.Items[0].Id);
         (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, null, new GetAuditEntry { Id = north.Items[0].Id })).IsSuccess.Should().BeFalse();
@@ -209,7 +241,6 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var own = await VerifyAsync(host, null);
         own.Intact.Should().BeTrue(own.Finding);
         own.SealedRecords.Should().Be(1);
-        own.TenantNotCovered.Should().Be(0);
 
         // Every record is older than the window: the purge takes both stores' and says so in each chain.
         var retention = new AuditRetentionService(host.Services.GetRequiredService<IServiceScopeFactory>(),
@@ -324,7 +355,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
 
     private static Task<List<string>> RecordsAsync(string database, string table) {
         return ReadAsync(database,
-            "SELECT concat_ws(' ', action, resource_id, outcome, coalesce(user_id, '-'), coalesce(tenant_id, '-')) "
+            "SELECT concat_ws(' ', action, resource_id, outcome, coalesce(user_id, '-'), coalesce(details::json ->> 'tenant', '-')) "
             + $"FROM {table} ORDER BY occurred_at_utc, id");
     }
 
