@@ -9,9 +9,7 @@ namespace Elarion.Sql;
 /// </summary>
 /// <remarks>
 /// A row that does not exist is denied like a hidden one, for a caller nothing restricts too, which is what makes
-/// <c>DenyAs = ResourceDenial.NotFound</c> indistinguishable from a missing record. A
-/// <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see> record is read in the session's current tenant, as every
-/// statement by key is.
+/// <c>DenyAs = ResourceDenial.NotFound</c> indistinguishable from a missing record.
 /// </remarks>
 internal sealed class SqlFilterResourceAuthorizer<TRecord, TFilter>(ISqlSession session) : IResourceAuthorizer
     where TRecord : ISqlRecord<TRecord>
@@ -28,14 +26,11 @@ internal sealed class SqlFilterResourceAuthorizer<TRecord, TFilter>(ISqlSession 
         var allowed = rule.Allows(context.User, context.Operation);
         if (ReferenceEquals(allowed, SqlRows.None)) return false;
 
-        var tenant = SqlTenantRows.For<TRecord>(session) is { IsSystemScope: false } scope
-            ? new SqlStatement($" AND {SqlStatement.Verbatim(id.Column.Table + "." + scope.Column.Column)} = {scope.Tenant}")
-            : SqlStatement.Empty;
         return await session.QueryValueAsync<bool>(
                 $"""
                  SELECT EXISTS (
                      SELECT 1 FROM {SqlStatement.Verbatim(id.Column.Table)}
-                     WHERE {id.Column.Qualified} = {key} AND {allowed}{tenant})
+                     WHERE {id.Column.Qualified} = {key} AND {allowed})
                  """,
                 ct)
             .ConfigureAwait(false);

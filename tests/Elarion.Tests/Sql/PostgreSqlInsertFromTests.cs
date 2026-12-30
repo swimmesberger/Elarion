@@ -52,8 +52,8 @@ public sealed class PostgreSqlInsertFromTests(PostgreSqlInsertFromFixture fixtur
 
     protected override string SkipReason => fixture.SkipReason;
 
-    private protected override SqlSession NewSession(ITenantContext? tenant = null) {
-        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource), tenant: tenant);
+    private protected override SqlSession NewSession() {
+        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
     }
 
     // ---- The database's errors (FR-003, FR-004, FR-007, FR-012) --------------------------------------------

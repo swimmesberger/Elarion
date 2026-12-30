@@ -42,20 +42,16 @@ public sealed class ModuleRoleSessionTests {
         });
         elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlDatabase>(
             new DataSourceSqlDatabase(new RecordingDataSource(connection))));
-        elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlCatalogDatabase>(
-            new DataSourceCatalogDatabase(new RecordingDataSource(connection))));
+        elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlOwnStoreDatabase>(
+            new DataSourceOwnStoreDatabase(new RecordingDataSource(connection))));
         await using var services = elarion.Services.BuildServiceProvider();
 
         await using (var scope = services.CreateAsyncScope()) {
             var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var enlistment = scope.ServiceProvider.GetRequiredService<ISqlSessionEnlistment>();
 
-            // The scoped session outside a transaction, and what an EF Core context's interceptors ask of it.
+            // The scoped session outside a transaction.
             await session.GetConnectionAsync(Ct);
-            enlistment.PrepareStatement();
-            await enlistment.PrepareStatementAsync(Ct);
-            enlistment.ReleaseConnection();
 
             // A transaction, and a nested unit of work in it (a handler called through another module's contract).
             await using (var root = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
@@ -87,7 +83,7 @@ public sealed class ModuleRoleSessionTests {
             await transaction.CommitAsync(Ct);
         }
 
-        await using (var session = await services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct))
+        await using (var session = await services.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(Ct))
             await session.GetConnectionAsync(Ct);
 
         connection.Log.Should().Equal(

@@ -66,6 +66,7 @@
     <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <Compile Include="..\Shared\StoreDoor\**\*.cs" LinkBase="StoreDoor"/>
   </ItemGroup>
 
   <ItemGroup>

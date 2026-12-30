@@ -17,7 +17,7 @@ namespace Elarion.Tests.Infrastructure;
 public sealed class StoreHostView(
     StoreHost kind,
     IServiceProvider services,
-    Func<StoreScope> createScope,
+    Func<StoreTestScope> createScope,
     Func<string, Task<long>> countBusinessRows) {
     public StoreHost Kind { get; } = kind;
 
@@ -25,11 +25,11 @@ public sealed class StoreHostView(
     public IServiceProvider Services { get; } = services;
 
     /// <summary>A request scope: its SQL session, which is its unit of work, and the store on it.</summary>
-    public StoreScope CreateScope() {
+    public StoreTestScope CreateScope() {
         return createScope();
     }
 
-    /// <summary>The number of business rows <see cref="StoreScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
+    /// <summary>The number of business rows <see cref="StoreTestScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
     public Task<long> CountBusinessRowsAsync(string tag) {
         return countBusinessRows(tag);
     }
@@ -152,10 +152,10 @@ public sealed class SqliteStoreTestHost : IAsyncDisposable {
     public IServiceProvider Services => _services;
 
     /// <summary>A request scope: its SQL session, which is its unit of work, and the store on it.</summary>
-    public StoreScope CreateScope() {
+    public StoreTestScope CreateScope() {
         var scope = _services.CreateAsyncScope();
         _scopes.Add(scope);
-        return new StoreScope(Kind, scope);
+        return new StoreTestScope(Kind, scope);
     }
 
     /// <summary>Runs <paramref name="sql"/> on a connection of its own and returns the first column of the first row.</summary>
@@ -167,7 +167,7 @@ public sealed class SqliteStoreTestHost : IAsyncDisposable {
         return await command.ExecuteScalarAsync();
     }
 
-    /// <summary>The number of business rows <see cref="StoreScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
+    /// <summary>The number of business rows <see cref="StoreTestScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
     public async Task<long> CountBusinessRowsAsync(string tag) {
         await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync();

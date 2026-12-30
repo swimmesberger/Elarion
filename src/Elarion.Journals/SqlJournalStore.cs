@@ -16,7 +16,7 @@ internal sealed class SqlJournalStore(
     private const int MaxKeyLocks = 64;
 
     private static readonly SqlStatement Columns =
-        SqlStatement.Verbatim("journal, id, name, bucket, key, body, tenant_id, trace_parent, appended_on_utc");
+        SqlStatement.Verbatim("journal, id, name, bucket, key, body, trace_parent, appended_on_utc");
 
     /// <inheritdoc />
     public async ValueTask AppendAsync(string journal, IReadOnlyList<NewEntry> entries, CancellationToken ct = default) {
@@ -40,9 +40,9 @@ internal sealed class SqlJournalStore(
     // The locks stand in a WITH the insert reads from, so an entry takes its place behind the last commit of its key.
     private static Task InsertOneAsync(JournalStoreCall store, string journal, NewEntry entry, string? trace, DateTimeOffset now,
         CancellationToken ct) {
-        var bucket = JournalHash.BucketOf(store.Tenant, entry.Key, entry.Id);
+        var bucket = JournalHash.BucketOf(entry.Key, entry.Id);
         var values = new SqlStatement(
-            $"{journal}, {entry.Id}, {entry.Name}, {bucket}, {entry.Key}, {entry.Body}, {store.Tenant}, {trace}, {now}");
+            $"{journal}, {entry.Id}, {entry.Name}, {bucket}, {entry.Key}, {entry.Body}, {trace}, {now}");
         if (entry.Key is null) return store.Session.ExecuteAsync($"INSERT INTO {store.Tables.I} ({Columns}) VALUES ({values})", ct);
 
         return store.Session.ExecuteAsync(
@@ -76,9 +76,9 @@ internal sealed class SqlJournalStore(
             $"""
              WITH locks AS MATERIALIZED ({locks})
              INSERT INTO {store.Tables.I} ({Columns})
-             SELECT {journal}, e.id, e.name, e.bucket, CASE WHEN e.keyed THEN e.key END, e.body, {store.Tenant}, {trace}, {now}
+             SELECT {journal}, e.id, e.name, e.bucket, CASE WHEN e.keyed THEN e.key END, e.body, {trace}, {now}
              FROM locks CROSS JOIN unnest({SqlArray.Of(entries.Select(static entry => entry.Id))}, {SqlArray.Of(entries.Select(static entry => entry.Name))},
-                 {SqlArray.Of(entries.Select(entry => JournalHash.BucketOf(store.Tenant, entry.Key, entry.Id)))},
+                 {SqlArray.Of(entries.Select(entry => JournalHash.BucketOf(entry.Key, entry.Id)))},
                  {SqlArray.Of(entries.Select(static entry => entry.Key is not null))}, {SqlArray.Of(entries.Select(static entry => entry.Key ?? ""))},
                  {SqlArray.Of(entries.Select(static entry => entry.Body))}) WITH ORDINALITY AS e(id, name, bucket, keyed, key, body, n)
              ORDER BY e.n
@@ -97,8 +97,7 @@ internal sealed class SqlJournalStore(
                 if (entry != some[0]) values += SqlStatement.Verbatim(", ");
                 values += new SqlStatement(
                     $"""
-                     ({journal}, {entry.Id}, {entry.Name}, {JournalHash.BucketOf(store.Tenant, entry.Key, entry.Id)}, {entry.Key}, {entry.Body},
-                         {store.Tenant}, {trace}, {now})
+                     ({journal}, {entry.Id}, {entry.Name}, {JournalHash.BucketOf(entry.Key, entry.Id)}, {entry.Key}, {entry.Body}, {trace}, {now})
                      """);
             }
 
@@ -114,7 +113,7 @@ internal sealed class SqlJournalStore(
     }
 
     private static string LockOf(JournalStoreCall store, string journal, string key) {
-        return $"{LockOf(store, journal)}:{JournalHash.InTenant(store.Tenant, key)}";
+        return $"{LockOf(store, journal)}:{key}";
     }
 
     /// <summary>Makes sure that the store knows the journals and consumers of this build; asked once per store.</summary>

@@ -89,7 +89,7 @@ describe("the workflows", () => {
     const server = fakeServer({"workflows.list": () => workflows(workflow({runs: null}))})
     renderPage(<WorkflowsPage/>, {fetch: server.fetch})
     expect(await screen.findByText("orders.fulfil")).toBeTruthy()
-    expect(screen.getByText(/Enter a tenant to see its runs/)).toBeTruthy()
+    expect(screen.getByText(/Choose the tenant whose runs you want to see/)).toBeTruthy()
     expect(screen.queryByRole("columnheader", {name: "Stalled"})).toBeNull()
     expect(server.of("workflows.runs.list")).toEqual([])
   })

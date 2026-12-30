@@ -54,23 +54,11 @@ describe("the queues", () => {
     expect(server.of("jobs.queues.resume").map((call) => call.params)).toEqual([{name: "default"}])
   })
 
-  it("says what the refusal jobs.application_wide means", async () => {
-    const server = fakeServer({
-      "jobs.queues.list": () => queues,
-      "jobs.queues.resume": () => problem(403, "jobs.application_wide", "The change holds for the whole application."),
-    })
-    renderPage(<QueuesPage/>, {fetch: server.fetch})
-    const table = await screen.findByRole("table", {name: "Queues"})
-    await userEvent.click(await within(table).findByRole("button", {name: "Resume"}))
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "This change holds for the whole application, and you are working in one tenant. Make it outside a tenant.")
-  })
-
-  it("says what the refusal jobs.tenant_required means, to a person in no tenant (FR-047)", async () => {
-    const server = fakeServer({"jobs.queues.list": () => problem(403, "jobs.tenant_required", "The call is in no tenant.")})
+  it("says what the refusal jobs.store_required means, to a person in no tenant (FR-047)", async () => {
+    const server = fakeServer({"jobs.queues.list": () => problem(403, "jobs.store_required", "The call is in no tenant.")})
     renderPage(<QueuesPage/>, {fetch: server.fetch})
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "You are in no tenant. Enter one to see its jobs, or ask for the permission to see those of every tenant.")
+      "Each tenant has jobs of its own. Choose the tenant whose jobs you want to see.")
   })
 
   it("offers no pause or resume to a caller who holds only the reading permissions", async () => {

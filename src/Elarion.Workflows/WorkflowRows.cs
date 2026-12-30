@@ -13,16 +13,13 @@ internal sealed partial record WorkflowRunRow {
     [SqlKey]
     public required Guid Id { get; init; }
 
-    /// <summary>The tenant the run was started in; <c>''</c> for none, so it can be part of the unique index.</summary>
-    public required string TenantId { get; init; }
-
     /// <summary>The workflow's name when the run started: its current name, or a former one after a rename.</summary>
     public required string Workflow { get; init; }
 
     /// <summary>The key the run was started with.</summary>
     public required string RunKey { get; init; }
 
-    /// <summary>Whether the run is the newest of its workflow, tenant and key: at most one is (FR-006).</summary>
+    /// <summary>Whether the run is the newest of its workflow and key: at most one is (FR-006).</summary>
     public required bool Latest { get; init; }
 
     /// <summary>When the run was started, which <see cref="IWorkflowRun.StartedAt"/> answers in every advance.</summary>
@@ -85,8 +82,6 @@ internal sealed partial record WorkflowRunRow {
 internal sealed partial record WorkflowRunHead {
     [SqlKey]
     public required Guid Id { get; init; }
-
-    public required string TenantId { get; init; }
 
     public required string Workflow { get; init; }
 

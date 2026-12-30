@@ -11,7 +11,7 @@ internal static class QueuesCatalogMigrations {
         Name = "Elarion.Queues.Catalog",
         HistoryTableName = "elarion_catalog_queues_schema_history",
         Scopes = [new MigrationStreamScope(typeof(QueuesCatalogMigrations).Assembly, typeof(QueuesCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 
@@ -73,5 +73,20 @@ internal sealed class QueueCatalogKeysMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(QueuesMigrations.Keys(context, QueueTables.OwnKeys), cancellationToken);
+    }
+}
+
+/// <summary>Version 5: what <see cref="QueueWithoutTenantMigration"/> does in every other store.</summary>
+internal sealed class QueueCatalogWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a message of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return QueuesMigrations.WithoutTenantAsync(context, QueueTables.OwnMessages, cancellationToken);
     }
 }

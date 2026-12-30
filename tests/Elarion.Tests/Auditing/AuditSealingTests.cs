@@ -285,9 +285,9 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         broken.Finding.Should().Contain("key 'first'");
     }
 
-    // Spec 0164, FR-003. The digest and the signature were computed outside this code, from the description of layout 1 and the
+    // Spec 0164, FR-003. The digest and the signature were computed outside this code, from the description of the format and the
     // key "first": seals that applications made with an earlier build have these bytes.
-    private const string SealedUnderLayout1 =
+    private const string SealedBefore =
         """
         INSERT INTO elarion_audit_log (id, occurred_at_utc, action, module, user_id, resource_type, resource_id,
             parent_resource_type, parent_resource_id, outcome, error_kind, correlation_id, changes, details, seal_no)
@@ -304,9 +304,9 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         """;
 
     [Fact]
-    public async Task Spec0164_FR003_ASealOfTheLayoutBefore_VerifiesAsBefore_AndNewSealsFollowIt() {
+    public async Task Spec0164_FR003_ASealMadeBefore_Verifies_AndNewSealsFollowIt() {
         await using var host = await SealedHostAsync();
-        await ExecuteAsync(host, SealedUnderLayout1);
+        await ExecuteAsync(host, SealedBefore);
 
         var before = await VerifyAsync(host);
         await RecordAsync(host, 3);
@@ -318,42 +318,6 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         after.Finding.Should().BeNull();
         after.Seals.Should().Be(2);
         after.SealedRecords.Should().Be(5);
-    }
-
-    [Fact]
-    public async Task Spec0164_FR003_AChangedTenant_IsFound_UnderTheNewLayout() {
-        await using var host = await SealedHostAsync();
-        await RecordAsync(host, 2, tenant: "north");
-        await SealAsync(host);
-        (await VerifyAsync(host)).Intact.Should().BeTrue();
-
-        await ExecuteAsync(host, "UPDATE elarion_audit_log SET tenant_id = 'south' WHERE resource_id = '1'");
-
-        var verification = await VerifyAsync(host);
-        verification.Intact.Should().BeFalse();
-        verification.Finding.Should().Be("A record of seal 1 was changed.");
-    }
-
-    [Fact]
-    public async Task Spec0164_FR003_ATenantUnderTheLayoutBefore_IsCounted_AndNotCalledAltered() {
-        // What a node of the build before leaves while a deployment runs: it seals a record that a node of the new build wrote.
-        await using var host = await SealedHostAsync();
-        await ExecuteAsync(host, SealedUnderLayout1);
-        await ExecuteAsync(host, "UPDATE elarion_audit_log SET tenant_id = 'north' WHERE action = 'imports.run'");
-
-        var verification = await VerifyAsync(host);
-
-        verification.Intact.Should().BeTrue();
-        verification.TenantNotCovered.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task Spec0164_FR003_AVerificationOfNewSealsAlone_CountsNoUncoveredTenant() {
-        await using var host = await SealedHostAsync();
-        await RecordAsync(host, 2, tenant: "north");
-        await SealAsync(host);
-
-        (await VerifyAsync(host)).TenantNotCovered.Should().Be(0);
     }
 
     [Fact]
@@ -419,14 +383,13 @@ public sealed class AuditSealingTests(AuditTrailFixture fixture) : IClassFixture
         });
     }
 
-    private static async Task RecordAsync(StoreTestHost host, int count, DateTimeOffset? occurredAt = null,
-        string? tenant = null) {
+    private static async Task RecordAsync(StoreTestHost host, int count, DateTimeOffset? occurredAt = null) {
         await using var scope = host.CreateScope();
         var trail = scope.Get<IAuditTrail>();
         for (var i = 0; i < count; i++)
             await trail.RecordDetachedAsync(new AuditRecord {
                 Id = Guid.CreateVersion7(), OccurredAt = occurredAt ?? DateTimeOffset.UtcNow,
-                Action = "properties.update", Module = "Properties", UserId = "user-1", TenantId = tenant,
+                Action = "properties.update", Module = "Properties", UserId = "user-1",
                 ResourceType = "properties",
                 ResourceId = i.ToString(), Outcome = AuditOutcome.Succeeded
             }, Ct);

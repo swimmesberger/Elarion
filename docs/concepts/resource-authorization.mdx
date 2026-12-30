@@ -120,8 +120,6 @@ the scope's SQL session.
   alike.
 - **The id** is the key's type, its strongly typed id, or its text. Any other value is denied. The row is named by the
   record's `[SqlKey]`; a composite key names the property with `IdProperty`.
-- **A `[SqlTenantScoped]` record** is checked in the [current tenant](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session);
-  such a filter needs no `TenantProperty`.
 - **Your own check wins.** The registration is a `TryAdd`, so a keyed `IResourceAuthorizer` you register for the type stays.
   Two registered filters for one record are [`ELMOD007`](/docs/reference/diagnostics); set `Register = false` on the ones only
   other code calls. A host without the generated bootstrapper calls
@@ -393,8 +391,6 @@ or alias, and pass the alias of the row's table when it has one.
 - **Complete, or it does not compile.** The rule covers the owner, the shares and the bypass permission and role. A filter with a
   `TenantProperty`, or with members in `Allow` or `Require`, has no `AllowsPrincipal`: those parts answer for the caller alone,
   and the answer would be wrong without them.
-- **Tenancy** is your statement's, as in a list. A `[SqlTenantScoped]` record needs no `TenantProperty`; restrict its tenant
-  column in the statement.
 - **The directory's ids** have the type the owner's column stores. Another type throws `NotSupportedException`.
 
 **The candidates are yours.** The answer is a subset of the principals you ask about, so you decide who is eligible at all (the

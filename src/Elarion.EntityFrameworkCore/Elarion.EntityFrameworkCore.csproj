@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>The EF Core adapter of Elarion: a DbContext on the SQL session, which is the unit of work, EF Core migrations as steps of the migration plan, generated DbSets and entity configuration, row rules, rules composed into queries, pages of a query, tenant scoping and row locks on an entity.</Description>
+    <Description>The EF Core adapter of Elarion: a DbContext on the SQL session, which is the unit of work, EF Core migrations as steps of the migration plan, generated DbSets and entity configuration, row rules, rules composed into queries, pages of a query and row locks on an entity.</Description>
   </PropertyGroup>
 
-  <!-- The opt-in enum convention (UseElarionEnumStringConversions) and the tenant filter configure a real
+  <!-- The opt-in enum convention (UseElarionEnumStringConversions) configures a real
        ModelBuilder, so this package carries EF Core itself.
        Relational is for what works on a connection, a table or a script: a context on the session, the migration
        steps, the grants' mapping, and the translator of the JsonMember reads (ADR-0122). Every relational provider
@@ -15,9 +15,8 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
   </ItemGroup>
 
-  <!-- Ambient tenant scoping binds the provider-neutral ITenantContext to an EF model
-       and a SaveChanges interceptor, so this package carries the contract assembly. Abstractions has no
-       runtime-integration dependencies, so the reference adds nothing beyond the contracts themselves. -->
+  <!-- The contracts the adapter fills: Abstractions has no runtime-integration dependencies, so the reference adds nothing
+       beyond them. -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>

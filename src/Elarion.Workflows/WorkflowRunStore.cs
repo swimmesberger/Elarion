@@ -1,8 +1,8 @@
 using Elarion.Abstractions;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Workflows;
-using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
@@ -44,34 +44,28 @@ internal sealed class WorkflowRunStore(
     public static readonly DateTimeOffset Never = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     /// <summary>Whether the scope is on the application's own store, which has no runs (FR-007).</summary>
-    public static bool IsOutsideTenant(IServiceProvider services) {
-        return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;
+    public static bool IsOutsideStore(IServiceProvider services) {
+        return services.GetService(typeof(IStoreLoop)) is not null && StoreScope.In(services).Key is null;
     }
 
-    /// <summary>
-    /// Who is told of a run of <paramref name="tenantId"/> by a client event: the tenant of the store where each tenant has
-    /// one; else the run's tenant and those in no tenant.
-    /// </summary>
-    public static (string? Tenant, bool NoTenant) AudienceOf(IServiceProvider services, string tenantId) {
-        if (services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is { } store) return (store, false);
-
-        return (tenantId.Length == 0 ? null : tenantId, true);
+    /// <summary>Who is told of a run by a client event: the subscribers in the store of the scope.</summary>
+    public static ClientEventScope AudienceOf(IServiceProvider services) {
+        return ClientEventScope.InStore(StoreScope.In(services));
     }
 
     /// <summary>
     /// Tells the pages that follow the run that it changed itself, not one of its steps (FR-046), once the transaction
     /// committed.
     /// </summary>
-    public void Tell(Guid runId, string workflow, string tenantId, WorkflowRunState state) {
+    public void Tell(Guid runId, string workflow, WorkflowRunState state) {
         if (services.GetService(typeof(WorkflowChangeFeed)) is not WorkflowChangeFeed { IsActive: true } changes) return;
 
-        var (tenant, noTenant) = AudienceOf(services, tenantId);
         WorkflowsCommitted.AfterCommit(session, services, changes,
-            new WorkflowChange(runId, workflow, Step: null, Position: null, State: null, state, tenant, noTenant));
+            new WorkflowChange(runId, workflow, Step: null, Position: null, State: null, state, AudienceOf(services)));
     }
 
-    /// <inheritdoc cref="Tell(Guid, string, string, WorkflowRunState)" />
-    public void Tell(WorkflowRunHead run, WorkflowRunState state) => Tell(run.Id, run.Workflow, run.TenantId, state);
+    /// <inheritdoc cref="Tell(Guid, string, WorkflowRunState)" />
+    public void Tell(WorkflowRunHead run, WorkflowRunState state) => Tell(run.Id, run.Workflow, state);
 
     /// <summary>Locks the row of the run and reads it; <see langword="null"/> when there is none.</summary>
     public ValueTask<WorkflowRunHead?> LockAsync(Guid runId, CancellationToken ct) {
@@ -120,7 +114,6 @@ internal sealed class WorkflowRunStore(
     /// already stays, and is brought forward.
     /// </summary>
     public async ValueTask SendAsync(WorkflowRunHead run, DateTimeOffset dueAt, CancellationToken ct) {
-        using var tenant = Enter(run);
         await queue.EnqueueAsync(new StoredMessage {
             Id = Guid.CreateVersion7(),
             Name = NameOf(run),
@@ -177,11 +170,6 @@ internal sealed class WorkflowRunStore(
     private string NameOf(WorkflowRunHead run) => WorkflowCatalog.AdvanceNameOf(catalog.CurrentName(run.Workflow));
 
     private static string KeyOf(Guid runId) => runId.ToString("D");
-
-    // A run is advanced in its tenant, whoever sends the message: an operator in no tenant, or the sweep.
-    private IDisposable? Enter(WorkflowRunHead run) {
-        return TenantLabel.Enter(services, run.TenantId.Length == 0 ? null : run.TenantId);
-    }
 }
 
 /// <summary>An advance found that its run belongs to another one now: its transaction rolls back, and it ends.</summary>

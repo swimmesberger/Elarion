@@ -527,7 +527,7 @@ day=$(jq -rn '"from=\(now - 86400 | todate)&before=\(now + 86400 | todate)"')
 call 200 GET "/audit-trail/export?$day&action=devices.block" "${person[@]}"
 equal "the type of the export" 'text/csv; charset=utf-8' "$(header Content-Type)"
 [[ $(header Content-Disposition) == *'audit-trail-'*'.csv'* ]] || fail "the name of the export: $(header Content-Disposition)"
-grep -q "^$entry,.*,devices.block,Devices,ada,,devices,$device_id," "$work/body" || fail "the export: $(cat "$work/body")"
+grep -q "^$entry,.*,devices.block,Devices,ada,devices,$device_id," "$work/body" || fail "the export: $(cat "$work/body")"
 call 400 GET "/audit-trail/export?action=devices.block" "${person[@]}"
 equal "an export without a time" audit_trail.invalid_range "$(json .code)"
 

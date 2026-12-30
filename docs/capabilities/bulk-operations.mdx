@@ -264,10 +264,6 @@ a row the policy refuses fails the call, and none of its rows is stored. Postgre
 so the call writes it with an `INSERT` the policy checks. That path creates a temporary table for a larger set,
 which needs the `TEMPORARY` privilege on the database, granted to every role by default.
 
-On an Elarion host with `EnforceTenantRows()`, the unit of work's command interceptor sets the tenant before each
-command of the context, so the tenant policy checks bulk rows too. The verbs do not stamp the tenant on the
-entities: set it on each one yourself, or the policy refuses the row.
-
 ## How a call is sent
 
 The call chooses; there is no option for it, and what you can observe is the same on every path.

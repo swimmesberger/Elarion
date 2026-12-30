@@ -128,11 +128,11 @@ public sealed record WebhookEndpointSummary {
 [Operation(WebhooksModule.ListEndpoints, Transports = WebhooksModule.Transports)]
 [Description("Lists the webhook endpoints, newest first, a page at a time: the URL, the event types, whether it is on, and since when it fails.")]
 [ProducesError(WebhookErrorCodes.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListWebhookEndpointsHandler(WebhookBrowser webhooks) : IHandler<ListWebhookEndpoints, Result<WebhookEndpointPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookEndpointPage>> HandleAsync(ListWebhookEndpoints query, CancellationToken ct) {
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
 
         try {
             return await webhooks.ListEndpointsAsync(query, ct).ConfigureAwait(false);
@@ -154,7 +154,7 @@ public sealed record GetWebhookEndpoint : IQuery {
 [Operation(WebhooksModule.GetEndpoint, Transports = WebhooksModule.Transports)]
 [Description("Reads one webhook endpoint by its id: the URL, the event types, whether it is on, and since when it fails. Never its secret.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class GetWebhookEndpointHandler(WebhookBrowser webhooks) : IHandler<GetWebhookEndpoint, Result<WebhookEndpointSummary>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookEndpointSummary>> HandleAsync(GetWebhookEndpoint query, CancellationToken ct) {
@@ -196,7 +196,7 @@ public sealed record WebhookEndpointSecret {
 [Auditable(RequiresTrail = false)]
 [NoTransaction]
 [Description("Creates a webhook endpoint that gets the events of the chosen types from now on. Answers its secret, once.")]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.InvalidEventType, ErrorKind.Validation)]
 [ProducesError(WebhookErrorCodes.InvalidDescription, ErrorKind.Validation)]
@@ -207,7 +207,7 @@ internal sealed class CreateWebhookEndpointHandler(WebhookBrowser webhooks, Webh
     : IHandler<CreateWebhookEndpoint, Result<WebhookEndpointSecret>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookEndpointSecret>> HandleAsync(CreateWebhookEndpoint command, CancellationToken ct) {
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
         if (await access.RequireAllTypesAsync(command.EventTypes, ct, mayBeGone: true).ConfigureAwait(false) is { } refused) return refused;
 
         var created = await endpoints.CreateAsync(new WebhookEndpointInput(command.Url, command.Description, command.EventTypes), ct).ConfigureAwait(false);
@@ -250,7 +250,7 @@ public sealed record UpdateWebhookEndpoint : ICommand {
 [NoTransaction]
 [Description("Changes the URL, the description and the event types of a webhook endpoint. Events that wait go to the new URL.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.InvalidEventType, ErrorKind.Validation)]
 [ProducesError(WebhookErrorCodes.InvalidDescription, ErrorKind.Validation)]
@@ -291,7 +291,7 @@ public sealed record EnableWebhookEndpoint : ICommand {
 [Auditable(RequiresTrail = false)]
 [Description("Switches a webhook endpoint on. It gets the events from now on, and webhooks.endpoints.replay sends the ones it missed.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeGone, ErrorKind.BusinessRule)]
 [ProducesError(WebhookErrorCodes.Changed, ErrorKind.Conflict)]
@@ -324,13 +324,13 @@ public sealed record DisableWebhookEndpoint : ICommand {
 [Auditable(RequiresTrail = false)]
 [Description("Switches a webhook endpoint off. Its events are recorded as Skipped and not sent, also those that wait.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class DisableWebhookEndpointHandler(WebhookBrowser webhooks, WebhookEndpoints endpoints, IAuditScope audit)
     : IHandler<DisableWebhookEndpoint, Result<WebhookEndpointSummary>> {
     /// <inheritdoc />
     public async ValueTask<Result<WebhookEndpointSummary>> HandleAsync(DisableWebhookEndpoint command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (webhooks.TenantMissing() is { } missing) return missing;
+        if (webhooks.StoreMissing() is { } missing) return missing;
 
         return await endpoints.DisableAsync(command.Id, ct).ConfigureAwait(false) is { } disabled
             ? await webhooks.DescribeAsync(disabled, ct).ConfigureAwait(false)
@@ -350,7 +350,7 @@ public sealed record DeleteWebhookEndpoint : ICommand {
 [Auditable(RequiresTrail = false)]
 [Description("Deletes a webhook endpoint with the record of what it got. Nothing more is sent to it.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class DeleteWebhookEndpointHandler(WebhookBrowser webhooks, WebhookEndpoints endpoints, IAuditScope audit)
     : IHandler<DeleteWebhookEndpoint, Result<Unit>> {
     /// <inheritdoc />
@@ -379,7 +379,7 @@ public sealed record RotateWebhookSecret : ICommand {
 [Auditable(RequiresTrail = false)]
 [Description("Gives a webhook endpoint a new secret and answers it, once. The one before signs as well for 24 hours.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeGone, ErrorKind.BusinessRule)]
 [ProducesError(WebhookErrorCodes.Changed, ErrorKind.Conflict)]
@@ -432,7 +432,7 @@ public sealed record WebhookTestResult {
 [NoTransaction]
 [Description("Sends the event webhook.test, without data, to a webhook endpoint at once and answers the status of its server and the time it took. Changes nothing about the endpoint.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class TestWebhookEndpointHandler(WebhookBrowser webhooks, WebhookEndpoints endpoints, IAuditScope audit)
     : IHandler<TestWebhookEndpoint, Result<WebhookTestResult>> {
     /// <inheritdoc />
@@ -476,7 +476,7 @@ public sealed record ReplayedWebhookEndpoint {
 [Auditable(RequiresTrail = false)]
 [Description("Sends a webhook endpoint again what failed or was skipped since a time, at most a thousand events in one call, and answers how many more there are. Leaves out what ever arrived.")]
 [ProducesError(WebhookErrorCodes.EndpointNotFound, ErrorKind.NotFound)]
-[ProducesError(WebhookErrorCodes.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WebhookErrorCodes.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeForbidden, ErrorKind.Forbidden)]
 [ProducesError(WebhookErrorCodes.EventTypeGone, ErrorKind.BusinessRule)]
 [ProducesError(WebhookErrorCodes.EndpointOff, ErrorKind.BusinessRule)]

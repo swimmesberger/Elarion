@@ -28,18 +28,21 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
         return Find(deviceId);
     }
 
+    async ValueTask<FoundDevice?> IDeviceCredentialStore.FindAsync(string deviceId, CancellationToken cancellationToken) {
+        return await FindAsync(deviceId, cancellationToken).ConfigureAwait(false) is { } device ? new FoundDevice(device, null) : null;
+    }
+
     public async ValueTask<IReadOnlyCollection<DeviceEntry>> FindManyAsync(IReadOnlyCollection<string> deviceIds,
         CancellationToken cancellationToken) {
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         return deviceIds.Select(Find).OfType<DeviceEntry>().ToArray();
     }
 
-    public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+    public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, int limit,
         CancellationToken cancellationToken) {
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         return _devices.Keys.Select(Find).OfType<DeviceEntry>()
-            .Where(device => (tenant is null || device.TenantId == tenant)
-                             && (query.Kind is null || device.Kind == query.Kind)
+            .Where(device => (query.Kind is null || device.Kind == query.Kind)
                              && (query.State is null || device.State == query.State)
                              && (query.Presence is null || kinds.PresenceOf(device) == query.Presence)
                              && (query.SoftwareVersion is null || device.Status?.SoftwareVersion == query.SoftwareVersion)
@@ -143,11 +146,11 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
             _devices[deviceId] = device with { TokenHash = nextTokenHash, NextTokenHash = null };
     }
 
-    public async ValueTask<(DeviceEntry Device, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
+    public async ValueTask<(FoundDevice Found, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
         CancellationToken cancellationToken) {
         await using var work = await BeginAsync(cancellationToken).ConfigureAwait(false);
         return _devices.TryGetValue(deviceId, out var device) && _keys.TryGetValue(deviceId, out var key)
-            ? (device, key)
+            ? (new FoundDevice(device, null), key)
             : null;
     }
 
@@ -206,10 +209,10 @@ internal sealed class InMemoryDeviceStore(DeviceKinds kinds, DeviceChangeFeed fe
                 .ToDictionary(static id => id, id => store.Find(id)!, StringComparer.Ordinal));
         }
 
-        public ValueTask<DeviceEntry?> LockHardwareAsync(string? tenant, string hardwareId,
+        public ValueTask<DeviceEntry?> LockHardwareAsync(string hardwareId,
             CancellationToken cancellationToken) {
             return ValueTask.FromResult(store._devices.Values.FirstOrDefault(device =>
-                device.TenantId == tenant && device.HardwareId == hardwareId && device.State != DeviceState.Retired));
+                device.HardwareId == hardwareId && device.State != DeviceState.Retired));
         }
 
         public ValueTask<bool> InsertAsync(DeviceEntry device, CancellationToken cancellationToken) {

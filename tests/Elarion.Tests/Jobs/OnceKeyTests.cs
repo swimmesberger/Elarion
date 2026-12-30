@@ -218,22 +218,6 @@ public abstract class OnceKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(
         report.Id.Should().NotBe(plain.Id);
     }
 
-    [Fact]
-    public async Task Spec0073_FR001_TheSameKeyInTwoTenants_AddsAJobInEach() {
-        var host = await TenantHostAsync();
-        var key = Tag();
-
-        var acme = await EnqueueInAsync(host, "acme", new PlainJob(Tag()), Once(key));
-        var globex = await EnqueueInAsync(host, "globex", new PlainJob(Tag()), Once(key));
-        var none = await host.EnqueueAsync(new PlainJob(Tag()), Once(key));
-        var acmeAgain = await EnqueueInAsync(host, "acme", new PlainJob(Tag()), Once(key));
-
-        new[] { acme, globex, none }.Should().AllSatisfy(static job => job.Outcome.Should().Be(EnqueueOutcome.Created));
-        new[] { acme.Id, globex.Id, none.Id }.Distinct().Should().HaveCount(3);
-        acmeAgain.Should().Be(new EnqueuedJob { Id = acme.Id, Outcome = EnqueueOutcome.AlreadyEnqueued });
-        (await JobCountAsync(host)).Should().Be(3);
-    }
-
     // A deployment that renamed the job: an old node knows only the former name and writes the key for it, a new node
     // writes it for both names; whichever comes first, the other finds the key on the former name.
     [Theory]

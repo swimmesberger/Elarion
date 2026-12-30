@@ -39,9 +39,9 @@ public sealed class SqlSearchTests(SqlSearchFixture fixture) : IClassFixture<Sql
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private SqlSession NewSession(bool trigrams = false, ITenantContext? tenant = null) {
+    private SqlSession NewSession(bool trigrams = false) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        return new SqlSession((trigrams ? fixture.Trigrams : fixture.Plain).GetRequiredService<ISqlDatabase>(), tenant: tenant);
+        return new SqlSession((trigrams ? fixture.Trigrams : fixture.Plain).GetRequiredService<ISqlDatabase>());
     }
 
     private static ICurrentUser User(Guid id) {
@@ -163,27 +163,27 @@ public sealed class SqlSearchTests(SqlSearchFixture fixture) : IClassFixture<Sql
     }
 
     [Fact]
-    public async Task ASharedRecordOfAnotherTenant_IsNoHit_WhenTheStatementNamesTheTenant() {
+    public async Task ASharedRecordOfAnotherProject_IsNoHit_WhenTheStatementNamesTheProject() {
         var (here, there) = (Guid.CreateVersion7(), Guid.CreateVersion7());
         var user = User(_owner);
         var ids = new Dictionary<Guid, Guid>();
-        foreach (var tenant in new[] { here, there }) {
-            await using var writer = NewSession(tenant: new InTenant(tenant));
-            var id = ids[tenant] = Guid.CreateVersion7();
+        foreach (var project in new[] { here, there }) {
+            await using var writer = NewSession();
+            var id = ids[project] = Guid.CreateVersion7();
             await writer.InsertAsync(new SearchedTicket {
-                Id = id, TenantId = tenant, OwnerId = tenant == here ? _owner : Guid.CreateVersion7(), Title = "Printer jam"
+                Id = id, ProjectId = project, OwnerId = project == here ? _owner : Guid.CreateVersion7(), Title = "Printer jam"
             }, Ct);
             await new PostgreSqlResourceGrantStore(writer).GrantAsync(new ResourceGrant(
                 ResourceTypeDiscriminator.For(typeof(SearchedTicket)), id.ToString(),
                 ResourcePrincipal.User(_owner.ToString()), ResourceOperation.Read), Ct);
         }
 
-        await using var db = NewSession(tenant: new InTenant(here));
+        await using var db = NewSession();
         var page = await db.SearchPageAsync("printer", $"t.search", s =>
             $"""
              SELECT t.id, {s.Position} AS position
              FROM searched_tickets t
-             WHERE t.tenant_id = {db.TenantId<Guid>()}
+             WHERE t.project_id = {here}
                AND {SearchedTicketAccess.Allows(user, ResourceOperation.Read, "t")} AND {s.Matches}
              """, new SearchRequest(), TicketSort, cancellationToken: Ct);
 
@@ -344,11 +344,11 @@ public sealed class SqlSearchTests(SqlSearchFixture fixture) : IClassFixture<Sql
     // An invoice is found by its client's name although it holds no copy of it.
     [Fact]
     public async Task ARecordIsFoundByTheWordsOfTheRecordItBelongsTo() {
-        var tenant = Guid.CreateVersion7();
-        await using var db = NewSession(tenant: new InTenant(tenant));
+        var project = Guid.CreateVersion7();
+        await using var db = NewSession();
         var client = await AddAsync(db, "Koch Bäckerei");
         await db.InsertAsync(new SearchedTicket {
-            Id = client, TenantId = tenant, OwnerId = _owner, Title = "INV-2026-00017"
+            Id = client, ProjectId = project, OwnerId = _owner, Title = "INV-2026-00017"
         }, Ct);
 
         foreach (var typed in new[] { "koch", "00017", "backerei 2026" }) {
@@ -356,7 +356,7 @@ public sealed class SqlSearchTests(SqlSearchFixture fixture) : IClassFixture<Sql
                 $"""
                  SELECT t.id, {s.Position} AS position
                  FROM searched_tickets t JOIN searched_clients c ON c.id = t.id
-                 WHERE t.tenant_id = {db.TenantId<Guid>()} AND t.owner_id = {_owner} AND {s.Matches}
+                 WHERE t.project_id = {project} AND t.owner_id = {_owner} AND {s.Matches}
                  """, new SearchRequest(), TicketSort, cancellationToken: Ct);
 
             page.Items.Should().ContainSingle($"'{typed}' was typed").Which.Id.Should().Be(client);
@@ -427,19 +427,5 @@ public sealed class SqlSearchTests(SqlSearchFixture fixture) : IClassFixture<Sql
             cancellationToken: Ct);
 
         (await search.Should().ThrowAsync<NotSupportedException>()).WithMessage("*needs PostgreSQL*Sqlite*");
-    }
-
-    private sealed class InTenant(Guid tenant) : ITenantContext {
-        public string? TenantId => tenant.ToString();
-
-        public bool IsSystemScope => false;
-
-        public IDisposable SystemScope() {
-            throw new NotSupportedException();
-        }
-
-        public IDisposable Scope(string tenantId) {
-            throw new NotSupportedException();
-        }
     }
 }

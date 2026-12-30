@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -7,7 +6,7 @@ namespace Elarion.Sql;
 /// What a statement of the SQL tier runs on: one <see cref="DbConnection"/> and the transaction currently open on it.
 /// Every statement method of the tier (<see cref="SqlSessionExtensions">query and execute</see>, the key statements, the
 /// archive statements, the locks) takes it, so they run alike on the <see cref="ISqlSession">SQL session</see>, on the
-/// <see cref="ISqlCatalogSession">catalog session</see> and on a one-shot session. Code does not inject it: it injects
+/// <see cref="ISqlOwnStoreSession">session of the application's own store</see> and on a one-shot session. Code does not inject it: it injects
 /// the session of the store its data lives in, and the two scoped sessions are types the compiler keeps apart (ADR-0160).
 /// </summary>
 public interface ISqlStatementSession : IAsyncDisposable {
@@ -17,8 +16,8 @@ public interface ISqlStatementSession : IAsyncDisposable {
     /// </summary>
     /// <remarks>
     /// Call this before you use <see cref="CurrentTransaction"/> yourself, for a command on its connection or a savepoint with its
-    /// <see cref="DbTransaction.SaveAsync"/>: the session brings its settings in line first, as the lock timeout of the transaction and
-    /// the tenant of the rows. For a savepoint, <see cref="Abstractions.Pipeline.IUnitOfWorkScope.CreateSavepointAsync"/> does it by itself.
+    /// <see cref="DbTransaction.SaveAsync"/>: the session brings its settings in line first, such as the lock timeout of the
+    /// transaction. For a savepoint, <see cref="Abstractions.Pipeline.IUnitOfWorkScope.CreateSavepointAsync"/> does it by itself.
     /// </remarks>
     ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default);
 
@@ -28,15 +27,6 @@ public interface ISqlStatementSession : IAsyncDisposable {
     /// threading a <see cref="DbTransaction"/> by hand.
     /// </summary>
     DbTransaction? CurrentTransaction { get; }
-
-    /// <summary>
-    /// The tenant context the session's statements of <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see>
-    /// records are scoped to (ADR-0190): the scope's <see cref="ITenantContext"/> on the scoped session, the one given to
-    /// <see cref="SqlConnectionSessionExtensions.AsSqlSession(DbConnection, DbTransaction?, ITenantContext?, ISqlBatchDriver?)"/>, and
-    /// <see langword="null"/> on a one-shot session, where such a statement throws
-    /// <see cref="TenantScopeViolationException"/>.
-    /// </summary>
-    ITenantContext? TenantContext => null;
 
     /// <summary>
     /// What tells a <see cref="SqlBatch"/> which of its statements are complete, so that it is sent in one round trip: that
@@ -67,10 +57,9 @@ public interface ISqlStatementSession : IAsyncDisposable {
 /// transaction belongs to the unit of work, which the framework decorators drive through <c>IUnitOfWork</c>.
 /// </para>
 /// <para>
-/// It is the session of the store the application's data lives in: the one database, or on a store per tenant the
-/// store of the tenant in scope, where it has no database to open without a tenant (ADR-0160). The catalog is reached
-/// through <see cref="ISqlCatalogSession"/>, which the compiler does not accept in its place, nor this in the
-/// catalog's.
+/// It is the session of the store the scope is in: the one database, or in a host with several stores the one of the scope,
+/// and none where the scope is in none (ADR-0160). The application's own store is reached through
+/// <see cref="ISqlOwnStoreSession"/>, which the compiler does not accept in its place, nor this in the other's.
 /// </para>
 /// </remarks>
 public interface ISqlSession : ISqlStatementSession;

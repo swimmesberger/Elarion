@@ -904,7 +904,7 @@ public sealed class ScheduledQueueTests {
         using var scope = provider.CreateScope();
 
         var row = ActivatorUtilities.CreateInstance<SqlJobs>(scope.ServiceProvider)
-            .NewRow(descriptor, new TierJob("x"), DateTimeOffset.UtcNow, null, null);
+            .NewRow(descriptor, new TierJob("x"), DateTimeOffset.UtcNow, null);
 
         row.Queue.Should().Be(TierJob.Queue);
     }

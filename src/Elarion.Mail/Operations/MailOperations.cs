@@ -137,11 +137,11 @@ public sealed record MailWait {
 [Operation(MailModule.List, Transports = MailModule.Transports)]
 [Description("Lists the mails of the application that match a filter (state, recipient, time), newest first, a page at a time, with why each failed or waits.")]
 [ProducesError(MailOperationErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(MailOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListMailsHandler(MailBrowser mails) : IHandler<ListMails, Result<MailPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<MailPage>> HandleAsync(ListMails query, CancellationToken ct) {
-        if (mails.TenantMissing() is { } missing) return missing;
+        if (mails.StoreMissing() is { } missing) return missing;
 
         try {
             return await mails.ListAsync(query, ct).ConfigureAwait(false);
@@ -238,11 +238,11 @@ public sealed record MailFile {
 [Operation(MailModule.Get, Transports = MailModule.Transports)]
 [Description("Reads one mail by its id: its state, why it failed or waits, its text unless it is confidential, the names of its files, and the mail service that has it.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(MailOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class GetMailHandler(MailBrowser mails) : IHandler<GetMail, Result<MailDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<MailDetails>> HandleAsync(GetMail query, CancellationToken ct) {
-        if (mails.TenantMissing() is { } missing) return missing;
+        if (mails.StoreMissing() is { } missing) return missing;
         return await mails.FindAsync(query.Id, ct).ConfigureAwait(false) is { } found ? found : MailRepairs.NoSuchMail(query.Id);
     }
 }
@@ -276,7 +276,7 @@ public sealed record MailSentAgain {
 [NoTransaction]
 [Description("Sends a mail again that failed, expired or bounced, as a new mail. Asks the mail service first whether it was sent meanwhile. A second call answers the mail that exists.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(MailOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(MailOperationErrors.NotUndelivered, ErrorKind.BusinessRule)]
 [ProducesError(MailOperationErrors.SentMeanwhile, ErrorKind.BusinessRule)]
 [ProducesError(MailOperationErrors.ReceiptUnknown, ErrorKind.BusinessRule)]
@@ -288,7 +288,7 @@ internal sealed class SendMailAgainHandler(MailBrowser mails, MailRepairs repair
     /// <inheritdoc />
     public async ValueTask<Result<MailSentAgain>> HandleAsync(SendMailAgain command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (mails.TenantMissing() is { } missing) return missing;
+        if (mails.StoreMissing() is { } missing) return missing;
 
         var sent = await repairs.SendAgainAsync(command.Id, ct).ConfigureAwait(false);
         if (!sent.IsSuccess) return sent.Error;
@@ -324,13 +324,13 @@ public sealed record SettledMail {
 [Auditable(RequiresTrail = false)]
 [Description("Says of an uncertain mail whether it was sent. It becomes Sent, or Failed, which allows sending it again.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(MailOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(MailOperationErrors.NotUncertain, ErrorKind.BusinessRule)]
 internal sealed class SettleMailHandler(MailBrowser mails, MailRepairs repairs, IAuditScope audit) : IHandler<SettleMail, Result<SettledMail>> {
     /// <inheritdoc />
     public async ValueTask<Result<SettledMail>> HandleAsync(SettleMail command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (mails.TenantMissing() is { } missing) return missing;
+        if (mails.StoreMissing() is { } missing) return missing;
 
         var settled = await repairs.SettleAsync(command.Id, command.WasSent, ct).ConfigureAwait(false);
         if (!settled.IsSuccess) return settled.Error;
@@ -361,13 +361,13 @@ public sealed record CancelledMail {
 [Auditable(RequiresTrail = false)]
 [Description("Cancels a mail that waits. Answers whether it is never sent: a mail that a service has or may have is not cancelled.")]
 [ProducesError(MailOperationErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(MailOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(MailOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class CancelMailHandler(MailBrowser mails, Mailer mailer, MailRecords records, IAuditScope audit)
     : IHandler<CancelMail, Result<CancelledMail>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledMail>> HandleAsync(CancelMail command, CancellationToken ct) {
         audit.SetResourceId(command.Id.ToString());
-        if (mails.TenantMissing() is { } missing) return missing;
+        if (mails.StoreMissing() is { } missing) return missing;
 
         var wasCancelled = await mailer.CancelAsync(command.Id, ct).ConfigureAwait(false);
         if (await records.FindAsync(command.Id, ct).ConfigureAwait(false) is not { } mail) return MailRepairs.NoSuchMail(command.Id);

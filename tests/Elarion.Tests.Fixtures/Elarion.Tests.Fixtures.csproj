@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
     <!-- For the actor that uses the durable blocks: [Actor] and the facade are in the package. -->
     <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Tenancy/Elarion.Tenancy.csproj"/>
   </ItemGroup>
 
   <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->

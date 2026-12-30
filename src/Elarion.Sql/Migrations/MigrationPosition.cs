@@ -3,10 +3,9 @@ using System.Text;
 namespace Elarion.Migrations;
 
 /// <summary>
-/// Where a database stands in the migration plan (ADR-0160): for each stream, the highest version applied. A store per
-/// tenant records it per tenant in the catalog after the plan ran on the tenant's store, and refuses a tenant whose
-/// recorded position does not cover the one this node's plan requires, so that no tenant is served on an older schema.
-/// Repeatable steps do not count. Versions compare within their stream only, as the plan compares them.
+/// Where a database stands in the migration plan (ADR-0160): for each stream, the highest version applied. A host
+/// with several stores records it for each after the plan ran there, and refuses one whose recorded position does not cover
+/// the one this node's plan requires, so that nothing is served on an older schema. Repeatable steps do not count. Versions compare within their stream only, as the plan compares them.
 /// </summary>
 public sealed class MigrationPosition : IEquatable<MigrationPosition> {
     private const string ApplicationKey = "";

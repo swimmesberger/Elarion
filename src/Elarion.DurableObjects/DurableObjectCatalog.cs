@@ -105,8 +105,8 @@ internal sealed class DurableObjectCatalog : IQueueHandlerSource {
     }
 }
 
-/// <summary>The body of an alarm's message: the object's tenant (empty outside one) and the text of its key.</summary>
-internal sealed record DurableAlarm(string Tenant, string Key) {
+/// <summary>The body of an alarm's message: the text of the object's key.</summary>
+internal sealed record DurableAlarm(string Key) {
     public string Write() {
         return JsonSerializer.Serialize(this, DurableObjectsJson.Default.DurableAlarm);
     }

@@ -21,7 +21,7 @@ export const labels = {
   "settings.unknown": "The application has no setting “{key}”.",
   "settings.unknown.why": "It may belong to a module that is switched off.",
   "settings.applicationWide": "These settings are those of the whole application, and you are working for one tenant.",
-  "settings.tenantRequired": "Each tenant has settings of its own. Choose the tenant whose settings you want to see.",
+  "settings.storeRequired": "Each tenant has settings of its own. Choose the tenant whose settings you want to see.",
 
   "settings.back": "All settings",
   "settings.key": "Key",

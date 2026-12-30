@@ -119,7 +119,7 @@ Owners never reach into the ambient DI scope for *who is asking*; they receive a
 | --- | --- |
 | `UserId` / `IsAuthenticated` | the subject (`null` for an anonymous caller) |
 | `Roles` | the subject's roles |
-| `TenantId` | the tenant, when [tenant scoping](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0075-ambient-tenant-scoping.md) resolved one and the scope is not a system scope |
+| `TenantId` | the tenant the call works in, in an application that [serves several](/docs/capabilities/multi-tenancy); `null` otherwise |
 | `Attributes` | extra targeting attributes you supply |
 | `Services` | the scope's services, for resolvers that need them; **optional** — a context built by hand (`new FeatureEvaluationContext { UserId = "u-1" }`) carries an empty provider, `GetRequiredService` on it throws a message saying so, and it is never `null`. `flags.CreateContext()` always carries the real scope. |
 

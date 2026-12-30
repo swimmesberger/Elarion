@@ -1,9 +1,8 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Journals;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.Threading;
 using Elarion.WorkerStores;
@@ -20,6 +19,7 @@ namespace Elarion.Journals;
 /// </summary>
 internal sealed class JournalFeeds : IAsyncDisposable {
     private readonly IServiceScopeFactory _scopes;
+    private readonly IStoreLoop? _storeLoop;
     private readonly IOptionsMonitor<JournalsOptions> _options;
     private readonly JournalWakeUp _wakeUp;
     private readonly JournalDatabase _database;
@@ -34,7 +34,8 @@ internal sealed class JournalFeeds : IAsyncDisposable {
 
     public JournalFeeds(IServiceScopeFactory scopes, IOptionsMonitor<JournalsOptions> options, JournalWakeUp wakeUp, JournalDatabase database,
         ILogger<JournalFeeds> logger, IEnumerable<IConcurrencyFailureClassifier> classifiers, INodeHints hints,
-        IHostApplicationLifetime? lifetime = null) {
+        IStoreLoop? storeLoop = null, IHostApplicationLifetime? lifetime = null) {
+        _storeLoop = storeLoop;
         _scopes = scopes;
         _options = options;
         _wakeUp = wakeUp;
@@ -131,10 +132,9 @@ internal sealed class JournalFeeds : IAsyncDisposable {
     }
 
     /// <summary>The scope of a statement on a feed's store.</summary>
-    public AsyncServiceScope CreateScope(string? tenant, out IDisposable? inTenant) {
-        var scope = _scopes.CreateAsyncScope();
-        inTenant = TenantLabel.Enter(scope.ServiceProvider, tenant);
-        return scope;
+    /// <param name="store">The store as the worker keys it.</param>
+    public AsyncServiceScope CreateScope(string store) {
+        return (store.Length == 0 || _storeLoop is null ? _scopes : _storeLoop.Store(store)).CreateAsyncScope();
     }
 
     /// <summary>Whether the store is on PostgreSQL, where only this host's processes write.</summary>
@@ -253,8 +253,7 @@ internal sealed class JournalFeed(JournalFeeds feeds, string store, string journ
     }
 
     private async Task LookAsync(CancellationToken ct) {
-        await using var scope = feeds.CreateScope(store.Length == 0 ? null : store, out var inTenant);
-        using var _ = inTenant;
+        await using var scope = feeds.CreateScope(store);
         await using var call = JournalStoreCall.Open(scope.ServiceProvider);
         var journals = scope.ServiceProvider.GetRequiredService<SqlJournalStore>();
         var resets = feeds.Resets;

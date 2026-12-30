@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Tenants",
+  "methods": {
+    "tenants.activate": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The tenant\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Provisioning",
+              "Active",
+              "Suspended",
+              "Erased"
+            ]
+          },
+          "isBehind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "isBehind",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "Tenants",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "tenants.not_found": {
+          "kind": "not_found"
+        },
+        "tenants.whole_application_required": {
+          "kind": "forbidden"
+        },
+        "tenants.wrong_state": {
+          "kind": "conflict"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "tenants.activate"
+        ]
+      }
+    },
+    "tenants.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The new tenant\u0027s id: lowercase letters, digits, \u0027-\u0027 and \u0027_\u0027, at most 40 characters. It names the store and is never given out again."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name for people, at most 200 characters."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Provisioning",
+              "Active",
+              "Suspended",
+              "Erased"
+            ]
+          },
+          "isBehind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "isBehind",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "Tenants",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "tenants.exists": {
+          "kind": "conflict"
+        },
+        "tenants.invalid_request": {
+          "kind": "validation"
+        },
+        "tenants.whole_application_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "tenants.create"
+        ]
+      }
+    },
+    "tenants.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "tenants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Provisioning",
+                    "Active",
+                    "Suspended",
+                    "Erased"
+                  ]
+                },
+                "isBehind": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "changedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "isBehind",
+                "createdAt",
+                "changedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tenants"
+        ]
+      },
+      "module": "Tenants",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "tenants.whole_application_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "tenants.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "tenants.migrate": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The tenant\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Provisioning",
+              "Active",
+              "Suspended",
+              "Erased"
+            ]
+          },
+          "isBehind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "isBehind",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "Tenants",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "tenants.not_found": {
+          "kind": "not_found"
+        },
+        "tenants.whole_application_required": {
+          "kind": "forbidden"
+        },
+        "tenants.wrong_state": {
+          "kind": "conflict"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "tenants.migrate"
+        ]
+      }
+    },
+    "tenants.suspend": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The tenant\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Provisioning",
+              "Active",
+              "Suspended",
+              "Erased"
+            ]
+          },
+          "isBehind": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "isBehind",
+          "createdAt",
+          "changedAt"
+        ]
+      },
+      "module": "Tenants",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "tenants.not_found": {
+          "kind": "not_found"
+        },
+        "tenants.whole_application_required": {
+          "kind": "forbidden"
+        },
+        "tenants.wrong_state": {
+          "kind": "conflict"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "tenants.suspend"
+        ]
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Tenants": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "tenants.activate",
+        "resource": "tenants",
+        "verb": "activate"
+      },
+      {
+        "permission": "tenants.create",
+        "resource": "tenants",
+        "verb": "create"
+      },
+      {
+        "permission": "tenants.list",
+        "resource": "tenants",
+        "verb": "list"
+      },
+      {
+        "permission": "tenants.migrate",
+        "resource": "tenants",
+        "verb": "migrate"
+      },
+      {
+        "permission": "tenants.suspend",
+        "resource": "tenants",
+        "verb": "suspend"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "tenants:operate",
+        "module": "Tenants",
+        "name": "operate",
+        "label": "Manage the tenants",
+        "description": "See the tenants, create one, suspend it, let it back in and bring its store up to date. Each change is recorded.",
+        "permissions": [
+          "tenants.activate",
+          "tenants.create",
+          "tenants.list",
+          "tenants.migrate",
+          "tenants.suspend"
+        ]
+      },
+      {
+        "id": "tenants:read",
+        "module": "Tenants",
+        "name": "read",
+        "label": "Look at the tenants",
+        "description": "See the tenants of the application with their state. Changes nothing.",
+        "permissions": [
+          "tenants.list"
+        ]
+      }
+    ]
+  }
+}

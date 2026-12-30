@@ -123,7 +123,7 @@ All of this is for a host with `Elarion:SeveralNodes`.
   heard them (FR-001).
 - **`TransactionScope`** (FR-018): with a `Transaction.Current` and no transaction of the session, the texts are sent in `TransactionCompleted`, as `SessionSettingsChangeNotifier` does today.
 - **After the commit** (FR-021, FR-023): when the registered `INodeHints` is no `ISqlTransactionHints`, or the session's database is not the one the nodes listen on, the session hands the texts
-  to `INodeHints.SendAsync` with the task of the commit, as on one node, and awaits it once it has committed. That is before the after-commit work, so an event the same node publishes stays behind the evictions, and before the command answers. The session never writes `pg_notify` itself. `ISqlCatalogSession` tells the two apart, as
+  to `INodeHints.SendAsync` with the task of the commit, as on one node, and awaits it once it has committed. That is before the after-commit work, so an event the same node publishes stays behind the evictions, and before the command answers. The session never writes `pg_notify` itself. `ISqlOwnStoreSession` tells the two apart, as
   the notifier of settings does today.
 
 ### The eviction stage

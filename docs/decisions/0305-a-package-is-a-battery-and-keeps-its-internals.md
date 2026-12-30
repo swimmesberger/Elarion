@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted (2026-12-28)
 - Date: 2026-12-28
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (tenant stores are a battery, not core)
 - Amends: [ADR-0275](0275-a-queue-and-a-journal-are-the-primitives-everything-durable-is-composed-of.md), point 2 (its rule
   about internals becomes general)
 - Related: [ADR-0017](0017-dependency-light-core.md) and [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md) (what core

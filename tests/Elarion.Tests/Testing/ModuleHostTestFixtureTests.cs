@@ -183,7 +183,7 @@ public sealed class ModuleHostTestFixtureTests {
             services.AddLogging();
             // No resolver: each scope of the fixture enters its tenant itself.
             services.AddSingleton<ITenantResolver>(new NoTenant());
-            services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
             AddPlan(services, prefix);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);

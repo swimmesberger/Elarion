@@ -1,4 +1,5 @@
 using Elarion.Migrations;
+using Elarion.TenantColumns;
 using Elarion.Sql.Stores;
 
 namespace Elarion.Jobs.Migrations;
@@ -105,6 +106,40 @@ internal static class JobsMigrations {
                 """;
     }
 
+    /// <summary>What version 3 does: no job and no once-key names a tenant (ADR-0327).</summary>
+    public static async Task WithoutTenantAsync(MigrationStepContext context, string jobs, string once, CancellationToken cancellationToken) {
+        await TenantColumn.ThrowIfSharedAsync(context, jobs, cancellationToken).ConfigureAwait(false);
+        await TenantColumn.ThrowIfSharedAsync(context, once, cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            StoreDatabase.PostgreSqlOrSqlite(context.Connection, StoreName) == StoreProvider.PostgreSql
+                ? $"""
+                   ALTER TABLE {jobs} DROP COLUMN tenant_id;
+                   ALTER TABLE {once} DROP CONSTRAINT pk_{once}, DROP COLUMN tenant_id,
+                       ADD CONSTRAINT pk_{once} PRIMARY KEY (name, once_key);
+                   """
+                // SQLite does not change a primary key.
+                : $"""
+                   ALTER TABLE {jobs} DROP COLUMN tenant_id;
+                   CREATE TABLE {once}_new (
+                       "name" TEXT NOT NULL,
+                       "once_key" TEXT NOT NULL,
+                       "job_id" TEXT NOT NULL,
+                       CONSTRAINT "pk_{once}" PRIMARY KEY ("name", "once_key"),
+                       CONSTRAINT "fk_{once}_job" FOREIGN KEY ("job_id") REFERENCES "{jobs}" ("id")
+                           ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+                   );
+                   INSERT INTO {once}_new (name, once_key, job_id) SELECT name, once_key, job_id FROM {once};
+                   DROP TRIGGER tr_{jobs}_delete_once;
+                   DROP TABLE {once};
+                   ALTER TABLE {once}_new RENAME TO {once};
+                   CREATE INDEX ix_{once}_job ON {once} (job_id);
+                   CREATE TRIGGER tr_{jobs}_delete_once AFTER DELETE ON {jobs}
+                   BEGIN
+                       DELETE FROM {once} WHERE job_id = old.id;
+                   END;
+                   """, cancellationToken).ConfigureAwait(false);
+    }
+
     private static string Sqlite(string jobs, string schedules, string once) {
         return $"""
                 CREATE TABLE IF NOT EXISTS "{jobs}" (
@@ -201,5 +236,20 @@ internal sealed class JobParentAndTraceMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(JobsMigrations.ParentAndTrace(context, "elarion_jobs"), cancellationToken);
+    }
+}
+
+/// <summary>Version 3 of the job stream: a job is in the store of its tenant, so no row names one (ADR-0327).</summary>
+internal sealed class JobsWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a job";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return JobsMigrations.WithoutTenantAsync(context, "elarion_jobs", "elarion_job_once", cancellationToken);
     }
 }

@@ -36,9 +36,9 @@ public sealed class CacheInvalidateAttribute(params string[] tags) : Attribute {
     /// pairing works). Set <see cref="HandlerCacheScope.CurrentUser"/> explicitly only for a genuinely per-user
     /// cache the mutating caller also owns — it clears the invoking user's entries and nothing else.
     /// <para>
-    /// Under ambient tenant scoping an invalidation inside a tenant clears that tenant's entries (and cross-tenant
-    /// entries cached under a system scope) and leaves other tenants' entries cached. From a system scope, or with
-    /// no tenant resolved, it clears the listed tags in every tenant.
+    /// In a host with several stores, such as one per tenant, an invalidation in a store clears that store's entries (and
+    /// those of the application's own store) and leaves the entries of the others. In the application's own store, or in
+    /// none, it clears the listed tags in every store.
     /// </para>
     /// </remarks>
     public HandlerCacheScope Scope { get; init; } = HandlerCacheScope.Global;

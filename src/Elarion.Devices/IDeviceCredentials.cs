@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Stores;
 
 namespace Elarion.Devices;
 
@@ -6,7 +7,11 @@ namespace Elarion.Devices;
 /// Checks what a device signs in with. The authentication scheme of <c>Elarion.Devices.AspNetCore</c> and
 /// <see cref="HmacChallengeVerifier"/> ask it; a store of an application's own implements it beside <see cref="IDevices"/>.
 /// </summary>
-/// <remarks>Every call reads the device's row, outside any unit of work and without a cache, so that a block holds at once.</remarks>
+/// <remarks>
+/// Every call reads the device's row, outside any unit of work and without a cache, so that a block holds at once. On a host with several
+/// stores a device whose store is closed cannot be judged: each call then throws <see cref="StoreClosedException"/>, which means that the
+/// device is to come back later.
+/// </remarks>
 [UsesCapability(ElarionCapability.Devices)]
 public interface IDeviceCredentials {
     /// <summary>
@@ -32,8 +37,8 @@ public sealed record DeviceIdentity {
     /// <summary>The device's name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>The device's tenant, or null.</summary>
-    public string? TenantId { get; init; }
+    /// <summary>The key of the store the device is in; null on a host with one database.</summary>
+    public string? Store { get; init; }
 
     /// <summary>
     /// How often the device was paired. A connection opened with an earlier pairing ends when the device is paired again.

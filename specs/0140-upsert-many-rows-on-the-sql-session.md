@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0140: upsert many rows on the SQL session
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): `EnforceTenantRows()` and tenant-scoped records are gone, and with them every scenario and requirement here that names them.
+
 ## Intent
 
 The published pages [Bulk operations](../docs/capabilities/bulk-operations.mdx) and

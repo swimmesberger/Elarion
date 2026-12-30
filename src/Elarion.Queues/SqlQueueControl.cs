@@ -1,5 +1,4 @@
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -11,17 +10,16 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
     public async ValueTask<IReadOnlyList<QueueInfo>> ListAsync(CancellationToken ct = default) {
         await using var store = QueueStoreCall.Open(services);
         var now = time.GetUtcNow();
-        var tenant = TenantLabel.Matches(store.Tenant);
         var counts = await store.Session.QueryAsync<StateCount>(
                 $"""
                  SELECT queue, state, count(*) AS messages, min(CASE WHEN state = 'waiting' AND due_on_utc <= {now} THEN due_on_utc END) AS oldest_due
-                 FROM {store.Tables.M} WHERE 1 = 1{tenant} GROUP BY queue, state
+                 FROM {store.Tables.M} GROUP BY queue, state
                  """, ct)
             .ConfigureAwait(false);
         var behindDead = await store.Session.QueryAsync<StateCount>(
                 $"""
                  SELECT queue, state, count(*) AS messages, NULL AS oldest_due FROM {store.Tables.M}
-                 WHERE state = 'blocked'{tenant}
+                 WHERE state = 'blocked'
                    AND key IN (SELECT d.key FROM {store.Tables.M} d WHERE d.state = 'dead' AND d.order_no > 0)
                  GROUP BY queue, state
                  """, ct)
@@ -117,7 +115,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
         return [.. held.Select(row => new HeldKey(asked[row.Key], row.HeldUntil, row.HoldReason))];
     }
 
-    // A generated consumer stores the name of its queue and the tenant before the value; a layer's key is stored as it is.
+    // A generated consumer stores the name of its queue before the value; a layer's key is stored as it is.
     private string Stored(string queue, MessageKey key) {
         ArgumentException.ThrowIfNullOrWhiteSpace(queue);
         ArgumentException.ThrowIfNullOrEmpty(key.Text, nameof(key));
@@ -126,7 +124,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
                 $"The messages of the queue '{queue}' have no key, so none can be held. Name a member with [Queue(…, Key = nameof(…))], or hold "
                 + "the whole queue with HoldAsync.");
 
-        return catalog.Find(queue) is { KeyOf: not null } consumer ? QueueKeys.Of(services, consumer, key) : key.Text;
+        return catalog.Find(queue) is { KeyOf: not null } consumer ? QueueKeys.Of(consumer, key) : key.Text;
     }
 
     /// <inheritdoc />
@@ -139,7 +137,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
         var from = after is { } id ? new SqlStatement($" AND id > {id}") : SqlStatement.Empty;
         var rows = await store.Session.QueryAsync<MessageRow>(
                 $"""
-                 SELECT * FROM {store.Tables.M} WHERE queue = {queue} AND state = 'dead'{TenantLabel.Matches(store.Tenant)}{from}
+                 SELECT * FROM {store.Tables.M} WHERE queue = {queue} AND state = 'dead'{from}
                  ORDER BY id LIMIT {count}
                  """, ct)
             .ConfigureAwait(false);
@@ -150,7 +148,7 @@ internal sealed class SqlQueueControl(IServiceProvider services, QueueCatalog ca
     public async ValueTask<DeadMessageInfo?> FindDeadAsync(Guid id, CancellationToken ct = default) {
         await using var store = QueueStoreCall.Open(services);
         var row = await store.Session.QueryFirstOrDefaultAsync<MessageRow>(
-                $"SELECT * FROM {store.Tables.M} WHERE id = {id} AND state = 'dead'{TenantLabel.Matches(store.Tenant)}", ct)
+                $"SELECT * FROM {store.Tables.M} WHERE id = {id} AND state = 'dead'", ct)
             .ConfigureAwait(false);
         return row is null ? null : new DeadMessageInfo { Message = row.ToInfo(), Body = row.Body };
     }

@@ -139,8 +139,6 @@ Elarion.EntityFrameworkCore.Expressions.RuleExpressionExtensions.Invoke<TInput1,
 Elarion.EntityFrameworkCore.GenerateDbSetsAttribute : class
 Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.Scopes { get; } : System.Collections.Generic.IReadOnlyList<System.String>
 Elarion.EntityFrameworkCore.GenerateDbSetsAttribute.ctor(System.String[] scopes)
-Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute : class
-Elarion.EntityFrameworkCore.GenerateElarionTenantScopingAttribute.ctor()
 Elarion.EntityFrameworkCore.JsonMember : static class
 Elarion.EntityFrameworkCore.JsonMember.Boolean(System.String json, System.String member) : System.Nullable<System.Boolean>
 Elarion.EntityFrameworkCore.JsonMember.Date(System.String json, System.String member) : System.Nullable<System.DateOnly>
@@ -150,23 +148,6 @@ Elarion.EntityFrameworkCore.JsonMember.Text(System.String json, System.String me
 Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions : static class
 Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions.UseElarionJsonMembers(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder
 Elarion.EntityFrameworkCore.JsonMembersDbContextOptionsExtensions.UseElarionJsonMembers<TContext>(Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext> optionsBuilder) : Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<TContext>
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping : static class
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsGuid(System.String tenantId) : System.Nullable<System.Guid>
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsInt32(System.String tenantId) : System.Nullable<System.Int32>
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsInt64(System.String tenantId) : System.Nullable<System.Int64>
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.AsString(System.String tenantId) : System.String
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.CurrentTenantId(Microsoft.EntityFrameworkCore.DbContext context) : System.String
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.IsSystemScope(Microsoft.EntityFrameworkCore.DbContext context) : System.Boolean
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.QueryFilterKey : System.String
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScoping.TenantPropertyAnnotation : System.String
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScopingModelBuilderExtensions : static class
-Elarion.EntityFrameworkCore.MultiTenancy.ElarionTenantScopingModelBuilderExtensions.ApplyElarionTenantScoping(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder, Microsoft.EntityFrameworkCore.DbContext context) : Microsoft.EntityFrameworkCore.ModelBuilder
-Elarion.EntityFrameworkCore.MultiTenancy.ITenantScoped<TTenantId> : interface
-Elarion.EntityFrameworkCore.MultiTenancy.ITenantScoped<TTenantId>.TenantId { get; set; } : TTenantId
-Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor : class
-Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.SavingChanges(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result) : Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>
-Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.SavingChangesAsync(Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32> result, System.Threading.CancellationToken cancellationToken) : System.Threading.Tasks.ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Int32>>
-Elarion.EntityFrameworkCore.MultiTenancy.TenantScopeSaveChangesInterceptor.ctor(Elarion.Abstractions.MultiTenancy.ITenantContext tenantContext)
 Elarion.EntityFrameworkCore.ProtectedValueConverter : class
 Elarion.EntityFrameworkCore.ProtectedValueConverter.Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder entity, System.String propertyName) : void
 Elarion.EntityFrameworkCore.ProtectedValueConverter.Instance : Elarion.EntityFrameworkCore.ProtectedValueConverter
@@ -244,8 +225,6 @@ Microsoft.Extensions.DependencyInjection.EntityFrameworkCreateScriptsServiceColl
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions : static class
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceFilterCheck<TDbContext, TEntity, TKey>(Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Linq.Expressions.Expression<System.Func<TEntity, TKey>> key, System.Func<System.Linq.IQueryable<TEntity>, System.Linq.IQueryable<TEntity>> rows) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.DependencyInjection.ResourceAuthorizationServiceCollectionExtensions.AddElarionResourceGrantFilters<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
-Microsoft.Extensions.DependencyInjection.TenantScopingEntityFrameworkCoreServiceCollectionExtensions : static class
-Microsoft.Extensions.DependencyInjection.TenantScopingEntityFrameworkCoreServiceCollectionExtensions.AddElarionTenantScopingEntityFrameworkCore<TDbContext>(Microsoft.Extensions.DependencyInjection.IServiceCollection services) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions : static class
 Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContext<TContext>(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder, System.Data.Common.DbConnection> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
 Microsoft.Extensions.Hosting.DbContextElarionBuilderExtensions.UseDbContext<TContext>(Elarion.Abstractions.Hosting.IElarionBuilder elarion, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder> configure) : Elarion.Abstractions.Hosting.IElarionBuilder
@@ -264,4 +243,3 @@ diagnostic ELRES003
 diagnostic ELRES004
 diagnostic ELRES005
 diagnostic ELRES006
-diagnostic ELTEN001

@@ -746,14 +746,10 @@ the Vite dev server and proxy the operations to the host.
   `IAuditScope.AddChange`.
 - **A history of a record reads the audit trail through `IAuditTrailReader`,** never from `elarion_audit_log`:
   `trail.ListAsync(new AuditTrailFilter { Resource = "invoices", ResourceId = id }, query, ct)` with a query that is an
-  `IKeysetPageRequest`. It checks no permission, so the handler has its own. In a host with tenants it reads the tenant's entries
-  and throws in no tenant: a job over all of them declares `tenant.SystemScope()`, and a person in no tenant needs
-  `ElarionPermissionSets.AuditTrail.ReadAllTenants` for the module's operations. For people who operate the application, name the
-  module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and `ElarionPermissionSets.AuditTrail.Read`,
-  and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of `@swimmesberger/elarion-audit-trail`, in the NuGet package).
-  The same holds for the people who operate jobs, workflows, mails and webhooks of a host **with tenants** from no tenant: beside `Read` or
-  `Operate` they need `ElarionPermissionSets.Jobs.AllTenants` (`Workflows`, `Mail`, `Webhooks`), else each call is refused with
-  `jobs.tenant_required`. Never give it, or `GrantAll`, to people of a tenant. A host without tenants needs no such line.
+  `IKeysetPageRequest`. It checks no permission, so the handler has its own. It reads the trail of the store it is called in. For people who operate the
+  application, name the module instead of writing handlers: `[assembly: OptInModules("AuditTrail")]` and
+  `ElarionPermissionSets.AuditTrail.Read`, and its page with `...auditTrail(rootRoute)` (`routes as auditTrail` of
+  `@swimmesberger/elarion-audit-trail`, in the NuGet package).
   Name your records, operations and fields for it with the labels `audit.resource.invoices`, `audit.action.invoices.send` and
   `audit.field.Invoice.TotalCents`.
 - **A value an administrator changes while the application runs is a setting, not a table and a form.** Declare it in a
@@ -843,20 +839,20 @@ the Vite dev server and proxy the operations to the host.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A job with a
   `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
 - **Add tenancy only when one instance serves several tenants.** Most applications run an instance per tenant: each
-  deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add a
-  tenant column, `AddElarionTenantScoping()` or `UsePostgreSqlTenantStores`
-  ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
-- **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
-  query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
-  on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
-  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`; the one entered last is in force. List the tenant's rows with
-  `db.FindManyAsync(Project.TenantRows, orderBy, ct)`, page `Project.TenantRows.Select(db)`, and replace them with
-  `DeleteManyAsync(Project.TenantRows, ct)` plus `InsertManyAsync(rows, ct)` in the unit of work (refused in the system
-  scope). Any other hand-written statement over the table binds
-  `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
-  tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
-  and connect with a login that is no superuser, to the server itself: a connection pooler such as PgBouncer is refused.
-  A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
+  deployment has its own database, the code knows no tenant, and nothing of the next rule applies. Ask before you add the
+  package `Elarion.Tenancy` ([both models](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy)).
+- **With several tenants in one instance, each has a store of its own; never add a tenant column.** Name the database with
+  `UseTenantStores(PostgreSqlTenantStores.On(…))` or `UseTenantStores(SqliteTenantStores.In(…))` in place of `UsePostgreSql` or
+  `UseSqlite`. Handlers, tables and statements name no tenant: `ISqlSession` is the store of the caller's tenant, and a statement in none
+  throws. Data of the whole application goes through `ISqlOwnStoreSession`, with a migration stream of `Store = MigrationStore.Own`. Work for
+  every tenant is a scheduled job, which runs in each by itself, or a `[OwnStore]` job that hands a command out with
+  `ITenantJobs.EnqueueInEachAsync`; there is no SQL across tenants. A client event about a tenant's data is `[PerStore]`, published with
+  `ClientEventScope.InStore(StoreScope.In(services))`. Accounts are in the tenants' stores, so a request says which one it is for:
+  `AddElarionTenantOfRequest(TenantOfRequest.Subdomain("example.com"))` and `app.UseElarionTenants()` before `UseAuthentication`. Give the
+  people who run the application `TenancyPermissions.WholeApplication` by name (`GrantAll` does not include it, and never give it to people of
+  a tenant); without it a call in no tenant is refused with a code such as `jobs.store_required`. They manage the tenants with
+  `[assembly: OptInModules("Tenants")]`, `ElarionPermissionSets.Tenants.Operate` and the page `...tenants(rootRoute)` (`routes as tenants` of
+  `@swimmesberger/elarion-tenancy`, in the NuGet package). An EF Core context has one database and does not go with it.
 - **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
   request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
   SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",
@@ -1018,7 +1014,7 @@ the Vite dev server and proxy the operations to the host.
   loads is a `[Service(Scope = ServiceScope.Singleton)]` (with `AsSelf = true` when it has an interface, ELJOB011), because any other instance ends
   with the run, and it loads from a parameter: `RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct)`, from the scope of the run. Do not write a
   schedule that polls a table for work: the code that writes the row enqueues the job. Under a store per tenant a
-  schedule runs once in each tenant; work of the whole application adds `[AcrossTenants]` and hands work out with
+  schedule runs once in each tenant; work of the whole application adds `[OwnStore]` and hands work out with
   `ITenantJobs.EnqueueInEachAsync`. In tests: `host.Jobs.AdvanceAsync(TimeSpan)` with a `FakeTimeProvider`.
 - **One canonical serializer.** JSON comes from source-generated metadata: a module's is generated and its contexts are
   found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection

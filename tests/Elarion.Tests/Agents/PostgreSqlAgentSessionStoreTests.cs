@@ -44,12 +44,12 @@ public sealed class PostgreSqlAgentSessionStoreTests(PostgreSqlAgentSessionStore
         await using var peer = fixture.CreatePeer(host);
         var id = Guid.CreateVersion7().ToString("N");
         await host.Services.GetRequiredService<IAgentSessionStore>().CreateAsync(new AgentSession {
-            Id = id, OwnerId = "ed", TenantId = "t1", Agent = "assistant", CreatedAt = DateTimeOffset.UnixEpoch
+            Id = id, OwnerId = "ed", Agent = "assistant", CreatedAt = DateTimeOffset.UnixEpoch
         }, Ct);
         await host.Services.GetRequiredService<IAgentSessionStore>().WriteFileAsync(id, "a/b.txt", "hello", false, Ct);
 
         var other = peer.Services.GetRequiredService<IAgentSessionStore>();
-        (await other.ListAsync("ed", "t1", Ct)).Select(static s => s.Id).Should().Contain(id);
+        (await other.ListAsync("ed", Ct)).Select(static s => s.Id).Should().Contain(id);
         (await other.GetFileAsync(id, "a/b.txt", Ct))!.Content.Should().Be("hello");
     }
 

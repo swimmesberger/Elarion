@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted (2026-12-19)
 - Date: 2026-12-19
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (a topic is cut by the store, `[PerStore]`, and asks no permission of its own)
 - Amends: [ADR-0043](0043-client-events.md), where it lists the audiences of a publish
 - Amended by: [ADR-0326](0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md) (a topic can ask a
   permission of a subscriber in no tenant)

@@ -1,7 +1,7 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Queues;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -15,18 +15,10 @@ namespace Elarion.Jobs;
 /// queue. A job's queue is a queue of <c>Elarion.Queues</c>, whose <see cref="IQueueControl"/> does the work.
 /// </summary>
 /// <remarks>
-/// A pause is per store, as a schedule's pause is: under a store per tenant a tenant's store and the tenant catalog each
-/// have their own; in a store that several tenants share, a queue holds the jobs of every tenant, so only a caller in no
-/// tenant or in the system scope pauses or resumes it (<see cref="CrossesTenants"/>).
+/// A pause is per store, as a schedule's pause is: where the host keeps several, each has its own.
 /// </remarks>
 [UsesCapability(ElarionCapability.Jobs)]
 internal sealed class JobQueues(JobCatalog catalog, IOptionsMonitor<QueuesOptions> options, IServiceProvider services) {
-    /// <summary>
-    /// Whether a pause or a resume in the caller's scope would stop or start the jobs of other tenants
-    /// (<see cref="JobStores.CrossesTenants"/>).
-    /// </summary>
-    public bool CrossesTenants => JobStores.CrossesTenants(services);
-
     /// <summary>
     /// The queues jobs of the store declare or wait in, and those someone paused, by name; or only <paramref name="only"/>.
     /// The counts are the caller's jobs (FR-012); a pause is the store's.
@@ -56,7 +48,7 @@ internal sealed class JobQueues(JobCatalog catalog, IOptionsMonitor<QueuesOption
         ];
     }
 
-    /// <summary>The queues of the store as the queue counts their jobs, for a caller in its tenant or in none.</summary>
+    /// <summary>The queues of the store as the queue counts their jobs.</summary>
     internal static async Task<IReadOnlyList<QueueState>> ReadAsync(JobStoreCall store, JobCatalog catalog, IServiceProvider services,
         string? only, CancellationToken ct) {
         var counts = await store.Queue.CountAsync(new MessageFilter {

@@ -14,7 +14,6 @@ internal sealed record StoredJob(Guid Id, string State, DateTimeOffset At) {
     public string Command { get; init; } = "{}";
     public DateTimeOffset? EndedAt { get; init; }
     public string? Error { get; init; }
-    public string? TenantId { get; init; }
 
     /// <summary>Whether only one of its key waits.</summary>
     public bool OneWaiting { get; init; }
@@ -33,22 +32,22 @@ internal static class StoredJobs {
                 await session.ExecuteAsync(SqlStatement.Verbatim(
                     """
                     INSERT INTO elarion_queue_messages (id, name, queue, body, state, due_on_utc, attempt, losses, enqueued_on_utc,
-                        key, order_continues, one_waiting, tenant_id)
+                        key, order_continues, one_waiting)
                     VALUES
                     """) + Rows(open, static job => new SqlStatement(
                     $"""
                      ({job.Id}, {"job:" + job.Name}, {job.Queue}, {job.Command}, {job.State}, {job.At}, {job.Attempts}, 0, {job.At},
-                      {(job.Key is null ? null : "job:" + job.Key)}, {false}, {job.OneWaiting}, {job.TenantId})
+                      {(job.Key is null ? null : "job:" + job.Key)}, {false}, {job.OneWaiting})
                      """)), ct);
             await session.ExecuteAsync(SqlStatement.Verbatim(
                 """
                 INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, enqueued_on_utc, attempts, ended_on_utc, error,
-                    tenant_id, holds_key)
+                    holds_key)
                 VALUES
                 """) + Rows(some, static job => new SqlStatement(
                 $"""
                  ({job.Id}, {job.Name}, {job.Key}, {job.Queue}, {job.Command}, {(job.IsOpen ? "open" : job.State)}, {job.At},
-                  {(job.IsOpen ? 0 : job.Attempts)}, {(job.IsOpen ? (DateTimeOffset?)null : job.EndedAt ?? job.At)}, {job.Error}, {job.TenantId}, {false})
+                  {(job.IsOpen ? 0 : job.Attempts)}, {(job.IsOpen ? (DateTimeOffset?)null : job.EndedAt ?? job.At)}, {job.Error}, {false})
                  """)), ct);
         }
     }

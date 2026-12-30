@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -20,8 +19,6 @@ public static class SqlConnectionSessionExtensions {
     /// </summary>
     /// <param name="connection">The caller-owned connection; the view never disposes it.</param>
     /// <param name="transaction">The caller's open transaction to enlist every write in, if any.</param>
-    /// <param name="tenant">The tenant context the statements of <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see>
-    /// records are scoped to (ADR-0190); without one they throw <see cref="TenantScopeViolationException"/>.</param>
     /// <param name="batchDriver">What lets a <see cref="SqlBatch"/> on the view go out in one round trip: on PostgreSQL,
     /// <c>PostgreSqlBatchDriver.Instance</c>. Without it the batch runs its statements one after another.</param>
     /// <example>
@@ -39,9 +36,8 @@ public static class SqlConnectionSessionExtensions {
     /// </code>
     /// </example>
     public static ISqlSession AsSqlSession(
-        this DbConnection connection, DbTransaction? transaction = null, ITenantContext? tenant = null,
-        ISqlBatchDriver? batchDriver = null) {
+        this DbConnection connection, DbTransaction? transaction = null, ISqlBatchDriver? batchDriver = null) {
         ArgumentNullException.ThrowIfNull(connection);
-        return new ConnectionSqlSession(connection, transaction, tenant, batchDriver);
+        return new ConnectionSqlSession(connection, transaction, batchDriver);
     }
 }

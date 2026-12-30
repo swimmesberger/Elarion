@@ -6,7 +6,7 @@ namespace Elarion.Migrations;
 /// <summary>
 /// Builds runners of the application's migration plan over a database of the caller's choosing (ADR-0160): the plan
 /// <c>AddElarionMigrations</c> configured, with every step source and stream registered, for one set of steps or both. A
-/// store per tenant builds the catalog's runner and one runner per tenant store from it; a host with one database never
+/// host with several stores builds a runner for each from it; a host with one database never
 /// needs it, because its <see cref="IMigrationRunner"/> runs the whole plan. Registered by <c>AddElarionMigrations</c>.
 /// </summary>
 public sealed class MigrationRunnerFactory {
@@ -26,8 +26,8 @@ public sealed class MigrationRunnerFactory {
     /// <param name="database">The database to migrate.</param>
     /// <param name="store">The one set of steps to run; <see langword="null"/> runs both.</param>
     /// <param name="stepServices">
-    /// The provider a step's scope comes from: for a tenant's store, one whose scopes are inside that tenant, so that a
-    /// code step's <c>ISqlSession</c> is the tenant's. <see langword="null"/> takes the application's.
+    /// The provider a step's scope comes from: for one of several stores, one whose scopes are in that store, so that
+    /// a code step's <c>ISqlSession</c> reaches it. <see langword="null"/> takes the application's.
     /// </param>
     public IMigrationRunner Create(IMigrationDatabase database, MigrationStore? store = null,
         IServiceProvider? stepServices = null) {
@@ -45,69 +45,67 @@ public sealed class MigrationRunnerFactory {
 }
 
 /// <summary>
-/// The tenant stores of a host that keeps a store per tenant (ADR-0160). When one is registered, the
-/// <see cref="IMigrationRunner"/> of <c>AddElarionMigrations</c> runs the catalog's steps on the configured database,
-/// which is the catalog, and then this, which runs the tenant's steps on every tenant store.
-/// <c>AddElarionTenantStores</c> registers it.
+/// The stores of a host beside the application's own one (ADR-0160). When one is registered, the <see cref="IMigrationRunner"/>
+/// of <c>AddElarionMigrations</c> runs the steps of the application's own store on the configured database and then this, which
+/// runs the other steps on every other store. <c>Elarion.Tenancy</c> registers it for its tenants.
 /// </summary>
-public interface ITenantStoreMigrator {
+public interface IStoreMigrator {
     /// <summary>
-    /// Runs the tenant's steps of the plan on every tenant store, a few at a time, and records per tenant where it
-    /// stands. Called after the catalog's steps ran.
+    /// Runs the steps of a store that is not the application's own one on every such store, a few at a time, and records for
+    /// each where it stands. Called after the steps of the application's own store ran.
     /// </summary>
-    /// <returns>The steps recorded on every tenant store, in no particular order across tenants.</returns>
-    /// <exception cref="MigrationException">The plan failed on at least one tenant store; the message names each.</exception>
-    Task<IReadOnlyList<MigrationStepResult>> MigrateTenantStoresAsync(CancellationToken cancellationToken);
+    /// <returns>The steps recorded on every store, in no particular order across them.</returns>
+    /// <exception cref="MigrationException">The plan failed on at least one store; the message names each.</exception>
+    Task<IReadOnlyList<MigrationStepResult>> MigrateStoresAsync(CancellationToken cancellationToken);
 
-    /// <summary>The ids of the active tenants, the ones <see cref="MigrateTenantStoresAsync"/> migrates (ADR-0166).</summary>
-    Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken);
+    /// <summary>The keys of the active stores, the ones <see cref="MigrateStoresAsync"/> migrates (ADR-0166).</summary>
+    Task<IReadOnlyList<string>> ListStoresAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// One tenant's store, for the database commands and the test fixture to act on (ADR-0166): a runner of the tenant's
-    /// steps there, services whose scopes are inside the tenant, the store's database tools. The caller disposes it.
+    /// One store, for the database commands and the test fixture to act on (ADR-0166): a runner of its steps, services whose
+    /// scopes are in it, its database tools. The caller disposes it.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The catalog knows no such tenant, or the tenant is erased.</exception>
-    Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken);
+    /// <exception cref="InvalidOperationException">There is no store of that key, or no more.</exception>
+    Task<StoreTarget> OpenAsync(string key, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Drops the store of every tenant the catalog records, whatever its state, and leaves the catalog as it is; the
-    /// catalog is dropped next by whoever calls this (<c>db reset</c>). A catalog that was never migrated records none.
+    /// Drops every store on record, whatever its state, and leaves the application's own one as it is; whoever calls this drops
+    /// that next (<c>db reset</c>). A host that was never migrated has none on record.
     /// </summary>
     Task DropStoresAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// One tenant's store, opened by <see cref="ITenantStoreMigrator.OpenAsync"/> (ADR-0166): what the database commands and
+/// One store, opened by <see cref="IStoreMigrator.OpenAsync"/> (ADR-0166): what the database commands and
 /// the test fixture need to act on that store and no other.
 /// </summary>
-public abstract class TenantStoreTarget : IAsyncDisposable {
-    /// <summary>Creates the target of <paramref name="tenantId"/>.</summary>
-    protected TenantStoreTarget(string tenantId) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        TenantId = tenantId;
+public abstract class StoreTarget : IAsyncDisposable {
+    /// <summary>Creates the target of <paramref name="key"/>.</summary>
+    protected StoreTarget(string key) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Key = key;
     }
 
-    /// <summary>The tenant.</summary>
-    public string TenantId { get; }
+    /// <summary>The key of the store; with <c>Elarion.Tenancy</c> the id of its tenant.</summary>
+    public string Key { get; }
 
     /// <summary>
-    /// A runner of the tenant's steps of the plan on the tenant's store. Its <see cref="IMigrationRunner.MigrateAsync"/>
-    /// records in the catalog where the store now stands, as the host's migration does.
+    /// A runner of the store's steps of the plan. Its <see cref="IMigrationRunner.MigrateAsync"/> records where the store now
+    /// stands, as the host's migration does.
     /// </summary>
     public abstract IMigrationRunner Runner { get; }
 
     /// <summary>
-    /// The application's services, whose scopes are inside the tenant, so that a scope's <c>ISqlSession</c> is the
-    /// tenant's store even while the store is behind the plan.
+    /// The application's services, whose scopes are in the store, so that a scope's <c>ISqlSession</c> reaches it even while it
+    /// is behind the plan.
     /// </summary>
     public abstract IServiceProvider Services { get; }
 
-    /// <summary>The database tools on the tenant's store: describe it, empty its tables.</summary>
+    /// <summary>The database tools on the store: describe it, empty its tables.</summary>
     public abstract IMigrationDatabaseTools Tools { get; }
 
     /// <summary>
-    /// Drops the tenant's store and creates it again, empty; run <see cref="Runner"/> next. Refused on an instance per
-    /// tenant, whose store is the configured database.
+    /// Drops the store and creates it again, empty; run <see cref="Runner"/> next.
     /// </summary>
     public abstract Task ResetAsync(CancellationToken cancellationToken);
 
@@ -116,10 +114,10 @@ public abstract class TenantStoreTarget : IAsyncDisposable {
 }
 
 /// <summary>
-/// How a host that keeps a store per tenant puts itself back on one database (ADR-0160): the database commands that
+/// How a host with several stores puts itself back on one database (ADR-0160): the database commands that
 /// migrate a throwaway database with the whole plan (<c>db snapshot</c>, <c>db dump</c>) apply it to their copy of the
-/// application's services after the provider redirected them, so that both sets of steps, the catalog's and the
-/// tenant's, run on that one database and a code step's session reaches it. Registered as an instance by the
+/// application's services after the provider redirected them, so that both sets of steps, those of the application's own store
+/// and the others, run on that one database and a code step's session reaches it. Registered as an instance by the
 /// registration that keeps the stores apart.
 /// </summary>
 /// <param name="apply">Changes the copied services to the shape of a host with one database.</param>
@@ -141,18 +139,18 @@ public sealed class OneDatabaseRegistration(Action<IServiceCollection> apply) {
 }
 
 /// <summary>
-/// The <see cref="IMigrationRunner"/> of a host with a store per tenant: everything on the catalog, and a
-/// <see cref="MigrateAsync"/> that goes on to every tenant store.
+/// The <see cref="IMigrationRunner"/> of a host with several stores: everything on the application's own one, and a
+/// <see cref="MigrateAsync"/> that goes on to the others.
 /// </summary>
-internal sealed class CatalogFirstMigrationRunner(
-    MigrationRunner catalog,
-    ITenantStoreMigrator tenants,
+internal sealed class OwnStoreFirstMigrationRunner(
+    MigrationRunner own,
+    IStoreMigrator stores,
     Func<IReadOnlyList<MigrationStreamInfo>> describeWholePlan) : IMigrationRunner {
-    /// <summary>The catalog's runner.</summary>
-    public MigrationRunner Catalog => catalog;
+    /// <summary>The runner of the application's own store.</summary>
+    public MigrationRunner Own => own;
 
-    /// <summary>The tenant stores.</summary>
-    public ITenantStoreMigrator Tenants => tenants;
+    /// <summary>The other stores.</summary>
+    public IStoreMigrator Stores => stores;
 
     /// <summary>The whole plan, both sets of steps, as a schema snapshot records it.</summary>
     public IReadOnlyList<MigrationStreamInfo> DescribeWholePlan() {
@@ -160,44 +158,44 @@ internal sealed class CatalogFirstMigrationRunner(
     }
 
     public async Task<IReadOnlyList<MigrationStepResult>> MigrateAsync(CancellationToken cancellationToken = default) {
-        var applied = await catalog.MigrateAsync(cancellationToken);
-        var tenantSteps = await tenants.MigrateTenantStoresAsync(cancellationToken);
-        return [.. applied, .. tenantSteps];
+        var applied = await own.MigrateAsync(cancellationToken);
+        var others = await stores.MigrateStoresAsync(cancellationToken);
+        return [.. applied, .. others];
     }
 
     public Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default) {
-        return catalog.ValidateAsync(cancellationToken);
+        return own.ValidateAsync(cancellationToken);
     }
 
     public Task<IReadOnlyList<MigrationStepInfo>> GetPendingAsync(CancellationToken cancellationToken = default) {
-        return catalog.GetPendingAsync(cancellationToken);
+        return own.GetPendingAsync(cancellationToken);
     }
 
     public Task BaselineAsync(string version, string? description = null, string? stream = null,
         CancellationToken cancellationToken = default) {
-        return catalog.BaselineAsync(version, description, stream, cancellationToken);
+        return own.BaselineAsync(version, description, stream, cancellationToken);
     }
 
     public Task ResolveFailedAsync(string version, ResolveAction action, string? stream = null,
         CancellationToken cancellationToken = default) {
-        return catalog.ResolveFailedAsync(version, action, stream, cancellationToken);
+        return own.ResolveFailedAsync(version, action, stream, cancellationToken);
     }
 
     public Task<IReadOnlyList<MigrationStepResult>> RunRepeatableStepsAsync(CancellationToken cancellationToken = default) {
-        return catalog.RunRepeatableStepsAsync(cancellationToken);
+        return own.RunRepeatableStepsAsync(cancellationToken);
     }
 
     public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
-        return catalog.DescribePlan();
+        return own.DescribePlan();
     }
 
-    // The catalog's database, like ValidateAsync; the database commands visit each tenant store with its own runner.
+    // The application's own store, like ValidateAsync; the database commands visit each other store with its own runner.
     public Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphanedStreamsAsync(
         CancellationToken cancellationToken = default) {
-        return catalog.FindOrphanedStreamsAsync(cancellationToken);
+        return own.FindOrphanedStreamsAsync(cancellationToken);
     }
 
     public Task<bool> DropStreamAsync(string schema, CancellationToken cancellationToken = default) {
-        return catalog.DropStreamAsync(schema, cancellationToken);
+        return own.DropStreamAsync(schema, cancellationToken);
     }
 }

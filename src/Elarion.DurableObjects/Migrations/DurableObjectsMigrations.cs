@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.DurableObjects.Migrations;
 
@@ -61,5 +62,25 @@ internal sealed class DurableObjectsTableMigration : ICodeMigration {
             );
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>Version 2 of the durable object stream: an object is in the store of its tenant, so its row names none (ADR-0327).</summary>
+internal sealed class DurableObjectsWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a durable object";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_durable_objects", cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_durable_objects DROP CONSTRAINT pk_elarion_durable_objects, DROP COLUMN tenant_id,
+                ADD CONSTRAINT pk_elarion_durable_objects PRIMARY KEY (name, key);
+            """, cancellationToken).ConfigureAwait(false);
     }
 }

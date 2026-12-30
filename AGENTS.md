@@ -64,7 +64,7 @@ npm pack --dry-run --workspace src/elarion-ui        # each npm package you chan
 The npm packages and the samples' web apps and UI packages are one npm workspace (root `package.json`, one
 `package-lock.json`, ADR-0199): install at the root, never in a member's folder, and add a new sample web app or UI
 package that links a package with `file:` to `workspaces`. `Elarion.Jobs`, `Elarion.Auditing`,
-`Elarion.Settings`, `Elarion.Workflows`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their module's UI package (`web/` in the
+`Elarion.Settings`, `Elarion.Tenancy`, `Elarion.Workflows`, `Elarion.Devices` and `Elarion.Devices.Updates` carry their module's UI package (`web/` in the
 project's folder, a workspace member): `dotnet pack` refuses the package while that UI package is not built, so run `npm ci && npm run build` before `dotnet build` when you pack.
 
 Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant performance-sensitive changes. The `net11.0`
@@ -122,8 +122,10 @@ composition, not scale-out (ADR-0056): document extension recipes, but keep pack
 **Most applications have no tenants.** They run one instance per tenant: a process, a configuration and a database each, and
 no tenant in the code. One instance that serves many tenants is supported as well, and only that is what the tenancy features
 are for (`docs/capabilities/multi-tenancy.mdx`). Design and document every feature for the application without tenants first:
-it needs no tenant, no setting for one, and says so in plain words. Then make it hold with rows per tenant and with a store
-per tenant. Test both; a unique key that includes a null `tenant_id` is the usual mistake.
+it needs no tenant, no setting for one, and says so in plain words. A tenant is a store of its own (ADR-0327), so no table has a
+tenant column and code outside `Elarion.Tenancy` asks for the store of a scope (`StoreScope.In`), never for a tenant. Then make the
+feature hold with several stores and test it with two; what is kept in memory or told to other nodes without the store's key is the
+usual mistake.
 
 **PostgreSQL first.** Design for PostgreSQL and use what it offers; never build for the lowest common denominator.
 SQLite is a second-class database: it must not shape, weaken or delay a feature, nor add a setting, an abstraction or a

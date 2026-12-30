@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
@@ -30,7 +31,7 @@ public sealed class SqliteOutsideConsumerTests : OutsideConsumerScenarios {
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -43,7 +44,7 @@ public sealed class PostgreSqlOutsideConsumerTests : OutsideConsumerScenarios {
     }
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 

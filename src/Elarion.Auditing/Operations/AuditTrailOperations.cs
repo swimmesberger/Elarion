@@ -85,7 +85,7 @@ public sealed record ExportAuditTrail : IQuery {
 [Description("Lists the entries of the audit trail that match a filter (record, person, time, operation, outcome, trace), newest first, a page at a time: who did what, when and with what outcome, without the changed values. The call is recorded.")]
 [ProducesError(AuditTrailErrors.InvalidFilter, ErrorKind.Validation)]
 [ProducesError(AuditTrailErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(AuditTrailErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(AuditTrailErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListAuditTrailHandler(IAuditTrailReader trail, IAuditScope audit, IServiceProvider services)
     : IHandler<ListAuditTrail, Result<AuditTrailPage>> {
     /// <inheritdoc />
@@ -93,9 +93,8 @@ internal sealed class ListAuditTrailHandler(IAuditTrailReader trail, IAuditScope
         var filter = query.Filter ?? new AuditTrailFilter();
         // Before the read, so that a list that was refused or failed says what it asked for.
         AuditTrailModule.Describe(audit, filter, filter.From);
-        if (AuditTrailModule.OutsideTenant(services) is { } outside) return outside;
+        if (AuditTrailModule.OutsideStore(services) is { } outside) return outside;
 
-        using var all = AuditTrailModule.EnterAllTenants(services);
         var page = await trail.ListAsync(filter, query, ct).ConfigureAwait(false);
         if (page.IsSuccess) AuditTrailModule.Describe(audit, filter, page.Value.From);
         return page;
@@ -110,15 +109,14 @@ internal sealed class ListAuditTrailHandler(IAuditTrailReader trail, IAuditScope
 [Auditable(Resource = AuditTrailModule.Resource)]
 [Description("Reads one entry of the audit trail by its id, with the changed values before and after, its details, its trace id and whether its seal holds. The call is recorded.")]
 [ProducesError(AuditTrailErrors.NotFound, ErrorKind.NotFound)]
-[ProducesError(AuditTrailErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(AuditTrailErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class GetAuditEntryHandler(IAuditTrailReader trail, IAuditScope audit, IServiceProvider services)
     : IHandler<GetAuditEntry, Result<AuditTrailEntry>> {
     /// <inheritdoc />
     public async ValueTask<Result<AuditTrailEntry>> HandleAsync(GetAuditEntry query, CancellationToken ct) {
         audit.SetResourceId(query.Id.ToString());
-        if (AuditTrailModule.OutsideTenant(services) is { } outside) return outside;
+        if (AuditTrailModule.OutsideStore(services) is { } outside) return outside;
 
-        using var all = AuditTrailModule.EnterAllTenants(services);
         return await trail.FindAsync(query.Id, ct).ConfigureAwait(false) is { } entry
             ? entry
             : AppError.NotFound($"The audit trail has no entry {query.Id}.", AuditTrailErrors.NotFound);
@@ -131,12 +129,10 @@ internal sealed class GetAuditEntryHandler(IAuditTrailReader trail, IAuditScope 
 /// </summary>
 [Operation(AuditTrailModule.Status, Transports = AuditTrailModule.Transports)]
 [Description("Reads whether the audit trail is sealed, how long entries are kept and, for a caller who sees the whole trail, its oldest entry, its newest seal and how many entries wait for one.")]
-internal sealed class GetAuditTrailStatusHandler(IAuditTrailReader trail, IServiceProvider services)
+internal sealed class GetAuditTrailStatusHandler(IAuditTrailReader trail)
     : IHandler<GetAuditTrailStatus, Result<AuditTrailStatus>> {
     /// <inheritdoc />
     public async ValueTask<Result<AuditTrailStatus>> HandleAsync(GetAuditTrailStatus query, CancellationToken ct) {
-        // A caller in no tenant who may not read every tenant's entries gets what a caller in a tenant does.
-        using var all = AuditTrailModule.EnterAllTenants(services);
         return await trail.StatusAsync(ct).ConfigureAwait(false);
     }
 }
@@ -151,7 +147,7 @@ internal sealed class GetAuditTrailStatusHandler(IAuditTrailReader trail, IServi
 [Description("Exports the entries of the audit trail in a time of at most 366 days as a CSV file, with the changes and details of each. The call is recorded.")]
 [ProducesError(AuditTrailErrors.InvalidFilter, ErrorKind.Validation)]
 [ProducesError(AuditTrailErrors.InvalidRange, ErrorKind.Validation)]
-[ProducesError(AuditTrailErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(AuditTrailErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ExportAuditTrailHandler(IAuditTrailReader trail, IAuditScope audit, IServiceProvider services)
     : IHandler<ExportAuditTrail, Result<ElarionStreamedFile>> {
     /// <inheritdoc />
@@ -161,7 +157,7 @@ internal sealed class ExportAuditTrailHandler(IAuditTrailReader trail, IAuditSco
             Action = query.Action, Outcome = query.Outcome, TraceId = query.TraceId
         };
         AuditTrailModule.Describe(audit, filter, filter.From);
-        if (AuditTrailModule.OutsideTenant(services) is { } outside) return ValueTask.FromResult<Result<ElarionStreamedFile>>(outside);
+        if (AuditTrailModule.OutsideStore(services) is { } outside) return ValueTask.FromResult<Result<ElarionStreamedFile>>(outside);
 
         if (query.From is not { } from || query.Before is not { } before)
             return Refuse("An export needs a time range: name from and before.", AuditTrailErrors.InvalidRange);
@@ -175,11 +171,7 @@ internal sealed class ExportAuditTrailHandler(IAuditTrailReader trail, IAuditSco
         var name = string.Create(CultureInfo.InvariantCulture,
             $"audit-trail-{from.UtcDateTime:yyyy-MM-dd}-{before.UtcDateTime:yyyy-MM-dd}.csv");
         return ValueTask.FromResult<Result<ElarionStreamedFile>>(ElarionStreamedFile.FromWriter(
-            async (body, token) => {
-                // Entered where the entries are read, which is after the handler has answered.
-                using var all = AuditTrailModule.EnterAllTenants(services);
-                await AuditTrailCsv.WriteAsync(body, trail.ReadAsync(filter, token), token).ConfigureAwait(false);
-            },
+            (body, token) => AuditTrailCsv.WriteAsync(body, trail.ReadAsync(filter, token), token),
             AuditTrailCsv.ContentType) with { FileName = name, CacheControl = "no-store" });
     }
 

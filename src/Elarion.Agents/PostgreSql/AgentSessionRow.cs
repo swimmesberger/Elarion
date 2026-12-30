@@ -15,9 +15,6 @@ internal sealed partial record AgentSessionRow {
     /// <summary>The id of the user the session belongs to.</summary>
     public required string OwnerId { get; init; }
 
-    /// <summary>The tenant the session belongs to; <see langword="null"/> in an application without tenants.</summary>
-    public string? TenantId { get; init; }
-
     /// <summary>The name of the agent the session talks to.</summary>
     public required string Agent { get; init; }
 

@@ -11,9 +11,9 @@ namespace Elarion.Devices.Operations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>devices.get</c>: a subscriber in a tenant
-/// receives the changes of that tenant's devices, a subscriber in no tenant those of every device. A device receives none,
-/// whatever it is granted.
+/// <b>Who receives it.</b> The topic is per store and requires the permission of <c>devices.get</c>: a subscriber is told of the devices in
+/// the store its stream was opened in, which in a host with one database is all of them. A device receives none, whatever it
+/// is granted.
 /// </para>
 /// <para>
 /// <b>What it carries.</b> The device's id, its state and its presence, nothing the device reported. That a device made
@@ -21,13 +21,13 @@ namespace Elarion.Devices.Operations;
 /// </para>
 /// <para>
 /// <b>Read again.</b> Each node keeps the last change of each device for a quarter of a second and sends one event per
-/// device. When more than 50 devices of one tenant, or of no tenant, changed in that time it sends one event with
+/// device. When more than 50 devices of one store changed in that time it sends one event with
 /// <see cref="ReadAgain"/> set and no device instead. Like every client event it is a hint that may be lost: a subscriber
 /// reads again when it reconnects.
 /// </para>
 /// </remarks>
 [ClientEvent("devices.changed")]
-[PerTenant]
+[PerStore]
 [RequirePermission(DevicesModule.Resource, "get")]
 [RequirePolicy(DevicesModule.PeoplePolicy)]
 public sealed record DeviceChanged : IClientEvent {

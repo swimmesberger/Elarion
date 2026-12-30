@@ -10,7 +10,7 @@ public sealed class ClientEventTopicCatalog {
     private readonly Dictionary<Type, ClientEventTopic> _byType;
 
     /// <summary>Composes the catalog, rejecting duplicate topic names, duplicate contract types, and a topic that
-    /// is per tenant and also allows any resource.</summary>
+    /// is per store and also allows any resource.</summary>
     /// <param name="topics">The declared topics from every registration call.</param>
     public ClientEventTopicCatalog(IEnumerable<ClientEventTopic> topics) {
         ArgumentNullException.ThrowIfNull(topics);

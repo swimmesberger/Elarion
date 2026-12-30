@@ -235,13 +235,13 @@ public sealed class PostgreSqlIdentityMigrationTests(PostgreSqlIdentityFixture f
     public async Task Spec0139_FR001_AccountsInTheCatalog_WorkOnTheCatalogsSessionAndStream() {
         await using var host = SqlHost<SqlUser, SqlRole, Guid>(await fixture.CreateDatabaseAsync(Ct),
             services => services.AddCodeMigration<AddDisplayNameMigration>(),
-            static options => options.Store = MigrationStore.Catalog);
+            static options => options.Store = MigrationStore.Own);
         await MigrateAsync(host);
 
         host.GetServices<MigrationStream>().Should().ContainSingle(static stream => stream.Name == "Elarion.Identity")
-            .Which.Store.Should().Be(MigrationStore.Catalog);
+            .Which.Store.Should().Be(MigrationStore.Own);
         await using (var scope = host.CreateAsyncScope())
-            scope.ServiceProvider.GetRequiredService<IdentitySession>().Session.Should().BeAssignableTo<ISqlCatalogSession>();
+            scope.ServiceProvider.GetRequiredService<IdentitySession>().Session.Should().BeAssignableTo<ISqlOwnStoreSession>();
         await RoundTripAsync<SqlUser, SqlRole, Guid>(host, static id => id.Should().NotBeEmpty());
     }
 

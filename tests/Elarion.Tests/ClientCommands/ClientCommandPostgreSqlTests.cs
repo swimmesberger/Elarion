@@ -61,48 +61,31 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     }
 
     [Fact]
-    public async Task FR009_FR014_TheEnd_IsPublishedOnce_InTheTenantOfTheCommand() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => PublishedEvents.Add(services));
-        await using var none = new CommandCaller(host.Services);
-        await using var acme = new CommandCaller(host.Services, "acme", none.Principal);
-        var published = host.Services.GetRequiredService<PublishedEvents>();
-        var command = (await none.Commands.SendAsync(none.Principal, new UpdateKiosk("4.2"),
-            new ClientCommandOptions { TenantId = "acme" }, Ct)).Value;
-        await acme.TakeAsync();
-        await acme.ReportAsync(command, ClientCommandState.Running);
-        published.All.Should().BeEmpty();
-
-        await acme.ReportAsync(command, ClientCommandState.Succeeded, """{"from":"4.1","to":"4.2"}""");
-        await acme.ReportAsync(command, ClientCommandState.Succeeded);
-
-        var (tenant, @event) = published.All.Should().ContainSingle().Which;
-        tenant.Should().Be("acme");
-        var ended = @event.Should().BeOfType<ClientCommandEnded>().Which;
-        (ended.CommandId, ended.PrincipalId, ended.Name, ended.State, ended.Error, ended.EndedAt).Should().Be(
-            (command, none.Principal, "kiosk.update", ClientCommandState.Succeeded, null, none.Now));
-        ended.Result!.Value.GetProperty("to").GetString().Should().Be("4.2");
-
-        await none.Commands.SendAsync(none.Principal, new ShowMessage("a"), new ClientCommandOptions { TenantId = "acme" }, Ct);
-        await none.Commands.SendAsync(none.Principal, new ShowMessage("b"), new ClientCommandOptions { TenantId = "acme" }, Ct);
-        none.Time.Advance(TimeSpan.FromMinutes(1));
-        await host.Services.GetRequiredService<QueueWorker>().EndOverAsync();
-
-        published.All.Skip(1).Select(static item => (item.Tenant, ((ClientCommandEnded)item.Event).State))
-            .Should().Equal(("acme", ClientCommandState.Cancelled), ("acme", ClientCommandState.Expired));
-    }
-
-    [Fact]
-    public async Task FR013_FR014_WorkInTheSystemScope_ThatEndsACommand_PublishesInTheTenantOfTheCommand() {
+    public async Task FR009_FR014_TheEnd_IsPublishedOnce() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => PublishedEvents.Add(services));
         await using var caller = new CommandCaller(host.Services);
-        using var system = caller.Services.GetRequiredService<ITenantContext>().SystemScope();
-        var acme = new ClientCommandOptions { TenantId = "acme" };
-        await caller.Commands.SendAsync(caller.Principal, new ShowMessage("a"), acme, Ct);
-        var command = (await caller.Commands.SendAsync(caller.Principal, new ShowMessage("b"), acme, Ct)).Value;
+        var published = host.Services.GetRequiredService<PublishedEvents>();
+        var command = (await caller.Commands.SendAsync(caller.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Value;
+        await caller.TakeAsync();
+        await caller.ReportAsync(command, ClientCommandState.Running);
+        published.All.Should().BeEmpty();
 
-        (await caller.Commands.CancelAsync(command, Ct)).IsSuccess.Should().BeTrue();
+        await caller.ReportAsync(command, ClientCommandState.Succeeded, """{"from":"4.1","to":"4.2"}""");
+        await caller.ReportAsync(command, ClientCommandState.Succeeded);
 
-        host.Services.GetRequiredService<PublishedEvents>().All.Select(static published => published.Tenant).Should().Equal("acme", "acme");
+        var (_, @event) = published.All.Should().ContainSingle().Which;
+        var ended = @event.Should().BeOfType<ClientCommandEnded>().Which;
+        (ended.CommandId, ended.PrincipalId, ended.Name, ended.State, ended.Error, ended.EndedAt).Should().Be(
+            (command, caller.Principal, "kiosk.update", ClientCommandState.Succeeded, null, caller.Now));
+        ended.Result!.Value.GetProperty("to").GetString().Should().Be("4.2");
+
+        await caller.Commands.SendAsync(caller.Principal, new ShowMessage("a"), cancellationToken: Ct);
+        await caller.Commands.SendAsync(caller.Principal, new ShowMessage("b"), cancellationToken: Ct);
+        caller.Time.Advance(TimeSpan.FromMinutes(1));
+        await host.Services.GetRequiredService<QueueWorker>().EndOverAsync();
+
+        published.All.Skip(1).Select(static item => ((ClientCommandEnded)item.Event).State)
+            .Should().Equal(ClientCommandState.Cancelled, ClientCommandState.Expired);
     }
 
     [Fact]
@@ -168,12 +151,12 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     public async Task FR006_ASend_WaitsForTheOneBeforeToThePrincipal_AndNotForThoseToOthers() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
         await using var caller = new CommandCaller(host.Services);
-        await using var sameIdElsewhere = new CommandCaller(host.Services, "acme", caller.Principal);
+        await using var other = new CommandCaller(host.Services);
         await using var scope = host.CreateScope();
         await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
         var first = await SendAsync(scope, caller);
 
-        await sameIdElsewhere.SendAsync(new UpdateKiosk("4.2"));
+        await other.SendAsync(new UpdateKiosk("4.2"));
         var second = Task.Run(async () => {
             await using var later = new CommandCaller(host.Services, null, caller.Principal);
             return await later.SendAsync(new UpdateKiosk("4.3"));
@@ -493,13 +476,13 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     [Fact]
     public async Task FR022_ACommand_IsAMessageOfItsQueue_WhichAnOperatorCanPauseOrTakeOut() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
-        await using var caller = new CommandCaller(host.Services, "acme");
+        await using var caller = new CommandCaller(host.Services);
         var command = await caller.SendAsync(new UpdateKiosk("4.2"));
         var second = await caller.SendAsync(new UpdateKiosk("4.3"));
         var control = caller.Services.GetRequiredService<IQueueControl>();
         var queue = caller.Services.GetRequiredService<IQueueStore>();
         (await queue.ListAsync(new MessageFilter { Names = ["clients.command"] }, Ct)).Should().HaveCount(2)
-            .And.OnlyContain(message => message.Key == $"client:4:acme/{caller.Principal}");
+            .And.OnlyContain(message => message.Key == $"client:{caller.Principal}");
 
         await control.PauseAsync("clients.command", "maintenance", Ct);
         (await caller.TakeAsync()).Should().BeNull();
@@ -543,16 +526,17 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
     }
 
     [Fact]
-    public async Task FR013_FR020_UnderAStorePerTenant_ACommandIsInTheStoreOfItsTenant() {
+    public async Task FR012_FR013_FR020_ACommandIsInTheStoreOfItsPrincipal() {
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
         services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
         services.AddSeveralNodes();
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlClientCommands();
+        PublishedEvents.Add(services);
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
         await using var host = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
@@ -560,35 +544,27 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
             await host.GetRequiredService<ITenantStores>().ProvisionAsync(tenant, cancellationToken: Ct);
         await using var acme = new CommandCaller(host, "acme");
         await using var globex = new CommandCaller(host, "globex", acme.Principal);
-        await using var none = new CommandCaller(host, null, acme.Principal);
         var watches = host.GetRequiredService<ClientCommandWatches>();
         await watches.StartAsync(Ct);
         await using (var watch = new Watch(acme)) {
+            // The same principal id in two stores is two principals.
             var first = await globex.SendAsync(new UpdateKiosk("4.1"));
-            var second = (await none.Commands.SendAsync(acme.Principal, new UpdateKiosk("4.2"),
-                new ClientCommandOptions { TenantId = "acme" }, Ct)).Value;
+            var second = await acme.SendAsync(new UpdateKiosk("4.2"));
 
             await watch.HasAsync(second);
             (await acme.Commands.FindAsync(first, Ct)).Should().BeNull();
-            (await globex.TakeAsync())!.Id.Should().Be(first);
+            (await acme.Commands.CancelAsync(first, Ct)).Error.Code.Should().Be(ClientCommandErrorCodes.CommandNotFound);
+            (await acme.Commands.ListAsync(acme.Principal, cancellationToken: Ct)).Items.Should().ContainSingle();
+            (await acme.ReportAsync(first, ClientCommandState.Succeeded)).Should().BeNull();
+            (await globex.TakeAsync())!.Id.Should().Be(first, "it does not wait for the command of the other store");
             await watches.RunOnceAsync(Ct);
             watch.Commands.Should().Equal(second);
             await acme.ReportAsync(second, ClientCommandState.Succeeded);
+            var (tenant, @event) = host.GetRequiredService<PublishedEvents>().All.Should().ContainSingle().Which;
+            (tenant, ((ClientCommandEnded)@event).CommandId).Should().Be(("acme", second));
         }
 
         await watches.StopAsync(Ct);
-        // From the system scope: naming the tenant sends into its store, and entering it reads and cancels there.
-        await using (var system = new CommandCaller(host, null, acme.Principal)) {
-            using var every = system.Services.GetRequiredService<ITenantContext>().SystemScope();
-            var sent = (await system.Commands.SendAsync(acme.Principal, new UpdateKiosk("4.3"),
-                new ClientCommandOptions { TenantId = "acme" }, Ct)).Value;
-            (await acme.Commands.FindAsync(sent, Ct))!.State.Should().Be(ClientCommandState.Waiting);
-            var outside = async () => await system.Commands.CancelAsync(sent, Ct);
-            await outside.Should().ThrowAsync<InvalidOperationException>().WithMessage("*in the store of a tenant*");
-            using (system.Services.GetRequiredService<ITenantContext>().Scope("acme"))
-                (await system.Commands.CancelAsync(sent, Ct)).Value.State.Should().Be(ClientCommandState.Cancelled);
-        }
-
         await using var nobody = new CommandCaller(host, null, acme.Principal);
         Func<Task>[] refused = [
             async () => await nobody.SendAsync(new UpdateKiosk("4.2")),
@@ -597,7 +573,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
             async () => await nobody.Commands.ListAsync(nobody.Principal, cancellationToken: Ct)
         ];
         foreach (var call in refused)
-            await call.Should().ThrowAsync<InvalidOperationException>().WithMessage("*in the store of a tenant*");
+            await call.Should().ThrowAsync<InvalidOperationException>().WithMessage("*in the store of its client*");
     }
 
     // Without statistics PostgreSQL expects one row of any equality, so an index that begins with the queue costs what the primary
@@ -636,7 +612,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         }
     }
 
-    private static async Task<Guid> SendAsync(StoreScope scope, CommandCaller to) {
+    private static async Task<Guid> SendAsync(StoreTestScope scope, CommandCaller to) {
         return (await scope.Get<IClientCommands>().SendAsync(to.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Value;
     }
 

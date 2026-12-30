@@ -168,7 +168,7 @@ account, is not; name its directory with `PersistKeysToFileSystem` to take it ov
 
 - **PostgreSQL only.** On SQLite, a host outside Development with a master key refuses to start. Keep the key files
   beside the database file with `PersistKeysToFileSystem`, and back up both.
-- Under a [store per tenant](/docs/capabilities/tenant-stores), the key ring is in the tenant catalog. A tenant's exported
+- Under a [store per tenant](/docs/capabilities/tenant-stores), the key ring is in the application's own store. A tenant's exported
   database opens only in an installation with that catalog's key ring.
 - The signing key of a [sealed audit trail](/docs/concepts/auditing) is a secret of its own and stays outside the database.
 - Whoever can write the table can delete a key or a revocation, or put back an older copy. They cannot add an entry of their

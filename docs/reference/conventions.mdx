@@ -57,8 +57,7 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
 named `AddElarionX`** (`AddElarionJobs`, `AddElarionAuditing`, `AddElarionResilience`,
 `AddElarionInMemoryEventBus`, …), and **EF Core model-wiring methods are `UseElarionX` /
-`ApplyElarionX`** (`ApplyElarionTenantScoping`, with its attribute `[GenerateElarionTenantScoping]` for
-`[GenerateDbSets]` contexts). The framework's stores (the
+`ApplyElarionX`**. The framework's stores (the
 idempotency keys, the job store, the audit trail, the role leases, app passwords, device
 identity, resource grants, settings, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores) have neither: they
 are written once against the SQL session (ADR-0145), are not part of the application's model, and their tables come

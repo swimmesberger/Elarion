@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -39,7 +40,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
             return Result.Success();
         };
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
         });
@@ -77,7 +78,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
             return Task.FromResult(Result.Success());
         };
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             TestJobs.AddTiers(services);
@@ -118,7 +119,7 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
     public async Task Spec0092_FR031_AJobOfTheApplicationsOwnStore_IsPostponed_KeptAndHoldsItsQueueThere() {
         var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, script);
             TestJobs.AddAcross(services);

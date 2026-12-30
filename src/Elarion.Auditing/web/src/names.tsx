@@ -13,7 +13,7 @@ export function has<T>(value: T | null | undefined): value is T {
 
 /** What to say for a refusal whose kind says too little. */
 export const refusalText = (error: unknown) =>
-  has(error) && classifyError(error).code === "audit_trail.tenant_required" ? "auditTrail.tenantRequired" : undefined
+  has(error) && classifyError(error).code === "audit_trail.store_required" ? "auditTrail.storeRequired" : undefined
 
 const own = (labels: Labels, group: "resource" | "action" | "field", name: string) =>
   labels.has(`audit.${group}.${name}`) ? labels.t(`audit.${group}.${name}`) : undefined

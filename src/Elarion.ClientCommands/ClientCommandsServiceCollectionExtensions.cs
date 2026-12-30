@@ -11,7 +11,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class ClientCommandsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IClientCommands"/> and <see cref="IClientCommandInbox"/> on the host's PostgreSQL database, and the
-    /// migration stream <c>Elarion.ClientCommands</c> that creates their table, in the store of the tenant under a store per tenant.
+    /// migration stream <c>Elarion.ClientCommands</c> that creates their table, in each store of a host with several.
     /// </summary>
     /// <remarks>
     /// <para>

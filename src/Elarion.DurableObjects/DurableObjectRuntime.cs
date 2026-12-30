@@ -3,11 +3,10 @@ using System.Diagnostics;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -89,7 +88,8 @@ internal sealed class DurableObjectRuntime(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(invoke);
 
-        var id = new DurableObjectId(TenantOf(descriptor), descriptor.Name, DurableObjectKeys.Format(key));
+        RefuseOutsideStore(descriptor);
+        var id = new DurableObjectId(StoreScope.In(services).Key ?? "", descriptor.Name, DurableObjectKeys.Format(key));
         ThrowIfRunning(id);
         var call = new Call<TKey, TState, TArgs, TResult>(descriptor, method, key, id, args, invoke);
         if (method.ReadsOnly) return ReadAsync(call, ct);
@@ -105,13 +105,7 @@ internal sealed class DurableObjectRuntime(
     /// </summary>
     public async ValueTask<AppError?> RunAlarmAsync<TKey, TState>(DurableObjectDescriptor<TKey, TState> descriptor,
         DurableAlarm alarm, CancellationToken ct) where TKey : notnull where TState : class {
-        var tenant = TenantLabel.Read(services) ?? "";
-        if (!string.Equals(tenant, alarm.Tenant, StringComparison.Ordinal))
-            return AppError.Internal(
-                $"The alarm of the durable object '{descriptor.Name}' runs in the tenant '{tenant}', but belongs to "
-                + $"'{alarm.Tenant}'.", "durable_object.alarm_tenant");
-
-        var id = new DurableObjectId(tenant, descriptor.Name, alarm.Key);
+        var id = new DurableObjectId(StoreScope.In(services).Key ?? "", descriptor.Name, alarm.Key);
         var key = DurableObjectKeys.Parse<TKey>(alarm.Key);
         var message = services.GetRequiredService<IMessageContext>();
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, DurableObjectTelemetry.AlarmMethod);
@@ -198,16 +192,13 @@ internal sealed class DurableObjectRuntime(
         return (TInterface)descriptor.Accept(new HandleFactory(this, key));
     }
 
-    // FR-005: the object belongs to the caller's tenant. Under a store per tenant a call outside a tenant has no store to
-    // find it in, as a message has none.
-    private string TenantOf(DurableObjectDescriptor descriptor) {
-        var label = TenantLabel.Read(services);
-        if (label is null && services.GetService(typeof(IStoreLoop)) is not null)
+    // FR-005: the object is in its caller's store. Where the host keeps several, a call in none of them has no store to find it in.
+    private void RefuseOutsideStore(DurableObjectDescriptor descriptor) {
+        if (services.GetService(typeof(IStoreLoop)) is not null && StoreScope.In(services).Key is null)
             throw new InvalidOperationException(
-                $"The durable object '{descriptor.Name}' cannot be called outside a tenant: the host keeps a store per "
-                + "tenant, and the object belongs to the tenant of its caller. Call it in a tenant's scope.");
-
-        return label ?? "";
+                $"The durable object '{descriptor.Name}' cannot be called in a scope that is in none of the host's stores, or in the "
+                + "application's own: the object is in the store of its caller. Open the scope in that store first (IStoreLoop.Store; with "
+                + "Elarion.Tenancy also ITenantContext.Scope or ITenantLoop).");
     }
 
     private void ThrowIfRunning(DurableObjectId id) {
@@ -471,7 +462,7 @@ internal sealed class DurableObjectRuntime(
 
         // In the place of one that waits for a retry or for later: a set alarm is a new alarm, with fresh attempts (FR-026).
         await queue.EnqueueAsync(new StoredMessage {
-                Id = Guid.CreateVersion7(), Name = name, Key = id.AlarmKey, Body = new DurableAlarm(id.Tenant, id.Key).Write(),
+                Id = Guid.CreateVersion7(), Name = name, Key = id.AlarmKey, Body = new DurableAlarm(id.Key).Write(),
                 DueAt = at, OneWaiting = OneWaiting.Replace
             }, ct)
             .ConfigureAwait(false);

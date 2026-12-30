@@ -5,6 +5,7 @@ using Elarion.Hosting;
 using Elarion.Messaging.Journals;
 using Elarion.Migrations;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Events;
 using Elarion.Tests.SqlTenancy;
@@ -136,7 +137,7 @@ public sealed class EventTestSupportTests {
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             _provider = TenantHost.Register(services => {
                 services.AddLogging();
-                services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+                services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
                 services.AddSingleton<TimeProvider>(tests._clock);
                 services.AddSingleton(tests._script);
                 EventTestsModuleElarionModuleServices.ConfigureDefaultServices(services);

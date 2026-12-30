@@ -349,26 +349,6 @@ public abstract class DeviceOpenWorkContractTests {
     }
 
     [Fact]
-    public async Task ACallerInATenant_ReachesTheWorkOfItsDevicesOnly() {
-        await using var acme = await CallerAsync("acme");
-        await using var other = new DeviceCaller(acme.Services.GetRequiredService<IServiceScopeFactory>()
-            .CreateScope().ServiceProvider, "other");
-        var device = await acme.ConfiguredAsync();
-        var command = await acme.SendAsync(device.Id, new OpenValve());
-
-        (await other.Commands.FindAsync(command, Ct)).Should().BeNull();
-        (await other.Commands.CancelAsync(command, Ct)).Error.Code.Should().Be(DeviceErrorCodes.CommandNotFound);
-        (await other.Commands.ListAsync(device.Id, cancellationToken: Ct)).Items.Should().BeEmpty();
-        (await other.Commands.SendAsync(device.Id, new OpenValve(), cancellationToken: Ct)).Error.Code
-            .Should().Be(DeviceErrorCodes.NotFound);
-        (await other.Configurations.FindAsync(device.Id, Ct)).Should().BeNull();
-        (await other.Configurations.ChangedAsync(device.Id, Ct)).Error.Code.Should().Be(DeviceErrorCodes.NotFound);
-        (await other.Devices.TakeOpenWorkAsync(device.Id, cancellationToken: Ct)).Error.Code
-            .Should().Be(DeviceErrorCodes.NotFound);
-        (await acme.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
-    }
-
-    [Fact]
     public async Task ADeviceThatIsBlocked_IsGivenNothing() {
         await using var caller = await CallerAsync();
         var device = await caller.ConfiguredAsync();
@@ -488,9 +468,9 @@ public abstract class DeviceOpenWorkContractTests {
         };
     }
 
-    internal static DeviceIdentity IdentityOf(Device device) {
+    internal static DeviceIdentity IdentityOf(Device device, string? store = null) {
         return new DeviceIdentity {
-            Id = device.Id, Kind = device.Kind, Name = device.Name, TenantId = device.TenantId, Generation = 1
+            Id = device.Id, Kind = device.Kind, Name = device.Name, Store = store, Generation = 1
         };
     }
 
@@ -593,8 +573,6 @@ public sealed class InMemoryDeviceOpenWorkTests : DeviceOpenWorkContractTests, I
     private readonly ServiceProvider _services = DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddLogging()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

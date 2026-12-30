@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using AwesomeAssertions;
@@ -443,7 +444,7 @@ public sealed class TenantStoreClientCallTests(PostgreSqlMigrationsFixture fixtu
         TenantHost Create() {
             return TenantHost.Create(services => {
                 services.AddLogging();
-                services.AddElarionPostgreSqlTenantStores(catalog);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
                 services.AddSeveralNodes();
                 services.AddElarionPostgreSqlClientCalls();
                 ClientCallTestsModuleElarionModuleServices.ConfigureDefaultServices(services);

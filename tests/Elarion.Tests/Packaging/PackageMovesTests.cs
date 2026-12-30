@@ -14,46 +14,49 @@ namespace Elarion.Tests.Packaging;
 public sealed class PackageMovesTests {
     // Written down from the packages as they were before the moves. A store that gets a step adds it here.
     private static readonly string[] Streams = [
-        "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration",
+        "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration, "
+        + "3 AgentSessionWithoutTenantMigration",
         "Elarion.AppPasswords in elarion_app_passwords_schema_history: 1 AppPasswordsTableMigration, 2 AppPasswordsExpiryMigration, "
         + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration",
         "Elarion.Auditing in elarion_audit_schema_history: 1 AuditLogTableMigration, 2 AuditLogTenantMigration, "
-        + "3 AuditLogTenantIndexMigration",
-        "Elarion.Auditing.Catalog in elarion_catalog_audit_schema_history: 1 AuditCatalogLogTableMigration",
+        + "3 AuditLogTenantIndexMigration, 4 AuditLogWithoutTenantMigration",
+        "Elarion.Auditing.Catalog in elarion_catalog_audit_schema_history: 1 AuditCatalogLogTableMigration, "
+        + "2 AuditCatalogLogWithoutTenantMigration",
         "Elarion.Auditing.Sealing in elarion_audit_seal_schema_history: 1 AuditSealTableMigration",
         "Elarion.Auditing.Sealing.Catalog in elarion_catalog_audit_seal_schema_history: 1 AuditSealCatalogTableMigration",
         "Elarion.Blobs in elarion_blobs_schema_history: 1 BlobTablesMigration, 2 BlobContentRowsMigration",
         "Elarion.Blobs.StagedUploads in elarion_staged_uploads_schema_history: 1 StagedUploadTableMigration, "
         + "2 StagedUploadContentRowsMigration, 3 StagedUploadPlaceMigration",
-        "Elarion.ClientCommands in elarion_client_commands_schema_history: 1 ClientCommandTableMigration",
+        "Elarion.ClientCommands in elarion_client_commands_schema_history: 1 ClientCommandTableMigration, 2 ClientCommandsWithoutTenantMigration",
         "Elarion.Connections in elarion_connections_schema_history: 1 ClientCallTableMigration",
         "Elarion.Coordination in elarion_coordination_schema_history: 1 RoleLeasesTableMigration, 2 DropHolderAddressMigration",
         "Elarion.DataProtection in elarion_data_protection_schema_history: 1 KeyRingTableMigration",
         "Elarion.Devices in elarion_devices_schema_history: 1 DeviceIdentityTablesMigration, 2 DeviceKeyProtectionMigration, "
-        + "3 DevicesTableMigration, 4 DeviceStatusTablesMigration, 5 DeviceLinkNumberMigration",
+        + "3 DevicesTableMigration, 4 DeviceStatusTablesMigration, 5 DeviceLinkNumberMigration, 6 DevicesWithoutTenantMigration",
         "Elarion.Devices.Updates in elarion_device_updates_schema_history: 1 DeviceUpdateTablesMigration",
         "Elarion.Devices.Work in elarion_device_work_schema_history: 1 DeviceConfigurationTableMigration",
-        "Elarion.DurableObjects in elarion_durable_objects_schema_history: 1 DurableObjectsTableMigration",
+        "Elarion.DurableObjects in elarion_durable_objects_schema_history: 1 DurableObjectsTableMigration, 2 DurableObjectsWithoutTenantMigration",
         "Elarion.Idempotency in elarion_idempotency_schema_history: 1 IdempotencyKeysTableMigration",
         "Elarion.Identity in elarion_identity_schema_history: 1 IdentityTablesMigration",
-        "Elarion.Jobs in elarion_jobs_schema_history: 1 JobTablesMigration, 2 JobParentAndTraceMigration",
-        "Elarion.Jobs.Catalog in elarion_catalog_jobs_schema_history: 1 JobsCatalogTablesMigration, 2 JobsCatalogParentAndTraceMigration",
-        "Elarion.Journals in elarion_journals_schema_history: 1 JournalTablesMigration",
-        "Elarion.Journals.Catalog in elarion_catalog_journals_schema_history: 1 JournalCatalogTablesMigration",
-        "Elarion.Mail in elarion_mail_schema_history: 1 MailTablesMigration",
+        "Elarion.Jobs in elarion_jobs_schema_history: 1 JobTablesMigration, 2 JobParentAndTraceMigration, 3 JobsWithoutTenantMigration",
+        "Elarion.Jobs.Catalog in elarion_catalog_jobs_schema_history: 1 JobsCatalogTablesMigration, 2 JobsCatalogParentAndTraceMigration, "
+        + "3 JobsCatalogWithoutTenantMigration",
+        "Elarion.Journals in elarion_journals_schema_history: 1 JournalTablesMigration, 2 JournalWithoutTenantMigration",
+        "Elarion.Journals.Catalog in elarion_catalog_journals_schema_history: 1 JournalCatalogTablesMigration, 2 JournalCatalogWithoutTenantMigration",
+        "Elarion.Mail in elarion_mail_schema_history: 1 MailTablesMigration, 2 MailsWithoutTenantMigration",
         "Elarion.Queues in elarion_queues_schema_history: 1 QueueTablesMigration, 2 QueueExpiryMigration, "
-        + "3 QueueUnreadableMigration, 4 QueueKeysMigration",
+        + "3 QueueUnreadableMigration, 4 QueueKeysMigration, 5 QueueWithoutTenantMigration",
         "Elarion.Queues.Catalog in elarion_catalog_queues_schema_history: 1 QueueCatalogTablesMigration, 2 QueueCatalogExpiryMigration, "
-        + "3 QueueCatalogUnreadableMigration, 4 QueueCatalogKeysMigration",
+        + "3 QueueCatalogUnreadableMigration, 4 QueueCatalogKeysMigration, 5 QueueCatalogWithoutTenantMigration",
         "Elarion.ResourceGrants in elarion_resource_grants_schema_history: 1 ResourceGrantsTableMigration",
         "Elarion.Search in elarion_search_schema_history: 1 SearchTextFunctionMigration",
         "Elarion.Settings in elarion_settings_schema_history: 1 SettingsTableMigration",
-        "Elarion.Tenancy in elarion_tenancy_schema_history: 1 TenantCatalogTablesMigration",
+        "Elarion.Tenancy in elarion_tenancy_schema_history: 1 TenantCatalogTablesMigration, 2 StoreNamesMigration",
         "Elarion.WebDav in elarion_webdav_schema_history: 1 DavStoreTablesMigration",
         "Elarion.WebPush in elarion_webpush_schema_history: 1 WebPushTablesMigration",
         "Elarion.WebPush.Keys in elarion_webpush_keys_schema_history: 1 VapidKeyTableMigration",
-        "Elarion.Webhooks in elarion_webhooks_schema_history: 1 WebhookTablesMigration",
-        "Elarion.Workflows in elarion_workflows_schema_history: 1 WorkflowTablesMigration"
+        "Elarion.Webhooks in elarion_webhooks_schema_history: 1 WebhookTablesMigration, 2 WebhooksWithoutTenantMigration",
+        "Elarion.Workflows in elarion_workflows_schema_history: 1 WorkflowTablesMigration, 2 WorkflowsWithoutTenantMigration"
     ];
 
     [Fact]
@@ -78,7 +81,7 @@ public sealed class PackageMovesTests {
 
             foreach (var method in type.GetMethods(Statics).Where(static method => method.ReturnType == typeof(MigrationStream))) {
                 if (method.GetParameters() is [{ ParameterType: var parameter }] && parameter == typeof(MigrationStore))
-                    yield return (MigrationStream)method.Invoke(null, [MigrationStore.Tenant])!;
+                    yield return (MigrationStream)method.Invoke(null, [MigrationStore.Every])!;
             }
         }
     }

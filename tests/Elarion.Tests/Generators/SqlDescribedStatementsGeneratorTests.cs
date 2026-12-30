@@ -155,14 +155,12 @@ public sealed class SqlDescribedStatementsGeneratorTests {
                 await db.InsertMissingFromAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
                 await db.UpsertFromAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
                 await db.InsertFromReturningAsync<Device>($"{Device.Select} WHERE name = {name}", ct);
-                await db.InsertFromAsync<ScopedDevice>($"{Device.Select} WHERE name = {name}", ct);
             }
 
             public static async Task Read(ISqlSession db, string id, CancellationToken ct) {
                 await foreach (var batch in db.QueryBatchesAsync<Device>($"{Device.Select} WHERE device_id = {id}", 100, ct)) { }
             }
-            """) + "\n[SqlRecord(\"scoped_devices\")] [SqlTenantScoped] public sealed partial record ScopedDevice {\n"
-                 + "    [SqlKey] public required string DeviceId { get; init; }\n    public string TenantId { get; init; } = \"\";\n}\n",
+            """),
             Snapshot());
 
         const string insert = "INSERT INTO devices (device_id, name, notes) SELECT src.device_id, src.name, src.notes FROM (\n";
@@ -172,8 +170,6 @@ public sealed class SqlDescribedStatementsGeneratorTests {
             insert + query + "@p0" + SqlInsertFromTexts.Suffix
             + " ON CONFLICT (device_id) DO UPDATE SET name = EXCLUDED.name, notes = EXCLUDED.notes",
             insert + query + "@p0" + SqlInsertFromTexts.Suffix + " RETURNING device_id, name, notes",
-            "INSERT INTO scoped_devices (device_id, tenant_id) SELECT src.device_id, @p0 FROM (\n" + query + "@p1"
-            + SqlInsertFromTexts.Suffix,
             SelectById);
     }
 

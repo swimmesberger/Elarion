@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Elarion on PostgreSQL (ADR-0057/ADR-0058): UsePostgreSql(connectionString), or AddElarionPostgreSql, names the database once for every subsystem — one central NpgsqlDataSource, the scoped SQL session, the migration engine (session advisory lock, history table, statement splitter), a database per tenant — and brings the PostgreSQL stores of what the core declares: idempotency keys, resource grants, role leases and row locks. A module needs Elarion.Sql only, which stays free of Npgsql. NativeAOT-friendly via the Npgsql slim builder.</Description>
+    <Description>Elarion on PostgreSQL (ADR-0057/ADR-0058): UsePostgreSql(connectionString), or AddElarionPostgreSql, names the database once for every subsystem — one central NpgsqlDataSource, the scoped SQL session, the migration engine (session advisory lock, history table, statement splitter), and the databases Elarion.Tenancy keeps per tenant — and brings the PostgreSQL stores of what the core declares: idempotency keys, resource grants, role leases and row locks. A module needs Elarion.Sql only, which stays free of Npgsql. NativeAOT-friendly via the Npgsql slim builder.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-    <!-- The tenant context of a store per tenant (AddElarionTenantScoping), and the core whose stores are here. -->
+    <!-- The core whose stores are here. -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
   </ItemGroup>

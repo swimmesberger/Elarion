@@ -81,7 +81,7 @@ public sealed class PostgreSqlIdentityRegistrationTests {
     [Fact]
     public void Spec0139_FR014_ADirectoryOverAccountsInTheCatalog_IsRefused() {
         var services = Builder<SqlUser, SqlRole>()
-            .AddElarionPostgreSqlStores<SqlUser, SqlRole, Guid>(static options => options.Store = MigrationStore.Catalog).Services;
+            .AddElarionPostgreSqlStores<SqlUser, SqlRole, Guid>(static options => options.Store = MigrationStore.Own).Services;
 
         services.Invoking(static s => s.AddElarionPostgreSqlIdentityPeopleDirectory()).Should().Throw<NotSupportedException>();
         services.Invoking(static s => s.AddElarionPostgreSqlIdentityPrincipalDirectory<Guid>()).Should().Throw<NotSupportedException>();

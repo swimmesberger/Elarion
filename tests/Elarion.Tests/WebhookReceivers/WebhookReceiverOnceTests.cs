@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -80,29 +81,14 @@ public sealed class WebhookReceiverTenantTests(ReceiverFixture fixture) : IClass
 
         await host.RunAsync();
         Assert.Equal(["acme", "globex"], host.Probe.Handled.Select(static call => call.Webhook.Account).Order());
-        Assert.All(host.Probe.Handled, static call => Assert.Null(call.Tenant));
-    }
-
-    [Fact]
-    public async Task Spec0160_FR018_WithRowsPerTenant_AWebhookIsHandledInTheTenantOfItsAccount() {
-        await using var host = await ReceiverTestHost.StartAsync(fixture, static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            services.AddSingleton<IWebhookSources>(new Accounts(true));
-        }, settings: []);
-        Assert.Equal(200, await host.SendAsync(host.Signed(Body, url: "/webhooks/payments/acme")));
-        // The same id of another account is another webhook.
-        Assert.Equal(200, await host.SendAsync(host.Signed(Body, url: "/webhooks/payments/globex", secret: ReceiverTestHost.OtherSecret)));
-        Assert.Equal(200, await host.SendAsync(host.Signed(Body, url: "/webhooks/payments/acme")));
-        await host.RunAsync();
-        Assert.Equal([("acme", "acme"), ("globex", "globex")], host.Probe.Handled.Select(static call => (call.Webhook.Account!, call.Tenant!)).Order());
+        Assert.All(host.Probe.Handled, static call => Assert.Null(call.Store));
     }
 
     [Fact]
     public async Task Spec0160_FR018_ATenantInAHostWithoutTenants_IsNotStoredWithoutOne() {
         await using var host = await ReceiverTestHost.StartAsync(fixture, static services => services.AddSingleton<IWebhookSources>(new Accounts(true)), settings: []);
         Assert.Equal(503, await host.SendAsync(host.Signed(Body, url: "/webhooks/payments/acme")));
-        Assert.Contains(host.Log, static line => line.Text.Contains("this host has no tenants"));
+        Assert.Contains(host.Log, static line => line.Text.Contains("this host has one database"));
         Assert.Equal(0, await host.MessagesAsync());
     }
 
@@ -120,14 +106,14 @@ public sealed class WebhookReceiverTenantTests(ReceiverFixture fixture) : IClass
         await fixture.QueuesIn("globex").RunDueAsync(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(host.Probe.Handled);
         await fixture.QueuesIn("acme").RunDueAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("acme", Assert.Single(host.Probe.Handled).Tenant);
+        Assert.Equal("acme", Assert.Single(host.Probe.Handled).Store);
     }
 
     private sealed class Accounts(bool haveTenants) : IWebhookSources {
         public ValueTask<WebhookSource?> FindAsync(string receiver, string? account, CancellationToken ct) {
             return ValueTask.FromResult(account switch {
-                "acme" or "nowhere" => new WebhookSource([ReceiverTestHost.Secret]) { TenantId = haveTenants ? account : null },
-                "globex" => new WebhookSource([ReceiverTestHost.OtherSecret]) { TenantId = haveTenants ? account : null },
+                "acme" or "nowhere" => new WebhookSource([ReceiverTestHost.Secret]) { Store = haveTenants ? account : null },
+                "globex" => new WebhookSource([ReceiverTestHost.OtherSecret]) { Store = haveTenants ? account : null },
                 "empty" => new WebhookSource(["", " "]),
                 _ => null
             });
@@ -142,7 +128,7 @@ public sealed class WebhookReceiverTenantTests(ReceiverFixture fixture) : IClass
         protected override async ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             var app = ReceiverTestHost.Build(services => {
                 services.AddSingleton<ITenantResolver, NoTenantResolver>();
-                services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
                 services.AddSingleton<IWebhookSources>(new Accounts(true));
             }, []);
             _host = await ReceiverTestHost.StartAsync(app, database.ConnectionString);

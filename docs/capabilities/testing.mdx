@@ -223,7 +223,7 @@ public sealed class ItemTests(ReferenceHost host) : IClassFixture<ReferenceHost>
 ## A store per tenant
 
 An application with a [store per tenant](/docs/capabilities/tenant-stores) derives its fixture from
-`TenantStoreTestFixture` and names the tenants every test starts with. The leased database is the tenant catalog; the
+`TenantStoreTestFixture` and names the tenants every test starts with. The leased database is the application's own store with the tenant catalog; the
 tenants' stores live beside it, a database `{catalog}_{tenant}` on the PostgreSQL test server or files in
 `database.TenantDirectory` on SQLite, and go with it when it is dropped:
 
@@ -246,8 +246,8 @@ public async Task IssuesAnInvoice() {
 }   // rolled back in acme's store
 ```
 
-The host registers its store per tenant over the leased database (`AddElarionPostgreSqlTenantStores` with
-`database.ConnectionString`, or `AddElarionSqliteTenantStores` with it and `database.TenantDirectory`). After the plan
+The host registers its store per tenant over the leased database (`AddElarionTenantStores` with
+`PostgreSqlTenantStores.On(database.ConnectionString)` or `SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory)`). After the plan
 ran, the fixture provisions the declared tenants. `BeginScopeAsync(tenantId, user)` opens a test scope inside one
 tenant, whose writes roll back; `RunInScopeAsync(tenantId, work, user)` commits.
 

@@ -30,6 +30,7 @@ public static class CommandLedgerRegistration {
 
         StoreDatabase.AddStream(services, ClientCommandMigrations.Stream);
         services.AddCodeMigration<ClientCommandTableMigration>();
+        services.AddCodeMigration<ClientCommandsWithoutTenantMigration>();
         // A host that adds the queues itself, before or after, keeps its options.
         services.AddElarionQueues();
     }

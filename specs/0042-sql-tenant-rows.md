@@ -3,9 +3,11 @@ type: Specification
 title: "Spec 0042: rows per tenant on the SQL tier"
 description: "What a developer on the SQL tier gets from [SqlTenantScoped]: every generated statement of the record scoped to the current tenant, writes stamped and guarded, no tenant failing closed, the system scope as the one escape hatch, a build warning for hand-written SQL that forgets the tenant, PostgreSQL row-level security as an opt-in second line, and integration events delivered in their publisher's tenant."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
-status: stable
+status: deprecated
 ---
 # Spec 0042: rows per tenant on the SQL tier
+
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the feature is gone. A tenant is a store of its own ([spec 0033](0033-sql-store-per-tenant.md)), and no table is shared between tenants.
 
 This spec changes the SQL tier described on the published [SQL mapping](../docs/capabilities/sql-mapping.mdx) page and
 the tenancy described on the [Multi-tenancy](../docs/capabilities/multi-tenancy.mdx) page. It extends the key

@@ -27,8 +27,8 @@ public sealed class SqliteInsertFromTests : SqlInsertFromTests, IDisposable {
 
     private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false }.ConnectionString;
 
-    private protected override SqlSession NewSession(ITenantContext? tenant = null) {
-        return new SqlSession(new DataSourceSqlDatabase(new SqliteDataSource(ConnectionString)), tenant: tenant);
+    private protected override SqlSession NewSession() {
+        return new SqlSession(new DataSourceSqlDatabase(new SqliteDataSource(ConnectionString)));
     }
 
     // FR-020: SQLite inserts a row per statement, so the next row is read once the one before it is written.

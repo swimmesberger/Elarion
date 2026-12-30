@@ -17,20 +17,15 @@ internal static class JournalHash {
 
     public const int BucketsPerSlice = Buckets / Slices;
 
-    /// <summary>A key as it is told apart from those of the other tenants.</summary>
-    public static string InTenant(string? tenant, string key) {
-        return tenant is null ? key : $"{tenant}/{key}";
-    }
-
     /// <summary>The bucket of an entry: its key's, or its own without one.</summary>
-    public static short BucketOf(string? tenant, string? key, Guid id) {
+    public static short BucketOf(string? key, Guid id) {
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         if (key is null) {
             Span<byte> bytes = stackalloc byte[16];
             id.TryWriteBytes(bytes, true, out _);
             SHA256.HashData(bytes, hash);
         }
-        else Hash(InTenant(tenant, key), hash);
+        else Hash(key, hash);
 
         return (short)(hash[0] % Buckets);
     }

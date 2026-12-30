@@ -2,11 +2,15 @@
 type: Architecture Decision Record
 title: "ADR-0075: Ambient tenant scoping — a model-level filter and a write-time stamp, not a per-call-site rule"
 description: "Ambient tenant scoping — a model-level filter and a write-time stamp, not a per-call-site rule."
-status: stable
+status: deprecated
+superseded_by: 0327
 ---
 # ADR-0075: Ambient tenant scoping — a model-level filter and a write-time stamp, not a per-call-site rule
 
-- Status: Accepted
+> Superseded: no table is shared between tenants, so there is nothing to filter. A tenant is a store of its own
+> ([ADR-0327](0327-tenancy-is-a-package-over-stores.md)).
+
+- Status: Superseded by [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
 - Date: 2026-09-20
 - Related: [ADR-0013](0013-resource-and-data-level-authorization.md) (the opt-in point check and list filter
   this sits beside), [ADR-0009](0009-authorization-building-blocks.md) (the handler-pipeline gate),

@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0033: a store per tenant on the SQL tier
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): a store per tenant is the only form of tenancy, `Elarion.Tenancy` has it, and the catalog is in the application's own store.
+
 This spec builds step 7 of [The SQL tier](../docs/sql-tier.md) (section 2.8). The baseline is the published
 [Multi-tenancy](../docs/capabilities/multi-tenancy.mdx) page: today the SQL tier can route a scope's session to a data
 source the application chooses, and nothing else. Why, and what was rejected, is in
@@ -27,7 +29,7 @@ tenant with one tenant configured, and nothing in its code changes between the t
 
 An operator adds a customer.
 
-- Given a host on `AddElarionSqliteTenantStores(catalog, directory)` whose plan has a tenant stream and required data,
+- Given a host on `AddElarionTenantStores(SqliteTenantStores.In(catalog, directory))` whose plan has a tenant stream and required data,
   when `ITenantStores.ProvisionAsync("acme")` runs, then the file `acme.db` exists, holds the tenant stream's tables and
   the required data, the catalog does not hold them, and the tenant is active.
 - Given a provisioning that failed in a step of the plan, when `ProvisionAsync("acme")` is called again, then it
@@ -43,12 +45,12 @@ A request is in tenant `acme`.
 
 - Given two active tenants, when a scope inside `acme` writes through `ISqlSession`, then `acme`'s store has the row and
   the other's does not.
-- Given a scope with no tenant, a scope in a system scope, or a scope in a tenant the catalog does not know, when its
+- Given a scope with no tenant, or a scope in a tenant the catalog does not know, when its
   `ISqlSession` runs a statement, then the statement is refused with `TenantStoreUnavailableException` and the reason
-  `NoTenant`, `SystemScope` or `UnknownTenant`.
+  `NoTenant` or `UnknownTenant`.
 - Given a scope that ran a statement in `acme`, when it enters `globex` and runs another, then it is refused with
   `TenantScopeViolationException`.
-- Given any scope, when it asks for `ISqlCatalogSession`, then it reads the catalog, and the session is not the scope's
+- Given any scope, when it asks for `ISqlOwnStoreSession`, then it reads the catalog, and the session is not the scope's
   `ISqlSession`.
 
 ### Keep every store on the plan (P1)
@@ -85,19 +87,12 @@ A customer pauses, asks for their data, and leaves.
 - Given two tenants, when a login is added to both (one of them twice), then the catalog lists both for the login;
   when one is removed, it lists the other; a login cannot be added to a tenant the catalog does not know.
 
-### Run as an instance per tenant (P1)
-
-- Given the same application on `AddElarionSqliteTenantStores(catalog, directory, o => o.Tenant = "acme")`, when its
-  plan runs, then the configured database holds the catalog and the tenant's tables, the tenant is active, every scope
-  writes there without entering a tenant, the catalog session is the scope's session, and provisioning another tenant
-  or erasing this one is refused.
-
 ### Compose the host with a store per tenant (P1)
 
 A host composes with the [composition entry](0025-composition-entry.md).
 
-- Given `builder.AddElarion(e => e.UseSqliteTenantStores(catalog, directory))` or
-  `e.UsePostgreSqlTenantStores(catalog)`, when the host is built, then it is not refused as naming no database, its
+- Given `builder.AddElarion(e => e.UseTenantStores(SqliteTenantStores.In(catalog, directory)))` or
+  `e.UseTenantStores(PostgreSqlTenantStores.On(catalog))`, when the host is built, then it is not refused as naming no database, its
   catalog session is the catalog, a scope inside a tenant has that tenant's store as its session, and the referenced
   packages' stores are registered on the store ADR-0160 places them in.
 - Given the tenant-store form with a `null` catalog connection string, when the host is built, then it builds; when it
@@ -146,9 +141,9 @@ session.
 - **FR-003**: A migration stream MUST belong to either the catalog's or the tenant's set of steps; the host's plan
   MUST run the catalog's set on the catalog and then the tenant's set on every active tenant's store, with bounded
   concurrency, and record each tenant's position.
-- **FR-004**: The scope's `ISqlSession` MUST refuse a statement when the scope has no tenant, is a system scope, or its
+- **FR-004**: The scope's `ISqlSession` MUST refuse a statement when the scope has no tenant, or its
   tenant is unknown, not active, or behind the node's plan; it MUST NOT fall back to another database. A command in no
-  tenant or in the system scope MUST run when it needs no tenant's store: its unit of work holds no transaction, a statement
+  tenant MUST run when it needs no tenant's store: its unit of work holds no transaction, a statement
   of the session stays refused until the command has ended, also in a tenant it enters, and a preview is refused.
 - **FR-005**: The catalog session and the tenant's session MUST be distinct types to the compiler, neither assignable
   to the other, and the generated statements MUST run on both.
@@ -159,8 +154,7 @@ session.
   provisioned again.
 - **FR-008**: Each framework store MUST declare whether it lives in the catalog or in the tenant's store.
 - **FR-009**: A node SHOULD open a tenant's connections on first use and close them when idle.
-- **FR-010**: The same application MUST run as an instance per tenant when one tenant is configured, without code
-  changes.
+- **FR-010**: Removed: an instance for one tenant is an application without tenants ([ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md)).
 - **FR-011**: A scope that used one tenant's store MUST refuse a statement in another tenant.
 - **FR-012**: The composition entry MUST name a store per tenant as the host's database, MUST NOT register a package
   default's store on a database ADR-0160 does not place it in, and MUST refuse to start without the catalog's
@@ -172,7 +166,7 @@ session.
 - **FR-014**: A failure of the background work in one tenant store MUST NOT stop the work in the others, and MUST be
   logged with the tenant.
 - **FR-015**: The outbox's delivery MUST deliver each message in a scope inside the tenant whose store holds it.
-- **FR-016**: On a host with one database, and on an instance for one tenant, the background workers MUST behave as
+- **FR-016**: On a host with one database the background workers MUST behave as
   before, without a loop across stores.
 - **FR-017**: On PostgreSQL a host MUST be able to name a pooler for the connections that serve a tenant, and every other
   connection MUST go to the server: the catalog's, those of migrations and of the database commands, and those that

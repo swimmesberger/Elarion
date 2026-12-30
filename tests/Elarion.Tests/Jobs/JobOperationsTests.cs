@@ -1,3 +1,4 @@
+using Elarion.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,8 +32,6 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     internal const string Operator = "operator";
     internal const string Viewer = "viewer";
 
-    /// <summary>Operates the jobs of every tenant, from none.</summary>
-    internal const string Application = "application";
     private const string Plain = "test.plain";
     private const string Replace = "test.replace";
 
@@ -327,85 +326,13 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0082_FR012_InATenant_TheOperationsSeeAndChangeOnlyThatTenantsJobs_AndInNoTenantEveryJob() {
-        var host = await OperatorHostAsync(tenants: true);
-        var mine = await EnqueueInAsync(host, "acme", new PlainJob(Tag()));
-        var theirs = await EnqueueInAsync(host, "globex", new PlainJob(Tag()));
-        foreach (var job in new[] { mine, theirs }) await StoredJobs.EndAsync(host, job.Id, "failed");
-
-        var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs(), tenant: "acme"));
-        var other = await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = theirs.Id }, tenant: "acme");
-        var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
-            new RetryJobs { Filter = new JobFilter { Name = Plain } }, tenant: "acme"));
-        var everyone = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs(), Application));
-
-        listed.Items.Select(static job => job.Id).Should().Equal(mine.Id);
-        other.Error.Code.Should().Be(JobsErrors.NotFound);
-        retried.Retried.Should().Be(1);
-        (await host.GetAsync(mine.Id)).State.Should().Be(JobState.Waiting);
-        (await host.GetAsync(theirs.Id)).State.Should().Be(JobState.Failed, "a job of another tenant is not changed");
-        everyone.Items.Select(static job => job.Id).Should().BeEquivalentTo([mine.Id, theirs.Id]);
-    }
-
-    // A person in no tenant
-
-    [Fact]
-    public async Task Spec0082_FR047_InNoTenant_EveryOperationButTheListOfSchedules_AsksForThePermissionForAllTenants() {
-        var host = await OperatorHostAsync(tenants: true);
+    public async Task Spec0082_FR047_InNoneOfTheStores_EveryOperationButTheListOfSchedules_IsRefused() {
+        var host = await OperatorHostAsync(configure: static services => services.AddTestStores());
 
         await using var scope = host.CreateScope();
-        var refused = await OperationsInNoTenant.RefusedAsync(scope.Services, typeof(JobsModule), JobsErrors.TenantRequired, Ct);
+        var refused = await OperationsInNoStore.RefusedAsync(scope.Services, typeof(JobsModule), JobsErrors.StoreRequired, Ct);
 
-        refused.Should().Equal(OperationsInNoTenant.Of(typeof(JobsModule)).Where(static name => name != JobsModule.ListSchedules));
-    }
-
-    [Fact]
-    public async Task Spec0082_FR047_ASignInThatNamesNoTenantOrTwo_ReachesNoJob_AndWhoMayReachAllTenantsReachesEvery() {
-        var host = await OperatorHostAsync(tenants: true);
-        var mine = await EnqueueInAsync(host, "acme", new PlainJob(Tag()));
-        var theirs = await EnqueueInAsync(host, "globex", new PlainJob(Tag()));
-        foreach (var job in new[] { mine, theirs }) await StoredJobs.EndAsync(host, job.Id, "failed");
-        var everyFailed = new RetryJobs { Filter = new JobFilter { Name = Plain } };
-
-        foreach (var claims in new string[][] { [], ["acme", "globex"] }) {
-            AppError[] refused = [
-                (await CallAsync<ListJobs, JobPage>(host, new ListJobs(), claims: claims)).Error,
-                (await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = mine.Id }, claims: claims)).Error,
-                (await CallAsync<RetryJobs, RetriedJobs>(host, everyFailed, claims: claims)).Error,
-                (await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = "default" }, claims: claims)).Error
-            ];
-            refused.Should().OnlyContain(static error => error.Kind == ErrorKind.Forbidden && error.Code == JobsErrors.TenantRequired);
-            (await CallAsync<ListJobs, JobPage>(host, new ListJobs(), Viewer, claims: claims)).Error.Code.Should().Be(JobsErrors.TenantRequired);
-            (await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = "default" }, Viewer, claims: claims)).Error.Code
-                .Should().NotBe(JobsErrors.TenantRequired, "the operation's own permission comes first");
-        }
-
-        foreach (var job in new[] { mine, theirs }) (await host.GetAsync(job.Id)).State.Should().Be(JobState.Failed);
-        _trail.Records.Where(static record => record.Action == JobsModule.RetryMany).Should().HaveCount(2)
-            .And.OnlyContain(static record => record.Outcome == AuditOutcome.Denied);
-
-        // One claim is a tenant, and there the permission changes nothing.
-        foreach (var role in new[] { Operator, Application }) {
-            var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs(), role, claims: ["acme"]));
-            listed.Items.Select(static job => job.Id).Should().Equal(mine.Id);
-            (await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = "default" }, role, claims: ["acme"])).Error.Code
-                .Should().Be(JobsErrors.ApplicationWide);
-        }
-
-        (await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, everyFailed, Application))).Retried.Should().Be(2);
-        (await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = "default" }, Application))).PausedAt.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task Spec0082_FR047_AHostWithoutTenants_AsksNobodyForThePermission() {
-        var host = await OperatorHostAsync();
-        var job = await host.EnqueueAsync(new PlainJob(Tag()));
-
-        await using var scope = host.CreateScope();
-        scope.Services.GetService<ITenantContext>().Should().BeNull();
-        (await OkAsync(await CallAsync<ListJobs, JobPage>(host, new ListJobs(), Viewer))).Items.Select(static item => item.Id).Should().Equal(job.Id);
-        (await OkAsync(await CallAsync<CancelJob, CancelledJob>(host, new CancelJob { Id = job.Id }))).Outcome.Should().Be(JobCancelOutcome.Cancelled);
-        (await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = "default" }))).PausedAt.Should().NotBeNull();
+        refused.Should().Equal(OperationsInNoStore.Of(typeof(JobsModule)).Where(static name => name != JobsModule.ListSchedules));
     }
 
     // An operator looks at one job and stops or restarts it (P1)
@@ -612,49 +539,6 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
             .Which.Details.Should().Contain("job", enqueued.Id.ToString());
     }
 
-    [Fact]
-    public async Task Spec0082_FR037_InAStoreTenantsShare_ATenantCannotPauseResumeOrRunASchedule_NoTenantAndTheSystemScopeCan() {
-        var (host, _) = await ScheduledHostAsync(tenants: true);
-        const string name = "test.scheduled";
-
-        var pause = await CallAsync<PauseSchedule, ScheduleInfo>(host, new PauseSchedule { Name = name, Note = "acme" },
-            tenant: "acme");
-        var resume = await CallAsync<ResumeSchedule, ScheduleInfo>(host, new ResumeSchedule { Name = name }, tenant: "acme");
-        var runNow = await CallAsync<RunScheduleNow, EnqueuedJob>(host, new RunScheduleNow { Name = name }, tenant: "acme");
-        var listedByAcme = await OkAsync(await CallAsync<ListSchedules, ScheduleList>(host, new ListSchedules(),
-            tenant: "acme"));
-        var runsAfterRefusal = await RunsAsync(host, name);
-
-        foreach (var error in new[] { pause.Error, resume.Error, runNow.Error }) {
-            error.Code.Should().Be(JobsErrors.ApplicationWide);
-            error.Kind.Should().Be(ErrorKind.Forbidden);
-        }
-
-        listedByAcme.Schedules.Single(static schedule => schedule.Name == name).PausedAt
-            .Should().BeNull("a tenant's caller changed nothing, and reads the schedules");
-        runsAfterRefusal.Should().Be(0);
-
-        var bySystem = await OkAsync(await CallAsync<PauseSchedule, ScheduleInfo>(host,
-            new PauseSchedule { Name = name, Note = "system" }, tenant: SystemCaller));
-        var byNoTenant = await OkAsync(await CallAsync<PauseSchedule, ScheduleInfo>(host,
-            new PauseSchedule { Name = name, Note = "no tenant" }, Application));
-        var resumed = await OkAsync(await CallAsync<ResumeSchedule, ScheduleInfo>(host, new ResumeSchedule { Name = name },
-            tenant: SystemCaller));
-        var ranBySystem = await OkAsync(await CallAsync<RunScheduleNow, EnqueuedJob>(host,
-            new RunScheduleNow { Name = name }, tenant: SystemCaller));
-        var ranByNoTenant = await OkAsync(await CallAsync<RunScheduleNow, EnqueuedJob>(host,
-            new RunScheduleNow { Name = name }, Application));
-
-        bySystem.PauseNote.Should().Be("system");
-        byNoTenant.PauseNote.Should().Be("no tenant");
-        resumed.PausedAt.Should().BeNull();
-        ranBySystem.Outcome.Should().Be(EnqueueOutcome.Created);
-        ranByNoTenant.Id.Should().NotBeEmpty();
-        (await RunsAsync(host, name)).Should().BePositive("the system scope and a caller in no tenant run the schedule");
-        _trail.Records.Where(static record => record.Action == JobsModule.PauseSchedule)
-            .Should().Contain(static record => record.Outcome == AuditOutcome.Denied);
-    }
-
     // The module as one unit (FR-004)
 
     [Fact]
@@ -676,10 +560,9 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
 
     // A node with the module composed as the generated registration composes it, the host's grants (the operator holds
     // every operation, the viewer the reading ones) and the recording trail.
-    private async Task<JobTestHost> OperatorHostAsync(bool tenants = false, bool running = false,
+    private async Task<JobTestHost> OperatorHostAsync(bool running = false,
         Action<IServiceCollection>? configure = null) {
         var host = await HostAsync(configure: services => {
-            if (tenants) services.AddElarionTenantScoping();
             ComposeModule(services, _trail);
             configure?.Invoke(services);
         });
@@ -694,7 +577,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         Action<AuthorizationOptions>? alsoGrant = null) {
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.AddElarionAuthorization(grants => {
-            grants.Grant(Operator, JobSets.Operate).Grant(Viewer, JobSets.Read).Grant(Application, JobSets.Operate, JobSets.AllTenants);
+            grants.Grant(Operator, JobSets.Operate).Grant(Viewer, JobSets.Read);
             alsoGrant?.Invoke(grants);
         });
         services.AddScoped<TestCaller>();
@@ -702,10 +585,10 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         services.AddSingleton(trail);
     }
 
-    private async Task<(JobTestHost Host, FakeTimeProvider Clock)> ScheduledHostAsync(bool tenants = false) {
+    private async Task<(JobTestHost Host, FakeTimeProvider Clock)> ScheduledHostAsync() {
         // A time the store keeps whole, at the start of an hour.
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero));
-        var host = await OperatorHostAsync(tenants, configure: services => {
+        var host = await OperatorHostAsync(configure: services => {
             services.AddSingleton<TimeProvider>(clock);
             ScheduleStoreTests.AddScheduled<ScheduledJob>(services, "test.scheduled", Hourly<ScheduledJob>());
             ScheduleStoreTests.AddScheduled<OtherScheduledJob>(services, "test.other-scheduled", Hourly<OtherScheduledJob>());
@@ -731,21 +614,12 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     /// <summary>
-    /// Calls an operation through its pipeline as a caller of <paramref name="role"/>, inside <paramref name="tenant"/>
-    /// when one is given, or in the system scope for <see cref="JobStoreTestBase.SystemCaller"/>. <paramref name="claims"/> are the
-    /// tenants the caller's sign-in names.
+    /// Calls an operation through its pipeline as a caller of <paramref name="role"/>.
     /// </summary>
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
-        string role = Operator, string? tenant = null, CancellationToken? ct = null, params string[] claims) {
+        string role = Operator, CancellationToken? ct = null) {
         await using var scope = host.CreateScope();
-        var caller = scope.Get<TestCaller>();
-        caller.Role = role;
-        caller.Tenants = claims;
-        using var entered = tenant switch {
-            null => null,
-            SystemCaller => scope.Get<ITenantContext>().SystemScope(),
-            _ => scope.Get<ITenantContext>().Scope(tenant)
-        };
+        scope.Get<TestCaller>().Role = role;
         // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
         return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, ct ?? Ct);
     }
@@ -779,16 +653,12 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         return [.. stored.Select(static job => job.Id)];
     }
 
-    /// <summary>The caller of one call: a signed-in user of the role the test names, in no tenant unless it says otherwise.</summary>
+    /// <summary>The caller of one call: a signed-in user of the role the test names.</summary>
     internal sealed class TestCaller(Elarion.Abstractions.Authorization.IPermissionGrants grants) {
         public string Role { get; set; } = Operator;
 
-        /// <summary>The tenants the sign-in names.</summary>
-        public IReadOnlyList<string> Tenants { get; set; } = [];
-
         public ICurrentUser User => new FakeCurrentUser {
-            UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants,
-            Claims = [.. Tenants.Select(static tenant => ("tenant", tenant))]
+            UserId = "op-1", IsAuthenticated = true, Roles = [Role], Grants = grants
         };
     }
 }

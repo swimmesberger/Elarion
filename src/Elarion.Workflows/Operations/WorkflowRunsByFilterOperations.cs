@@ -145,7 +145,7 @@ public sealed record CancelledRuns {
 [ProducesError(WorkflowOperationErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class RetryRunsHandler(WorkflowRunBrowser runs, WorkflowRunRepairs repairs, IAuditScope audit, IServiceProvider services)
     : IHandler<RetryRuns, Result<RepairedRuns>> {
     /// <inheritdoc />
@@ -171,7 +171,7 @@ internal sealed class RetryRunsHandler(WorkflowRunBrowser runs, WorkflowRunRepai
 [ProducesError(WorkflowOperationErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class AcceptRunChangesHandler(
     WorkflowRunBrowser runs,
     WorkflowRunRepairs repairs,
@@ -196,7 +196,7 @@ internal sealed class AcceptRunChangesHandler(
 [ProducesError(WorkflowOperationErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
-[ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(WorkflowOperationErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class CancelRunsHandler(WorkflowRunBrowser runs, IWorkflows workflows, IAuditScope audit, IServiceProvider services)
     : IHandler<CancelRuns, Result<CancelledRuns>> {
     /// <inheritdoc />
@@ -299,7 +299,7 @@ internal static class RunsByFilter {
 
     public static AppError? Refuse(WorkflowRunFilter filter, string? cursor, IServiceProvider services, out Guid? after) {
         after = Guid.TryParseExact(cursor, "N", out var last) ? last : null;
-        if (WorkflowOperationErrors.OutsideTenant(services) is { } outside) return outside;
+        if (WorkflowOperationErrors.OutsideStore(services) is { } outside) return outside;
         if (filter.IsEmpty)
             return AppError.Validation(
                 "The filter names no part: name a workflow, a state, a key, the runs in trouble or a time range, so the call does "

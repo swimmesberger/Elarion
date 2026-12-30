@@ -99,7 +99,7 @@ public static class ElarionPostgreSqlIdentityExtensions {
     /// </code>
     /// </example>
     /// <exception cref="NotSupportedException">
-    /// The accounts are in the catalog (<see cref="MigrationStore.Catalog"/>), so a directory over them would name the
+    /// The accounts are in the catalog (<see cref="MigrationStore.Own"/>), so a directory over them would name the
     /// people of every tenant in each of them.
     /// </exception>
     public static IServiceCollection AddElarionPostgreSqlIdentityPeopleDirectory(
@@ -124,7 +124,7 @@ public static class ElarionPostgreSqlIdentityExtensions {
     /// <param name="services">The service collection, after <c>AddElarionPostgreSqlStores</c>.</param>
     /// <typeparam name="TKey">The Identity key type.</typeparam>
     /// <exception cref="NotSupportedException">
-    /// The accounts are in the catalog (<see cref="MigrationStore.Catalog"/>), which no statement on a tenant's rows can join.
+    /// The accounts are in the catalog (<see cref="MigrationStore.Own"/>), which no statement on a tenant's rows can join.
     /// </exception>
     public static IServiceCollection AddElarionPostgreSqlIdentityPrincipalDirectory<TKey>(this IServiceCollection services)
         where TKey : notnull {
@@ -147,7 +147,7 @@ public static class ElarionPostgreSqlIdentityExtensions {
                          .FirstOrDefault()
                      ?? throw new InvalidOperationException(
                          $"Call {nameof(AddElarionPostgreSqlStores)} before registering {directory} over the Identity tables.");
-        if (tables.Options.Store is not MigrationStore.Catalog) return tables;
+        if (tables.Options.Store is not MigrationStore.Own) return tables;
 
         throw new NotSupportedException(
             $"{directory} answers in the scope's tenant, and the Identity tables are in the catalog, which belongs to none. "

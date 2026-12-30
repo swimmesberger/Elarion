@@ -9,7 +9,7 @@ namespace Elarion.Abstractions.Agents;
 /// <remarks>
 /// <para>
 /// The store is the authority on ownership: the agents' operations read a session's <see cref="AgentSession.OwnerId"/>
-/// and <see cref="AgentSession.TenantId"/> before anything else and answer not-found for another user's session. The
+/// before anything else and answer not-found for another user's session. The
 /// store itself checks nothing; it is called with ids the caller has already checked.
 /// </para>
 /// <para>
@@ -20,6 +20,16 @@ namespace Elarion.Abstractions.Agents;
 /// </remarks>
 [UsesCapability(ElarionCapability.Agents)]
 public interface IAgentSessionStore {
+    /// <summary>
+    /// The sessions of one store where the host keeps several (<see cref="Stores.StoreScope"/>): every member of the answer reads and
+    /// writes those only. A host with one database never asks.
+    /// </summary>
+    /// <param name="key">The store's key, <see cref="AgentSession.Store"/> of its sessions.</param>
+    IAgentSessionStore InStore(string key);
+
+    /// <summary>The sessions of the store that <paramref name="session"/> is in.</summary>
+    IAgentSessionStore Of(AgentSession session) => session.Store is { } key ? InStore(key) : this;
+
     /// <summary>Adds a new session.</summary>
     /// <param name="session">The session; its <see cref="AgentSession.Id"/> is new.</param>
     /// <param name="ct">A cancellation token.</param>
@@ -30,11 +40,10 @@ public interface IAgentSessionStore {
     /// <param name="ct">A cancellation token.</param>
     ValueTask<AgentSession?> FindAsync(string sessionId, CancellationToken ct);
 
-    /// <summary>Lists the sessions of one owner in one tenant, newest first.</summary>
+    /// <summary>Lists the sessions of one owner, newest first.</summary>
     /// <param name="ownerId">The owner's user id.</param>
-    /// <param name="tenantId">The tenant, or <see langword="null"/> for an application without tenants.</param>
     /// <param name="ct">A cancellation token.</param>
-    ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, string? tenantId, CancellationToken ct);
+    ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, CancellationToken ct);
 
     /// <summary>Replaces the session's title.</summary>
     /// <param name="sessionId">The session's id.</param>
@@ -101,8 +110,11 @@ public sealed record AgentSession {
     /// <summary>The user id of the user who opened the session, its only owner.</summary>
     public required string OwnerId { get; init; }
 
-    /// <summary>The tenant the session was opened in, or <see langword="null"/> for an application without tenants.</summary>
-    public string? TenantId { get; init; }
+    /// <summary>
+    /// The key of the store the session is in, where the host keeps several (<see cref="IAgentSessionStore.InStore"/>);
+    /// <see langword="null"/> on one database.
+    /// </summary>
+    public string? Store { get; init; }
 
     /// <summary>The name of the agent the session talks to.</summary>
     public required string Agent { get; init; }

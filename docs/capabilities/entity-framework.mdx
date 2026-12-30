@@ -20,7 +20,6 @@ What is on it is supported, tested and fixed. New features come on the session o
 | Enums as text | [`UseElarionEnumStringConversions`](#enums-as-text) | [the default](/docs/capabilities/sql-mapping#enums) |
 | Protected columns | [a `ProtectedValue` property](#protected-columns) | [the same property](/docs/capabilities/protected-columns) |
 | Pages | [`ToKeysetPageAsync`, `ToOffsetPageAsync`](#pages-of-a-query) | [`QueryKeysetPageAsync`, `QueryOffsetPageAsync`](/docs/capabilities/pagination) |
-| Rows per tenant | [`ITenantScoped<T>`](#tenant-scoping) | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy) |
 | Row rules | [`[ResourceFilter]` and `WhereAuthorized`](/docs/capabilities/row-rules-on-ef-core) | [`[ResourceFilter]` and `Allows`](/docs/concepts/resource-authorization) |
 | Conditions used in several places | [rules as expressions](/docs/concepts/rules) | [a fragment or a view](/docs/concepts/rules#a-rule-on-elarionsql) |
 | A member of a `jsonb` column | [`JsonMember`](#reading-a-member-of-a-json-column) | PostgreSQL's own operators in the statement |
@@ -231,8 +230,7 @@ start. A **new** database fails from then on: the stream creates the table first
 once finds it there. Replace your migrations with a baseline script that leaves the table out, which
 `dotnet run -- db dump --adopted` [writes](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script).
 
-What stays in your context is what is EF Core's own.
-`[GenerateElarionTenantScoping]` adds the tenant query filter to the generated `ConfigureElarion`. The grants keep a
+What stays in your context is what is EF Core's own. The grants keep a
 read mapping on your context, `ApplyElarionResourceGrants()`, for the `[ResourceFilter] Shared` rule; it is excluded
 from your migrations.
 
@@ -396,7 +394,7 @@ if (!await db.LockRowAsync<LeaseUnit>(command.UnitId, RowLockMode.NoKeyUpdate, c
 The modes, what a lock means on SQLite, and why a lock outside a transaction is refused are the same as
 [on the session](/docs/capabilities/coordination#row-and-advisory-locks). What is particular to an entity:
 
-- **The row is looked up through the entity's own set first**, so its query filters (tenant scoping, soft delete) and a
+- **The row is looked up through the entity's own set first**, so its query filters (soft delete, a tenant of yours) and a
   hierarchy's discriminator apply. A row the context cannot see answers `false` and is never locked, so an id from a
   request cannot probe or stall another tenant's row.
 - **A writer that deliberately changes rows its filters hide**, such as an archived tenant, passes
@@ -712,66 +710,17 @@ var sort = Sort.WithFamily("field:", name => fields.TryGetValue(name, out var fi
 `SortNulls.Last` puts rows without a value after every other in both directions, `First` before them, and `Default` leaves them
 where the database puts them. `First` and `Last` need a selector that can be `null`.
 
-## Tenant scoping
+## Several tenants
 
-[Multi-tenancy](/docs/capabilities/multi-tenancy) says how a tenant is resolved, what a system scope is and how cached results are
-kept apart. An entity is scoped by implementing one interface:
-
-```csharp
-using Elarion.EntityFrameworkCore.MultiTenancy;
-
-public sealed class Contact : ITenantScoped<Guid> {
-    public Guid Id { get; init; } = Guid.CreateVersion7();
-    public Guid TenantId { get; set; }          // stamped on insert, filtered on read
-    public required string Name { get; set; }
-}
-```
-
-The property needs a setter, because the insert stamps it. The key is a `Guid`, `string`, `int` or `long`. Then one attribute on
-the context and two registrations, before or after `AddElarion`:
-
-```csharp
-[GenerateDbSets]
-[GenerateElarionTenantScoping]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-```
-
-```csharp
-builder.Services.AddElarionTenantScoping();                                   // the tenant of a request
-builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // the filter's value and the stamp
-```
-
-A context that writes its own `OnModelCreating` calls `modelBuilder.ApplyElarionTenantScoping(this)` last instead of using the
-attribute.
+A context has one database, so it does not go with [a store per tenant](/docs/capabilities/tenant-stores), and the framework has no filter
+that keeps the tenants of one database apart. An application that serves several tenants from one instance keeps its data on the
+[SQL session](/docs/capabilities/sql-mapping), or runs [an instance per tenant](/docs/capabilities/multi-tenancy), which needs nothing.
 
 <Callout type="warn">
-  Never register a scoped context with `AddDbContextPool`. A pooled context builds its options once, so every request would see the
-  tenant of the first one. The registration refuses it.
+  An application that keeps shared tables on EF Core writes the query filter and the stamp itself, and has to keep
+  [cached results](/docs/capabilities/caching) apart too. A `[Cacheable]` query does not know of your filter: register an `IScopeStore`
+  that answers `StoreScope.Of(tenantId)`, or one tenant is served another's result.
 </Callout>
-
-**Reads** go through a named query filter on every scoped entity, so a handler names no tenant:
-
-- **Without a tenant it matches nothing.** The filter compares with a nullable key, and nothing equals `NULL`.
-- **It has a name**, so your own filters stay. A query can drop this one alone,
-  `db.Contacts.IgnoreQueryFilters([ElarionTenantScoping.QueryFilterKey])`. Prefer a
-  [system scope](/docs/capabilities/multi-tenancy#work-that-spans-every-tenant), which says it once for a unit of work and holds
-  for writes too.
-
-**Writes** go through a `SaveChanges` interceptor:
-
-| Change | What happens |
-| --- | --- |
-| An insert without a tenant | gets the tenant in scope |
-| An insert with a tenant set by hand | is checked; another tenant throws |
-| An insert while no tenant is known | throws, because nobody could ever read the row |
-| An update or delete of another tenant's row | throws, also for an entity that was attached without being loaded |
-| A change of an existing row's tenant | throws |
-
-It throws `TenantScopeViolationException`. That is a fault, not an `AppError`: the isolation was bypassed, and no client should see
-an explanation. Rows are stamped and checked when they are saved, so call `SaveChangesAsync` before you enter a tenant with
-`Scope(id)` and before you leave it. `ExecuteUpdate` and `ExecuteDelete` run no interceptor; the filter holds for them.
 
 ## Protected columns
 
@@ -793,10 +742,8 @@ The converter only moves the stored text and needs no service, so it is safe in 
 
 ## Interceptors and their order
 
-EF Core runs `SaveChanges` interceptors in the order they were added. Tenant scoping adds its own when you call
-`AddElarionTenantScopingEntityFrameworkCore<T>()`, and interceptors you add in the delegate of `UseDbContext` run at the position
-of that call. An interceptor of yours that reads the tenant of an added row must therefore be registered after tenant scoping. One
-that turns a deletion into an update can stand anywhere. An interceptor added in `OnConfiguring` runs after all of these.
+EF Core runs `SaveChanges` interceptors in the order they were added. Interceptors you
+add in the delegate of `UseDbContext` run at the position of that call, and one added in `OnConfiguring` runs after all of these.
 
 Transaction interceptors of yours (`IDbTransactionInterceptor`) hear of the session's commit and rollback, although the context did
 not begin the transaction.

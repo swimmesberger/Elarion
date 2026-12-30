@@ -1,3 +1,4 @@
+using Elarion.Abstractions.ClientEvents;
 using Elarion.ClientEventFeeds;
 using Elarion.Devices.Operations;
 using Microsoft.Extensions.Logging;
@@ -9,15 +10,15 @@ namespace Elarion.Devices;
 /// <param name="Id">The device's id.</param>
 /// <param name="State">Its state after the change; null for a change of its configuration or its commands.</param>
 /// <param name="Presence">Its presence after the change; null like <paramref name="State"/>.</param>
-/// <param name="Tenant">Its tenant, or <see langword="null"/>.</param>
-internal sealed record DeviceChange(string Id, DeviceState? State, DevicePresence? Presence, string? Tenant) {
+/// <param name="Store">The key of the store the change was committed in, set where it is announced, or <see langword="null"/>.</param>
+internal sealed record DeviceChange(string Id, DeviceState? State, DevicePresence? Presence, string? Store) {
     public static DeviceChange Of(DeviceEntry device, DeviceKinds kinds) {
-        return new DeviceChange(device.Id, device.State, kinds.PresenceOf(device), device.TenantId);
+        return new DeviceChange(device.Id, device.State, kinds.PresenceOf(device), null);
     }
 
     /// <summary>Its configuration was applied or failed, or a command of it was sent or changed its state (spec 0121).</summary>
-    public static DeviceChange OfWork(string deviceId, string? tenant) {
-        return new DeviceChange(deviceId, null, null, tenant);
+    public static DeviceChange OfWork(string deviceId) {
+        return new DeviceChange(deviceId, null, null, null);
     }
 }
 
@@ -38,9 +39,10 @@ internal sealed class DeviceChangeFeed(IServiceProvider services, TimeProvider t
     /// <inheritdoc />
     protected override string KeyOf(DeviceChange change) => change.Id;
 
-    // A caller in no tenant sees the devices of every tenant, so it is told of all of them.
     /// <inheritdoc />
-    protected override (string? Tenant, bool NoTenant) AudienceOf(DeviceChange change) => (change.Tenant, true);
+    protected override ClientEventScope AudienceOf(DeviceChange change) {
+        return change.Store is { } store ? ClientEventScope.Store(store) : ClientEventScope.OwnStore;
+    }
 
     /// <inheritdoc />
     protected override DeviceChanged ToEvent(DeviceChange change) {

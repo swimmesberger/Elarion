@@ -14,7 +14,7 @@ internal static class RoleLeaseMigrations {
         Name = "Elarion.Coordination",
         HistoryTableName = "elarion_coordination_schema_history",
         // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(RoleLeaseMigrations).Assembly, typeof(RoleLeaseMigrations).Namespace)]
     };
 }

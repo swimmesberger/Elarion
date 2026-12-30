@@ -7,26 +7,25 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
-/// The devices on the scope's catalog session (ADR-0160, ADR-0269): inside a unit of work every statement is part of it;
-/// without one, and always under a store per tenant, where the catalog is a database of its own, each call opens a
-/// transaction on that session and commits it. A second connection is taken only to record a refusal beside the caller's
+/// The devices on the scope's session (ADR-0269): inside a unit of work every statement is part of it; without one each call
+/// opens a transaction on that session and commits it. A second connection is taken only to record a refusal beside the caller's
 /// unit of work.
 /// </summary>
 internal sealed class PostgreSqlDeviceStore(
-    ISqlCatalogSession session,
-    ISqlCatalogDatabase database,
+    ISqlSession session,
+    ISqlDatabase database,
     DeviceKeyCiphers ciphers,
     DeviceKinds kinds,
     DeviceChangeNotice notice,
+    DeviceStores stores,
+    IServiceProvider services,
     ILogger<PostgreSqlDeviceStore> logger) : IDeviceStore {
     // The caller's own unit of work may have locked the device, and it waits for the refusal to be recorded.
     private static readonly TimeSpan RefusalLockTimeout = TimeSpan.FromSeconds(1);
 
-    /// <summary>The text of the lock on one hardware id of one tenant.</summary>
-    internal static string HardwareLockKey(string? tenant, string hardwareId) {
-        // The length keeps two pairs of a tenant and an id from having one text.
-        return AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.DeviceHardware,
-            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{tenant?.Length ?? 0}:{tenant}:{hardwareId}"));
+    /// <summary>The text of the lock on one hardware id.</summary>
+    internal static string HardwareLockKey(string hardwareId) {
+        return AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.DeviceHardware, hardwareId);
     }
 
     /// <inheritdoc />
@@ -44,10 +43,9 @@ internal sealed class PostgreSqlDeviceStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+    public async ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, int limit,
         CancellationToken cancellationToken) {
         var where = new SqlWhere();
-        if (tenant is not null) where.And($"d.tenant_id = {tenant}");
         if (query.Kind is { } kind) where.And($"d.kind = {kind}");
         if (query.State is { } state) where.And($"d.state = {(short)state}");
         if (query.After is { } after) where.And($"d.device_id > {after}");
@@ -110,7 +108,7 @@ internal sealed class PostgreSqlDeviceStore(
         var own = session.CurrentTransaction is null
             ? await ((IUnitOfWork)session).BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
             : null;
-        return new Work(session, own, ciphers, notice);
+        return new Work(session, own, ciphers, notice, stores, services);
     }
 
     /// <inheritdoc />
@@ -172,8 +170,10 @@ internal sealed class PostgreSqlDeviceStore(
     /// <param name="own">The transaction this work opened, or null.</param>
     /// <param name="ciphers">Encrypts device keys.</param>
     /// <param name="notice">Tells the other nodes after the commit.</param>
-    private sealed class Work(ISqlCatalogSession on, IUnitOfWorkScope? own, DeviceKeyCiphers ciphers,
-        DeviceChangeNotice notice) : IDeviceWork {
+    /// <param name="stores">Has the names of devices and codes, which are unique among all stores.</param>
+    /// <param name="services">The scope, in the store.</param>
+    private sealed class Work(ISqlSession on, IUnitOfWorkScope? own, DeviceKeyCiphers ciphers,
+        DeviceChangeNotice notice, DeviceStores stores, IServiceProvider services) : IDeviceWork {
         /// <inheritdoc />
         public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {
             return await PostgreSqlDeviceStore.FindAsync(on, deviceId, cancellationToken).ConfigureAwait(false)
@@ -198,15 +198,14 @@ internal sealed class PostgreSqlDeviceStore(
         }
 
         /// <inheritdoc />
-        public async ValueTask<DeviceEntry?> LockHardwareAsync(string? tenant, string hardwareId,
+        public async ValueTask<DeviceEntry?> LockHardwareAsync(string hardwareId,
             CancellationToken cancellationToken) {
-            var key = HardwareLockKey(tenant, hardwareId);
+            var key = HardwareLockKey(hardwareId);
             await on.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken)
                 .ConfigureAwait(false);
-            var tenantOrNone = tenant ?? "";
             var row = await on.QueryFirstOrDefaultAsync<DeviceRow>(
                     $"""
-                     {DeviceRow.Select} WHERE COALESCE(tenant_id, '') = {tenantOrNone} AND hardware_id = {hardwareId}
+                     {DeviceRow.Select} WHERE hardware_id = {hardwareId}
                      AND state <> 3
                      """,
                     cancellationToken)
@@ -216,7 +215,8 @@ internal sealed class PostgreSqlDeviceStore(
 
         /// <inheritdoc />
         public async ValueTask<bool> InsertAsync(DeviceEntry device, CancellationToken cancellationToken) {
-            return (await on.InsertOrGetAsync(DeviceRow.From(device), cancellationToken).ConfigureAwait(false)).Inserted;
+            return await stores.ClaimAsync(services, device.Id, cancellationToken).ConfigureAwait(false)
+                   && (await on.InsertOrGetAsync(DeviceRow.From(device), cancellationToken).ConfigureAwait(false)).Inserted;
         }
 
         /// <inheritdoc />
@@ -245,7 +245,8 @@ internal sealed class PostgreSqlDeviceStore(
 
         /// <inheritdoc />
         public async ValueTask<bool> InsertCodeAsync(DeviceCodeEntry code, CancellationToken cancellationToken) {
-            return (await on.InsertOrGetAsync(DevicePairingCodeRow.From(code), cancellationToken).ConfigureAwait(false))
+            return await stores.ClaimCodeAsync(services, code.CodeHash, code.ExpiresAt, cancellationToken).ConfigureAwait(false)
+                   && (await on.InsertOrGetAsync(DevicePairingCodeRow.From(code), cancellationToken).ConfigureAwait(false))
                 .Inserted;
         }
 

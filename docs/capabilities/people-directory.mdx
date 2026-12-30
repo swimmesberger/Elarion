@@ -85,7 +85,7 @@ named by its name; a person's groups are its roles. It reads through the scope's
 tenant's store under a [store per tenant](/docs/capabilities/tenant-stores). Each member runs one statement,
 two for `GroupsOfAsync`, however many ids it is given. A directory the host registered first is kept.
 
-Accounts in the [catalog](/docs/capabilities/tenant-stores) belong to no tenant, and a directory over them would name the people
+Accounts in the [application's own store](/docs/capabilities/tenant-stores) belong to no tenant, and a directory over them would name the people
 of all: the registration refuses them. Such a host implements the directory over what it keeps about the members of a tenant.
 
 ### Your own

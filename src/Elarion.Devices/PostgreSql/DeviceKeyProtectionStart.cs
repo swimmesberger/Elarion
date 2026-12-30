@@ -18,7 +18,7 @@ namespace Elarion.Devices.PostgreSql;
 /// start: a damaged row or a slow database must not keep the other devices offline.
 /// </remarks>
 internal sealed class DeviceKeyProtectionStart(
-    IServiceScopeFactory scopeFactory,
+    DeviceStores stores,
     ILogger<DeviceKeyProtectionStart> logger,
     DeviceOptions options,
     IColumnProtector? protector = null) : IHostedService {
@@ -73,11 +73,15 @@ internal sealed class DeviceKeyProtectionStart(
     private async Task RefuseStoredKeysAsync(CancellationToken stopping, CancellationToken bounded) {
         bool stored;
         try {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
-                .OpenSessionAsync(bounded).ConfigureAwait(false);
-            stored = await session.QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {DeviceKeyRow.Table})", bounded)
-                .ConfigureAwait(false);
+            var any = false;
+            await stores.EveryAsync(async (services, token) => {
+                await using var session = await services.GetRequiredService<ISqlDatabase>().OpenSessionAsync(token)
+                    .ConfigureAwait(false);
+                if (await session.QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {DeviceKeyRow.Table})", token)
+                        .ConfigureAwait(false))
+                    Volatile.Write(ref any, true);
+            }, "Looking for stored device keys", bounded).ConfigureAwait(false);
+            stored = any;
         }
         catch (Exception ex) when (!stopping.IsCancellationRequested) {
             // Nobody signs in with a key either way, so a database that does not answer yet is no reason to stay down.
@@ -90,14 +94,19 @@ internal sealed class DeviceKeyProtectionStart(
                 "The database holds device keys, and their devices could not sign in. " + DeviceOptions.DeviceKeysNotAllowed);
     }
 
-    private async Task ProtectAllAsync(DeviceKeyCipher cipher, Progress progress, CancellationToken cancellationToken) {
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+    private Task ProtectAllAsync(DeviceKeyCipher cipher, Progress progress, CancellationToken cancellationToken) {
+        return stores.EveryAsync((services, token) => ProtectAsync(services, cipher, progress, token),
+            "Encrypting the stored device keys", cancellationToken);
+    }
+
+    private static async Task ProtectAsync(IServiceProvider services, DeviceKeyCipher cipher, Progress progress,
+        CancellationToken cancellationToken) {
+        var database = services.GetRequiredService<ISqlDatabase>();
         var after = "";
         while (true) {
             // One transaction per page, so a large fleet does not wait for the disk once per device. The order is the
             // same on every node, so two starting nodes wait for each other and do not deadlock.
-            await using var transaction = await catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             var page = await transaction.QueryAsync<DeviceKeyRow>(
                     $"""
                      SELECT {AllColumns} FROM {DeviceKeyRow.Table}
@@ -113,8 +122,7 @@ internal sealed class DeviceKeyProtectionStart(
                     opened = cipher.Open(row);
                 }
                 catch (ColumnProtectionException ex) {
-                    progress.Unreadable++;
-                    progress.FirstFailure ??= ex;
+                    progress.Add(0, 0, ex);
                     continue;
                 }
 
@@ -126,8 +134,7 @@ internal sealed class DeviceKeyProtectionStart(
             }
 
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            progress.FromClear += fromClear;
-            progress.Reprotected += reprotected;
+            progress.Add(fromClear, reprotected);
             if (page.Count < PageSize) return;
             after = page[^1].DeviceId;
         }
@@ -135,12 +142,23 @@ internal sealed class DeviceKeyProtectionStart(
 
     // Kept outside the work, so what was done before a failure is still reported.
     private sealed class Progress {
-        public int FromClear { get; set; }
+        public int FromClear { get; private set; }
 
-        public int Reprotected { get; set; }
+        public int Reprotected { get; private set; }
 
-        public int Unreadable { get; set; }
+        public int Unreadable { get; private set; }
 
-        public Exception? FirstFailure { get; set; }
+        public Exception? FirstFailure { get; private set; }
+
+        // Several stores are converted at once.
+        public void Add(int fromClear, int reprotected, Exception? failure = null) {
+            lock (this) {
+                FromClear += fromClear;
+                Reprotected += reprotected;
+                if (failure is null) return;
+                Unreadable++;
+                FirstFailure ??= failure;
+            }
+        }
     }
 }

@@ -7,7 +7,8 @@ namespace Elarion.Agents;
 
 /// <summary>
 /// The default agent session store (ADR-0207 decision 6): sessions in a base directory on this node's disk, one folder
-/// per session with <c>session.json</c> and the runtime's files under <c>files/</c>. Zero setup for one node; an
+/// per session with <c>session.json</c> and the runtime's files under <c>files/</c>; the sessions of a store, where the host keeps
+/// several, in a folder of their own under <c>.stores/</c>. Zero setup for one node; an
 /// application with more nodes keeps its sessions in PostgreSQL (<c>AddElarionPostgreSqlAgentSessions</c>).
 /// </summary>
 /// <remarks>
@@ -19,7 +20,12 @@ public sealed class FileSystemAgentSessionStore : IAgentSessionStore {
     // The runtime reads and writes UTF-8 without a byte-order mark; a length is the file's size in bytes.
     private static readonly UTF8Encoding Utf8 = new(false);
 
+    // No session id has a dot.
+    private const string StoresFolder = ".stores";
+
     private readonly string _root;
+    // One per store for good: the locks are the instance's.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FileSystemAgentSessionStore> _stores = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
 
     /// <summary>Creates the store over a directory, which is created when missing.</summary>
@@ -28,6 +34,14 @@ public sealed class FileSystemAgentSessionStore : IAgentSessionStore {
         ArgumentException.ThrowIfNullOrEmpty(directory);
         _root = Path.GetFullPath(directory);
         Directory.CreateDirectory(_root);
+    }
+
+    /// <inheritdoc />
+    public IAgentSessionStore InStore(string key) {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        // Hexadecimal, since a key may have what a file name may not, or differ from another in its case only.
+        return _stores.GetOrAdd(key, static (key, root) => new FileSystemAgentSessionStore(
+            Path.Combine(root, StoresFolder, Convert.ToHexStringLower(Encoding.UTF8.GetBytes(key)))), _root);
     }
 
     /// <inheritdoc />
@@ -51,11 +65,12 @@ public sealed class FileSystemAgentSessionStore : IAgentSessionStore {
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, string? tenantId, CancellationToken ct) {
+    public async ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, CancellationToken ct) {
         var sessions = new List<AgentSession>();
         foreach (var folder in Directory.EnumerateDirectories(_root)) {
+            if (Path.GetFileName(folder) == StoresFolder) continue;
             var session = await FindAsync(Path.GetFileName(folder), ct).ConfigureAwait(false);
-            if (session is not null && session.OwnerId == ownerId && session.TenantId == tenantId)
+            if (session is not null && session.OwnerId == ownerId)
                 sessions.Add(session);
         }
 

@@ -5,7 +5,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// The tables of a job store: those of the store jobs normally live in, or those of the application's own store where the
-/// host keeps a store per tenant (spec 0070).
+/// host keeps several stores (spec 0070).
 /// </summary>
 internal sealed class JobTables {
     public static readonly JobTables Default = new(JobRow.Table, SqlStatement.Verbatim("elarion_job_schedules"),
@@ -34,7 +34,7 @@ internal sealed class JobTables {
 
         return new SqlStatement(
             $"""
-             INSERT INTO {Jobs} (id, name, job_key, queue, role, command, state, enqueued_on_utc, enqueued_by, tenant_id, parent_id,
+             INSERT INTO {Jobs} (id, name, job_key, queue, role, command, state, enqueued_on_utc, enqueued_by, parent_id,
                  parent_resource, trace_id, planned_for, schedule_name)
              VALUES {values}
              """);
@@ -44,7 +44,7 @@ internal sealed class JobTables {
         return new SqlStatement(
             $"""
              ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Role}, {row.Command}, {row.State}, {row.EnqueuedOnUtc},
-                 {row.EnqueuedBy}, {row.TenantId}, {row.ParentId}, {row.ParentResource}, {row.TraceId}, {row.PlannedFor},
+                 {row.EnqueuedBy}, {row.ParentId}, {row.ParentResource}, {row.TraceId}, {row.PlannedFor},
                  {row.ScheduleName})
              """);
     }

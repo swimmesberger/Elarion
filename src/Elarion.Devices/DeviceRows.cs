@@ -4,8 +4,6 @@ namespace Elarion.Devices;
 internal sealed record DeviceEntry {
     public required string Id { get; init; }
 
-    public string? TenantId { get; init; }
-
     public required string Kind { get; init; }
 
     public required string Name { get; init; }
@@ -40,7 +38,7 @@ internal sealed record DeviceEntry {
 
     public Device ToDevice(DeviceKinds kinds, DateTimeOffset? heard = null) {
         return new Device {
-            Id = Id, Kind = Kind, Name = Name, State = State, HardwareId = HardwareId, TenantId = TenantId,
+            Id = Id, Kind = Kind, Name = Name, State = State, HardwareId = HardwareId,
             NeedsKind = !KindAssigned, CreatedAt = CreatedAt, PairedAt = PairedAt,
             Refusal = RefusedAt is { } at && RefusedFor is { } known
                 ? new DeviceRefusal { At = at, KnownDeviceId = known }
@@ -52,8 +50,8 @@ internal sealed record DeviceEntry {
         };
     }
 
-    public DeviceIdentity ToIdentity() {
-        return new DeviceIdentity { Id = Id, Kind = Kind, Name = Name, TenantId = TenantId, Generation = Generation };
+    public DeviceIdentity ToIdentity(string? store) {
+        return new DeviceIdentity { Id = Id, Kind = Kind, Name = Name, Store = store, Generation = Generation };
     }
 }
 
@@ -146,7 +144,7 @@ internal interface IDeviceStore {
         CancellationToken cancellationToken);
 
     /// <summary>Reads devices in the order of their ids.</summary>
-    ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+    ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, int limit,
         CancellationToken cancellationToken);
 
     /// <summary>The newest status document of a device, as JSON, and when it was reported.</summary>
@@ -179,8 +177,8 @@ internal interface IDeviceWork : IAsyncDisposable {
     ValueTask<IReadOnlyDictionary<string, DeviceEntry>> LockAsync(IReadOnlyCollection<string> deviceIds,
         CancellationToken cancellationToken);
 
-    /// <summary>Locks a hardware id of a tenant and reads the device that has it and is not retired.</summary>
-    ValueTask<DeviceEntry?> LockHardwareAsync(string? tenant, string hardwareId, CancellationToken cancellationToken);
+    /// <summary>Locks a hardware id and reads the device that has it and is not retired.</summary>
+    ValueTask<DeviceEntry?> LockHardwareAsync(string hardwareId, CancellationToken cancellationToken);
 
     /// <summary>Stores a new device; false when the id exists.</summary>
     ValueTask<bool> InsertAsync(DeviceEntry device, CancellationToken cancellationToken);
@@ -247,15 +245,18 @@ internal interface IDeviceWork : IAsyncDisposable {
     ValueTask CommitAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>A device, and the key of the store it was found in; none on a host with one database.</summary>
+internal sealed record FoundDevice(DeviceEntry Device, string? Store);
+
 /// <summary>The rows under <see cref="DeviceCredentialService"/>, each call apart from any unit of work.</summary>
 internal interface IDeviceCredentialStore {
-    ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken);
+    ValueTask<FoundDevice?> FindAsync(string deviceId, CancellationToken cancellationToken);
 
     /// <summary>Makes the next token the current one, if it still is the next one.</summary>
     ValueTask PromoteTokenAsync(string deviceId, string nextTokenHash, CancellationToken cancellationToken);
 
     /// <summary>The device and its key, whatever its state; null when it has none.</summary>
-    ValueTask<(DeviceEntry Device, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
+    ValueTask<(FoundDevice Found, ReadOnlyMemory<byte> Key)?> FindKeyAsync(string deviceId,
         CancellationToken cancellationToken);
 }
 

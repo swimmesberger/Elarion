@@ -14,7 +14,7 @@ namespace Elarion.Tests.SqlTenancy;
 /// <summary>
 /// A store per tenant on SQLite (ADR-0160, spec 0033): a file per tenant next to the catalog's, provisioned as one
 /// resumable operation, served only inside its tenant and only while active and current, suspended, exported and erased;
-/// the loop across tenants; and the same application as an instance for one tenant.
+/// and the loop across tenants.
 /// </summary>
 public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -23,7 +23,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "elarion_tenants_" + Guid.NewGuid().ToString("N"));
 
     private TenantHost Host(bool newer = false, Action<TenantStoreOptions>? configure = null) {
-        return TenantHost.Create(services => services.AddElarionSqliteTenantStores(_catalog, _directory, configure), newer);
+        return TenantHost.Create(services => services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory), configure), newer);
     }
 
     private string FileOf(string tenantId) {
@@ -38,7 +38,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         var tenant = await host.Stores.ProvisionAsync("acme", "Acme Ltd", Ct);
 
         tenant.State.Should().Be(TenantState.Active);
-        tenant.Location.Should().Be(FileOf("acme"));
+        tenant.Location.Should().Be("acme.db");
         tenant.DisplayName.Should().Be("Acme Ltd");
         tenant.Position.Streams.Should().ContainKey("Contacts").WhoseValue.Should().Be("2");
         File.Exists(FileOf("acme")).Should().BeTrue();
@@ -111,16 +111,16 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         await AssertRefusedAsync(host, "nobody", TenantStoreRefusal.UnknownTenant);
 
         await using var scope = host.Enter("acme");
-        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope()) {
+        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore()) {
             var act = () => scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync($"SELECT 1", Ct);
             (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason
-                .Should().Be(TenantStoreRefusal.SystemScope);
+                .Should().Be(TenantStoreRefusal.OwnStore);
         }
     }
 
     // ADR-0294
     [Fact]
-    public async Task ATenantEnteredInsideTheSystemScope_WorksOnItsStore() {
+    public async Task ATenantEnteredInsideTheApplicationsOwnStore_WorksOnItsStore() {
         await using var host = Host();
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
@@ -128,11 +128,11 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         await using var scope = host.Services.CreateAsyncScope();
         var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-        using var system = tenant.SystemScope();
+        using var own = tenant.OwnStore();
         using (tenant.Scope("acme")) (await session.ExecuteAsync($"UPDATE contacts SET name = name", Ct)).Should().Be(1);
 
         var act = () => session.ExecuteAsync($"SELECT 1", Ct);
-        (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason.Should().Be(TenantStoreRefusal.SystemScope);
+        (await act.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason.Should().Be(TenantStoreRefusal.OwnStore);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
 
         foreach (var tenant in new[] { null, "acme" }) {
             await using var scope = host.Enter(tenant);
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
             var count = await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct);
 
             count.Should().Be(1);
@@ -337,34 +337,9 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
     }
 
     [Fact]
-    public async Task AnInstanceForOneTenantRunsTheSameApplicationOnOneDatabase() {
-        await using var host = Host(configure: options => options.Tenant = "acme");
-
-        await host.MigrateAsync(Ct);
-
-        var tenant = (await host.Catalog.FindAsync("acme", Ct))!;
-        tenant.State.Should().Be(TenantState.Active);
-        tenant.Location.Should().BeNull();
-        (await TablesAsync(SqlitePath(_catalog))).Should().Contain("contacts").And.Contain("elarion_tenants");
-        Directory.Exists(_directory).Should().BeFalse();
-        // Every scope is inside the tenant, without entering it.
-        await host.AddContactAsync(null!, "wile", Ct);
-        (await host.ContactsAsync(null!, Ct)).Should().Equal("owner", "wile");
-        await using (var scope = host.Enter(null)) {
-            scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
-                .Should().BeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
-        }
-
-        var other = () => host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
-        await other.Should().ThrowAsync<InvalidOperationException>().WithMessage("*instance of tenant 'acme'*");
-        var erase = () => host.Stores.EraseAsync("acme", Ct);
-        await erase.Should().ThrowAsync<InvalidOperationException>();
-    }
-
-    [Fact]
     public async Task OnOneDatabaseTheWholePlanRunsOnTheCatalog() {
         var services = new ServiceCollection();
-        services.AddElarionSqliteTenantStores(_catalog, _directory);
+        services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;
             options.AddStream(Steps.TenantSteps.Stream);
@@ -374,7 +349,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         OneDatabaseRegistration.ApplyAll(services);
         await using var provider = services.BuildServiceProvider();
 
-        provider.GetService<ITenantStoreMigrator>().Should().BeNull();
+        provider.GetService<IStoreMigrator>().Should().BeNull();
         provider.CreateScope().ServiceProvider.GetRequiredService<ISqlDatabase>().Should().NotBeOfType<TenantStoreDatabase>();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         (await TablesAsync(SqlitePath(_catalog))).Should().Contain("contacts").And.Contain("elarion_tenants");

@@ -615,12 +615,12 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key) and
 - Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
   be used is `ELJOB009`.
 
-### `[AcrossTenants]`
+### `[OwnStore]`
 
-- **Package:** `Elarion.Abstractions` (MultiTenancy) · **Applies to:** class (single, not inherited)
+- **Package:** `Elarion.Abstractions` (Stores) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes the job of this handler work of the whole application: it runs once and in no tenant, whatever
-  tenant enqueued it. Under a store per tenant the job and its schedule are kept in the tenant catalog, and the
-  handler's SQL session is the catalog; a tenant's data is reached through `ITenantLoop`. No parameters.
+  tenant enqueued it. Under a store per tenant the job and its schedule are kept in the application's own store, which is
+  also the handler's SQL session; a tenant's data is reached through `ITenantLoop`. No parameters.
 - Only beside `[Job]`, on a handler that declares `[NoTransaction]`; anything else is `ELTEN002`.
 - Under a store per tenant an enqueue of such a job inside a tenant's open unit of work throws.
 - See [Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
@@ -786,8 +786,8 @@ See [Actors](/docs/concepts/actors).
 | `Scope` | `HandlerCacheScope` (init) | `CurrentUser` | Whether generated keys/tags are scoped to the current user or shared globally. |
 | `KeyProperties` | `string[]` (init) | `[]` | Request property names included in the generated key; when empty, all public request properties are used. Invalid names are reported at build time. |
 
-**`HandlerCacheScope`:** `CurrentUser` (= 0), `Global` (= 1). Under tenant scoping both sit inside the tenant in
-scope ([tenant isolation](/docs/capabilities/caching#tenant-isolation)).
+**`HandlerCacheScope`:** `CurrentUser` (= 0), `Global` (= 1). Where one instance serves several tenants both sit inside the
+tenant ([several tenants](/docs/capabilities/caching#several-tenants)).
 
 ### `[CacheInvalidate]`
 
@@ -1320,13 +1320,6 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 | --- | --- | --- | --- |
 | `scopes` | `params string[]` (ctor) → `Scopes` (`IReadOnlyList<string>`) | empty | Optional context scopes generated for this class. Omit scopes to include every `[EntityConfiguration]`; a scoped class includes only configurations whose scopes intersect. |
 
-### `[GenerateElarionTenantScoping]`
-
-- **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator implements the EF model-configuration seam with a call to `ApplyElarionTenantScoping`, which attaches a named query filter to every entity implementing `ITenantScoped<TTenantId>`. Takes no parameters — which entities are tenant-scoped is a property of the entities, not of the context. Covers the **read** leg only: register `AddElarionTenantScoping()` and `AddElarionTenantScopingEntityFrameworkCore<TDbContext>()` for the tenant value and the insert-time stamp. The hand-written equivalent is `modelBuilder.ApplyElarionTenantScoping(this)` as the last statement of `OnModelCreating`. Requires `[GenerateDbSets]` (else `ELTEN001`).
-
-See [Multi-tenancy](/docs/capabilities/multi-tenancy).
-
 ### `[Keyset<TEntity>]`
 
 - **Package:** `Elarion.EntityFrameworkCore` (namespace `Elarion.Paging`) · **Applies to:** class (generic attribute, `where TEntity : class`)
@@ -1442,7 +1435,7 @@ table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) colum
 ### `[SqlQuery]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** method
-- **Triggers:** declares a query on a `static partial` method ([ADR-0194](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md)): plain SQL with `@name` placeholders, whose body the generator writes. Each placeholder binds the method's parameter of that name with its type: one value, or a collection (`T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`) as one PostgreSQL array ([spec 0102](https://github.com/swimmesberger/Elarion/blob/main/specs/0102-sql-declared-query-arrays.md)); the method answers a `SqlQuery<T>`, which `db.RunAsync(query, ct)` runs and `batch.Add(query)` adds to a [statement batch](/docs/capabilities/sql-mapping#a-declared-query-in-a-batch); `T` follows what its statement returns ([spec 0047](https://github.com/swimmesberger/Elarion/blob/main/specs/0047-sql-declared-query-answers.md)): rows into `List<T>`, `T` or `T?` of a `[SqlRecord]`, a single value or a plain row type; the rows changed as `int`; or `SqlQuery` without a type argument for no result. On PostgreSQL the command runs the text with `$n` numbered at build time. A declared query is a described statement, checked against the schema snapshot (`ELSQL037`–`ELSQL041`) and for the tenant column (`ELSQL068`). A mismatch between placeholders and parameters is `ELSQL069`, a method the generator cannot write `ELSQL070`, a `$n` or a second statement `ELSQL071`, an answer the statement cannot give `ELSQL074`, a single value over other than one described column `ELSQL075`, a type that cannot be read as a plain row type `ELSQL076`, a described column no member reads `ELSQL077`, an array parameter written as an `IN` list `ELSQL078`, a query that is called and never run `ELSQL079`. A group `(@p IS NULL OR …)` over a nullable parameter is an optional filter, folded into one query variant per combination of null values (spec 0044; `ELSQL072`, `ELSQL073`). See [Declared queries](/docs/capabilities/sql-mapping#declared-queries).
+- **Triggers:** declares a query on a `static partial` method ([ADR-0194](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md)): plain SQL with `@name` placeholders, whose body the generator writes. Each placeholder binds the method's parameter of that name with its type: one value, or a collection (`T[]`, `List<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`) as one PostgreSQL array ([spec 0102](https://github.com/swimmesberger/Elarion/blob/main/specs/0102-sql-declared-query-arrays.md)); the method answers a `SqlQuery<T>`, which `db.RunAsync(query, ct)` runs and `batch.Add(query)` adds to a [statement batch](/docs/capabilities/sql-mapping#a-declared-query-in-a-batch); `T` follows what its statement returns ([spec 0047](https://github.com/swimmesberger/Elarion/blob/main/specs/0047-sql-declared-query-answers.md)): rows into `List<T>`, `T` or `T?` of a `[SqlRecord]`, a single value or a plain row type; the rows changed as `int`; or `SqlQuery` without a type argument for no result. On PostgreSQL the command runs the text with `$n` numbered at build time. A declared query is a described statement, checked against the schema snapshot (`ELSQL037`–`ELSQL041`). A mismatch between placeholders and parameters is `ELSQL069`, a method the generator cannot write `ELSQL070`, a `$n` or a second statement `ELSQL071`, an answer the statement cannot give `ELSQL074`, a single value over other than one described column `ELSQL075`, a type that cannot be read as a plain row type `ELSQL076`, a described column no member reads `ELSQL077`, an array parameter written as an `IN` list `ELSQL078`, a query that is called and never run `ELSQL079`. A group `(@p IS NULL OR …)` over a nullable parameter is an optional filter, folded into one query variant per combination of null values (spec 0044; `ELSQL072`, `ELSQL073`). See [Declared queries](/docs/capabilities/sql-mapping#declared-queries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1589,17 +1582,17 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 
 See [Client events](/docs/capabilities/events/client-events).
 
-### `[PerTenant]`
+### `[PerStore]`
 
 - **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
-- **Triggers:** cuts this `IClientEvent` contract's topic per tenant: a subscriber observes `ClientEventScope.Tenant(id)` for the tenant of the request that opens its stream, or `ClientEventScope.NoTenant` outside every tenant and in a host without multi-tenancy, never `Global`. A publish to `Global` on such a topic throws, as does `Tenant`/`NoTenant` on a topic without it. Cannot be combined with `[AllowAnyResource]` (`ELCEV004`). `AllTenantsPermission` names the permission without which a subscriber in no tenant, in a host with tenants, is told nothing that is published for `NoTenant`. The options form is `PerTenant()` or `PerTenant("invoices.allTenants")`.
+- **Triggers:** cuts this `IClientEvent` contract's topic per store: a subscriber receives what was published for the store its stream was opened in (`ClientEventScope.InStore(StoreScope.In(services))`), never `Global`. On one database that is every subscriber; with a store per tenant it is the tenant's. A publish to `Global` on such a topic throws, as does a store on a topic without it. Cannot be combined with `[AllowAnyResource]` (`ELCEV004`). The options form is `PerStore()`.
 
 ```csharp
-[PerTenant, RequirePermission("invoices", Verbs.Read)]
+[PerStore, RequirePermission("invoices", Verbs.Read)]
 public sealed record InvoiceChanged : IClientEvent { /* … */ }
 ```
 
-See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
+See [Client events](/docs/capabilities/events/client-events#topics-per-store).
 
 ### `[PublishedOnEveryNode]`
 

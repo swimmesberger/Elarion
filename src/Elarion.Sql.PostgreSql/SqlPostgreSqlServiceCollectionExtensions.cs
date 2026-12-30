@@ -190,17 +190,6 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services;
     }
 
-    internal static IServiceCollection AddPostgreSqlTenantRows(this IServiceCollection services) {
-        services.TryAddSingleton(new SqlTenantRowsSetting(static connection => ((NpgsqlConnection)connection).ProcessID));
-        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190), and so is a
-        // connection that does not lead to a session of its own (ADR-0321).
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantRowsLoginCheck>(sp =>
-            new TenantRowsLoginCheck(
-                sp.GetRequiredService<NpgsqlDataSource>(),
-                sp.GetService<ILogger<TenantRowsLoginCheck>>() ?? NullLogger<TenantRowsLoginCheck>.Instance)));
-        return services;
-    }
-
     /// <param name="services">The service collection.</param>
     /// <param name="advisoryLockKey">The migration advisory-lock key.</param>
     /// <param name="isNamed">Whether the host named a connection string. Without one it is built and never started.</param>
@@ -220,7 +209,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
                 : sp.GetService<PostgreSqlLoginConnection>();
             return new PostgreSqlMigrationDatabaseFactory(dataSource, advisoryLockKey,
                 sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
-                sp.GetService<SqlTenantRowsSetting>(), RunAsModuleRole.Module(sp), login);
+                RunAsModuleRole.Module(sp), login);
         });
         // The wait at the start asks as the login on a host that runs as a module, for the same reason (ADR-0272).
         services.TryAddSingleton(new SqlPreMigrationDatabase(static sp => RunAsModuleRole.Module(sp) is null

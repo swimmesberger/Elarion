@@ -3,7 +3,7 @@ using System.Threading.Channels;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -25,7 +25,6 @@ namespace Elarion.Identity;
 /// </remarks>
 internal sealed class OpenSignIns(
     IServiceProvider services,
-    IServiceScopeFactory scopeFactory,
     IEnumerable<SignInCheckDescriptor> checks,
     TimeProvider? timeProvider = null,
     ClaimsCurrentUserOptions? currentUser = null,
@@ -210,27 +209,27 @@ internal sealed class OpenSignIns(
     // caller's token is cancelled.
     private async Task AskAsync(List<Entry> entries, CancellationToken cancellationToken) {
         if (entries.Count == 0) return;
-        await FindTenantsAsync(entries, cancellationToken).ConfigureAwait(false);
+        await FindStoresAsync(entries, cancellationToken).ConfigureAwait(false);
 
         var questions =
-            from tenant in entries.Where(static entry => entry.HasTenant).GroupBy(static entry => entry.TenantId, StringComparer.Ordinal)
+            from store in entries.Where(static entry => entry.HasStore).GroupBy(static entry => entry.Store)
             // The entries of one id stay together, so a check that reads person by person reads each once.
-            from ids in tenant.GroupBy(static entry => entry.Ids.FirstOrDefault(), StringComparer.Ordinal).Chunk(IdsPerQuestion)
+            from ids in store.GroupBy(static entry => entry.Ids.FirstOrDefault(), StringComparer.Ordinal).Chunk(IdsPerQuestion)
             from check in _checks
-            select (Check: check, Tenant: tenant.Key, Entries: ids.SelectMany(static id => id).ToList());
+            select (Check: check, Store: store.Key, Entries: ids.SelectMany(static id => id).ToList());
 
         await Parallel.ForEachAsync(questions,
             new ParallelOptions { MaxDegreeOfParallelism = QuestionsAtOnce, CancellationToken = cancellationToken },
-            async (question, ct) => await AskAsync(question.Check, question.Tenant, question.Entries, ct)
+            async (question, ct) => await AskAsync(question.Check, question.Store, question.Entries, ct)
                 .ConfigureAwait(false)).ConfigureAwait(false);
     }
 
-    private async Task AskAsync(SignInCheckDescriptor check, string? tenant, List<Entry> entries,
+    private async Task AskAsync(SignInCheckDescriptor check, StoreScope store, List<Entry> entries,
         CancellationToken cancellationToken) {
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         waiting.CancelAfter(AnswerTimeout);
         IReadOnlyCollection<ClaimsPrincipal> ended;
-        var answer = AnswerAsync(check, tenant, entries, waiting.Token);
+        var answer = AnswerAsync(check, store, entries, waiting.Token);
         try {
             // Not awaited past the timeout, should the check not look at its token. It keeps its scope until it returns.
             ended = await answer.WaitAsync(waiting.Token).ConfigureAwait(false);
@@ -260,40 +259,37 @@ internal sealed class OpenSignIns(
 
     // Found when it is asked and not when it is entered: a resolver of the application that fails must not keep an entry out of the
     // list. It is tried again with the next question.
-    private async Task FindTenantsAsync(List<Entry> entries, CancellationToken cancellationToken) {
+    private async Task FindStoresAsync(List<Entry> entries, CancellationToken cancellationToken) {
         foreach (var entry in entries) {
-            if (entry.HasTenant) continue;
+            if (entry.HasStore) continue;
             cancellationToken.ThrowIfCancellationRequested();
             try {
-                entry.SetTenant(await TenantOfAsync(entry.Principal).ConfigureAwait(false));
+                entry.SetStore(await StoreOfAsync(entry.Principal).ConfigureAwait(false));
             }
             catch (Exception ex) {
-                _logger.LogWarning(ex, "The tenant of {What} of {UserId} could not be found; its sign-in is checked again within "
+                _logger.LogWarning(ex, "The store of {What} of {UserId} could not be found; its sign-in is checked again within "
                     + "{Interval}.", entry.What, entry.Ids.FirstOrDefault(), Interval);
             }
         }
     }
 
     // On the pool, so that a check that blocks its thread cannot keep the caller past the timeout either.
-    private Task<IReadOnlyCollection<ClaimsPrincipal>> AnswerAsync(SignInCheckDescriptor check, string? tenant,
+    private Task<IReadOnlyCollection<ClaimsPrincipal>> AnswerAsync(SignInCheckDescriptor check, StoreScope store,
         List<Entry> entries, CancellationToken cancellationToken) {
         return Task.Run(async () => {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            using var entered = tenant is null
-                ? null
-                : scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenant);
+            await using var scope = store.ScopesOf(services).CreateAsyncScope();
             return await check.Create(scope.ServiceProvider)
                 .FindEndedAsync(entries.ConvertAll(static entry => entry.Principal), cancellationToken)
                 .ConfigureAwait(false);
         }, cancellationToken);
     }
 
-    // The tenant a request of the principal has: resolved in a scope that is seeded with it, as a dispatch is.
-    private async ValueTask<string?> TenantOfAsync(ClaimsPrincipal principal) {
+    // The store a request of the principal is in: resolved in a scope that is seeded with it, as a dispatch is.
+    private async ValueTask<StoreScope> StoreOfAsync(ClaimsPrincipal principal) {
         var context = new DispatchScopeContext();
         context.Set(principal);
         await using var scope = services.CreateDispatchScope(context);
-        return scope.ServiceProvider.GetService<ITenantContext>()?.TenantId;
+        return StoreScope.In(scope.ServiceProvider);
     }
 
     // Every id the principal may be meant by: what ICurrentUser reads, and the two claim types an id usually has. An id too
@@ -312,18 +308,18 @@ internal sealed class OpenSignIns(
         // Never disposed: it has no timer, and an end that comes with the disposal of the entry must not throw.
         private readonly CancellationTokenSource _ended = new();
         private int _state; // 0 = opening, 1 = open, 2 = over
-        private volatile bool _hasTenant;
+        private volatile bool _hasStore;
 
         public ClaimsPrincipal Principal { get; } = principal;
         public string What { get; } = what;
         public string[] Ids { get; } = ids;
-        public string? TenantId { get; private set; }
-        public bool HasTenant => _hasTenant;
+        public StoreScope Store { get; private set; }
+        public bool HasStore => _hasStore;
         public CancellationToken Ended => _ended.Token;
 
-        public void SetTenant(string? tenantId) {
-            TenantId = tenantId;
-            _hasTenant = true;
+        public void SetStore(StoreScope store) {
+            Store = store;
+            _hasStore = true;
         }
 
         /// <summary>It is open from now on, unless its sign-in ended while it was opening.</summary>

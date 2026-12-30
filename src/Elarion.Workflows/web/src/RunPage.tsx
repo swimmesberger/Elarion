@@ -75,7 +75,6 @@ function Details({details, workflow, mayListRuns}: {
             : title}
         </Fact>
         <Fact label="workflows.run.key">{run.key}</Fact>
-        {has(run.tenantId) && <Fact label="workflows.run.tenant">{run.tenantId}</Fact>}
         <Fact label="workflows.run.startedAt"><Time value={run.startedAt}/></Fact>
         {has(dueAt) && <Fact label="workflows.run.dueAt"><Time value={dueAt}/></Fact>}
         {has(run.endedAt) && <Fact label="workflows.run.endedAt"><Time value={run.endedAt}/></Fact>}

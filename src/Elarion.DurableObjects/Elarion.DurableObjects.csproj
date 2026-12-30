@@ -18,7 +18,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
-    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
   </ItemGroup>
 
   <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->

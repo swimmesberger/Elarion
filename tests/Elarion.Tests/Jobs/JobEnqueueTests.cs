@@ -255,54 +255,6 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         next.Id.Should().NotBe(running.Id);
     }
 
-    // FR-014 per tenant: tenants that share one database never meet under a WhenWaiting rule.
-    [Fact]
-    public async Task Spec0068_FR017_TwoTenantsOfOneDatabase_DoNotReplaceEachOthersWaitingJob() {
-        var host = await TenantHostAsync();
-        var acmeTag = Tag();
-        var globexTag = Tag();
-
-        var acme = await EnqueueInAsync(host, "acme", new ReplaceJob(acmeTag, "1"));
-        var globex = await EnqueueInAsync(host, "globex", new ReplaceJob(globexTag, "1"));
-
-        globex.Outcome.Should().Be(EnqueueOutcome.Created);
-        globex.Id.Should().NotBe(acme.Id);
-        (await host.ValueAsync<string>($"SELECT tenant_id FROM elarion_jobs WHERE command LIKE {"%" + globexTag + "%"}"))
-            .Should().Be("globex");
-    }
-
-    [Fact]
-    public async Task Spec0068_FR014_TwoTenantsOfOneDatabase_DoNotKeepEachOthersWaitingJob_AndEachKeepsItsOwn() {
-        var host = await TenantHostAsync();
-        var key = Tag();
-
-        var acme = await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key));
-        var globex = await EnqueueInAsync(host, "globex", new KeepJob(Tag(), key));
-        var acmeAgain = await EnqueueInAsync(host, "acme", new KeepJob(Tag(), key));
-
-        globex.Outcome.Should().Be(EnqueueOutcome.Created);
-        globex.Id.Should().NotBe(acme.Id);
-        acmeAgain.Outcome.Should().Be(EnqueueOutcome.Kept);
-        acmeAgain.Id.Should().Be(acme.Id);
-    }
-
-    [Fact]
-    public async Task Spec0068_FR014_TwoTenantsOfOneDatabase_DoNotMergeIntoEachOthersWaitingJob_AndEachMergesIntoItsOwn() {
-        var host = await TenantHostAsync();
-        var key = Tag();
-
-        var acme = await EnqueueInAsync(host, "acme", new MergeJob(Tag(), key, ["a"]));
-        var globex = await EnqueueInAsync(host, "globex", new MergeJob(Tag(), key, ["g"]));
-        var acmeAgain = await EnqueueInAsync(host, "acme", new MergeJob(Tag(), key, ["b"]));
-
-        globex.Outcome.Should().Be(EnqueueOutcome.Created);
-        globex.Id.Should().NotBe(acme.Id);
-        acmeAgain.Outcome.Should().Be(EnqueueOutcome.Merged);
-        acmeAgain.Id.Should().Be(acme.Id);
-        (await ItemsAsync(host, acme.Id)).Should().Equal("a", "b");
-        (await ItemsAsync(host, globex.Id)).Should().Equal("g");
-    }
-
     // FR-014 across a rename: a job that waits under its former name is the one waiting job of its new name, which its
     // message takes.
     [Theory]

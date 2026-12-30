@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Workflows.Migrations;
 
@@ -201,5 +202,27 @@ internal sealed class WorkflowTablesMigration : ICodeMigration {
                 """
         };
         return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}
+
+/// <summary>Version 2 of the workflow stream: a run is in the store of its tenant, so its row names none (ADR-0327).</summary>
+internal sealed class WorkflowsWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a run";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_workflow_runs", cancellationToken).ConfigureAwait(false);
+        // The index first: SQLite drops no column that an index has.
+        await context.ExecuteSqlAsync(
+            """
+            DROP INDEX ux_elarion_workflow_runs_latest;
+            ALTER TABLE elarion_workflow_runs DROP COLUMN tenant_id;
+            CREATE UNIQUE INDEX ux_elarion_workflow_runs_latest ON elarion_workflow_runs (workflow, run_key) WHERE latest;
+            """, cancellationToken).ConfigureAwait(false);
     }
 }

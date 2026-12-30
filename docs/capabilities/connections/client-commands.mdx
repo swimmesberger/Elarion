@@ -195,13 +195,10 @@ keeps one connection per node, which also covers a client that comes back before
 
 ## Tenants
 
-A command belongs to a principal in the tenant of the sender. The same id in another tenant is another principal, with an order and a limit
-of its own. A caller in no tenant or in the system scope names the tenant with `ClientCommandOptions.TenantId`; one in a tenant cannot name
-another. A caller in a tenant sees and cancels that tenant's commands, and a caller in none sees all of the database.
-`ClientCommandEnded` is consumed in the tenant of the command.
-
-Under a [store per tenant](/docs/capabilities/tenant-stores) a command is in the store of its tenant, so one without a tenant is refused.
-From the system scope, or in no tenant, name the tenant when you send, and enter it with `ITenantContext.Scope` to read or cancel.
+An application without tenants has nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), a command is in
+the [store of its tenant](/docs/capabilities/tenant-stores) and commits with that tenant's data. The same id in another tenant is another
+principal, with an order and a limit of its own. A caller sees and cancels the commands of the tenant they work in, and `ClientCommandEnded`
+is consumed in it. Code that works for the whole application enters the tenant first: `using var _ = tenant.Scope("acme");`.
 
 ## Commands are messages of a queue
 

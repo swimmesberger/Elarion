@@ -92,7 +92,7 @@ Both repeat work by the clock, and they share nothing else.
 | A run that a crash cuts off | runs again, as every job | is lost; the next run comes after the interval |
 | Times missed while no node ran | lead to one run | are not known |
 | Retries, key, cancel, state | everything a job has | none |
-| Under a [store per tenant](/docs/capabilities/tenant-stores) | once in each tenant's store, or once for the application with `[AcrossTenants]` | once per node, in no tenant |
+| Under a [store per tenant](/docs/capabilities/tenant-stores) | once in each tenant's store, or once for the application with `[OwnStore]` | once per node |
 
 An interval alone does not decide it. Both of these run every five minutes:
 
@@ -403,7 +403,7 @@ timer is meant for it.
 
 Under a [store per tenant](/docs/capabilities/tenant-stores) a job lives in its tenant's store, and the question
 becomes whose work it is. A host with one database has no list of tenants, so `ITenantLoop` and `ITenantJobs` are not
-offered there; a job with a schedule runs once, in no tenant.
+offered there; a job with a schedule runs once.
 
 ### Work in every tenant, by the clock
 
@@ -429,7 +429,7 @@ ordinary job of its own.
 
 ```csharp
 [Job("prices.recalculateAll")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
@@ -451,11 +451,11 @@ warns about such a loop in a `[Job]` class (`ELTEN003`).
 ### One result over all tenants
 
 A report over all tenants is one piece of work for the application: a job across tenants that reads each tenant with
-`ITenantLoop` and writes one result into the catalog, which is the session of such a job.
+`ITenantLoop` and writes one result into the application's own store, which is the session of such a job.
 
 ```csharp
 [Job("reports.usage")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 [Schedule(Cron = "0 4 * * *")]
 public sealed class UsageReport(ITenantLoop tenants, ISqlSession catalog, IJobContext job) : IHandler<UsageReport.Command> {

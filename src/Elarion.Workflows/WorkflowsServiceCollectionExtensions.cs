@@ -75,6 +75,7 @@ public static class WorkflowsServiceCollectionExtensions {
         if (services.All(static d => d.ServiceType != typeof(WorkflowsMigrationMarker))) {
             services.AddSingleton<WorkflowsMigrationMarker>();
             services.AddCodeMigration<WorkflowTablesMigration>();
+            services.AddCodeMigration<WorkflowsWithoutTenantMigration>();
         }
 
         return services;

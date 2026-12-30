@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 
 namespace Elarion.Auditing.PostgreSql;
@@ -25,13 +26,17 @@ namespace Elarion.Auditing.PostgreSql;
 /// the scope's database, so the record survives the caller's rollback.
 /// </para>
 /// <para>
-/// Under a store per tenant, a call in no tenant is recorded in the application's own store (<see cref="AuditStores"/>).
+/// Under a store per tenant, a call in no tenant is recorded in the application's own store (<see cref="AuditStores"/>). So is one
+/// in a tenant whose store is refused, and the detail <c>tenant</c> says which.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlAuditTrail(
     AuditStores stores,
     ISqlSessionEnlistment enlistment,
-    AuditScope scope) : IAuditTrail {
+    AuditScope scope,
+    IScopeStore? scopeStore = null) : IAuditTrail {
+    private const string TenantDetail = "tenant";
+
     private bool _promotionEnlisted;
 
     /// <inheritdoc />
@@ -44,7 +49,7 @@ internal sealed class PostgreSqlAuditTrail(
         await enlistment.FlushAsync(cancellationToken).ConfigureAwait(false);
 
         var (session, tables) = stores.Current();
-        await session.ExecuteAsync(tables.Insert(ToRow(buildRecord())), cancellationToken).ConfigureAwait(false);
+        await session.ExecuteAsync(tables.Insert(ToRow(buildRecord(), tables)), cancellationToken).ConfigureAwait(false);
         if (session.CurrentTransaction is null) return AuditRecordDurability.Durable;
 
         // Durable only once the transaction commits; the participant promotes the scope's pending mark then.
@@ -63,17 +68,17 @@ internal sealed class PostgreSqlAuditTrail(
 
         var (detached, tables) = await stores.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using (detached.ConfigureAwait(false))
-            await detached.ExecuteAsync(tables.Insert(ToRow(record)), cancellationToken).ConfigureAwait(false);
+            await detached.ExecuteAsync(tables.Insert(ToRow(record, tables)), cancellationToken).ConfigureAwait(false);
     }
 
-    private static AuditLogRow ToRow(AuditRecord record) {
+    private AuditLogRow ToRow(AuditRecord record, AuditTables tables) {
+        var details = DetailsOf(record, tables);
         return new AuditLogRow {
             Id = record.Id,
             OccurredAtUtc = record.OccurredAt,
             Action = record.Action,
             Module = record.Module,
             UserId = record.UserId,
-            TenantId = record.TenantId,
             ResourceType = record.ResourceType,
             ResourceId = record.ResourceId,
             ParentResourceType = record.ParentResourceType,
@@ -86,12 +91,21 @@ internal sealed class PostgreSqlAuditTrail(
                     record.Changes as AuditChange[] ?? [.. record.Changes],
                     AuditingJsonContext.Default.AuditChangeArray)
                 : null,
-            Details = record.Details.Count > 0
+            Details = details.Count > 0
                 ? JsonSerializer.Serialize(
-                    record.Details as Dictionary<string, string> ?? new Dictionary<string, string>(record.Details),
+                    details as Dictionary<string, string> ?? new Dictionary<string, string>(details),
                     AuditingJsonContext.Default.DictionaryStringString)
                 : null
         };
+    }
+
+    // In a tenant's store the store says whose record it is. In the application's own nothing else would.
+    private IReadOnlyDictionary<string, string> DetailsOf(AuditRecord record, AuditTables tables) {
+        if (!ReferenceEquals(tables, AuditTables.Own) || scopeStore?.Current.Key is not { } tenant
+            || record.Details.ContainsKey(TenantDetail))
+            return record.Details;
+
+        return new Dictionary<string, string>(record.Details, StringComparer.Ordinal) { [TenantDetail] = tenant };
     }
 }
 

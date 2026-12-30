@@ -36,7 +36,7 @@ all three meet in ASP.NET Core's `KeyManagementOptions`.
 
 ## Table
 
-Stream `Elarion.DataProtection`, `MigrationStore.Catalog`, history table `elarion_data_protection_schema_history`:
+Stream `Elarion.DataProtection`, `MigrationStore.Own`, history table `elarion_data_protection_schema_history`:
 
 ```sql
 CREATE TABLE elarion_key_ring (
@@ -70,7 +70,7 @@ CREATE TABLE elarion_key_ring (
 
 `GetAllElements`:
 
-1. Read all rows on a new scope's `ISqlCatalogDatabase.OpenSessionAsync`, inside `OwnFlow`, on the thread pool; block on
+1. Read all rows on a new scope's `ISqlOwnStoreDatabase.OpenSessionAsync`, inside `OwnFlow`, on the thread pool; block on
    the task. A missing table becomes an exception that names the migration step.
 2. Group by name. Open every copy under a master key the host holds. If a group has none, or one of them does not open, throw
    `KeyRingException` with the names and ids: a damaged copy shows while the other one is still there. Check the application

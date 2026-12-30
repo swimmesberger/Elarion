@@ -1,5 +1,5 @@
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
 using Elarion.Auditing.PostgreSql.Migrations.Catalog;
@@ -60,6 +60,7 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<AuditLogTableMigration>();
         services.AddCodeMigration<AuditLogTenantMigration>();
         services.AddCodeMigration<AuditLogTenantIndexMigration>();
+        services.AddCodeMigration<AuditLogWithoutTenantMigration>();
         return services.AddOwnStore();
     }
 
@@ -121,6 +122,7 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
         services.TryAddSingleton<AuditOwnStoreTables>();
         StoreDatabase.AddStream(services, AuditCatalogMigrations.Stream);
         services.AddCodeMigration<AuditCatalogLogTableMigration>();
+        services.AddCodeMigration<AuditCatalogLogWithoutTenantMigration>();
         if (services.Any(static d => ReferenceEquals(d.ImplementationInstance, AuditSealMigrations.Stream))) {
             StoreDatabase.AddStream(services, AuditSealCatalogMigrations.Stream);
             services.AddCodeMigration<AuditSealCatalogTableMigration>();

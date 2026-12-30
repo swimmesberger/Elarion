@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Webhooks;
-using Elarion.AmbientTenant;
 using Elarion.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -112,8 +111,6 @@ internal static class ResendReceiver {
         };
         var records = services.GetRequiredService<MailRecords>();
         foreach (var mail in call.Mails) {
-            // One secret can stand for the account of all tenants, and what is published belongs to the tenant of the mail.
-            using var tenant = TenantLabel.Enter(services, mail.TenantId);
             await records.ApplyReceiptAsync(mail.Id, receipt, ct).ConfigureAwait(false);
             if (receipt.Complained) await records.NoteComplaintAsync(mail.Id, true, ct).ConfigureAwait(false);
             if (isFinal) await records.EndFollowAsync(mail.Id, null, ct).ConfigureAwait(false);

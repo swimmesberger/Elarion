@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Devices.PostgreSql.Migrations;
 
@@ -13,8 +14,6 @@ internal static class DeviceMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Devices",
         HistoryTableName = "elarion_devices_schema_history",
-        // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
-        Store = MigrationStore.Catalog,
         Scopes = [
             new MigrationStreamScope(typeof(DeviceMigrations).Assembly,
                 typeof(DeviceMigrations).Namespace)
@@ -223,5 +222,30 @@ internal sealed class DeviceLinkNumberMigration : ICodeMigration {
         StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
         return context.ExecuteSqlAsync(
             "ALTER TABLE elarion_device_status ADD COLUMN link bigint NOT NULL DEFAULT 0;", cancellationToken);
+    }
+}
+
+/// <summary>Version 6 of the device stream: a device is in the store of its tenant, so no row names one (ADR-0327).</summary>
+internal sealed class DevicesWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "6";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a device";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device store");
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_devices", cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            """
+            DROP INDEX "UX_elarion_devices_hardware_id";
+            DROP INDEX "IX_elarion_devices_tenant_id_device_id";
+            ALTER TABLE elarion_devices DROP COLUMN tenant_id;
+            CREATE UNIQUE INDEX "UX_elarion_devices_hardware_id"
+                ON elarion_devices (hardware_id) WHERE hardware_id IS NOT NULL AND state <> 3;
+            """,
+            cancellationToken);
     }
 }

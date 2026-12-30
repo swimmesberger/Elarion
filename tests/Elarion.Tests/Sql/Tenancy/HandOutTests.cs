@@ -6,6 +6,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Jobs;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
@@ -383,7 +384,7 @@ public abstract class HandOutTests : IAsyncDisposable {
                 .EnqueueInEachAsync(new NoTransactionJob(Tag()), cancellationToken: Ct);
 
             (await handOut.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-                .Contain("runs only in a job across tenants").And.Contain("[AcrossTenants]").And.Contain("runs no job");
+                .Contain("runs only in a job across tenants").And.Contain("[OwnStore]").And.Contain("runs no job");
         }
 
         (await TenantCountAsync(host, "t0", Inner)).Should().Be(0);
@@ -409,7 +410,7 @@ public abstract class HandOutTests : IAsyncDisposable {
         await DrainTenantAsync(host, "t0");
 
         refusals.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>().Which.Message.Should()
-            .Contain($"the job '{Inner}'").And.Contain("[AcrossTenants]");
+            .Contain($"the job '{Inner}'").And.Contain("[OwnStore]");
         (await TenantCountAsync(host, "t1", "test.plain")).Should().Be(0);
     }
 
@@ -500,22 +501,6 @@ public abstract class HandOutTests : IAsyncDisposable {
         counted[0].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = 3, ["t1"] = 3 });
         var repeated = IsPostgreSql ? 1 : 2;
         counted[1].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = repeated, ["t1"] = repeated });
-    }
-
-    [Fact]
-    public async Task Spec0070_FR013_AnInstancePerTenant_OffersTheHandOut_AsItOffersTheLoop() {
-        SkipUnlessAvailable();
-        var catalog = await CatalogAsync();
-        var host = TenantHost.Create(services => {
-            AddStores(services, catalog, static options => options.Tenant = "t0");
-            services.AddLogging();
-            JobStoreRegistration.Add(services, StoreHost.Sql, Script);
-        });
-        _hosts.Add(host);
-
-        await using var scope = host.Services.CreateAsyncScope();
-        scope.ServiceProvider.GetService<ITenantLoop>().Should().NotBeNull();
-        scope.ServiceProvider.GetService<ITenantJobs>().Should().NotBeNull();
     }
 
     public async ValueTask DisposeAsync() {
@@ -683,7 +668,7 @@ public sealed class PostgreSqlHandOutTests(PostgreSqlMigrationsFixture fixture)
 
     protected override void AddStores(IServiceCollection services, string catalog,
         Action<TenantStoreOptions>? configure = null) {
-        services.AddElarionPostgreSqlTenantStores(catalog, configure);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog), configure);
     }
 }
 
@@ -703,7 +688,7 @@ public sealed class SqliteHandOutTests(SqliteMigrationsFixture fixture)
 
     protected override void AddStores(IServiceCollection services, string catalog,
         Action<TenantStoreOptions>? configure = null) {
-        services.AddElarionSqliteTenantStores(catalog, _directory, configure);
+        services.AddElarionTenantStores(SqliteTenantStores.In(catalog, _directory), configure);
     }
 }
 
@@ -714,10 +699,7 @@ public sealed class SqliteHandOutTests(SqliteMigrationsFixture fixture)
 public abstract class HandOutOneDatabaseTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     [Fact]
     public async Task Spec0070_FR013_AHostWithOneDatabase_OffersNoHandOut() {
-        var host = await HostAsync(configure: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
+        var host = await HostAsync(configure: static _ => { });
 
         await using var scope = host.CreateScope();
         scope.Services.GetService<ITenantJobs>().Should().BeNull();

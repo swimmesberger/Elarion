@@ -11,6 +11,11 @@
           "kind": "code",
           "version": "1",
           "name": "ClientCommandTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "ClientCommandsWithoutTenantMigration"
         }
       ]
     },
@@ -53,6 +58,11 @@
           "kind": "code",
           "version": "5",
           "name": "DeviceLinkNumberMigration"
+        },
+        {
+          "kind": "code",
+          "version": "6",
+          "name": "DevicesWithoutTenantMigration"
         }
       ]
     },
@@ -97,6 +107,11 @@
           "kind": "code",
           "version": "1",
           "name": "JournalTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "JournalWithoutTenantMigration"
         }
       ]
     },
@@ -123,6 +138,11 @@
           "kind": "code",
           "version": "4",
           "name": "QueueKeysMigration"
+        },
+        {
+          "kind": "code",
+          "version": "5",
+          "name": "QueueWithoutTenantMigration"
         }
       ]
     },
@@ -296,11 +316,6 @@
           "name": "principal_id",
           "type": "text",
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
         },
         {
           "name": "label",
@@ -943,11 +958,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "kind",
           "type": "varchar",
           "nullable": false
@@ -1215,11 +1225,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "trace_parent",
           "type": "varchar",
           "nullable": true
@@ -1285,11 +1290,6 @@
           "name": "body",
           "type": "text",
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
         },
         {
           "name": "trace_parent",
@@ -1696,11 +1696,6 @@
         {
           "name": "role",
           "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
           "nullable": true
         },
         {

@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions.Coordination;
@@ -295,7 +296,7 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     // A node on a store per tenant: the catalog's database, the test jobs and their script.
     private TenantHost TenantNode(string catalog, Action<IServiceCollection> configure) {
         return TenantHost.Create(services => {
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddSeveralNodes();
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, Script);

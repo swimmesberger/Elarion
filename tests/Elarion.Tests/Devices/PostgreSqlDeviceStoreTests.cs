@@ -6,6 +6,7 @@ using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
@@ -322,7 +323,7 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
 
         (await ColumnsAsync("elarion_devices")).Should().Be(
             "created_at,credential_generation,device_id,hardware_id,kind,kind_assigned,name,next_token_hash,paired_at,"
-            + "refused_at,refused_for,state,tenant_id,token_hash");
+            + "refused_at,refused_for,state,token_hash");
         (await ColumnsAsync("elarion_device_keys")).Should().Be("created_on_utc,device_id,key,protected_key");
         (await ColumnsAsync("elarion_device_pairing_codes")).Should().Be(
             "adopt,code_hash,created_on_utc,device_id,expires_on_utc,paired_device_id,repeat_until,used_token_hash");
@@ -338,7 +339,7 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
             + "WHERE tablename LIKE 'elarion_device%' AND tablename NOT LIKE '%_schema_history'")).Should().Be(
             "IX_elarion_device_history_at,IX_elarion_device_history_device_id_id,"
             + "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
-            + "IX_elarion_device_pairing_codes_paired_device_id,IX_elarion_devices_tenant_id_device_id,"
+            + "IX_elarion_device_pairing_codes_paired_device_id,"
             + "PK_elarion_device_configurations,PK_elarion_device_history,PK_elarion_device_keys,PK_elarion_device_pairing_codes,PK_elarion_device_status,"
             + "PK_elarion_devices,UX_elarion_device_history_entry_key,UX_elarion_devices_hardware_id");
 
@@ -360,9 +361,9 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
             return inner.FindManyAsync(deviceIds, cancellationToken);
         }
 
-        public ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, string? tenant, int limit,
+        public ValueTask<IReadOnlyList<DeviceEntry>> ListAsync(DeviceQuery query, int limit,
             CancellationToken cancellationToken) {
-            return inner.ListAsync(query, tenant, limit, cancellationToken);
+            return inner.ListAsync(query, limit, cancellationToken);
         }
 
         public ValueTask<(string Json, DateTimeOffset At)?> FindStatusAsync(string deviceId,
@@ -404,8 +405,8 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
         public ValueTask<IReadOnlyDictionary<string, DeviceEntry>> LockAsync(IReadOnlyCollection<string> deviceIds,
             CancellationToken cancellationToken) => Next().LockAsync(deviceIds, cancellationToken);
 
-        public ValueTask<DeviceEntry?> LockHardwareAsync(string? tenant, string hardwareId,
-            CancellationToken cancellationToken) => Next().LockHardwareAsync(tenant, hardwareId, cancellationToken);
+        public ValueTask<DeviceEntry?> LockHardwareAsync(string hardwareId,
+            CancellationToken cancellationToken) => Next().LockHardwareAsync(hardwareId, cancellationToken);
 
         public ValueTask<bool> InsertAsync(DeviceEntry device, CancellationToken cancellationToken) =>
             Next().InsertAsync(device, cancellationToken);
@@ -462,46 +463,6 @@ public sealed class PostgreSqlDeviceStoreTests(PostgreSqlDevicesFixture fixture)
     }
 }
 
-/// <summary>FR-039: the devices of a host with a store per tenant are in the catalog, and each call commits by itself.</summary>
-[Trait("Category", "Integration")]
-public sealed class TenantStoreDeviceTests(PostgreSqlMigrationsFixture fixture)
-    : IClassFixture<PostgreSqlMigrationsFixture> {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task APairingWhoseHandlerFails_IsRepeatedByTheDevice() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var catalog = await fixture.CreateDatabaseAsync(Ct);
-        await using var host = TenantHost.Create(services => {
-            services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
-            services.AddSeveralNodes();
-            services.AddSingleton<TimeProvider>(DeviceClock.Create());
-            services.AddElarionPostgreSqlDevices();
-        });
-        await host.MigrateAsync(Ct);
-        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
-        await using var acme = new DeviceCaller(host.Services, "acme");
-        var device = await acme.CreateAsync();
-        var code = await acme.IssueAsync(device.Id);
-        var request = new DevicePairingRequest { Code = code.Code, Token = DeviceToken.Create() };
-
-        await using (var handler = new DeviceCaller(host.Services, "acme")) {
-            await using var unitOfWork = await handler.Services.GetRequiredService<IUnitOfWork>()
-                .BeginAsync(UnitOfWorkOptions.Default, Ct);
-            (await handler.Devices.PairAsync(request, Ct)).IsSuccess.Should().BeTrue();
-            await unitOfWork.RollbackAsync(Ct);
-        }
-
-        (await acme.Devices.FindAsync(device.Id, Ct))!.State.Should().Be(DeviceState.Active);
-        (await acme.SignsInAsync(device.Id, request.Token)).Should().BeTrue();
-        await using var nobody = new DeviceCaller(host.Services);
-        (await nobody.Devices.PairAsync(request, Ct)).Value.Device.TenantId.Should().Be("acme");
-        await using var session = await host.Services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct);
-        (await session.QueryValueAsync<long>($"SELECT count(*) FROM elarion_devices", Ct)).Should().Be(1);
-    }
-}
-
 /// <summary>The devices on the shared store fixture, their tables created by their migration stream.</summary>
 public sealed class PostgreSqlDevicesFixture : PostgreSqlStoreFixture {
     // One key ring for every host of the fixture, as the nodes of one deployment share it.
@@ -509,8 +470,6 @@ public sealed class PostgreSqlDevicesFixture : PostgreSqlStoreFixture {
 
     protected override void AddStore(IServiceCollection services) {
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlDevices(static options => options.AllowDeviceKeys = true);
         services.AddSingleton(_protector);
         DeviceKindsUnderTest.Add(services);

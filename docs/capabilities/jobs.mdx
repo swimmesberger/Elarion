@@ -46,7 +46,7 @@ priorities and pauses are therefore the queues' own.
 The job store's tables, `elarion_jobs` and those beside it, are a migration stream of their own (`Elarion.Jobs`), which
 the host's [migration plan](/docs/capabilities/migrations) applies. Jobs work with and without Entity Framework Core,
 and under a [store per tenant](/docs/capabilities/tenant-stores), where every tenant's store has the tables and the
-tenant catalog has a set of its own for [jobs across tenants](#jobs-across-tenants).
+application's own store has a set of its own for [jobs across tenants](#jobs-across-tenants).
 
 A host that composes a job without `Elarion.Jobs`, or without a SQL database, refuses to start and names the job.
 
@@ -226,12 +226,12 @@ public sealed class Capture(IJobContext job, IPaymentProvider provider) : IHandl
 
 ## Jobs across tenants
 
-A job belongs to the [tenant](/docs/capabilities/multi-tenancy) it was enqueued in and runs inside it. Work of the
-whole application, such as a report over all tenants, says so with `[AcrossTenants]`:
+An application without tenants does not need this. Where one instance [serves several](/docs/capabilities/multi-tenancy), a
+job is in the store of the tenant it was enqueued in and runs there. Work of the whole application, such as a report over all tenants, says so with `[OwnStore]`:
 
 ```csharp
 [Job("reports.usage")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 [Schedule(Cron = "0 3 * * *")]
 public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command> { … }
@@ -240,40 +240,35 @@ public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command>
 - **It runs once and in no tenant**, whatever tenant enqueued it. A scheduled one runs once per occurrence for the
   whole application.
 - **It has no transaction.** The handler declares `[NoTransaction]`, so the job runs
-  [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
+  [at least once](#how-a-job-runs). `[OwnStore]` on a handler without `[Job]`, or on one that runs in a
   transaction, is the build error `ELTEN002`.
 
-On a host with one database the job is stored without a tenant, in the same tables. Enqueued in a unit of work, it commits
-with it, as every job does. Enqueued by a tenant's request outside one, it commits on its own, and what an EF Core context has not
-saved stays unsaved.
+On a host with one database such a job is a job like any other.
 
 Under a [store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
 
 | | A job | A job across tenants |
 | --- | --- | --- |
-| Kept in | the store of the tenant that enqueued it | the tenant catalog |
+| Kept in | the store of the tenant that enqueued it | the application's own store |
 | Its schedule runs | once in each tenant's store | once |
 | A suspended tenant | stops that tenant's jobs | changes nothing |
-| The handler's SQL session | the tenant's store | the tenant catalog |
+| The handler's SQL session | the tenant's store | the application's own store |
 
-- **A tenant's data.** The session of such a job stays on the catalog, also when the code enters a tenant with
+- **A tenant's data.** The session of such a job stays on the application's own store, also when the code enters a tenant with
   `ITenantContext.Scope`. It reaches a tenant's data through
   [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants), which works inside it.
-- **Enqueueing.** The catalog is another database than a tenant's store, so the job cannot commit with a tenant's
+- **Enqueueing.** The application's own store is another database than a tenant's, so the job cannot commit with a tenant's
   unit of work. An enqueue inside one throws and names the job; enqueue it from a `[NoTransaction]` handler or after
   the commit. Outside a unit of work the enqueue commits by itself.
 - **Reading and control follow the caller.** `IJobs` and `ISchedules` answer, in a tenant, for that tenant's jobs and
-  schedules, and in no tenant for the jobs across tenants. A tenant's request that reads or cancels a job across
+  schedules, and in the application's own store for the jobs across tenants. In neither they throw. A tenant's request that reads or cancels a job across
   tenants by its id finds nothing.
 - **Keys and limits.** A [key](#one-job-per-key) excludes only jobs kept in the same store. The limits of a node count
   the runs of every store.
 
-The catalog's tables are the migration stream `Elarion.Jobs.Catalog`, which the migration plan applies with the
+The tables in the application's own store are the migration stream `Elarion.Jobs.Catalog`, which the migration plan applies with the
 others. A host that calls `AddElarionJobs` itself calls it after the tenant stores are registered; otherwise the
 worker refuses to start, and an enqueue of a job across tenants throws, both naming the order.
-
-On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) every scope is inside the one
-tenant, so a job across tenants runs once per instance, inside that tenant.
 
 ### Handing work out to every tenant
 
@@ -283,7 +278,7 @@ retries:
 
 ```csharp
 [Job("prices.recalculateAll")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
@@ -440,8 +435,7 @@ JobInfo? waiting = await jobs.FindWaitingAsync<CancelUnpaidOrder.Command>(orderI
   its id. Inside a unit of work the cancel takes effect when it commits, and a rollback leaves the job waiting.
 - **`FindWaitingAsync`** takes no lock and does not wait. Beside a command that is moving the deadline and has not
   committed, it answers the time before.
-- **Tenants:** both see only the waiting job an enqueue in the same place would meet: in a tenant that tenant's, and in
-  no tenant or in the system scope the job of no tenant.
+- **Tenants:** both see only the waiting job an enqueue in the same store would meet.
 - **After a rename** a job that was stored under a former name is found by its key.
 
 The build rejects both calls for a job with `WhenWaiting.Add`, for a job without a `[JobKey]` on a member, and for a
@@ -662,7 +656,7 @@ start it, the job would otherwise wait until another node looks by itself, after
   run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
   not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
 - **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. Each node listens on one
-  connection, which all features share, also under a store per tenant, where the hint goes through the catalog and names the tenant's store.
+  connection, which all features share, also under a store per tenant, where the hint goes through the application's own store and names the tenant's store.
 - **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
   was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
 - **Turning it off:** set `Elarion:Queues:WakeOtherNodes` to `false`. Jobs are then found by polling only.
@@ -756,9 +750,8 @@ in a loop. The delays are added up, not the time the job then waits for a free p
 - It also applies when the same answer ends the job because its `MaxPostponed` is used up: the service is still busy.
 
 <Callout type="warn">
-  A hold is the store's. Where the tenants share one store, a job of one tenant holds the queue for the jobs of every
-  tenant. Leave `holdQueue` out when the service refused one tenant's account and not the application. Under a
-  [store per tenant](/docs/capabilities/tenant-stores) a hold reaches that tenant's store only.
+  A hold is the store's, for every job in the queue. Leave `holdQueue` out when the service refused one customer's account and not
+  the application. Under a [store per tenant](/docs/capabilities/tenant-stores) a hold reaches that tenant's store only.
 </Callout>
 
 A [workflow](/docs/capabilities/workflows) step that runs as a job is postponed like any job. A workflow method that
@@ -905,10 +898,9 @@ JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
 
 Cancelling and retrying inside a unit of work take effect when it commits.
 
-**Tenants.** A job belongs to the tenant it was enqueued in. Called in a tenant, the three calls find only that
-tenant's jobs: a job of another tenant, or of none, answers as an id that does not exist (`null`, `NotFound`), also
-when all tenants share one database. Called in no tenant or in the system scope, they find every job of the store;
-under a store per tenant that store is the tenant catalog, which keeps the [jobs across tenants](#jobs-across-tenants).
+**Tenants.** The three calls find the jobs of the store they are called in. Under a store per tenant a job of another tenant answers
+as an id that does not exist (`null`, `NotFound`), and the [jobs across tenants](#jobs-across-tenants) are found in the application's own
+store.
 
 Ended jobs are deleted after a retention period: seven days for succeeded, cancelled and superseded jobs, ninety days
 for failed and interrupted ones.

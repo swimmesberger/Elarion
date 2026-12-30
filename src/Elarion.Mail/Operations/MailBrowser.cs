@@ -1,10 +1,10 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
+using Elarion.StoreDoors;
 using Elarion.Paging;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Mail.Operations;
 
 /// <summary>
-/// What the module's operations read, limited to the caller's tenant when it is in one (FR-049). Newest first is by id: it is minted when
+/// What the module's operations read, in the store the call is in (FR-049). Newest first is by id: it is minted when
 /// the mail is enqueued, and the primary key serves a list without a filter.
 /// </summary>
 [UsesCapability(ElarionCapability.Mail)]
@@ -22,13 +22,10 @@ internal sealed class MailBrowser(ISqlSession session, MailRecords records, IQue
         .Build();
 
     /// <summary>
-    /// Why the caller reaches no mail (FR-049): under a store per tenant the application's own store has none, so a call in no tenant
-    /// has nothing to read, and elsewhere a caller in no tenant needs the permission for the mails of all.
+    /// Why the caller reaches no mail (FR-049): where the host keeps several stores, the call is in none that has any.
     /// </summary>
-    public AppError? TenantMissing() {
-        return TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null
-            ? AppError.Forbidden("The mails are in the stores of the tenants. Call this in a tenant.", MailOperationErrors.TenantRequired)
-            : NoTenantCaller.Refuse(services, MailModule.AllTenants, "see or change the mails of all tenants", MailOperationErrors.TenantRequired);
+    public AppError? StoreMissing() {
+        return StoreDoor.RefuseOwnStoreToo(services, "mails", MailOperationErrors.StoreRequired);
     }
 
     public async Task<MailPage> ListAsync(ListMails query, CancellationToken ct) {
@@ -42,8 +39,7 @@ internal sealed class MailBrowser(ISqlSession session, MailRecords records, IQue
     }
 
     public async Task<MailDetails?> FindAsync(Guid id, CancellationToken ct) {
-        var label = TenantLabel.Matches(TenantLabel.Read(services));
-        if (await session.QueryFirstOrDefaultAsync<MailListRow>($"{MailListRow.Select} WHERE id = {id}{label}", ct).ConfigureAwait(false) is not { } listed
+        if (await session.QueryFirstOrDefaultAsync<MailListRow>($"{MailListRow.Select} WHERE id = {id}", ct).ConfigureAwait(false) is not { } listed
             || await records.ReadAsync(id, ct).ConfigureAwait(false) is not { } mail) return null;
 
         // Without the files themselves, which are megabytes.
@@ -70,7 +66,7 @@ internal sealed class MailBrowser(ISqlSession session, MailRecords records, IQue
     }
 
     private SqlStatement Matching(MailFilter? filter) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}");
+        var where = new SqlStatement($"1 = 1");
         if (filter?.State is { } state) where += new SqlStatement($" AND state = {state}");
         if (filter?.Recipient is { Length: > 0 } recipient) where += new SqlStatement($" AND lower(recipient) = lower({recipient.Trim()})");
         if (filter?.CreatedFrom is { } from) where += new SqlStatement($" AND created_at >= {from.ToUniversalTime()}");

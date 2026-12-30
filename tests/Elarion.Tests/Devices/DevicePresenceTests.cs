@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
@@ -31,7 +32,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
     [Fact]
     public async Task EachChange_IsMarkedPublishedAndNotedOnce_WhateverTheNumberOfNodes() {
         await using var host = await CreateHostAsync();
-        await using var caller = new DeviceCaller(host.Services, "acme");
+        await using var caller = new DeviceCaller(host.Services);
         var pairing = await PairAsync(caller);
         var limit = new DeviceSilenceLimit(DeviceKindsUnderTest.Limited, Limit);
         caller.Time.Advance(Limit + TimeSpan.FromSeconds(1));
@@ -46,11 +47,11 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
 
         var events = host.Services.GetRequiredService<PublishedEvents>().All;
         events.Should().HaveCount(2);
-        events[0].Should().Be(("acme", new DeviceWentOffline {
+        events[0].Should().Be((null, new DeviceWentOffline {
             DeviceId = pairing.Device.Id, Kind = DeviceKindsUnderTest.Limited, Name = pairing.Device.Name,
             LastSeenAt = pairing.Device.LastSeenAt!.Value
         }));
-        events[1].Should().Be(("acme", new DeviceCameBack {
+        events[1].Should().Be((null, new DeviceCameBack {
             DeviceId = pairing.Device.Id, Kind = DeviceKindsUnderTest.Limited, Name = pairing.Device.Name,
             LastSeenAt = caller.Now, OfflineSince = offlineSince
         }));
@@ -61,8 +62,8 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
     [Fact]
     public async Task AnEventThatCannotBePublished_LeavesTheDeviceUnmarked() {
         await using var host = await CreateHostAsync();
-        await using var caller = new DeviceCaller(host.Services, "acme");
-        await using var neighbour = new DeviceCaller(host.Services, "other");
+        await using var caller = new DeviceCaller(host.Services);
+        await using var neighbour = new DeviceCaller(host.Services);
         var pairing = await PairAsync(caller);
         host.Services.GetRequiredService<PublishedEvents>().Failing = true;
         var node = PresenceNode.Of(host.Services, caller.Time);
@@ -379,7 +380,7 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
     [Fact]
     public async Task TheOnlyNode_MarksADevice_ByWhatItHeard_AndTellsTheLastContact() {
         await using var host = await CreateOnlyNodeAsync();
-        await using var caller = new DeviceCaller(host.Services, "acme");
+        await using var caller = new DeviceCaller(host.Services);
         var device = await PairAsync(caller);
         var node = PresenceNode.Of(host.Services, caller.Time);
         for (var minute = 0; minute < 14; minute++) {
@@ -568,19 +569,19 @@ public sealed class DevicePresenceTests(PostgreSqlDevicesFixture fixture) : ICla
     }
 }
 
-/// <summary>FR-041: under a store per tenant the mark is in the catalog and the event in the tenant's store.</summary>
+/// <summary>ADR-0327: the mark and its event are one transaction in the store of the device.</summary>
 [Trait("Category", "Integration")]
 public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture fixture)
     : IClassFixture<PostgreSqlMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task AnActiveTenantGetsTheEvents_AndAnyDeviceItsMark() {
+    public async Task AnActiveTenantGetsTheMarkAndTheEvent() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
@@ -597,10 +598,9 @@ public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture f
         await host.Stores.SuspendAsync("gone", cancellationToken: Ct);
         var node = PresenceNode.Of(host.Services, acme.Time);
 
-        // The first attempt publishes and then fails to mark, as a crash between the two would.
         await node.RunAsync(TimeSpan.FromMinutes(5));
         events.All.Should().ContainSingle().Which.Tenant.Should().Be("acme");
-        (await StatesAsync()).Should().Be(2, "both are marked");
+        (await StatesAsync()).Should().Be(1);
 
         (await acme.SignsInAsync(ofAcme.Device.Id, ofAcme.Token!)).Should().BeTrue();
         host.Services.GetRequiredService<DeviceContacts>().Heard(ofGone.Device.Id);
@@ -610,7 +610,7 @@ public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture f
         (await StatesAsync()).Should().Be(0);
 
         async Task<long> StatesAsync() {
-            await using var session = await host.Services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct);
+            await using var session = await acme.Services.GetRequiredService<ISqlDatabase>().OpenSessionAsync(Ct);
             return await session.QueryValueAsync<long>(
                 $"SELECT count(*) FROM elarion_device_status WHERE offline_since IS NOT NULL", Ct);
         }
@@ -630,13 +630,14 @@ internal sealed class PublishedEvents {
         services.AddScoped<IIntegrationEventBus, Bus>();
     }
 
-    private sealed class Bus(PublishedEvents published, ITenantContext tenant, ISqlSession session) : IIntegrationEventBus {
+    private sealed class Bus(PublishedEvents published, IServiceProvider services, ISqlSession session) : IIntegrationEventBus {
         public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
             where TEvent : IIntegrationEvent {
             session.CurrentTransaction.Should().NotBeNull("an event is published in a unit of work");
             if (published.Failing) throw new InvalidOperationException("The bus is not there.");
-            // As the buses do: an event of the system scope belongs to no tenant.
-            published._events.Enqueue((tenant.IsSystemScope ? null : tenant.TenantId, @event));
+            // As the buses do: an event of the application's own store belongs to no tenant.
+            var tenant = services.GetService<ITenantContext>() is { IsOwnStore: false } context ? context.TenantId : null;
+            published._events.Enqueue((tenant, @event));
             return ValueTask.CompletedTask;
         }
     }

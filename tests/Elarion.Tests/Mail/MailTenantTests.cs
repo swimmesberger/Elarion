@@ -5,6 +5,7 @@ using Elarion.Mail;
 using Elarion.Mail.Operations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
@@ -17,86 +18,11 @@ using Xunit;
 
 namespace Elarion.Tests.Mail;
 
-/// <summary>One instance that serves several tenants, each with a mail account of its own (spec 0158, FR-036 to FR-039, FR-056).</summary>
-public sealed class MailTenantRowsTests(MailSqliteFixture sqlite) : IClassFixture<MailSqliteFixture> {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task Spec0158_FR036_FR039_FR056_WithRowsPerTenant_EachHasItsAccount_AndOneThatIsAwayDelaysNoOther() {
-        await using var test = await StartAsync();
-        test.Service.During = request => request.Text("from") == "acme@example.com"
-            ? throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused")
-            : Task.CompletedTask;
-        for (var number = 0; number < 5; number++) await SendAsync(test, "acme", $"{number}");
-        var globex = await SendAsync(test, "globex", "9", "invoice/9");
-        // The same once-key is another mail for another tenant, and for none.
-        var acme = await SendAsync(test, "acme", "9", "invoice/9");
-        Assert.NotEqual(globex, acme);
-        await test.RunAsync();
-
-        Assert.Equal(["acme@example.com", "globex@example.com"], test.Service.Sends.Select(static send => send.Text("from")).Order());
-        Assert.Equal("Invoice 9", Assert.Single(test.Service.Taken).Value.Text("subject"));
-        // Each tenant sees its own mails; the application itself sees all.
-        Assert.Equal([globex], await FindAsync(test, "globex", globex, acme));
-        Assert.Equal([acme], await FindAsync(test, "acme", globex, acme));
-        Assert.Equal(2, (await FindAsync(test, null, globex, acme)).Count);
-        Assert.False(await test.InScopeAsync(services => {
-            services.GetRequiredService<ITenantContext>().Scope("globex");
-            return services.GetRequiredService<IMailer>().CancelAsync(acme, Ct).AsTask();
-        }));
-    }
-
-    [Fact]
-    public async Task Spec0158_FR037_ATenantWithoutAnAccount_CannotEnqueue() {
-        await using var test = await StartAsync();
-        await test.InScopeAsync(async services => {
-            services.GetRequiredService<ITenantContext>().Scope("initech");
-            Assert.Equal(MailErrorCodes.NoAccount, (await services.GetRequiredService<IMailer>().EnqueueAsync(MailTestHost.Invoice(), ct: Ct)).Error.Code);
-            return true;
-        });
-    }
-
-    private async Task<MailTestHost> StartAsync() {
-        var plan = MailTestHost.Plan(new MailTestSetup { Services = MailTenantAccounts.Add });
-        var host = await sqlite.CreateHostAsync(StoreHost.Sql, plan.Configure);
-        return new MailTestHost(StoreHostView.Of(host), host, plan.Clock, plan.Service, plan.Log);
-    }
-
-    private static Task<Guid> SendAsync(MailTestHost test, string tenant, string number, string? onceKey = null) {
-        return test.InScopeAsync(async services => {
-            services.GetRequiredService<ITenantContext>().Scope(tenant);
-            return (await services.GetRequiredService<IMailer>().EnqueueAsync(MailTestHost.Invoice(number), new MailSendOptions { OnceKey = onceKey }, Ct)).Value.Id;
-        });
-    }
-
-    private static Task<IReadOnlyList<Guid>> FindAsync(MailTestHost test, string? tenant, params Guid[] ids) {
-        return test.InScopeAsync<IReadOnlyList<Guid>>(async services => {
-            if (tenant is not null) services.GetRequiredService<ITenantContext>().Scope(tenant);
-            return [.. (await services.GetRequiredService<IMailer>().FindAsync(ids, Ct)).Select(static mail => mail.Id)];
-        });
-    }
-}
-
-/// <summary>The account of the scope's tenant.</summary>
-internal sealed class MailTenantAccounts(ITenantContext tenant) : IMailAccounts {
-    public static void Add(IServiceCollection services) {
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
-        services.AddScoped<IMailAccounts, MailTenantAccounts>();
-    }
-
-    public ValueTask<MailAccount?> GetAsync(CancellationToken ct = default) {
-        return new ValueTask<MailAccount?>(tenant.TenantId is not ("acme" or "globex")
-            ? null
-            : new MailAccount { Service = MailService.Resend, Name = tenant.TenantId, ApiKey = MailServiceStandIn.ApiKey, From = $"{tenant.TenantId}@example.com" });
-    }
-}
-
 public sealed class SqliteMailTenantStoreTests : MailTenantStoreScenarios {
     protected override TestDatabaseServer Server => SqliteTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -105,7 +31,7 @@ public sealed class PostgreSqlMailTenantStoreTests : MailTenantStoreScenarios {
     protected override TestDatabaseServer Server => PostgreSqlTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 
@@ -142,17 +68,17 @@ public abstract class MailTenantStoreScenarios {
         await using var own = host.Services.CreateAsyncScope();
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(
             () => own.ServiceProvider.GetRequiredService<IMailer>().EnqueueAsync(MailTestHost.Invoice(), ct: Ct).AsTask());
-        Assert.Contains("Enter the tenant first", refused.Message);
+        Assert.Contains("A mail is in one of the host's stores", refused.Message);
     }
 
     [Fact]
-    public async Task Spec0158_FR049_EveryOperationInNoTenant_IsRefused_AlsoWithThePermissionForAllTenants() {
+    public async Task Spec0158_FR049_EveryOperationInNoTenant_IsRefused_AlsoForWhoHoldsEveryPermission() {
         await using var host = new TenantMailHost(this);
         await host.InitializeAsync();
         Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         await using var own = host.Services.CreateAsyncScope();
-        Assert.Equal(OperationsInNoTenant.Of(typeof(MailModule)),
-            await OperationsInNoTenant.RefusedAsync(own.ServiceProvider, typeof(MailModule), MailOperationErrors.TenantRequired, Ct));
+        Assert.Equal(OperationsInNoStore.Of(typeof(MailModule)),
+            await OperationsInNoStore.RefusedAsync(own.ServiceProvider, typeof(MailModule), MailOperationErrors.StoreRequired, Ct));
     }
 
     private sealed class TenantMailHost(MailTenantStoreScenarios scenarios) : TenantStoreTestFixture(scenarios.Server, "acme", "globex") {

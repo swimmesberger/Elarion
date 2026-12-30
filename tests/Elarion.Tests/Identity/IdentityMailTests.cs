@@ -3,7 +3,8 @@ using System.Text;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Mail;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
+using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -32,17 +33,19 @@ public sealed class IdentityMailTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Spec0158_FR055_TheMailsOfIdentitysEndpoints_AreConfidentialMailsOfTheMailer_InTheTenantOfTheRequest() {
+    public async Task Spec0158_FR055_TheMailsOfIdentitysEndpoints_AreConfidentialMailsOfTheMailer_InTheStoreOfTheRequest() {
         await using var app = await StartAsync(services => {
-            services.AddScoped<IMailer>(provider => new Recorder(_mails, provider.GetRequiredService<ITenantContext>()));
-            services.AddScoped<ITenantResolver, TenantOfTheHeader>();
-            services.AddElarionTenantScoping();
+            services.AddScoped<IMailer>(provider => new Recorder(_mails, provider.GetRequiredService<IScopeStore>()));
+            // Of the request's own scope: the mail is stored in another one, which must not have to ask again.
+            services.AddTestStores(static sp => sp.GetRequiredService<IHttpContextAccessor>().HttpContext is { } http && http.RequestServices == sp
+                ? StoreScope.Of(http.Request.Headers["X-Tenant"].ToString())
+                : StoreScope.None);
         });
         using var client = ClientOf(app);
 
         await PostAsync(client, "/register", Ada);
         var confirm = Assert.Single(_mails);
-        Assert.Equal(("ada@example.com", true, "acme"), (confirm.Mail.To, confirm.Mail.Confidential, confirm.Tenant));
+        Assert.Equal(("ada@example.com", true, "acme"), (confirm.Mail.To, confirm.Mail.Confidential, confirm.Store));
         Assert.Contains("/confirmEmail?userId=", confirm.Mail.Html);
         // The link works for a day, and nobody needs the mail after that.
         Assert.Equal(_clock.GetUtcNow().AddDays(1), confirm.Options!.ExpiresAt);
@@ -151,14 +154,14 @@ public sealed class IdentityMailTests {
         (await client.PostAsync(path, content, Ct)).EnsureSuccessStatusCode();
     }
 
-    private sealed record SentMail(OutgoingMail Mail, MailSendOptions? Options, string? Tenant);
+    private sealed record SentMail(OutgoingMail Mail, MailSendOptions? Options, string? Store);
 
-    private sealed class Recorder(List<SentMail> mails, ITenantContext? tenant) : IMailer {
+    private sealed class Recorder(List<SentMail> mails, IScopeStore? store) : IMailer {
         public AppError? Refuses { get; init; }
 
         public ValueTask<Result<EnqueuedMail>> EnqueueAsync(OutgoingMail mail, MailSendOptions? options = null, CancellationToken ct = default) {
             if (Refuses is { } refused) return ValueTask.FromResult<Result<EnqueuedMail>>(refused);
-            mails.Add(new SentMail(mail, options, tenant?.TenantId));
+            mails.Add(new SentMail(mail, options, store?.Current.Key));
             return ValueTask.FromResult<Result<EnqueuedMail>>(new EnqueuedMail(Guid.CreateVersion7(), MailState.Waiting, EnqueuedMailOutcome.Added));
         }
 
@@ -168,13 +171,6 @@ public sealed class IdentityMailTests {
 
         public ValueTask<bool> CancelAsync(Guid id, CancellationToken ct = default) {
             throw new NotSupportedException();
-        }
-    }
-
-    private sealed class TenantOfTheHeader(IHttpContextAccessor accessor, IServiceProvider services) : ITenantResolver {
-        // The mail is stored in a scope of its own, which must not have to ask again.
-        public string? Resolve() {
-            return accessor.HttpContext?.RequestServices == services ? accessor.HttpContext.Request.Headers["X-Tenant"].ToString() : null;
         }
     }
 

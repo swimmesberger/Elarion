@@ -4,7 +4,8 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
+using Elarion.Tests.Infrastructure;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Features;
 using Elarion.Pipeline;
@@ -21,14 +22,14 @@ public sealed class FeatureFlagServiceTests {
     private static ServiceProvider Build(
         Action<IServiceCollection> configure,
         ICurrentUser? user = null,
-        ITenantContext? tenant = null,
+        StoreScope? store = null,
         List<(LogLevel Level, string Message)>? log = null) {
         var services = new ServiceCollection();
         services.AddLogging(builder => {
             if (log is not null) builder.AddProvider(new CapturingLoggerProvider(log));
         });
         services.AddSingleton(user ?? new FakeCurrentUser { IsAuthenticated = true, UserId = "u-1" });
-        if (tenant is not null) services.AddSingleton(tenant);
+        if (store is { } origin) services.AddTestStores(_ => origin);
         configure(services);
         return services.BuildServiceProvider();
     }
@@ -92,7 +93,7 @@ public sealed class FeatureFlagServiceTests {
         using var provider = Build(
             services => services.AddElarionBackendFeatureFlag("x", "Billing"),
             new FakeCurrentUser { IsAuthenticated = true, UserId = "u-1", Roles = ["admin", "auditor"] },
-            new StubTenantContext("tenant-7"));
+            StoreScope.Of("tenant-7"));
         using var scope = provider.CreateScope();
 
         var context = Flags(scope).CreateContext();
@@ -106,13 +107,13 @@ public sealed class FeatureFlagServiceTests {
         using var anonymousProvider = Build(
             services => services.AddElarionBackendFeatureFlag("x", "Billing"),
             new FakeCurrentUser { IsAuthenticated = false },
-            new StubTenantContext("tenant-7", systemScope: true));
+            StoreScope.Own);
         using var anonymousScope = anonymousProvider.CreateScope();
 
         var anonymous = Flags(anonymousScope).CreateContext();
         anonymous.UserId.Should().BeNull();
         anonymous.IsAuthenticated.Should().BeFalse();
-        // A system scope spans every tenant, so no tenant targets the evaluation.
+        // The application's own store is no tenant's, so none targets the evaluation.
         anonymous.TenantId.Should().BeNull();
     }
 
@@ -354,19 +355,6 @@ public sealed class FeatureFlagServiceTests {
         public ValueTask<string?> GetVariantAsync(string flag, FeatureEvaluationContext context, CancellationToken ct) {
             Calls.Add((flag, context));
             return ValueTask.FromResult(Variants.TryGetValue(flag, out var variant) ? variant : null);
-        }
-    }
-
-    private sealed class StubTenantContext(string? tenantId, bool systemScope = false) : ITenantContext {
-        public string? TenantId { get; } = tenantId;
-        public bool IsSystemScope { get; } = systemScope;
-
-        public IDisposable SystemScope() {
-            throw new NotSupportedException();
-        }
-
-        public IDisposable Scope(string tenantId) {
-            throw new NotSupportedException();
         }
     }
 

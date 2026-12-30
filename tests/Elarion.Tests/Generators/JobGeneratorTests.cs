@@ -754,7 +754,7 @@ public sealed class JobGeneratorTests {
         diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain(reason);
     }
 
-    private const string AcrossTenants = "Elarion.Abstractions.MultiTenancy.AcrossTenants";
+    private const string AcrossTenants = "Elarion.Abstractions.Stores.OwnStore";
 
     [Fact]
     public void Spec0070_FR001_AJobAcrossTenants_MarksItsDescriptor_AsOneOfTheApplicationsOwnStore() {

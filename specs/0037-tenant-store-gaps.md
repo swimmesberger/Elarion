@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0037: the gaps of a store per tenant
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the commands name a store: `--store`, `--all-stores` and `--own-store`.
+
 This spec closes what [spec 0033](0033-sql-store-per-tenant.md) and
 [ADR-0164](../docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) listed as not built. The
 baseline is the published page [A store per tenant](../docs/capabilities/tenant-stores.mdx). Why, and what was rejected,
@@ -26,7 +28,7 @@ seeds or resets one tenant's store, every tenant's or the catalog from the comma
 
 An application on a store per tenant has a stateful actor.
 
-- Given a host on `AddElarionPostgreSqlTenantStores` with `Elarion.Actors.PostgreSql`, when an actor with
+- Given a host on `AddElarionTenantStores(PostgreSqlTenantStores.On(…))` with `Elarion.Actors.PostgreSql`, when an actor with
   `IActorState` writes its state from a turn that has no tenant, then the write succeeds, the snapshot is a row of the
   catalog, and no tenant's store holds the snapshot table.
 - Given the plan of that host, when it runs, then the actor stream's steps run on the catalog and not on a tenant's
@@ -68,19 +70,19 @@ A developer tests a host that keeps a store per tenant.
 
 An operator works with a host that keeps a store per tenant.
 
-- Given a host whose newer plan has a pending tenant step, when `db status --tenant acme` runs, then it lists the
-  pending step of `acme` and exits with 1; `db migrate --tenant acme` applies it on `acme`'s store only and records its
+- Given a host whose newer plan has a pending tenant step, when `db status --store acme` runs, then it lists the
+  pending step of `acme` and exits with 1; `db migrate --store acme` applies it on `acme`'s store only and records its
   position; `db status` without an option then lists the catalog and the other tenants' pending steps.
-- Given the same host, when `db migrate --all-tenants` runs, then every active tenant's store is migrated and the
-  catalog is not; `db migrate --catalog` migrates the catalog only.
-- Given seed data, when `db seed --tenant acme` runs, then each seed runs in a scope inside `acme`; with
-  `--all-tenants`, once inside every active tenant.
-- Given `acme` with data, when `db reset --tenant acme` runs in Development, then `acme`'s store is dropped, created,
+- Given the same host, when `db migrate --all-stores` runs, then every active tenant's store is migrated and the
+  catalog is not; `db migrate --own-store` migrates the catalog only.
+- Given seed data, when `db seed --store acme` runs, then each seed runs in a scope inside `acme`; with
+  `--all-stores`, once inside every active tenant.
+- Given `acme` with data, when `db reset --store acme` runs in Development, then `acme`'s store is dropped, created,
   migrated, and the tenant stays active; `db reset` without an option drops every tenant's store and the catalog, and
   migrates the catalog.
-- Given a host with one database, when a command gets `--tenant`, `--all-tenants` or `--catalog`, then it is refused
+- Given a host with one database, when a command gets `--store`, `--all-stores` or `--own-store`, then it is refused
   as a usage error (exit code 2); likewise two of the options together, an unknown tenant (exit code 1), and
-  `db reset --catalog`.
+  `db reset --own-store`.
 
 ## Requirements
 
@@ -97,9 +99,9 @@ An operator works with a host that keeps a store per tenant.
   with emptied stores holding their required data.
 - **FR-007**: The fixture MUST open test scopes inside a tenant that roll back, and MUST drop the tenant stores with
   the catalog they belong to.
-- **FR-008**: `db migrate`, `db status`, `db seed` and `db reset` MUST accept `--tenant <id>`, `--all-tenants` and
-  `--catalog` on a host that keeps a store per tenant, and MUST refuse them on a host with one database.
-- **FR-009**: `db migrate --tenant` MUST record the tenant's new position in the catalog.
+- **FR-008**: `db migrate`, `db status`, `db seed` and `db reset` MUST accept `--store <id>`, `--all-stores` and
+  `--own-store` on a host that keeps a store per tenant, and MUST refuse them on a host with one database.
+- **FR-009**: `db migrate --store` MUST record the tenant's new position in the catalog.
 - **FR-010**: Without a target option, `db migrate` and `db status` on a store per tenant MUST cover the catalog and
   every active tenant, and `db reset` MUST drop every tenant store before it resets the catalog.
 - **FR-011**: The documentation MUST name tenant stores on more than one database server as out of scope.

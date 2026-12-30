@@ -4,7 +4,7 @@ using Elarion.Abstractions.Messaging;
 namespace Elarion.Abstractions.Connections;
 
 /// <summary>
-/// A client command ended, whatever way: published once, in the transaction that notes the end, and consumed in the tenant of
+/// A client command ended, whatever way: published once, in the transaction that notes the end, and consumed in the store of
 /// the command.
 /// </summary>
 /// <example>

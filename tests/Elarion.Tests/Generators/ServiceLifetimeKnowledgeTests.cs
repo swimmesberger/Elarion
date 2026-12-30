@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using AwesomeAssertions;
@@ -58,8 +59,7 @@ public sealed partial class ServiceLifetimeKnowledgeTests {
         services.AddLogging();
         services.AddElarionPostgreSql(connection);
         services.AddElarionMigrations(static options => options.ApplyOnStartup = false);
-        services.AddElarionPostgreSqlTenantStores(connection);
-        services.AddElarionTenantScoping();
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(connection));
         services.AddElarionClaimsCurrentUser();
         services.AddElarionAuthorization();
         services.AddElarionPostgreSqlResourceGrants();

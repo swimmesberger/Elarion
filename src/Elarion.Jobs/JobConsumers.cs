@@ -1,9 +1,8 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Queues;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -99,8 +98,8 @@ internal sealed class JobConsumers : IQueueHandlerSource {
         var run = services.GetRequiredService<JobRun>();
         run.Begin(call.Command, call.Id, message, row?.PlannedFor, kept, _parents.Any && job.SerializeAnswer is not null);
         call.Run = run;
-        // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope refuses
-        // inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
+        // A schedule's job in one of several stores runs once in each already: the loop across stores of this scope refuses
+        // inside it (spec 0069, FR-023). The application's own store has no key: a job there is not marked.
         if (row?.ScheduleName is not null && store.Key.Length > 0) run.ScheduledInEveryStore = job.Name;
 
         using var limited = policy.Timeout is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -123,9 +122,8 @@ internal sealed class JobConsumers : IQueueHandlerSource {
 
     // Another connection to the store the run's scope is on.
     private async Task<bool> ApartAsync(IServiceProvider run, Func<IServiceProvider, Task<bool>> write) {
-        var label = TenantLabel.Read(run);
-        await using var scope = (_stores is not null && label is null ? _stores.OwnStore : _scopes).CreateAsyncScope();
-        using var tenant = TenantLabel.Enter(scope.ServiceProvider, label);
+        var stores = _stores is null ? _scopes : StoreScope.In(run).Key is { } key ? _stores.Store(key) : _stores.OwnStore;
+        await using var scope = stores.CreateAsyncScope();
         return await write(scope.ServiceProvider).ConfigureAwait(false);
     }
 

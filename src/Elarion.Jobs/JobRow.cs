@@ -25,7 +25,6 @@ internal sealed partial record JobRow {
     public required string State { get; init; }
     public required DateTimeOffset EnqueuedOnUtc { get; init; }
     public string? EnqueuedBy { get; init; }
-    public string? TenantId { get; init; }
     public Guid? ParentId { get; init; }
     public string? ParentResource { get; init; }
 

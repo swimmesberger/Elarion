@@ -1,7 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.Retries;
 using Elarion.Sql;
 using Elarion.StoredErrorJson;
@@ -265,7 +264,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
                      WHERE m.id {sql.In(Ids([.. consumer]))} AND {holder.Has}
                        AND m.one_waiting AND EXISTS (
                            SELECT 1 FROM {tables.M} w WHERE w.name {sql.In(names)} AND coalesce(w.key, '') = coalesce(m.key, '')
-                             AND coalesce(w.tenant_id, '') = coalesce(m.tenant_id, '') AND w.state = 'waiting' AND w.one_waiting)
+                             AND w.state = 'waiting' AND w.one_waiting)
                      RETURNING *
                      """, ct)
                 .ConfigureAwait(false));
@@ -377,7 +376,6 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
         DateTimeOffset due, AppError error, bool postponed, MessageTally count, CancellationToken ct) {
         if (queue.WaitsAgainAsync is not { } waits) return;
 
-        using var tenant = TenantLabel.Enter(services, message.TenantId);
         await waits(services, new MessageWait {
             Id = message.Id, Name = message.Name, Queue = message.Queue, Attempts = attempts, DueAt = due, Error = error, Postponed = postponed,
             Request = count.Request
@@ -390,7 +388,7 @@ internal sealed class MessageEndings(StoreDialect sql, QueueTables tables, Queue
         count.Ended(row, outcome);
         if (catalog.Find(row.Name) is not { } consumer) return;
 
-        await QueueEnds.TellAsync(services, catalog, consumer, row.ToEnd(outcome, error, count.Request), row.Body, row.TenantId, ct)
+        await QueueEnds.TellAsync(services, catalog, consumer, row.ToEnd(outcome, error, count.Request), row.Body, ct)
             .ConfigureAwait(false);
     }
 

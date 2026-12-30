@@ -39,7 +39,7 @@ public sealed class JobChangeFeedTests {
         await sending.WaitAsync(Wait.Default, Ct);
 
         var published = publisher.Published.Should().ContainSingle().Subject;
-        published.Scope.Should().Be(ClientEventScope.NoTenant);
+        published.Scope.Should().Be(ClientEventScope.OwnStore);
         published.Event.Id.Should().Be(id);
         published.Event.State.Should().Be(JobState.Succeeded);
         published.Event.Attempts.Should().Be(1);
@@ -67,23 +67,22 @@ public sealed class JobChangeFeedTests {
     [Fact]
     public async Task Spec0082_FR044_MoreThanFiftyJobsOfOneAudience_SendOneReadAgainEvent_ForThatAudienceOnly() {
         var (feed, clock, publisher) = Feed();
-        // 51 jobs of acme: acme reads again, and so does no tenant, which is told of acme's jobs too.
         for (var i = 0; i < JobChangeFeed.MostJobs + 1; i++)
-            feed.Changed(Change(Guid.CreateVersion7(), JobState.Waiting, tenant: "acme"));
+            feed.Changed(Change(Guid.CreateVersion7(), JobState.Waiting, store: "acme"));
         var sending = feed.Sending;
         // Fifty jobs of globex are fifty events: one window holds that many.
         var globex = Enumerable.Range(0, JobChangeFeed.MostJobs).Select(static _ => Guid.CreateVersion7()).ToList();
-        foreach (var id in globex) feed.Changed(Change(id, JobState.Waiting, tenant: "globex"));
+        foreach (var id in globex) feed.Changed(Change(id, JobState.Waiting, store: "globex"));
 
         clock.Advance(JobChangeFeed.Window);
         await sending.WaitAsync(Wait.Default, Ct);
 
         var byScope = publisher.Published.GroupBy(static p => p.Scope).ToDictionary(static g => g.Key, static g => g.ToList());
-        byScope[ClientEventScope.Tenant("acme")].Should().ContainSingle()
+        byScope[ClientEventScope.Store("acme")].Should().ContainSingle()
             .Which.Event.Should().BeEquivalentTo(new JobChanged { ReadAgain = true });
-        byScope[ClientEventScope.NoTenant].Should().ContainSingle().Which.Event.ReadAgain.Should().BeTrue();
-        byScope[ClientEventScope.Tenant("globex")].Select(static p => p.Event.Id!.Value).Should().BeEquivalentTo(globex);
-        byScope[ClientEventScope.Tenant("globex")].Should().OnlyContain(static p => !p.Event.ReadAgain);
+        byScope.Should().NotContainKey(ClientEventScope.OwnStore);
+        byScope[ClientEventScope.Store("globex")].Select(static p => p.Event.Id!.Value).Should().BeEquivalentTo(globex);
+        byScope[ClientEventScope.Store("globex")].Should().OnlyContain(static p => !p.Event.ReadAgain);
     }
 
     [Fact]
@@ -102,36 +101,21 @@ public sealed class JobChangeFeedTests {
     }
 
     [Fact]
-    public async Task Spec0082_FR042_ATenantsJob_IsPublishedForItsTenantAndNoTenant_AJobWithoutOne_ForNoTenantOnly() {
+    public async Task Spec0082_FR042_AJob_IsPublishedInItsStoreOnly() {
         var (feed, clock, publisher) = Feed();
         var ofAcme = Guid.CreateVersion7();
-        var ofNone = Guid.CreateVersion7();
-        var ofStore = Guid.CreateVersion7();
+        var ofTheApplication = Guid.CreateVersion7();
 
-        feed.Changed(Change(ofAcme, JobState.Waiting, tenant: "acme"));
+        feed.Changed(Change(ofAcme, JobState.Waiting, store: "acme"));
         var sending = feed.Sending;
-        feed.Changed(Change(ofNone, JobState.Waiting));
-        // Under a store per tenant only the store's tenant: a caller in no tenant reads the application's own store.
-        var (storeTenant, alsoNoTenant) = JobChange.Audience("globex", "globex");
-        feed.Changed(Change(ofStore, JobState.Waiting, tenant: storeTenant, noTenant: alsoNoTenant));
+        feed.Changed(Change(ofTheApplication, JobState.Waiting));
 
         clock.Advance(JobChangeFeed.Window);
         await sending.WaitAsync(Wait.Default, Ct);
 
         publisher.Published.Select(static p => (p.Event.Id!.Value, p.Scope)).Should().BeEquivalentTo([
-            (ofAcme, ClientEventScope.Tenant("acme")), (ofAcme, ClientEventScope.NoTenant),
-            (ofNone, ClientEventScope.NoTenant),
-            (ofStore, ClientEventScope.Tenant("globex"))
+            (ofAcme, ClientEventScope.Store("acme")), (ofTheApplication, ClientEventScope.OwnStore)
         ]);
-    }
-
-    [Fact]
-    public void Spec0082_FR042_TheAudience_IsTheStoresTenant_TheJobsTenant_OrNone() {
-        JobChange.Audience("", "acme").Should().Be(("acme", true));
-        JobChange.Audience("", null).Should().Be(((string?)null, true));
-        JobChange.Audience("", "").Should().Be(((string?)null, true));
-        JobChange.Audience("acme", "acme").Should().Be(("acme", false));
-        JobChange.Audience("acme", null).Should().Be(("acme", false));
     }
 
     [Fact]
@@ -218,7 +202,7 @@ public sealed class JobChangeFeedTests {
     }
 
     [Fact]
-    public void Spec0082_FR042_FR047_TheModule_RegistersTheTopicPerTenant_WithThePermissionOfJobsGet_AndThatForAllTenants() {
+    public void Spec0082_FR042_FR047_TheModule_RegistersTheTopicPerStore_WithThePermissionOfJobsGet() {
         var services = new ServiceCollection();
         JobsClientEventExtensions.AddJobsClientEvents(services);
         using var provider = services.BuildServiceProvider();
@@ -226,8 +210,7 @@ public sealed class JobChangeFeedTests {
         var topic = provider.GetRequiredService<ClientEventTopicCatalog>().FindByName("jobs.changed");
         topic.Should().NotBeNull();
         topic!.EventType.Should().Be(typeof(JobChanged));
-        topic.PerTenant.Should().BeTrue();
-        topic.AllTenantsPermission.Should().Be(JobsModule.AllTenants);
+        topic.PerStore.Should().BeTrue();
         topic.AllowAnyResource.Should().BeFalse();
         topic.Requirements.Permissions.Select(static p => p.Permission).Should().Equal(JobsModule.Get);
         provider.GetRequiredService<ClientEventTopicManifest>().Topics.Should()
@@ -249,8 +232,8 @@ public sealed class JobChangeFeedTests {
     }
 
     private static JobChange Change(Guid id, JobState state, int attempt = 0, DateTimeOffset? endedAt = null,
-        string? tenant = null, bool noTenant = true) {
-        return new JobChange(id, "invoices.sendEmail", "default", state, attempt, null, endedAt, tenant, noTenant);
+        string store = "") {
+        return new JobChange(id, "invoices.sendEmail", "default", state, attempt, null, endedAt, JobChange.AudienceOf(store));
     }
 }
 

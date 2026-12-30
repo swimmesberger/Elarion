@@ -34,12 +34,12 @@ internal static class WorkflowCheckReader {
     public const int PageSize = 100;
 
     /// <summary>Reads the store the scope of <paramref name="services"/> is on.</summary>
-    /// <param name="services">A scope of the store: in the tenant for a tenant's store, in no tenant for the one database.</param>
+    /// <param name="services">A scope of the store.</param>
     /// <param name="kind">Which store it is.</param>
-    /// <param name="tenantId">The tenant of a tenant's store.</param>
+    /// <param name="key">The key of the store of a host with several.</param>
     /// <param name="ct">Cancels the reads.</param>
     public static async Task<WorkflowCheckStore> ReadAsync(IServiceProvider services, WorkflowCheckStoreKind kind,
-        string? tenantId, CancellationToken ct) {
+        string? key, CancellationToken ct) {
         var catalog = services.GetRequiredService<WorkflowCatalog>();
         var json = services.GetRequiredService<IElarionJsonSerialization>();
         var session = services.GetRequiredService<ISqlSession>();
@@ -82,7 +82,7 @@ internal static class WorkflowCheckReader {
 
         return new WorkflowCheckStore {
             Kind = kind,
-            TenantId = tenantId,
+            Store = key,
             OpenRuns = open,
             Runs = listed,
             UnknownWorkflows = UnknownWorkflows(unknown)
@@ -99,7 +99,6 @@ internal static class WorkflowCheckReader {
             Workflow = open.Workflow,
             Key = open.RunKey,
             RunId = open.Id,
-            TenantId = open.TenantId.Length == 0 ? null : open.TenantId,
             StalledAt = open.StalledOnUtc,
             Cause = WorkflowCheckCause.Fails,
             Reason = ""
@@ -173,11 +172,11 @@ internal sealed partial record WorkflowNameStateCount {
 
 /// <summary>Which store a section of <c>workflows check</c> covers.</summary>
 internal enum WorkflowCheckStoreKind {
-    /// <summary>The one database of a host without a store per tenant.</summary>
+    /// <summary>The one database of a host with one store.</summary>
     Database,
 
-    /// <summary>A tenant's store, where its runs live (FR-007).</summary>
-    Tenant
+    /// <summary>A store of a host with several (FR-007).</summary>
+    Keyed
 }
 
 /// <summary>Why a run is listed.</summary>
@@ -206,7 +205,7 @@ internal sealed record WorkflowCheckDocument {
     /// <summary>Whether a store could not be read, its tables missing or behind the build: exit code 1 too.</summary>
     public required bool StoresWithProblems { get; init; }
 
-    /// <summary>The stores: the one database, or the tenants' stores.</summary>
+    /// <summary>The stores: the one database, or the several.</summary>
     public required IReadOnlyList<WorkflowCheckStore> Stores { get; init; }
 }
 
@@ -214,8 +213,8 @@ internal sealed record WorkflowCheckDocument {
 internal sealed record WorkflowCheckStore {
     public required WorkflowCheckStoreKind Kind { get; init; }
 
-    /// <summary>The tenant of a tenant's store; <see langword="null"/> for the one database.</summary>
-    public string? TenantId { get; init; }
+    /// <summary>The key of the store; <see langword="null"/> for the one database.</summary>
+    public string? Store { get; init; }
 
     /// <summary>Why the store could not be read, in a sentence; <see langword="null"/> when it was.</summary>
     public string? Problem { get; init; }
@@ -242,9 +241,6 @@ internal sealed record WorkflowCheckRun {
     public required string Key { get; init; }
 
     public required Guid RunId { get; init; }
-
-    /// <summary>The tenant the run was started in, where one database holds several; <see langword="null"/> for none.</summary>
-    public string? TenantId { get; init; }
 
     public required WorkflowCheckCause Cause { get; init; }
 

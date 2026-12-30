@@ -32,6 +32,11 @@
           "kind": "code",
           "version": "3",
           "name": "AuditLogTenantIndexMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "AuditLogWithoutTenantMigration"
         }
       ]
     },
@@ -54,6 +59,11 @@
           "kind": "code",
           "version": "1",
           "name": "DurableObjectsTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "DurableObjectsWithoutTenantMigration"
         }
       ]
     },
@@ -81,6 +91,11 @@
           "kind": "code",
           "version": "2",
           "name": "JobParentAndTraceMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "JobsWithoutTenantMigration"
         }
       ]
     },
@@ -92,6 +107,11 @@
           "kind": "code",
           "version": "1",
           "name": "JournalTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "JournalWithoutTenantMigration"
         }
       ]
     },
@@ -103,6 +123,11 @@
           "kind": "code",
           "version": "1",
           "name": "MailTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "MailsWithoutTenantMigration"
         }
       ]
     },
@@ -129,6 +154,11 @@
           "kind": "code",
           "version": "4",
           "name": "QueueKeysMigration"
+        },
+        {
+          "kind": "code",
+          "version": "5",
+          "name": "QueueWithoutTenantMigration"
         }
       ]
     },
@@ -151,6 +181,11 @@
           "kind": "code",
           "version": "1",
           "name": "WebhookTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "WebhooksWithoutTenantMigration"
         }
       ]
     },
@@ -162,6 +197,11 @@
           "kind": "code",
           "version": "1",
           "name": "WorkflowTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "WorkflowsWithoutTenantMigration"
         }
       ]
     },
@@ -453,11 +493,6 @@
           "name": "details",
           "type": "text",
           "nullable": true
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
         }
       ],
       "primaryKey": [
@@ -478,12 +513,6 @@
       "name": "elarion_durable_objects",
       "stream": "Elarion.DurableObjects",
       "columns": [
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": false,
-          "default": "''::text"
-        },
         {
           "name": "name",
           "type": "varchar",
@@ -516,7 +545,6 @@
         }
       ],
       "primaryKey": [
-        "tenant_id",
         "name",
         "key"
       ],
@@ -524,7 +552,6 @@
         {
           "name": "pk_elarion_durable_objects",
           "columns": [
-            "tenant_id",
             "name",
             "key"
           ],
@@ -623,12 +650,6 @@
       "stream": "Elarion.Jobs",
       "columns": [
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": false,
-          "default": "''::text"
-        },
-        {
           "name": "name",
           "type": "varchar",
           "nullable": false
@@ -645,7 +666,6 @@
         }
       ],
       "primaryKey": [
-        "tenant_id",
         "name",
         "once_key"
       ],
@@ -653,7 +673,6 @@
         {
           "name": "pk_elarion_job_once",
           "columns": [
-            "tenant_id",
             "name",
             "once_key"
           ],
@@ -757,11 +776,6 @@
         },
         {
           "name": "enqueued_by",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "tenant_id",
           "type": "text",
           "nullable": true
         },
@@ -976,11 +990,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "trace_parent",
           "type": "varchar",
           "nullable": true
@@ -1046,11 +1055,6 @@
           "name": "body",
           "type": "text",
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
         },
         {
           "name": "trace_parent",
@@ -1420,11 +1424,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "state",
           "type": "varchar",
           "nullable": false
@@ -1580,6 +1579,9 @@
         },
         {
           "name": "ux_elarion_mails_once_key",
+          "columns": [
+            "once_key"
+          ],
           "partial": true
         }
       ]
@@ -1739,11 +1741,6 @@
         {
           "name": "role",
           "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
           "nullable": true
         },
         {
@@ -1961,11 +1958,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "state",
           "type": "varchar",
           "nullable": false
@@ -2051,11 +2043,6 @@
           "name": "id",
           "type": "uuid",
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
         },
         {
           "name": "url",
@@ -2157,11 +2144,6 @@
           "nullable": false
         },
         {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        },
-        {
           "name": "type",
           "type": "varchar",
           "nullable": false
@@ -2204,12 +2186,6 @@
           "name": "id",
           "type": "uuid",
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": false,
-          "default": "''::text"
         },
         {
           "name": "workflow",
@@ -2314,7 +2290,6 @@
         {
           "name": "ux_elarion_workflow_runs_latest",
           "columns": [
-            "tenant_id",
             "workflow",
             "run_key"
           ],

@@ -15,7 +15,7 @@ internal static class VapidKeyMigrations {
         Name = "Elarion.WebPush.Keys",
         HistoryTableName = "elarion_webpush_keys_schema_history",
         // Not a tenant's: one key pair signs every tenant's pushes (ADR-0160).
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(VapidKeyMigrations).Assembly, typeof(VapidKeyMigrations).Namespace)]
     };
 }

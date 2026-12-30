@@ -15,7 +15,7 @@ internal static class AuditTrailCsv {
     public const string ContentType = "text/csv; charset=utf-8";
 
     private const string Header =
-        "id,occurred_at,action,module,user_id,tenant_id,resource,resource_id,parent_resource,parent_resource_id,outcome,"
+        "id,occurred_at,action,module,user_id,resource,resource_id,parent_resource,parent_resource_id,outcome,"
         + "error_kind,trace_id,changes,details\r\n";
 
     // A spreadsheet takes a cell that begins with one of these for a formula.
@@ -52,7 +52,6 @@ internal static class AuditTrailCsv {
         Cell(line, record.Action);
         Cell(line, record.Module);
         Cell(line, record.UserId);
-        Cell(line, record.TenantId);
         Cell(line, record.ResourceType);
         Cell(line, record.ResourceId);
         Cell(line, record.ParentResourceType);

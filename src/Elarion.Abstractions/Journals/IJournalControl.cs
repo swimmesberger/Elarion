@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Journals;
 
 /// <summary>What an operator sees of the consumers of the journals, and does to them (ADR-0275).</summary>
 /// <remarks>
-/// A consumer is the store's: on one database it reads the entries of every tenant. Where the host keeps a store per tenant, a
+/// Where the host keeps a store per tenant, a
 /// call works on the store of the scope's tenant, and one in no tenant on the application's own. What failed is in the
 /// consumer's private queue (<see cref="JournalConsumerInfo.PrivateQueue"/>), where <see cref="Queues.IQueueControl"/> and
 /// <see cref="Queues.IQueueStore"/> find it.

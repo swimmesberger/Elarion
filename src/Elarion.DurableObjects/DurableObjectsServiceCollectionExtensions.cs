@@ -42,6 +42,7 @@ public static class DurableObjectsServiceCollectionExtensions {
         if (services.All(static d => d.ServiceType != typeof(DurableObjectsMigrationMarker))) {
             services.AddSingleton<DurableObjectsMigrationMarker>();
             services.AddCodeMigration<DurableObjectsTableMigration>();
+            services.AddCodeMigration<DurableObjectsWithoutTenantMigration>();
         }
 
         return services;

@@ -1,7 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Hosting;
-using Elarion.AmbientTenant;
+using Elarion.StoreLoop;
 
 namespace Elarion.Devices;
 
@@ -50,8 +50,8 @@ internal sealed class DeviceCallService(IDeviceCredentialStore devices, IClientC
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         ArgumentNullException.ThrowIfNull(call);
         // Not on the caller's session, which would keep its database connection for as long as the device thinks.
-        var device = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is null || (TenantLabel.Read(services) is { } tenant && device.TenantId != tenant)) return DeviceErrors.NotFound;
+        var found = await devices.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        if (found?.Device is not { } device || found.Store != StoreOfScope.KeyOf(services)) return DeviceErrors.NotFound;
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
         return await calls.CallAsync(ClientCallTarget.Principal(deviceId), call, options, cancellationToken).ConfigureAwait(false);

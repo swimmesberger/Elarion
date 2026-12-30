@@ -23,9 +23,9 @@ public interface ISqlDatabase {
 
     /// <summary>
     /// Whether the current scope has a database. A database that routes per scope answers <see langword="false"/> for a
-    /// scope it has none for, as a store per tenant does in no tenant and in the system scope:
+    /// scope it has none for, as a store per tenant does outside a tenant:
     /// <see cref="GetDataSource"/> refuses there, and a unit of work begins without a transaction, so a command that works
-    /// on the <see cref="ISqlCatalogSession"/> alone runs.
+    /// on the <see cref="ISqlOwnStoreSession"/> alone runs.
     /// </summary>
     /// <remarks>
     /// Only the absence of a database counts. One the scope names and may not use (a tenant that is unknown or suspended)

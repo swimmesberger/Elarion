@@ -111,27 +111,16 @@ public abstract class DeviceChangedTests {
     }
 
     [Fact]
-    public async Task TheDevicesTenant_AndSubscribersInNone_AreTold() {
-        await using var page = await StartAsync("acme");
-
-        var id = (await page.Caller.CreateAsync()).Id;
-        await page.OfAsync(id);
-
-        page.Events.Published.Where(change => change.Event.Id == id).Select(static change => change.Scope)
-            .Should().BeEquivalentTo([ClientEventScope.Tenant("acme"), ClientEventScope.NoTenant]);
-    }
-
-    [Fact]
     public async Task MoreThanFiftyDevicesAtOnce_AreOneEventThatTellsToReadAgain() {
-        await using var page = await StartAsync("many");
+        await using var page = await StartAsync();
         await page.FlushAsync();
         page.Events.Published.Clear();
 
         for (var device = 0; device < DeviceChangeFeed.MostChanges + 1; device++) await page.Caller.CreateAsync();
         await page.FlushAsync();
 
-        page.Events.Published.Select(static change => change.Event).Should().HaveCount(2)
-            .And.OnlyContain(static change => change.ReadAgain && change.Id == null && change.State == null);
+        page.Events.Published.Select(static change => change.Event).Should().ContainSingle()
+            .Which.Should().Match<DeviceChanged>(static change => change.ReadAgain && change.Id == null && change.State == null);
     }
 }
 
@@ -152,7 +141,7 @@ internal sealed class ChangedDevices(IServiceProvider services, string? tenant) 
     /// <summary>The events of the device since the last call, as a subscriber in no tenant receives them.</summary>
     public async Task<IReadOnlyList<(DeviceState?, DevicePresence?)>> OfAsync(string deviceId) {
         await FlushAsync();
-        var told = Events.Published.Where(change => change.Event.Id == deviceId && change.Scope == ClientEventScope.NoTenant)
+        var told = Events.Published.Where(change => change.Event.Id == deviceId && change.Scope == ClientEventScope.OwnStore)
             .Select(static change => (change.Event.State, change.Event.Presence)).ToList();
         if (tenant is null) Events.Published.Clear();
         return told;
@@ -186,8 +175,6 @@ public sealed class InMemoryDeviceChangedTests : DeviceChangedTests, IAsyncDispo
     private readonly ServiceProvider _services = RecordedDeviceEvents.Add(DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddLogging()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices()))
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

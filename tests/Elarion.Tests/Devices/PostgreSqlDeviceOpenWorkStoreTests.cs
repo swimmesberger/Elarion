@@ -1,12 +1,12 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Devices;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
@@ -262,7 +262,7 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddSeveralNodes();
             services.AddSingleton<TimeProvider>(DeviceClock.Create());
             services.AddElarionPostgreSqlDevices();
@@ -274,12 +274,10 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         await using var node = await LinkNode.StartAsync(host.Services);
         await using var acme = new DeviceCaller(host.Services, "acme");
         await using var beta = new DeviceCaller(host.Services, "beta");
-        await using var nobody = new DeviceCaller(host.Services);
         var ofAcme = await acme.ConfiguredAsync();
         var ofBeta = await beta.ConfiguredAsync();
-        var ofNobody = await nobody.ConfiguredAsync();
         var target = new RecordingTarget();
-        await using var link = await node.Links.OpenAsync(IdentityOf(ofAcme), target, Ct);
+        await using var link = await node.Links.OpenAsync(IdentityOf(ofAcme, "acme"), target, Ct);
         link.Start(null);
         await Eventually(() => target.Versions.SequenceEqual([1]));
 
@@ -306,22 +304,5 @@ public sealed class TenantStoreDeviceOpenWorkTests(PostgreSqlMigrationsFixture f
         host.Services.GetRequiredService<PublishedEvents>().All.Where(static item => item.Event is DeviceCommandEnded)
             .Select(static item => (item.Tenant, ((DeviceCommandEnded)item.Event).CommandId))
             .Should().BeEquivalentTo([("acme", command), ("beta", elsewhere)]);
-
-        // ADR-0294: the system scope reaches one tenant's store by a call, and refuses two before it writes to the first.
-        await using (var system = new DeviceCaller(host.Services)) {
-            using var every = system.Services.GetRequiredService<ITenantContext>().SystemScope();
-            var before = (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted;
-            var both = async () => await system.Configurations.ChangedAsync([ofAcme.Id, ofBeta.Id], Ct);
-            await both.Should().ThrowAsync<TenantScopeViolationException>().WithMessage("*several tenants*");
-            (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted.Should().Be(before);
-            (await system.Configurations.ChangedAsync(ofAcme.Id, Ct)).IsSuccess.Should().BeTrue();
-            (await acme.Configurations.FindAsync(ofAcme.Id, Ct))!.Wanted.Should().Be(before + 1);
-        }
-
-        // A device in no tenant has no store for them, and works otherwise.
-        (await nobody.Commands.SendAsync(ofNobody.Id, new OpenValve(), cancellationToken: Ct)).Error.Code
-            .Should().Be(DeviceErrorCodes.CommandUnsupported);
-        (await nobody.TakeAsync(ofNobody.Id)).IsEmpty.Should().BeTrue();
-        await nobody.ReportAsync(ofNobody.Id, new DeviceReport { SoftwareVersion = "1", Configuration = new() { Applied = 1 } });
     }
 }

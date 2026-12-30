@@ -30,7 +30,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
     private async Task<TenantHost> HostAsync() {
         var host = TenantHost.Create(services => {
             services.AddElarionNodeHints();
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         });
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("north", cancellationToken: Ct);
@@ -40,19 +40,19 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0033_FR004_ACommandOnTheCatalog_Runs_AndAStatementOfTheSessionIsRefused(bool systemScope) {
+    public async Task Spec0033_FR004_ACommandOnTheCatalog_Runs_AndAStatementOfTheSessionIsRefused(bool ownStore) {
         await using var host = await HostAsync();
         await using var scope = host.Enter(null);
-        using var _ = systemScope ? scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope() : null;
+        using var _ = ownStore ? scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore() : null;
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
 
         var result = await InTransactionAsync(scope.ServiceProvider, async () => {
             session.CurrentTransaction.Should().BeNull();
-            (await scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
+            (await scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>()
                 .QueryValueAsync<long>($"SELECT count(*) FROM elarion_tenants", Ct)).Should().Be(1);
             var statement = () => session.ExecuteAsync($"SELECT 1", Ct);
             (await statement.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason
-                .Should().Be(systemScope ? TenantStoreRefusal.SystemScope : TenantStoreRefusal.NoTenant);
+                .Should().Be(ownStore ? TenantStoreRefusal.OwnStore : TenantStoreRefusal.NoTenant);
         });
 
         result.IsSuccess.Should().BeTrue();
@@ -86,7 +86,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
             using var _ = tenant.Scope("north");
             var write = () => session.ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ('w', 'Wile')", Ct);
             (await write.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-                .Should().Contain("began in no tenant").And.Contain("a scope of its own");
+                .Should().Contain("began in a scope in no store").And.Contain("a scope of its own");
         });
 
         // After the command the scope works in the tenant as any other.
@@ -129,7 +129,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
         var result = await preview.HandleAsync(new PreviewedCommand { Preview = true }, Ct);
 
         result.Error.Code.Should().Be(ErrorCodes.PreviewUnsupported);
-        result.Error.Message.Should().Contain("in no tenant");
+        result.Error.Message.Should().Contain("in no store");
         handler.Calls.Should().Be(0);
     }
 

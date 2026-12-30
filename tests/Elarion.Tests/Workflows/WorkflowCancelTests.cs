@@ -318,28 +318,6 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         (await CancelByKeyAsync(host, "open:1", undo: false)).Should().Be(WorkflowCancelOutcome.AlreadyEnded);
     }
 
-    [Fact]
-    public async Task Spec0083_FR007_FR028_ARun_IsCancelledInItsTenantOnly() {
-        var host = await WorkflowHostAsync(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        var tag = Tag();
-        WorkflowScripts.On(tag, ApprovedOrNot);
-        var start = await StartAsync(host, tag, "tenant:1", tenant: "acme");
-        await DrainAsync(host);
-
-        (await CancelAsync(host, start.RunId, undo: false, tenant: "globex")).Should().Be(WorkflowCancelOutcome.NotFound);
-        (await CancelByKeyAsync(host, "tenant:1", undo: false, tenant: "globex")).Should().Be(WorkflowCancelOutcome.NotFound);
-        (await CancelByKeyAsync(host, "tenant:1", undo: false)).Should().Be(WorkflowCancelOutcome.NotFound,
-            "a run of a tenant is no run of the key outside it");
-        (await GetAsync(host, start.RunId))!.State.Should().Be(WorkflowRunState.Running);
-
-        (await CancelByKeyAsync(host, "tenant:1", undo: true, tenant: "acme")).Should().Be(WorkflowCancelOutcome.Undoing);
-        await DrainAsync(host);
-        (await GetAsync(host, start.RunId, tenant: "acme"))!.State.Should().Be(WorkflowRunState.Cancelled);
-    }
-
     private static async ValueTask<Result> ApprovedOrNot(ScriptInput input, IWorkflowRun run) {
         var approval = await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(3));
         return approval is { Granted: true } ? Result.Success() : AppError.BusinessRule("The deployment was not approved.");
@@ -390,23 +368,18 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         return Elarion.Workflows.StepIds.Of(runId, name);
     }
 
-    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key, string? tenant = null) {
+    private static async Task<WorkflowStart> StartAsync(JobTestHost host, string tag, string key) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), key, Ct);
     }
 
-    private static async Task<WorkflowCancelOutcome> CancelAsync(JobTestHost host, Guid runId, bool undo,
-        string? tenant = null) {
+    private static async Task<WorkflowCancelOutcome> CancelAsync(JobTestHost host, Guid runId, bool undo) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().CancelAsync(runId, undo, Ct);
     }
 
-    private static async Task<WorkflowCancelOutcome> CancelByKeyAsync(JobTestHost host, string key, bool undo,
-        string? tenant = null) {
+    private static async Task<WorkflowCancelOutcome> CancelByKeyAsync(JobTestHost host, string key, bool undo) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().CancelAsync<ScriptedWorkflow>(key, undo, Ct);
     }
 
@@ -415,9 +388,8 @@ public abstract class WorkflowCancelTests(IJobStoreFixture fixture) : JobStoreTe
         return await scope.Get<IWorkflows>().SignalAsync(ScriptedWorkflow.Approval, key, new Approval(true), Ct);
     }
 
-    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId, string? tenant = null) {
+    private static async Task<WorkflowRunInfo?> GetAsync(JobTestHost host, Guid runId) {
         await using var scope = host.CreateScope();
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await scope.Get<IWorkflows>().GetAsync(runId, Ct);
     }
 

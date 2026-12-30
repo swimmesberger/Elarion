@@ -21,8 +21,8 @@ public abstract class ClientCommandContractTests {
 
     protected abstract Task<IServiceProvider> ServicesAsync();
 
-    private async Task<CommandCaller> CallerAsync(string? tenant = null) {
-        return new CommandCaller(await ServicesAsync(), tenant);
+    private async Task<CommandCaller> CallerAsync() {
+        return new CommandCaller(await ServicesAsync());
     }
 
     [Fact]
@@ -189,75 +189,8 @@ public abstract class ClientCommandContractTests {
 
         first.Items.Concat(second.Items).Select(static command => command.Id).Should().Equal(sent);
         second.Next.Should().BeNull();
-        first.Items.Should().OnlyContain(command => command.PrincipalId == caller.Principal && command.TenantId == null);
+        first.Items.Should().OnlyContain(command => command.PrincipalId == caller.Principal);
         (await caller.Commands.ListAsync("nobody", cancellationToken: Ct)).Items.Should().BeEmpty();
-    }
-
-    // The first review of the spec: one key per principal alone let the commands of one tenant hold up those of another.
-    [Fact]
-    public async Task FR012_FR013_TheSamePrincipalId_InTwoTenantsAndInNone_IsThreePrincipals() {
-        await using var none = await CallerAsync();
-        await using var acme = new CommandCaller(none.Root, "acme", none.Principal);
-        await using var globex = new CommandCaller(none.Root, "globex", none.Principal);
-        CommandCaller[] callers = [none, acme, globex];
-        var sent = new Dictionary<CommandCaller, Guid>();
-        foreach (var caller in callers) sent[caller] = await caller.SendAsync(new ShowMessage("a"));
-
-        foreach (var caller in callers) {
-            (await caller.TakeAsync())!.Id.Should().Be(sent[caller], "nobody waits for another tenant");
-            await caller.SendAsync(new ShowMessage("b"));
-        }
-
-        foreach (var other in new[] { none, globex }) {
-            (await other.ReportAsync(sent[acme], ClientCommandState.Running)).Should().BeNull();
-            (await other.ReportAsync(sent[acme], ClientCommandState.Succeeded)).Should().BeNull();
-        }
-
-        (await acme.StateAsync(sent[acme])).Should().Be(ClientCommandState.Sent);
-        (await globex.Commands.FindAsync(sent[acme], Ct)).Should().BeNull();
-        (await globex.Commands.CancelAsync(sent[acme], Ct)).Error.Code.Should().Be(ClientCommandErrorCodes.CommandNotFound);
-        (await globex.Commands.ListAsync(none.Principal, cancellationToken: Ct)).Items.Should().HaveCount(2)
-            .And.OnlyContain(static command => command.TenantId == "globex" && command.State != ClientCommandState.Cancelled);
-        (await none.Commands.FindAsync(sent[acme], Ct))!.TenantId.Should().Be("acme", "a caller in no tenant sees every one");
-        (await none.Commands.ListAsync(none.Principal, cancellationToken: Ct)).Items.Select(static command => command.TenantId)
-            .Distinct().Should().BeEquivalentTo([null, "acme", "globex"]);
-        foreach (var caller in callers) (await caller.ReportAsync(sent[caller], ClientCommandState.Succeeded)).Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task FR012_TheLimitIsThatOfAPrincipalInItsTenant() {
-        await using var none = await CallerAsync();
-        await using var acme = new CommandCaller(none.Root, "acme", none.Principal);
-        for (var index = 0; index < ClientCommandLimits.MaxOpen; index++) await acme.SendAsync(new UpdateKiosk("4.2"));
-
-        await none.SendAsync(new UpdateKiosk("4.2"));
-
-        (await acme.Commands.SendAsync(acme.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Error.Code
-            .Should().Be(ClientCommandErrorCodes.CommandsFull);
-    }
-
-    [Fact]
-    public async Task FR013_WhoIsInNoTenant_NamesOne_AndACallerInATenantNamesNoOther() {
-        await using var none = await CallerAsync();
-        await using var acme = new CommandCaller(none.Root, "acme", none.Principal);
-        await using var system = new CommandCaller(none.Root, "globex", none.Principal);
-        var toAcme = new ClientCommandOptions { TenantId = "acme" };
-
-        var first = (await none.Commands.SendAsync(none.Principal, new UpdateKiosk("4.2"), toAcme, Ct)).Value;
-        Guid second;
-        using (system.Services.GetRequiredService<ITenantContext>().SystemScope())
-            second = (await system.Commands.SendAsync(none.Principal, new UpdateKiosk("4.3"), toAcme, Ct)).Value;
-        (await acme.Commands.SendAsync(none.Principal, new UpdateKiosk("4.4"), toAcme, Ct)).IsSuccess.Should().BeTrue("it is its own");
-
-        (await none.TakeAsync()).Should().BeNull();
-        (await acme.TakeAsync())!.Id.Should().Be(first);
-        await acme.ReportAsync(first, ClientCommandState.Succeeded);
-        (await acme.TakeAsync())!.Id.Should().Be(second);
-        var foreign = async () => await acme.Commands.SendAsync(none.Principal, new UpdateKiosk("4.2"),
-            new ClientCommandOptions { TenantId = "globex" }, Ct);
-        await foreign.Should().ThrowAsync<ArgumentException>().WithMessage("*'globex'*'acme'*");
-        (await none.Commands.CancelAsync((await acme.Commands.ListAsync(none.Principal, cancellationToken: Ct)).Items[0].Id, Ct))
-            .Value.TenantId.Should().Be("acme", "work in no tenant cancels every one");
     }
 
     [Fact]
@@ -304,12 +237,10 @@ public abstract class ClientCommandContractTests {
     }
 
     [Fact]
-    public async Task FR017_AWatch_IsInTheTenantOfItsCaller_AndEndsWithItsToken() {
-        await using var none = await CallerAsync();
-        await using var acme = new CommandCaller(none.Root, "acme", none.Principal);
-        await using var watch = new Watch(acme);
-        await none.SendAsync(new UpdateKiosk("4.1"));
-        var command = await acme.SendAsync(new UpdateKiosk("4.2"));
+    public async Task FR017_AWatch_EndsWithItsToken() {
+        await using var caller = await CallerAsync();
+        await using var watch = new Watch(caller);
+        var command = await caller.SendAsync(new UpdateKiosk("4.2"));
 
         await watch.HasAsync(command);
         await watch.StopAsync();
@@ -330,16 +261,15 @@ public abstract class ClientCommandContractTests {
     private sealed record Undeclared : IClientCommand;
 }
 
-/// <summary>One caller: a scope, in a tenant or in none, and the principal it speaks of.</summary>
+/// <summary>One caller: a scope, and the principal it speaks of.</summary>
 internal sealed class CommandCaller : IAsyncDisposable {
     private readonly AsyncServiceScope _scope;
-    private readonly IDisposable? _tenant;
 
     public CommandCaller(IServiceProvider root, string? tenant = null, string? principal = null) {
         Root = root;
         Principal = principal ?? "kiosk-" + Guid.CreateVersion7().ToString("N");
         _scope = root.CreateAsyncScope();
-        _tenant = tenant is null ? null : Services.GetRequiredService<ITenantContext>().Scope(tenant);
+        if (tenant is not null) Services.GetRequiredService<ITenantContext>().Scope(tenant);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -378,7 +308,6 @@ internal sealed class CommandCaller : IAsyncDisposable {
     }
 
     public async ValueTask DisposeAsync() {
-        _tenant?.Dispose();
         await _scope.DisposeAsync();
     }
 }
@@ -433,8 +362,6 @@ public sealed class InMemoryClientCommandTests : ClientCommandContractTests, IAs
             new ServiceCollection()
                 .AddLogging()
                 .AddSingleton<TimeProvider>(DeviceClock.Create())
-                .AddSingleton<ITenantResolver, NoTenantResolver>()
-                .AddElarionTenantScoping()
                 .AddElarionInMemoryClientCommands())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
@@ -476,8 +403,6 @@ public sealed class EntityFrameworkClientCommandTests(PostgreSqlClientCommandsFi
 public sealed class PostgreSqlClientCommandsFixture : PostgreSqlStoreFixture {
     protected override void AddStore(IServiceCollection services) {
         services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        services.AddElarionTenantScoping();
         services.AddElarionPostgreSqlClientCommands();
         ClientCommandTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
     }

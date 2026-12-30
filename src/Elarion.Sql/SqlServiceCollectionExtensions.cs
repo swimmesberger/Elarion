@@ -2,7 +2,6 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,8 +32,8 @@ public static class SqlServiceCollectionExtensions {
             sp => new DataSourceSqlDatabase(
                 sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlBatchDriver>()));
         // One database: it is also the catalog (ADR-0160).
-        services.TryAddSingleton<ISqlCatalogDatabase>(
-            sp => new DataSourceCatalogDatabase(
+        services.TryAddSingleton<ISqlOwnStoreDatabase>(
+            sp => new DataSourceOwnStoreDatabase(
                 sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlBatchDriver>()));
 
         return services.AddSession();
@@ -70,14 +69,14 @@ public static class SqlServiceCollectionExtensions {
 
         services.TryAddScoped<ISqlDatabase, TDatabase>();
         // The catalog is the database the scope routes to, unless the host keeps it apart (ADR-0160).
-        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>()));
+        services.TryAddScoped<ISqlOwnStoreDatabase>(sp => new RoutedOwnStoreDatabase(sp.GetRequiredService<ISqlDatabase>()));
         return services.AddSession();
     }
 
     /// <summary>
     /// Keeps the <b>catalog</b>, the store that belongs to no tenant, in a database of its own (ADR-0160): the
-    /// <see cref="ISqlCatalogDatabase"/> hands out <paramref name="catalog"/>'s data source, and the scoped
-    /// <see cref="ISqlCatalogSession"/> becomes a session of its own on it, beside the scope's <see cref="ISqlSession"/>.
+    /// <see cref="ISqlOwnStoreDatabase"/> hands out <paramref name="catalog"/>'s data source, and the scoped
+    /// <see cref="ISqlOwnStoreSession"/> becomes a session of its own on it, beside the scope's <see cref="ISqlSession"/>.
     /// That session is not the unit of work: there is no transaction across two databases, so each of its statements
     /// commits on its own. Replaces the catalog registrations an <c>AddElarionSqlDatabase</c> overload made, in either
     /// order. A store per tenant calls it; a host with one database does not.
@@ -85,38 +84,34 @@ public static class SqlServiceCollectionExtensions {
     /// <param name="services">The service collection.</param>
     /// <param name="catalog">The catalog's data source; the caller who registered it owns it.</param>
     /// <returns>The same service collection for chaining.</returns>
-    public static IServiceCollection AddElarionSqlCatalogDatabase(
+    public static IServiceCollection AddElarionSqlOwnStoreDatabase(
         this IServiceCollection services, Func<IServiceProvider, DbDataSource> catalog) {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        services.RemoveAll<ISqlCatalogDatabase>();
-        services.RemoveAll<ISqlCatalogSession>();
-        services.AddSingleton<ISqlCatalogDatabase>(sp => new DataSourceCatalogDatabase(
+        services.RemoveAll<ISqlOwnStoreDatabase>();
+        services.RemoveAll<ISqlOwnStoreSession>();
+        services.AddSingleton<ISqlOwnStoreDatabase>(sp => new DataSourceOwnStoreDatabase(
             catalog(sp), sp.GetService<ISqlBatchDriver>()));
-        services.AddScoped<ISqlCatalogSession>(
-            sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
-                sp.GetService<ITenantContext>()));
+        services.AddScoped<ISqlOwnStoreSession>(
+            sp => new SqlSession(new OwnStoreAsDatabase(sp.GetRequiredService<ISqlOwnStoreDatabase>())));
         return services;
     }
 
     /// <summary>
     /// The scoped session over the registered <see cref="ISqlDatabase"/>: one instance per scope, resolved as the
     /// <see cref="ISqlSession"/>, the <see cref="ISqlSessionEnlistment"/>, the <see cref="IUnitOfWork"/> and, while the
-    /// catalog is not kept apart, the <see cref="ISqlCatalogSession"/>. It
+    /// catalog is not kept apart, the <see cref="ISqlOwnStoreSession"/>. It
     /// replaces any unit of work registered before (the in-memory no-op that <c>AddElarionIdempotency</c> adds), and
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
     private static IServiceCollection AddSession(this IServiceCollection services) {
         // Whether the database answers, for the host's health and its wait at the start (ADR-0272).
         services.TryAddSingleton<IDatabaseProbe, SqlDatabaseProbe>();
-        // The session scopes tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with
-        // SqlTenantRowsSetting (ADR-0190).
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ITenantContext>(),
-            sp.GetService<SqlTenantRowsSetting>(), sp.GetService<INodeHints>()));
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<INodeHints>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
-        services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());
+        services.TryAddScoped<ISqlOwnStoreSession>(sp => sp.GetRequiredService<SqlSession>());
         services.RemoveAll<IUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SqlSession>());
         // What goes with a commit goes with this session's.

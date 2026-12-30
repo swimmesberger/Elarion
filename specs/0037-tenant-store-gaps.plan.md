@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: "Plan 0037: the gaps of a store per tenant"
-description: "How spec 0037 is built: the actor stream in the catalog's set and the snapshot store on the catalog database, the PostgreSQL settings notifier's after-commit path for tenant stores, the tenant on the in-memory bus's envelope, TenantStoreTestFixture in Elarion.Testing.Sql, and the target options of the database commands over a grown ITenantStoreMigrator."
+description: "How spec 0037 is built: the actor stream in the catalog's set and the snapshot store on the catalog database, the PostgreSQL settings notifier's after-commit path for tenant stores, the tenant on the in-memory bus's envelope, TenantStoreTestFixture in Elarion.Testing.Sql, and the target options of the database commands over a grown IStoreMigrator."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T09:00:00Z }
 status: stable
 ---
@@ -12,9 +12,9 @@ How [spec 0037](0037-tenant-store-gaps.md) is built. The decisions and their rej
 
 ## Actor snapshots (FR-001, FR-002)
 
-- `Elarion.Actors.PostgreSql`: `ActorSnapshotMigrations.Stream` gets `Store = MigrationStore.Catalog`;
-  `PostgreSqlActorSnapshotStore` opens its per-operation session on the scope's `ISqlCatalogDatabase`
-  (`SqlCatalogDatabaseExtensions.OpenSessionAsync`) instead of `ISqlDatabase`.
+- `Elarion.Actors.PostgreSql`: `ActorSnapshotMigrations.Stream` gets `Store = MigrationStore.Own`;
+  `PostgreSqlActorSnapshotStore` opens its per-operation session on the scope's `ISqlOwnStoreDatabase`
+  (`SqlOwnStoreDatabaseExtensions.OpenSessionAsync`) instead of `ISqlDatabase`.
 - Tests: the stream's store (unit), the store asks the catalog database and never the tenant's (unit, with a data source
   that records the call), and an integration test on `AddElarionPostgreSqlTenantStores` that writes and reads a snapshot
   without a tenant and finds the table in the catalog only.
@@ -23,7 +23,7 @@ How [spec 0037](0037-tenant-store-gaps.md) is built. The decisions and their rej
 
 - `Elarion.Settings.Sql`: `InternalsVisibleTo` for `Elarion.Settings.PostgreSql`.
 - `Elarion.Settings.PostgreSql`: `PostgreSqlTransactionalSettingsChangeNotifier` becomes scoped and takes the scope's
-  `ISqlCatalogSession` and the in-process `SessionSettingsChangeNotifier`. When the write's session is the catalog
+  `ISqlOwnStoreSession` and the in-process `SessionSettingsChangeNotifier`. When the write's session is the catalog
   session it issues `pg_notify` on it; otherwise it hands the write to the in-process notifier, which defers to the
   commit and publishes through `ISettingsChangePublisher`, the PostgreSQL source, whose connection is the catalog's.
 - Tests: on SQLite tenant stores with a recording publisher (no PostgreSQL needed): a write inside `acme` publishes at
@@ -39,8 +39,8 @@ How [spec 0037](0037-tenant-store-gaps.md) is built. The decisions and their rej
 
 ## Database commands (FR-008 to FR-010)
 
-- `Elarion.Migrations`: `ITenantStoreMigrator` gets `ListTenantsAsync`, `OpenAsync(tenantId)` returning a
-  `TenantStoreTarget` (tenant id, runner that records the position, scoped services, database tools, `ResetAsync`) and
+- `Elarion.Migrations`: `IStoreMigrator` gets `ListTenantsAsync`, `OpenAsync(tenantId)` returning a
+  `StoreTarget` (tenant id, runner that records the position, scoped services, database tools, `ResetAsync`) and
   `DropStoresAsync`. `ElarionCommands` reads the target options, refuses them without a migrator, and runs migrate,
   status (drift filtered to the target's streams), seed and reset per target. `SchemaDrift` gets an internal overload over
   a runner and tools.

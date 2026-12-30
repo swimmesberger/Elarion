@@ -80,7 +80,7 @@ export const labels = {
 
   "deviceUpdates.error.releaseNotFound": "No such release. Refresh to see what is there.",
   "deviceUpdates.error.rolloutNotFound": "No such rollout. Refresh to see what is there.",
-  "deviceUpdates.error.applicationWide": "Releases are the whole application's. Leave your tenant to see them.",
+  "deviceUpdates.error.applicationWide": "Releases are the whole application's. Open them in the application's own store.",
 } as const satisfies Readonly<Record<string, string>>
 
 /** A key of the module's labels. */

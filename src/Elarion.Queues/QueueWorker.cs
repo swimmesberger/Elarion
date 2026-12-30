@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Elarion.WorkerStores;
@@ -254,7 +254,7 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
         }
     }
 
-    // In each tenant's store and the application's own, or once on one database.
+    // In each store and the application's own, or once on one database.
     private async Task EveryStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work, CancellationToken ct) {
         await EveryStore.RunAsync(_storeLoop, _scopes, work, _logger, "The queue's claim", ct).ConfigureAwait(false);
         if (_ownStore is not null) await work(_ownStore, ct).ConfigureAwait(false);
@@ -264,7 +264,7 @@ internal sealed class QueueWorker : BackgroundService, IHostedLifecycleService {
         var key = "";
         if (_storeLoop is not null) {
             await using var inside = scopes.CreateAsyncScope();
-            key = inside.ServiceProvider.GetService<ITenantContext>()?.TenantId ?? "";
+            key = StoreScope.In(inside.ServiceProvider).Key ?? "";
         }
 
         if (_stores.TryGetValue(key, out var known)) return known;

@@ -1,6 +1,5 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
 using Elarion.Queues;
@@ -23,7 +22,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
         var descriptor = catalog.For(commandType);
         var json = scope.GetRequiredService<IElarionJsonSerialization>().Options;
         IReadOnlyCollection<string> names = [descriptor.Name, .. descriptor.Aliases];
-        // The scope's store, as IJobs reads: where the host keeps stores apart, one in no tenant reads the application's own.
+        // The scope's store, as IJobs reads: where the host keeps stores apart, one in none of them reads the application's own.
         await using var store = JobStores.OpenForCaller(scope);
         var rows = await store.Session.QueryAsync<JobRow>(
                 $"SELECT {JobTables.Columns} FROM {store.Tables.Jobs} WHERE name IN {names} ORDER BY enqueued_on_utc, id",
@@ -67,9 +66,8 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
         List<JobAttemptReport> attempts = [];
         await services.GetRequiredService<IQueueTestSupport>().RunDueAsync(scopes, maxRuns, ct, names, async call => {
             await using var scope = scopes.CreateAsyncScope();
-            // In no tenant's scope: the drain runs the jobs of every tenant of the store.
-            await using var store = JobStores.Open(scope.ServiceProvider, JobStores.ReadsOwnStore(scope.ServiceProvider), noTenant: true);
-            if (await JobRecords.FindAsync(store, call.Ids[0], null, ct).ConfigureAwait(false) is not { } row) return;
+            await using var store = JobStores.Open(scope.ServiceProvider, JobStores.ReadsOwnStore(scope.ServiceProvider));
+            if (await JobRecords.FindAsync(store, call.Ids[0], ct).ConfigureAwait(false) is not { } row) return;
 
             var job = (await JobRecords.DescribeAsync(store, catalog, [row], ct).ConfigureAwait(false))[0];
             attempts.Add(new JobAttemptReport {

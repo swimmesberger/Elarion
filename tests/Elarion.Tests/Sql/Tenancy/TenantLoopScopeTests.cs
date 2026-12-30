@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
+using Elarion.Sql.Sqlite;
 using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class TenantLoopScopeTests {
     public void Spec0088_FR028_TheLoopAcrossTenants_IsAScopedService() {
         var services = new ServiceCollection();
 
-        services.AddElarionTenantStores(static _ => throw new NotSupportedException("No store is opened."));
+        services.AddElarionTenantStores(SqliteTenantStores.In("Data Source=unused.db", "unused"));
 
         services.Single(static descriptor => descriptor.ServiceType == typeof(ITenantLoop)).Lifetime
             .Should().Be(ServiceLifetime.Scoped);

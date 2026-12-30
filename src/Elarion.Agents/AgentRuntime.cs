@@ -312,7 +312,7 @@ public sealed class AgentTurnHost(
     // runs or waits on an approval, and that change applies to the next call (ADR-0212). The agent's definition bounds
     // it: a session stored as read/write writes only while its agent still allows it. A session gone is not writable.
     private async ValueTask<bool> WritableAsync(AgentTurn turn, CancellationToken ct) {
-        var session = await store.FindAsync(turn.Session.Id, ct).ConfigureAwait(false);
+        var session = await store.Of(turn.Session).FindAsync(turn.Session.Id, ct).ConfigureAwait(false);
         return session is not null &&
                AgentSessions.Bounded(session.AccessMode, turn.Agent.MaxAccessMode) >= AgentAccessMode.ReadWrite;
     }

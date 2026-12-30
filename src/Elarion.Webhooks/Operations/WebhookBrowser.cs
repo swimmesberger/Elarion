@@ -1,16 +1,16 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
+using Elarion.StoreDoors;
 using Elarion.Paging;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Webhooks.Operations;
 
-/// <summary>What the module's operations read, limited to the caller's tenant when it is in one (FR-035).</summary>
+/// <summary>What the module's operations read, in the store the call is in (FR-035).</summary>
 [UsesCapability(ElarionCapability.Webhooks)]
 internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpoints, IQueueStore queue, IQueueControl control, IServiceProvider services) {
     private static readonly SqlSortMap<WebhookEndpointRow> NewestEndpoints = SqlSortMap<WebhookEndpointRow>
@@ -22,18 +22,15 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
         .Build();
 
     /// <summary>
-    /// Why the caller reaches no endpoint and no delivery (FR-035): under a store per tenant the application's own store has none, so a
-    /// call in no tenant has nothing to read, and elsewhere a caller in no tenant needs the permission for the webhooks of all.
+    /// Why the caller reaches no endpoint and no delivery (FR-035): where the host keeps several stores, the call is in none that has any.
     /// </summary>
-    public AppError? TenantMissing() {
-        return TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null
-            ? AppError.Forbidden("The webhooks are in the stores of the tenants. Call this in a tenant.", WebhookErrorCodes.TenantRequired)
-            : NoTenantCaller.Refuse(services, WebhooksModule.AllTenants, "see or change the webhooks of all tenants", WebhookErrorCodes.TenantRequired);
+    public AppError? StoreMissing() {
+        return StoreDoor.RefuseOwnStoreToo(services, "webhooks", WebhookErrorCodes.StoreRequired);
     }
 
     /// <summary>The endpoint, for a caller that may see it.</summary>
     public async ValueTask<Result<WebhookEndpointRow>> FindEndpointAsync(Guid id, CancellationToken ct) {
-        if (TenantMissing() is { } missing) return missing;
+        if (StoreMissing() is { } missing) return missing;
         return await endpoints.FindAsync(id, ct).ConfigureAwait(false) is { } found ? found : NoSuchEndpoint(id);
     }
 
@@ -42,7 +39,7 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
     }
 
     public async Task<WebhookEndpointPage> ListEndpointsAsync(ListWebhookEndpoints query, CancellationToken ct) {
-        var page = await session.QueryKeysetPageAsync($"{WebhookEndpointRow.Select} WHERE 1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}", query,
+        var page = await session.QueryKeysetPageAsync($"{WebhookEndpointRow.Select}", query,
             NewestEndpoints, null, WebhooksModule.MaxPageSize, ct).ConfigureAwait(false);
         return new WebhookEndpointPage {
             Items = await DescribeAsync(page.Items, ct).ConfigureAwait(false), StartCursor = page.StartCursor, EndCursor = page.EndCursor,
@@ -65,7 +62,7 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
 
     public async Task<WebhookDeliverySummary?> FindDeliveryAsync(Guid id, CancellationToken ct) {
         var row = await session.QueryFirstOrDefaultAsync<WebhookDeliveryListRow>(
-            Deliveries(new SqlStatement($"id = {id}{TenantLabel.Matches(TenantLabel.Read(services))}")), ct).ConfigureAwait(false);
+            Deliveries(new SqlStatement($"id = {id}")), ct).ConfigureAwait(false);
         return row is null ? null : (await DescribeAsync([row], ct).ConfigureAwait(false))[0];
     }
 
@@ -80,7 +77,7 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
              SELECT id, event_id, endpoint_id, event_type, state, attempts, replays, created_at, last_attempt_at, last_status, last_problem,
                     last_duration_ms, delivered_at, ended_at, trace_id
              FROM (
-                 SELECT d.id, d.event_id, d.endpoint_id, d.tenant_id, e.type AS event_type, d.state, d.attempts, d.replays, d.created_at,
+                 SELECT d.id, d.event_id, d.endpoint_id, e.type AS event_type, d.state, d.attempts, d.replays, d.created_at,
                         d.last_attempt_at, d.last_status, d.last_problem, d.last_duration_ms, d.delivered_at, d.ended_at, e.trace_id
                  FROM {WebhookDeliveryRow.Table} d
                  JOIN {WebhookEventRow.Table} e ON e.id = d.event_id) AS deliveries
@@ -89,7 +86,7 @@ internal sealed class WebhookBrowser(ISqlSession session, WebhookEndpoints endpo
     }
 
     private SqlStatement Matching(WebhookDeliveryFilter? filter) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(TenantLabel.Read(services))}");
+        var where = new SqlStatement($"1 = 1");
         if (filter?.EndpointId is { } endpoint) where += new SqlStatement($" AND endpoint_id = {endpoint}");
         if (filter?.State is { } state) where += new SqlStatement($" AND state = {state}");
         if (filter?.EventType is { Length: > 0 } type) where += new SqlStatement($" AND event_type = {type}");

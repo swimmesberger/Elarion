@@ -1,4 +1,4 @@
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.StoreLoop;

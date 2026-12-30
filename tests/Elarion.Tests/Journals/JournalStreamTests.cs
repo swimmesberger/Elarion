@@ -76,27 +76,6 @@ public sealed class PostgreSqlJournalStreamTests(JournalFixture fixture) : Journ
         // Two sides wrote the key; each one's entries come in the order of its commits.
         foreach (var side in got.GroupBy(static number => number / 1000)) Assert.Equal(side.Order(), side);
     }
-
-    [Fact]
-    public async Task Spec0124_FR004_AStream_AnswersTheEntriesOfTheCallersTenant() {
-        await using var node = await fixture.StartAsync(services: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        foreach (var (tenant, number) in new[] { ("acme", 1), ("globex", 2), (null, 3), ("acme", 4) }) {
-            await using var scope = node.Host.CreateScope();
-            using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
-            await scope.Get<IJournal<OrderEntry>>().AppendAsync(new OrderPaid("same", number), Ct);
-        }
-
-        foreach (var (tenant, expected) in new[] { ("acme", new[] { 1, 4 }), ("globex", [2]), (null, [3]), ("*", [1, 2, 3, 4]) })
-            foreach (var key in new[] { "same", null }) {
-                await using var stream = await JournalStream.OpenAsync(node, new JournalReadOptions { Key = key, Start = JournalStart.Beginning }, tenant);
-                await stream.UntilAsync(_ => stream.Values.Count >= expected.Length);
-                await Task.Delay(100, Ct);
-                Assert.Equal(expected, stream.Values);
-            }
-    }
 }
 
 public sealed class SqliteJournalStreamTests(JournalSqliteFixture fixture) : JournalStreamScenarios, IClassFixture<JournalSqliteFixture> {
@@ -325,15 +304,9 @@ public sealed class JournalStream : IAsyncDisposable {
 
     /// <param name="node">The node that serves it.</param>
     /// <param name="options">What it reads.</param>
-    /// <param name="tenant">The caller's tenant, or <c>*</c> for the system scope.</param>
-    public static async Task<JournalStream> OpenAsync(JournalNode node, JournalReadOptions options, string? tenant = null) {
+    public static async Task<JournalStream> OpenAsync(JournalNode node, JournalReadOptions options) {
         var stream = new JournalStream(node.Host.Services.CreateAsyncScope());
         var services = stream._scope.ServiceProvider;
-        using var entered = tenant switch {
-            null => null,
-            "*" => services.GetRequiredService<ITenantContext>().SystemScope(),
-            _ => services.GetRequiredService<ITenantContext>().Scope(tenant)
-        };
         var read = await services.GetRequiredService<IJournalReader<OrderEntry>>()
             .ReadAsync(options, static entry => entry as OrderPaid, TestContext.Current.CancellationToken);
         Assert.True(read.IsSuccess, read.IsSuccess ? null : read.Error.Message);

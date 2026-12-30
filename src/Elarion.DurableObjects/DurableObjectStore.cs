@@ -35,7 +35,7 @@ internal static class DurableObjectStore {
             var row = await session.QueryFirstOrDefaultAsync<DurableObjectRow>(
                     $"""
                      SELECT state::text AS state, version, alarm_on_utc FROM elarion_durable_objects
-                     WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
+                     WHERE name = {id.Name} AND key = {id.Key}
                      FOR UPDATE
                      """,
                     ct)
@@ -46,8 +46,8 @@ internal static class DurableObjectStore {
             // the row (or none, when that transaction rolled back or deleted it): the next round selects it under its lock.
             var inserted = await session.ExecuteAsync(
                     $"""
-                     INSERT INTO elarion_durable_objects (tenant_id, name, key, state, version, alarm_on_utc, updated_on_utc)
-                     VALUES ({id.Tenant}, {id.Name}, {id.Key}, NULL, 0, NULL, {now})
+                     INSERT INTO elarion_durable_objects (name, key, state, version, alarm_on_utc, updated_on_utc)
+                     VALUES ({id.Name}, {id.Key}, NULL, 0, NULL, {now})
                      ON CONFLICT DO NOTHING
                      """,
                     ct)
@@ -69,7 +69,7 @@ internal static class DurableObjectStore {
         return session.QueryFirstOrDefaultAsync<DurableObjectRow>(
             $"""
              SELECT state::text AS state, version, alarm_on_utc FROM elarion_durable_objects
-             WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
+             WHERE name = {id.Name} AND key = {id.Key}
              FOR UPDATE
              """,
             ct);
@@ -83,7 +83,7 @@ internal static class DurableObjectStore {
         return session.QueryFirstOrDefaultAsync<DurableObjectRow>(
             $"""
              SELECT state::text AS state, version, alarm_on_utc FROM elarion_durable_objects
-             WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
+             WHERE name = {id.Name} AND key = {id.Key}
              """,
             ct);
     }
@@ -95,7 +95,7 @@ internal static class DurableObjectStore {
             $"""
              UPDATE elarion_durable_objects
              SET state = {state}::json, version = version + 1, alarm_on_utc = {alarm}, updated_on_utc = {now}
-             WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
+             WHERE name = {id.Name} AND key = {id.Key}
              """,
             ct);
     }
@@ -105,20 +105,19 @@ internal static class DurableObjectStore {
         return session.ExecuteAsync(
             $"""
              DELETE FROM elarion_durable_objects
-             WHERE tenant_id = {id.Tenant} AND name = {id.Name} AND key = {id.Key}
+             WHERE name = {id.Name} AND key = {id.Key}
              """,
             ct);
     }
 }
 
-/// <summary>One object: its tenant (empty outside one), its class's stored name and its key's text.</summary>
-internal readonly record struct DurableObjectId(string Tenant, string Name, string Key) {
+/// <summary>One object: the key of its store (empty where the host has one), its class's stored name and its key's text.</summary>
+internal readonly record struct DurableObjectId(string Store, string Name, string Key) {
     /// <summary>
-    /// The key of the object's alarm in the queue: unique across names and tenants, since a queue's keys are the store's.
-    /// The tenant's length comes first, so no tenant and key run into another's.
+    /// The key of the object's alarm in the queue: unique across names, since a queue's keys are the store's.
     /// </summary>
-    public string AlarmKey => $"{Name}:{Tenant.Length}:{Tenant}:{Key}";
+    public string AlarmKey => $"{Name}:{Key}";
 
-    /// <summary>The key of the object's wait in memory (<see cref="DurableObjectGate"/>).</summary>
-    public string GateKey => AlarmKey;
+    /// <summary>The key of the object's wait in memory (<see cref="DurableObjectGate"/>), which the stores of a node share.</summary>
+    public string GateKey => $"{Store.Length}:{Store}:{AlarmKey}";
 }

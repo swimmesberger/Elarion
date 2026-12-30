@@ -176,7 +176,7 @@ public sealed class PostgreSqlSettingsChangesTests(PostgreSqlSettingsStoreFixtur
         return node.Services.GetRequiredService<ISettingsChangeSource>().Watch(SettingsScope.Global, key);
     }
 
-    private static async Task SetAsync(StoreScope scope, string key) {
+    private static async Task SetAsync(StoreTestScope scope, string key) {
         await scope.Get<ISettingsStore>().SetAsync(SettingsScope.Global, key, "v", null, cancellationToken: Ct);
     }
 

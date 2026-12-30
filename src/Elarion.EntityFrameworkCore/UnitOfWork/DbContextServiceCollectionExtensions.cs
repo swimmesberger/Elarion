@@ -153,13 +153,6 @@ public static class DbContextServiceCollectionExtensions {
             configure(sp, options, enlistment.Connection);
             options.AddInterceptors(sp.GetRequiredService<SessionTransactionReplay>());
             ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(SessionOptionsExtension.Instance);
-            // A host that enforces tenant rows (ADR-0190): the session prepares the context's commands as it prepares its
-            // own statements, with the tenant's setting. Outside a session transaction nothing else sets the tenant for a
-            // context's command.
-            if (sp.GetService<SqlTenantRowsSetting>() is not null)
-                options.AddInterceptors(
-                    new SessionStatementCommandInterceptor(enlistment), new SessionStatementSavepointInterceptor(enlistment),
-                    new SessionStatementConnectionInterceptor(enlistment));
         });
 
         services.TryAddEnumerable(

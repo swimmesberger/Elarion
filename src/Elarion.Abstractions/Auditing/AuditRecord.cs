@@ -26,12 +26,6 @@ public sealed record AuditRecord {
     /// <summary>The acting user's id from <c>ICurrentUser</c>; <see langword="null"/> for anonymous or system callers.</summary>
     public string? UserId { get; init; }
 
-    /// <summary>
-    /// The tenant in force when the record was built, or <see langword="null"/> in no tenant and in the system scope
-    /// (ADR-0318). A caller in a tenant reads that tenant's records alone.
-    /// </summary>
-    public string? TenantId { get; init; }
-
     /// <summary>The audited resource type (e.g. <c>"property"</c>); from the scope or <c>[Auditable(Resource = …)]</c>.</summary>
     public string? ResourceType { get; init; }
 

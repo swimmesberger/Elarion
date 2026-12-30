@@ -3,7 +3,7 @@ using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Devices;
 using Elarion.Devices.Updates;
 using Elarion.Tests.Connections.Calls;
@@ -323,16 +323,12 @@ public sealed class DeviceProtocolTests {
 
     // FR-038.
     [Fact]
-    public async Task WhileTheStoreOfItsTenantIsAway_ADeviceIsAskedToComeBack() {
-        var store = new StoreThatIsAway();
-        await using var host = await DeviceProtocolHost.StartAsync(services => {
-            services.AddSingleton<IStoreLoop>(store);
-            services.AddScoped<IDeviceOpenWorkStore>(provider => store.IsAway
-                ? throw new InvalidOperationException("The tenant is suspended.")
-                : provider.GetRequiredService<InMemoryDeviceOpenWorkStore>());
-        });
-        var (_, bearer) = await host.PairAsync("acme");
-        store.IsAway = true;
+    public async Task WhileItsStoreIsClosed_ADeviceIsAskedToComeBack() {
+        var closed = false;
+        await using var host = await DeviceProtocolHost.StartAsync(services => services.AddSingleton<IDeviceCredentials>(provider =>
+            new ClosableCredentials(ActivatorUtilities.CreateInstance<DeviceCredentialService>(provider), () => closed)));
+        var (_, bearer) = await host.PairAsync();
+        closed = true;
 
         using (var response = await host.PostAsync(Hello, bearer)) {
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -340,7 +336,7 @@ public sealed class DeviceProtocolTests {
         }
 
         (await UpgradeAsync(host, bearer)).Should().Contain("503");
-        store.IsAway = false;
+        closed = false;
         (await host.CallAsync(Hello, bearer))["result"].Should().NotBeNull();
     }
 
@@ -366,14 +362,13 @@ public sealed class DeviceProtocolTests {
         return refused.Which.Message;
     }
 
-    private sealed class StoreThatIsAway : IStoreLoop {
-        public volatile bool IsAway;
+    private sealed class ClosableCredentials(IDeviceCredentials credentials, Func<bool> isClosed) : IDeviceCredentials {
+        public ValueTask<DeviceTokenMatch?> VerifyTokenAsync(string deviceId, string token, CancellationToken cancellationToken = default) {
+            return isClosed() ? throw new StoreClosedException("Closed.") : credentials.VerifyTokenAsync(deviceId, token, cancellationToken);
+        }
 
-        public IServiceScopeFactory OwnStore => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<TenantRunResult>> ForEachStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work,
-            CancellationToken cancellationToken = default) {
-            return Task.FromResult<IReadOnlyList<TenantRunResult>>([]);
+        public ValueTask<DeviceKeyMatch?> FindKeyAsync(string deviceId, CancellationToken cancellationToken = default) {
+            return credentials.FindKeyAsync(deviceId, cancellationToken);
         }
     }
 }

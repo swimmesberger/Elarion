@@ -106,7 +106,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         "ELSQL011",
         "[SqlRecord] type declares a reserved member name",
         "[SqlRecord] type '{0}' declares a member named '{1}', which collides with a generated "
-        + "self-mapping member (SqlMapper, Table, Select, SqlColumns, ByKey, ByKeys, Set, ForeignKeys, SortBy, TenantRows); rename it "
+        + "self-mapping member (SqlMapper, Table, Select, SqlColumns, ByKey, ByKeys, Set, ForeignKeys, SortBy); rename it "
         + "(a mapped column can keep its SQL name via [SqlColumn])",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
@@ -190,10 +190,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey, ByKeys and Set are added to
     // a record with a key only, ForeignKeys to a record with a [SqlForeignKey], and SortBy to a record with a sortable
     // column (spec 0031), but all are reserved on every record, so that adding a key, a foreign key or a column never
-    // turns a member of the record into an error (ADR-0137, ADR-0157). SqlColumns holds the column tokens (ADR-0159), and
-    // TenantRows the current tenant's rows of a [SqlTenantScoped] record (ADR-0191).
+    // turns a member of the record into an error (ADR-0137, ADR-0157). SqlColumns holds the column tokens (ADR-0159).
     private static readonly string[] ReservedMemberNames =
-        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys", "SqlColumns", "SortBy", "TenantRows"];
+        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys", "SqlColumns", "SortBy"];
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -250,7 +249,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 var checkedRecord = record.FromStatement is null
                     ? Complete(record, input, sqlProvider, surface.Strict)
                     : CompleteFromStatement(record, input, rows, statements, sqlProvider);
-                return (SqlRecordModel?)CompleteTenant(CompleteArchive(checkedRecord, input));
+                return (SqlRecordModel?)CompleteArchive(checkedRecord, input);
             })
             .WithTrackingName("SqlRecordsChecked");
 
@@ -303,9 +302,6 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The declared queries (ADR-0194): their bodies, and their texts as fixed-text statements.
         var queries = InitializeDeclaredQueries(context);
         InitializeStatements(context, completed, schema, described, surfaces, rowStatements, queries);
-
-        // The tenant-scoped tables, for the row-level security policies db migrate keeps (ADR-0190).
-        InitializeTenancy(context, completed);
 
         // The resource filters: which rows of a record a caller may access (ADR-0287).
         InitializeResourceFilters(context, completed);
@@ -500,9 +496,6 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         public EquatableArray<StatementPart> StatementParts { get; init; } = EquatableArray<StatementPart>.Empty;
 
-        // Whether the member that builds the statement, or a type around it, suppresses ELSQL068 (ADR-0190).
-        public bool StatementAcrossTenants { get; init; }
-
         public EquatableArray<string> Omit { get; init; } = EquatableArray<string>.Empty;
 
         public EquatableArray<string> MemberNames { get; init; } = EquatableArray<string>.Empty;
@@ -676,16 +669,13 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             FromSchema = fromSchema,
             FromStatement = fromStatement,
             StatementParts = statementParts,
-            StatementAcrossTenants = fromStatement is not null
-                                     && SuppressesTenantCheck(type.GetMembers(fromStatement).FirstOrDefault() ?? type),
             Omit = omit.ToEquatableArray(),
             MemberNames = MemberNamesOf(type),
             Location = LocationInfo.From(type),
             ArchiveTable = archiveTable,
             ArchiveRetentionDays = archiveRetentionDays,
             ForeignKeys = ReadForeignKeys(type),
-            UniqueMappings = uniqueMappings,
-            TenantDeclaration = ReadTenantScoped(type)
+            UniqueMappings = uniqueMappings
         };
 
         SqlRecordModel Invalid() {

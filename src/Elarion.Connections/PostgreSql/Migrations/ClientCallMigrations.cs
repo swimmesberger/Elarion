@@ -10,7 +10,7 @@ internal static class ClientCallMigrations {
         Name = "Elarion.Connections",
         HistoryTableName = "elarion_connections_schema_history",
         // Every node has the catalog, whichever tenants it serves (ADR-0160).
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(ClientCallMigrations).Assembly, typeof(ClientCallMigrations).Namespace)]
     };
 }

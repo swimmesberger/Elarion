@@ -7,6 +7,7 @@ using Elarion.Queues;
 using Elarion.Jobs.Operations;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
@@ -243,7 +244,7 @@ public sealed class WorkflowTenantScheduleTests(SqliteMigrationsFixture fixture)
             return Result.Success();
         });
         await using var host = TenantHost.Create(services => {
-            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript());
             WorkflowTestRegistration.Add(services, new StepScript(), drain: false);

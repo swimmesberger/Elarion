@@ -2,11 +2,15 @@
 type: Architecture Decision Record
 title: "ADR-0321: Tenant rows need a session of their own"
 description: "EnforceTenantRows() refuses a connection that a pooler or proxy answers in the server's place: the statement that sets elarion.tenant sets it only where pg_backend_pid() is the process that answered the login, else the session, an EF Core context on it and db migrate throw before a tenant is set; Npgsql's multiplexing is refused at start."
-status: stable
+status: deprecated
+superseded_by: 0327
 ---
 # ADR-0321: Tenant rows need a session of their own
 
-- Status: Accepted (implemented 2026-12-29)
+> Superseded: `EnforceTenantRows()` is gone with the tables that tenants shared
+> ([ADR-0327](0327-tenancy-is-a-package-over-stores.md)).
+
+- Status: Superseded by [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
 - Date: 2026-12-29
 - Amends: [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md), point 8 (how the session sets the tenant)
 - Related: [ADR-0248](0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md) (the role of a connection),

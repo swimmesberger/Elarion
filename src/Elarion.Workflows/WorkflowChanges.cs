@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Workflows;
 using Elarion.ClientEventFeeds;
 using Elarion.Sql;
@@ -17,8 +18,7 @@ namespace Elarion.Workflows;
 /// <param name="Position">The step's place in the run, from 1.</param>
 /// <param name="State">The record's state; <see langword="null"/> while the step's handler runs.</param>
 /// <param name="RunState">The run's state, for a change of the run itself.</param>
-/// <param name="Tenant">The tenant it is published for, or <see langword="null"/> for none.</param>
-/// <param name="NoTenant">Whether it is published for the subscribers in no tenant as well.</param>
+/// <param name="Audience">Who is told: the subscribers in the store the run is in.</param>
 internal sealed record WorkflowChange(
     Guid RunId,
     string Workflow,
@@ -26,8 +26,7 @@ internal sealed record WorkflowChange(
     int? Position,
     WorkflowStepState? State,
     WorkflowRunState? RunState,
-    string? Tenant,
-    bool NoTenant) {
+    ClientEventScope Audience) {
     /// <summary>The client event of the change: never the key, the input, the request, the answer or the error.</summary>
     public WorkflowChanged ToEvent() {
         return new WorkflowChanged {
@@ -52,7 +51,7 @@ internal sealed class WorkflowChangeFeed(IServiceProvider services, TimeProvider
     protected override (Guid RunId, string? Step) KeyOf(WorkflowChange change) => (change.RunId, change.Step);
 
     /// <inheritdoc />
-    protected override (string? Tenant, bool NoTenant) AudienceOf(WorkflowChange change) => (change.Tenant, change.NoTenant);
+    protected override ClientEventScope AudienceOf(WorkflowChange change) => change.Audience;
 
     /// <inheritdoc />
     protected override WorkflowChanged ToEvent(WorkflowChange change) => change.ToEvent();

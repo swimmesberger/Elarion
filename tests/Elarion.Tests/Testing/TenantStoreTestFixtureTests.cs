@@ -17,7 +17,7 @@ public sealed class SqliteTenantStoreTestFixtureTests : TenantStoreTestFixtureSc
     protected override TestDatabaseServer Server => SqliteTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+        services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
     }
 }
 
@@ -27,7 +27,7 @@ public sealed class PostgreSqlTenantStoreTestFixtureTests : TenantStoreTestFixtu
     protected override TestDatabaseServer Server => PostgreSqlTestServer.Default;
 
     protected override void AddTenantStores(IServiceCollection services, ElarionTestDatabase database) {
-        services.AddElarionPostgreSqlTenantStores(database.ConnectionString);
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On(database.ConnectionString));
     }
 }
 

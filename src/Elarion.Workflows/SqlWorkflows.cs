@@ -7,8 +7,8 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Workflows;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 
 namespace Elarion.Workflows;
@@ -25,8 +25,8 @@ namespace Elarion.Workflows;
 /// started under a former name of the workflow is found too, by every name of the workflow.
 /// <para>
 /// Where the host keeps a store per tenant, a run is kept in the store of the tenant it was started in, and its
-/// messages with it. The application's own store, the tenant catalog,
-/// has no workflow tables: a start, a read or a find in no tenant or in the system scope is refused, naming why, before
+/// messages with it. The application's own store
+/// has no workflow tables: a start, a read or a find outside a tenant is refused, naming why, before
 /// a statement is sent.
 /// </para>
 /// </remarks>
@@ -68,16 +68,15 @@ internal sealed class SqlWorkflows(
                 + $"{key.Length}.", nameof(key));
 
         var workflow = catalog.For(workflowType);
-        RefuseOutsideTenant($"The workflow '{workflow.Name}' cannot be started");
+        RefuseOutsideStore($"The workflow '{workflow.Name}' cannot be started");
         var stored = workflow.SerializeInput(input, json.Options);
-        var tenantId = TenantLabel.Read(services) ?? "";
         string[] names = [workflow.Name, .. workflow.Aliases];
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         for (var round = 1; round <= StartRounds; round++) {
             // The latest run of the key under every name of the workflow: one that is open answers the start; one that
             // ended gives up the mark, guarded, so of two starts that read it ended, one takes it and the other finds the
             // new run in its next round.
-            var latest = await LatestAsync(tenantId, names, key, ct).ConfigureAwait(false);
+            var latest = await LatestAsync(names, key, ct).ConfigureAwait(false);
             if (latest.FirstOrDefault(static run => run.IsOpen) is { } open) {
                 await scope.CommitAsync(ct).ConfigureAwait(false);
                 return new WorkflowStart { RunId = open.Id, Outcome = WorkflowStartOutcome.AlreadyRunning };
@@ -95,10 +94,10 @@ internal sealed class SqlWorkflows(
             var started = await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
                     $"""
                      INSERT INTO elarion_workflow_runs
-                         (id, tenant_id, workflow, run_key, latest, started_on_utc, input, state, advances, trace_parent)
-                     VALUES ({Guid.CreateVersion7(now)}, {tenantId}, {workflow.Name}, {key}, {true}, {now}, {stored},
+                         (id, workflow, run_key, latest, started_on_utc, input, state, advances, trace_parent)
+                     VALUES ({Guid.CreateVersion7(now)}, {workflow.Name}, {key}, {true}, {now}, {stored},
                          {WorkflowRunStates.Running}, {0}, {Activity.Current?.Id})
-                     ON CONFLICT (tenant_id, workflow, run_key) WHERE latest DO NOTHING
+                     ON CONFLICT (workflow, run_key) WHERE latest DO NOTHING
                      RETURNING {WorkflowRunHead.Columns}
                      """,
                     ct)
@@ -121,12 +120,11 @@ internal sealed class SqlWorkflows(
 
     /// <inheritdoc />
     public async ValueTask<WorkflowRunInfo?> GetAsync(Guid runId, CancellationToken ct = default) {
-        RefuseOutsideTenant($"The run {runId} cannot be read");
-        var tenant = TenantLabel.Read(services);
+        RefuseOutsideStore($"The run {runId} cannot be read");
         var run = await session.QueryFirstOrDefaultAsync<WorkflowRunView>(
                 $"""
                  SELECT {WorkflowRunView.Columns} FROM elarion_workflow_runs
-                 WHERE id = {runId}{TenantLabel.Matches(tenant)}
+                 WHERE id = {runId}
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -138,13 +136,12 @@ internal sealed class SqlWorkflows(
         where TWorkflow : class {
         ArgumentNullException.ThrowIfNull(key);
         var workflow = catalog.For(typeof(TWorkflow));
-        RefuseOutsideTenant($"The runs of the workflow '{workflow.Name}' cannot be found");
+        RefuseOutsideStore($"The runs of the workflow '{workflow.Name}' cannot be found");
         string[] names = [workflow.Name, .. workflow.Aliases];
-        var tenant = TenantLabel.Read(services);
         var run = await session.QueryFirstOrDefaultAsync<WorkflowRunView>(
                 $"""
                  SELECT {WorkflowRunView.Columns} FROM elarion_workflow_runs
-                 WHERE workflow IN {names} AND run_key = {key} AND latest{TenantLabel.Matches(tenant)}
+                 WHERE workflow IN {names} AND run_key = {key} AND latest
                  ORDER BY started_on_utc DESC, id DESC
                  LIMIT 1
                  """,
@@ -160,7 +157,7 @@ internal sealed class SqlWorkflows(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(value);
         var workflow = catalog.ForSignal(signal);
-        RefuseOutsideTenant($"The signal '{signal.Name}' of the workflow '{workflow.Name}' cannot be sent");
+        RefuseOutsideStore($"The signal '{signal.Name}' of the workflow '{workflow.Name}' cannot be sent");
         return SignalStoredAsync(workflow, signal, Serialize(signal, value), key, ct);
     }
 
@@ -180,7 +177,7 @@ internal sealed class SqlWorkflows(
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(value);
         var workflow = catalog.ForSignal(signal);
-        RefuseOutsideTenant($"The signal '{signal.Name}' cannot be sent to the run {runId}");
+        RefuseOutsideStore($"The signal '{signal.Name}' cannot be sent to the run {runId}");
         return SignalStoredAsync(workflow, signal, Serialize(signal, value), runId, ct);
     }
 
@@ -209,7 +206,6 @@ internal sealed class SqlWorkflows(
     // or the advance after it does. The lock also gives the signals of a run their order.
     private async ValueTask<WorkflowSignalOutcome> SendAsync(Signal signal, string stored,
         Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
-        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var outcome = await SendInAsync(signal, stored, find, ct).ConfigureAwait(false);
         await scope.CommitAsync(ct).ConfigureAwait(false);
@@ -238,7 +234,7 @@ internal sealed class SqlWorkflows(
 
     /// <inheritdoc />
     public ValueTask<WorkflowCancelOutcome> CancelAsync(Guid runId, bool undo, CancellationToken ct = default) {
-        RefuseOutsideTenant($"The run {runId} cannot be cancelled");
+        RefuseOutsideStore($"The run {runId} cannot be cancelled");
         return CancelAsync(undo, token => ByIdAsync(runId, token), ct);
     }
 
@@ -247,13 +243,12 @@ internal sealed class SqlWorkflows(
         where TWorkflow : class {
         ArgumentNullException.ThrowIfNull(key);
         var workflow = catalog.For(typeof(TWorkflow));
-        RefuseOutsideTenant($"The run of the workflow '{workflow.Name}' with the key '{key}' cannot be cancelled");
+        RefuseOutsideStore($"The run of the workflow '{workflow.Name}' with the key '{key}' cannot be cancelled");
         return CancelAsync(undo, token => LatestAsync(workflow, key, token), ct);
     }
 
     private async ValueTask<WorkflowCancelOutcome> CancelAsync(bool undo,
         Func<CancellationToken, ValueTask<WorkflowRunHead?>> find, CancellationToken ct) {
-        await TenantLabel.SaveCallersRowsAsync(services, ct).ConfigureAwait(false);
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var outcome = await CancelInAsync(undo, find, ct).ConfigureAwait(false);
         await scope.CommitAsync(ct).ConfigureAwait(false);
@@ -317,27 +312,27 @@ internal sealed class SqlWorkflows(
         return await session.QueryFirstOrDefaultAsync<WorkflowRunHead>(
                 $"""
                  SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs
-                 WHERE id = {runId}{TenantLabel.Matches(TenantLabel.Read(services))}
+                 WHERE id = {runId}
                  """,
                 ct)
             .ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The latest run of <paramref name="key"/> in the caller's tenant, under every name of the workflow, as a start finds
+    /// The latest run of <paramref name="key"/> in the caller's store, under every name of the workflow, as a start finds
     /// it; an open one before an ended one.
     /// </summary>
     internal async ValueTask<WorkflowRunHead?> LatestAsync(WorkflowDescriptor workflow, string key, CancellationToken ct) {
-        var latest = await LatestAsync(TenantLabel.Read(services) ?? "", [workflow.Name, .. workflow.Aliases], key, ct)
+        var latest = await LatestAsync([workflow.Name, .. workflow.Aliases], key, ct)
             .ConfigureAwait(false);
         return latest.OrderByDescending(static run => run.IsOpen).FirstOrDefault();
     }
 
-    private Task<List<WorkflowRunHead>> LatestAsync(string tenantId, string[] names, string key, CancellationToken ct) {
+    private Task<List<WorkflowRunHead>> LatestAsync(string[] names, string key, CancellationToken ct) {
         return session.QueryAsync<WorkflowRunHead>(
             $"""
              SELECT {WorkflowRunHead.Columns} FROM elarion_workflow_runs
-             WHERE tenant_id = {tenantId} AND workflow IN {names} AND run_key = {key} AND latest
+             WHERE workflow IN {names} AND run_key = {key} AND latest
              """,
             ct);
     }
@@ -364,17 +359,16 @@ internal sealed class SqlWorkflows(
         return Encoding.UTF8.GetString(bytes);
     }
 
-    // FR-007 under a store per tenant: the runs are in the tenants' stores only, so a call in no tenant or in the system
-    // scope has no store with workflow tables. It is refused here, before the scope's session would send a statement to the
-    // tenant catalog and fail on a table that is not there.
-    private void RefuseOutsideTenant(string what) {
-        if (!WorkflowRunStore.IsOutsideTenant(services)) return;
+    // FR-007 where the host keeps several stores: the runs are in those, so a call in none of them has no store with workflow
+    // tables. It is refused here, before the scope's session would send a statement to the application's own store and fail on
+    // a table that is not there.
+    private void RefuseOutsideStore(string what) {
+        if (!WorkflowRunStore.IsOutsideStore(services)) return;
 
         throw new InvalidOperationException(
-            what + " in no tenant or in the system scope: where the host keeps a store per tenant, workflows run only "
-            + "inside a tenant. A run is kept in the store of the tenant it was started in, and the "
-            + "application's own store (the tenant catalog) has no workflow tables. Enter the tenant first "
-            + "(ITenantContext.Scope, or the scope ITenantLoop hands out).");
+            what + " in a scope that is in none of the host's stores, or in the application's own, which has no workflow tables: a run is "
+            + "kept in the store it was started in. Open the scope in that store first (IStoreLoop.Store; with Elarion.Tenancy also "
+            + "ITenantContext.Scope or ITenantLoop).");
     }
 
     private async Task<IReadOnlyList<WorkflowStepInfo>> StepsAsync(Guid runId, CancellationToken ct) {

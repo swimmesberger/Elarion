@@ -27,12 +27,12 @@ public sealed class SqlCatalogSessionTests : IDisposable {
 
     [Fact]
     public void NeitherSessionConvertsToTheOther() {
-        typeof(ISqlSession).IsAssignableFrom(typeof(ISqlCatalogSession)).Should().BeFalse();
-        typeof(ISqlCatalogSession).IsAssignableFrom(typeof(ISqlSession)).Should().BeFalse();
-        typeof(ISqlDatabase).IsAssignableFrom(typeof(ISqlCatalogDatabase)).Should().BeFalse();
-        typeof(ISqlCatalogDatabase).IsAssignableFrom(typeof(ISqlDatabase)).Should().BeFalse();
+        typeof(ISqlSession).IsAssignableFrom(typeof(ISqlOwnStoreSession)).Should().BeFalse();
+        typeof(ISqlOwnStoreSession).IsAssignableFrom(typeof(ISqlSession)).Should().BeFalse();
+        typeof(ISqlDatabase).IsAssignableFrom(typeof(ISqlOwnStoreDatabase)).Should().BeFalse();
+        typeof(ISqlOwnStoreDatabase).IsAssignableFrom(typeof(ISqlDatabase)).Should().BeFalse();
         typeof(ISqlStatementSession).IsAssignableFrom(typeof(ISqlSession)).Should().BeTrue();
-        typeof(ISqlStatementSession).IsAssignableFrom(typeof(ISqlCatalogSession)).Should().BeTrue();
+        typeof(ISqlStatementSession).IsAssignableFrom(typeof(ISqlOwnStoreSession)).Should().BeTrue();
     }
 
     [Fact]
@@ -41,10 +41,10 @@ public sealed class SqlCatalogSessionTests : IDisposable {
         await using var scope = provider.CreateAsyncScope();
 
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-        var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+        var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
 
         ((object)catalog).Should().BeSameAs(session);
-        provider.GetRequiredService<ISqlCatalogDatabase>().GetDataSource()
+        provider.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource()
             .Should().BeSameAs(provider.GetRequiredService<ISqlDatabase>().GetDataSource());
     }
 
@@ -53,7 +53,7 @@ public sealed class SqlCatalogSessionTests : IDisposable {
         await using var provider = Services(keepCatalogApart: false);
         await using (var scope = provider.CreateAsyncScope()) {
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
             await using var work = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await catalog.ExecuteAsync($"INSERT INTO marks (name) VALUES ({"rolled back"})", Ct);
             await work.RollbackAsync(Ct);
@@ -67,7 +67,7 @@ public sealed class SqlCatalogSessionTests : IDisposable {
         await using var provider = Services(keepCatalogApart: true);
         await using (var scope = provider.CreateAsyncScope()) {
             var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
             ((object)catalog).Should().NotBeSameAs(session);
 
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -84,7 +84,7 @@ public sealed class SqlCatalogSessionTests : IDisposable {
     [Fact]
     public async Task KeptApart_TheCatalogDatabaseOpensOneShotSessionsOnTheCatalog() {
         await using var provider = Services(keepCatalogApart: true);
-        var catalog = provider.GetRequiredService<ISqlCatalogDatabase>();
+        var catalog = provider.GetRequiredService<ISqlOwnStoreDatabase>();
 
         await using (var transaction = await catalog.BeginTransactionAsync(cancellationToken: Ct)) {
             await transaction.ExecuteAsync($"INSERT INTO marks (name) VALUES ({"one"})", Ct);
@@ -122,7 +122,7 @@ public sealed class SqlCatalogSessionTests : IDisposable {
         services.AddElarionSqlite(Connection(_data));
         if (keepCatalogApart) {
             var catalog = new SqliteDataSourceStub(Connection(_catalog));
-            services.AddElarionSqlCatalogDatabase(_ => catalog);
+            services.AddElarionSqlOwnStoreDatabase(_ => catalog);
         }
 
         return services.BuildServiceProvider();

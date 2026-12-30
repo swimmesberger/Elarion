@@ -1,13 +1,13 @@
 using System.Globalization;
 using System.Security.Claims;
+using Elarion.Abstractions.Stores;
 using Elarion.Identity;
-using Elarion.MultiTenancy;
 
 namespace Elarion.Devices;
 
 /// <summary>
 /// Who a device is to the application: a principal with its id as the user id, its name, its kind, the roles
-/// <see cref="Role"/> and <c>device:{kind}</c>, and its tenant, whichever credential it used. A host grants permissions to
+/// <see cref="Role"/> and <c>device:{kind}</c>, and its store, whichever credential it used. A host grants permissions to
 /// those roles as to any other.
 /// </summary>
 public static class DevicePrincipal {
@@ -36,9 +36,9 @@ public static class DevicePrincipal {
     /// <param name="device">The device.</param>
     /// <param name="additionalClaims">Claims of the application.</param>
     /// <param name="user">The claim types the host's current user reads; its defaults when null.</param>
-    /// <param name="tenancy">The claim type the host reads the tenant from; its default when null.</param>
+    /// <param name="storeClaim">The claim the store of the device is named with; none when null.</param>
     public static ClaimsPrincipal Create(DeviceIdentity device, IEnumerable<Claim>? additionalClaims = null,
-        ClaimsCurrentUserOptions? user = null, TenantScopingOptions? tenancy = null) {
+        ClaimsCurrentUserOptions? user = null, StoreClaim? storeClaim = null) {
         ArgumentNullException.ThrowIfNull(device);
         user ??= new ClaimsCurrentUserOptions();
         var identity = new ClaimsIdentity(AuthenticationType, ClaimTypes.Name, user.RoleClaimType);
@@ -52,8 +52,7 @@ public static class DevicePrincipal {
         identity.AddClaim(new Claim(ClaimTypes.Name, device.Name));
         identity.AddClaim(new Claim(user.RoleClaimType, Role));
         identity.AddClaim(new Claim(user.RoleClaimType, RoleOf(device.Kind)));
-        if (device.TenantId is { } tenant)
-            identity.AddClaim(new Claim((tenancy ?? new TenantScopingOptions()).ClaimType, tenant));
+        if (device.Store is { } store && storeClaim is not null) identity.AddClaim(new Claim(storeClaim.Type, store));
         if (additionalClaims is not null) identity.AddClaims(additionalClaims);
 
         return new ClaimsPrincipal(identity);

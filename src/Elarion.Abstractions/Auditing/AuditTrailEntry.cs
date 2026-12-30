@@ -29,9 +29,6 @@ public sealed record AuditTrailItem {
     /// </summary>
     public string? UserName { get; init; }
 
-    /// <summary>The tenant the call was made in; <see langword="null"/> in no tenant and on an entry from before the trail kept it.</summary>
-    public string? TenantId { get; init; }
-
     /// <summary>The type of the record the call acted on (<c>invoices</c>).</summary>
     public string? Resource { get; init; }
 
@@ -114,10 +111,4 @@ public sealed record AuditTrailSeal {
 
     /// <summary>When the seal was made; <see langword="null"/> where there is none.</summary>
     public DateTimeOffset? SealedAt { get; init; }
-
-    /// <summary>
-    /// Whether the seal says nothing about the tenant of its entries, because it was made before a seal covered it
-    /// (ADR-0318).
-    /// </summary>
-    public bool TenantNotCovered { get; init; }
 }

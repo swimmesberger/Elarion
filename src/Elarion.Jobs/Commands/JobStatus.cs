@@ -1,7 +1,7 @@
 using System.Text.Json.Serialization;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -32,11 +32,11 @@ namespace Elarion.Jobs;
 /// </remarks>
 internal static class JobStatusReader {
     /// <summary>Reads the store the scope of <paramref name="services"/> is on.</summary>
-    /// <param name="services">A scope of the store: in the tenant for a tenant's store, in no tenant for the others.</param>
+    /// <param name="services">A scope of the store.</param>
     /// <param name="kind">Which store it is.</param>
-    /// <param name="tenantId">The tenant of a tenant's store.</param>
+    /// <param name="key">The key of the store, unless it is the application's own.</param>
     /// <param name="ct">Cancels the reads.</param>
-    public static async Task<JobStoreStatus> ReadAsync(IServiceProvider services, JobStatusStore kind, string? tenantId,
+    public static async Task<JobStoreStatus> ReadAsync(IServiceProvider services, JobStatusStore kind, string? key,
         CancellationToken ct) {
         var catalog = services.GetRequiredService<JobCatalog>();
         var now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
@@ -80,7 +80,7 @@ internal static class JobStatusReader {
 
         return new JobStoreStatus {
             Kind = kind,
-            TenantId = tenantId,
+            Store = key,
             Queues = [
                 .. allQueues.Select(queue => new JobQueueStatus {
                     Name = queue.Name,
@@ -182,14 +182,14 @@ internal sealed partial record JobNameStateCount {
 
 /// <summary>Which store a section of <c>jobs status</c> covers.</summary>
 internal enum JobStatusStore {
-    /// <summary>The one database of a host without a store per tenant.</summary>
+    /// <summary>The one database of a host with one store.</summary>
     Database,
 
-    /// <summary>The tenant catalog of a host with a store per tenant: the jobs of the whole application (spec 0070).</summary>
-    Catalog,
+    /// <summary>The application's own store of a host with several: the jobs of the whole application (spec 0070).</summary>
+    Own,
 
-    /// <summary>A tenant's store.</summary>
-    Tenant
+    /// <summary>Another store, named by its key.</summary>
+    Keyed
 }
 
 /// <summary>What <c>jobs status</c> reports (spec 0082, FR-017 to FR-020): one section per store.</summary>
@@ -200,7 +200,7 @@ internal sealed record JobStatusDocument {
     /// <summary>Whether a store could not be read, its tables missing or behind the build: exit code 1 too.</summary>
     public required bool StoresWithProblems { get; init; }
 
-    /// <summary>The stores: the one database, or the tenant catalog and the tenants' stores.</summary>
+    /// <summary>The stores: the one database, or the application's own store and the others.</summary>
     public required IReadOnlyList<JobStoreStatus> Stores { get; init; }
 }
 
@@ -208,8 +208,8 @@ internal sealed record JobStatusDocument {
 internal sealed record JobStoreStatus {
     public required JobStatusStore Kind { get; init; }
 
-    /// <summary>The tenant of a tenant's store; <see langword="null"/> for the catalog and the one database.</summary>
-    public string? TenantId { get; init; }
+    /// <summary>The key of the store; <see langword="null"/> for the application's own one and the one database.</summary>
+    public string? Store { get; init; }
 
     /// <summary>Why the store could not be read, in a sentence; <see langword="null"/> when it was.</summary>
     public string? Problem { get; init; }

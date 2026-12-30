@@ -61,7 +61,6 @@ function Entry({entry: {item, changes, details, unreadable, seal}}: { readonly e
         {has(item.parentResource) && <Fact label="auditTrail.entry.parent"><RecordName resource={item.parentResource} id={item.parentResourceId}/></Fact>}
         {has(item.errorKind) && <Fact label="auditTrail.entry.error"><span className="font-mono text-xs">{item.errorKind}</span></Fact>}
         {has(item.module) && <Fact label="auditTrail.entry.module">{item.module}</Fact>}
-        {has(item.tenantId) && <Fact label="auditTrail.entry.tenant">{item.tenantId}</Fact>}
         {has(item.traceId) && (
           <Fact label="auditTrail.entry.trace" action={<CopyButton text={item.traceId} what="auditTrail.entry.trace.what"/>}>
             <span className="font-mono text-xs wrap-anywhere">{item.traceId}</span>
@@ -97,7 +96,6 @@ function Seal({seal}: { readonly seal: SealValue }) {
         {seal.state === "Holds" && <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden/>}
         {labels.t(`auditTrail.seal.${seal.state}`, sealParams(labels.formatDateTime, seal))}
       </span>
-      {seal.tenantNotCovered && <span className="text-muted-foreground">{labels.t("auditTrail.seal.tenantNotCovered")}</span>}
     </div>
   )
 }

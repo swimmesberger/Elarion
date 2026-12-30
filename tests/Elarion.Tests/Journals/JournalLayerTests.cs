@@ -119,7 +119,7 @@ public sealed class JournalLayerTests(JournalSqliteFixture fixture) : IClassFixt
         node.Options.LeaseDuration = TimeSpan.FromMinutes(10);
         await Task.Delay(300, Ct);
 
-        var log = new StatementCounter(node.Host.Services.GetRequiredService<ISqlCatalogDatabase>().GetDataSource().ConnectionString);
+        var log = new StatementCounter(node.Host.Services.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource().ConnectionString);
         var polls = node.Worker.Polls;
         using (SqlCommandListeners.Add(log)) await node.WaitAsync(() => Task.FromResult(node.Worker.Polls >= polls + 20));
         var asked = node.Worker.Polls - polls;

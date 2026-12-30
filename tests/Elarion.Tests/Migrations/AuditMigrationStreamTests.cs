@@ -52,17 +52,18 @@ public sealed class PostgreSqlAuditMigrationStreamTests(PostgreSqlMigrationsFixt
             .Should().Equal(
                 ("Elarion.Auditing", "1", MigrationOutcome.Applied),
                 ("Elarion.Auditing", "2", MigrationOutcome.Applied),
-                ("Elarion.Auditing", "3", MigrationOutcome.Applied));
+                ("Elarion.Auditing", "3", MigrationOutcome.Applied),
+                ("Elarion.Auditing", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'elarion_audit_log'"))
             .Should().Be(1);
-        // The key and the six search indexes.
+        // The key and the five search indexes.
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM pg_indexes WHERE tablename = 'elarion_audit_log'"))
-            .Should().Be(7);
+            .Should().Be(6);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',') FROM elarion_audit_schema_history"))
-            .Should().Be("1,2,3");
+            .Should().Be("1,2,3,4");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -109,12 +110,12 @@ public sealed class PostgreSqlAuditMigrationStreamTests(PostgreSqlMigrationsFixt
         // The legacy row is an hour old: the container's clock and the host's clock that stamps the next record may
         // differ by more than the time between the two inserts, and the order below must not depend on that.
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(3);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(4);
 
-        // No second copy of an index the EF Core model created, and the two that came later.
+        // No second copy of an index the EF Core model created, and the one that came later.
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM pg_indexes WHERE tablename = 'elarion_audit_log'"))
-            .Should().Be(7);
+            .Should().Be(6);
         await using (var scope = host.CreateAsyncScope()) {
             await scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordDetachedAsync(
                 new AuditRecord {
@@ -140,22 +141,27 @@ public sealed class PostgreSqlAuditMigrationStreamTests(PostgreSqlMigrationsFixt
             await connection.OpenAsync(Ct);
             await using var command = new NpgsqlCommand(
                 """
-                DELETE FROM elarion_audit_schema_history WHERE version = '3';
+                DELETE FROM elarion_audit_schema_history WHERE version IN ('3', '4');
                 DROP INDEX ix_elarion_audit_log_trace;
+                ALTER TABLE elarion_audit_log ADD COLUMN tenant_id text;
+                CREATE INDEX ix_elarion_audit_log_tenant ON elarion_audit_log (tenant_id, occurred_at_utc);
                 UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'ix_elarion_audit_log_tenant'::regclass;
                 """, connection);
             await command.ExecuteNonQueryAsync(Ct);
         }
 
         await using var second = BuildHost(connectionString);
-        (await second.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+        (await second.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
 
         (await ScalarAsync<long>(connectionString,
                 """
-                SELECT count(*) FROM pg_index WHERE indisvalid
-                  AND indexrelid IN ('ix_elarion_audit_log_tenant'::regclass, 'ix_elarion_audit_log_trace'::regclass)
+                SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid = 'ix_elarion_audit_log_trace'::regclass
                 """))
-            .Should().Be(2);
+            .Should().Be(1);
+        // The index on the tenant was built again as well, and went with its column.
+        (await ScalarAsync<long>(connectionString,
+                "SELECT count(*) FROM pg_indexes WHERE indexname = 'ix_elarion_audit_log_tenant'"))
+            .Should().Be(0);
     }
 }
 

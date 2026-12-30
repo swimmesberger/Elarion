@@ -1,5 +1,5 @@
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.ConfigurationSections;
 using Elarion.Migrations;
 using Elarion.Queues;
@@ -44,6 +44,7 @@ public static class QueuesServiceCollectionExtensions {
             services.AddCodeMigration<QueueCatalogExpiryMigration>();
             services.AddCodeMigration<QueueCatalogUnreadableMigration>();
             services.AddCodeMigration<QueueCatalogKeysMigration>();
+            services.AddCodeMigration<QueueCatalogWithoutTenantMigration>();
         }
 
         return services;
@@ -71,6 +72,7 @@ public static class QueuesServiceCollectionExtensions {
         services.AddCodeMigration<QueueExpiryMigration>();
         services.AddCodeMigration<QueueUnreadableMigration>();
         services.AddCodeMigration<QueueKeysMigration>();
+        services.AddCodeMigration<QueueWithoutTenantMigration>();
         services.AddSingleton<QueueWorker>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<QueueWorker>());
     }

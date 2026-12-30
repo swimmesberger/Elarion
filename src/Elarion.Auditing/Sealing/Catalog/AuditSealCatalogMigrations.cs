@@ -15,7 +15,7 @@ internal static class AuditSealCatalogMigrations {
         HistoryTableName = "elarion_catalog_audit_seal_schema_history",
         DependsOn = [AuditCatalogMigrations.Stream.Name],
         Scopes = [new MigrationStreamScope(typeof(AuditSealCatalogMigrations).Assembly, typeof(AuditSealCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 

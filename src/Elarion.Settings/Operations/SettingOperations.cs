@@ -2,10 +2,11 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Fields;
 using Elarion.Settings.InProcess;
+using Elarion.StoreDoors;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Settings.Operations;
@@ -126,12 +127,12 @@ public sealed record SettingInfo {
 [Operation(SettingsModule.List, Transports = SettingsModule.Transports)]
 [Description("Lists the application's settings by module and key, each with its description, the kind and limits of its value, the value in force, where it comes from and its version. A secret says whether it is set, never its value.")]
 [ProducesError(SettingsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(SettingsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(SettingsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ListSettingsHandler(ISettingsManager settings, ISettingDefinitionCatalog catalog, IServiceProvider services)
     : IHandler<ListSettings, Result<SettingList>> {
     /// <inheritdoc />
     public async ValueTask<Result<SettingList>> HandleAsync(ListSettings query, CancellationToken ct) {
-        if (OperatedSettings.RefuseTenant(services) is { } refused) return refused;
+        if (OperatedSettings.RefuseOutsideStore(services) is { } refused) return refused;
 
         var found = await OperatedSettings.ReadAsync(settings, catalog, null, ct).ConfigureAwait(false);
         var search = query.Search?.Trim();
@@ -157,7 +158,7 @@ internal sealed class ListSettingsHandler(ISettingsManager settings, ISettingDef
 [ProducesError(SettingsErrors.NotFound, ErrorKind.NotFound)]
 [ProducesError(SettingsErrors.NotEditable, ErrorKind.BusinessRule)]
 [ProducesError(SettingsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(SettingsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(SettingsErrors.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(SettingErrorCodes.InvalidValue, ErrorKind.Validation)]
 [ProducesError(SettingErrorCodes.Pinned, ErrorKind.BusinessRule, typeof(SettingWriteFailure))]
 [ProducesError(SettingErrorCodes.ConcurrencyConflict, ErrorKind.Conflict, typeof(SettingWriteFailure))]
@@ -187,7 +188,7 @@ internal sealed class SetSettingHandler(
 [ProducesError(SettingsErrors.NotFound, ErrorKind.NotFound)]
 [ProducesError(SettingsErrors.NotEditable, ErrorKind.BusinessRule)]
 [ProducesError(SettingsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(SettingsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(SettingsErrors.StoreRequired, ErrorKind.Forbidden)]
 [ProducesError(SettingErrorCodes.Pinned, ErrorKind.BusinessRule, typeof(SettingWriteFailure))]
 [ProducesError(SettingErrorCodes.ConcurrencyConflict, ErrorKind.Conflict, typeof(SettingWriteFailure))]
 internal sealed class ResetSettingHandler(
@@ -208,30 +209,24 @@ internal sealed class ResetSettingHandler(
 /// <summary>What the operations share: whose settings a call works on, and which settings there are.</summary>
 internal static class OperatedSettings {
     /// <summary>
-    /// The refusal of a call whose scope is not the one the settings belong to (FR-028, FR-029). Settings in memory are one
-    /// set for all tenants, also where the database is a store per tenant.
+    /// The refusal of a call that is not in the store its settings are in (FR-028, FR-029). Settings in memory are one set for all stores,
+    /// so they are changed from the application's own.
     /// </summary>
-    public static AppError? RefuseTenant(IServiceProvider services) {
-        var inTenant = services.GetService<ITenantContext>() is { IsSystemScope: false, TenantId: not null };
-        var apart = services.GetService<IStoreLoop>() is not null && services.GetService<ISettingsStore>() is not InProcessSettingsStore;
-        if (apart)
-            return inTenant
-                ? null
-                : AppError.Forbidden(
-                    "The settings are kept in the tenants' stores, and the call is in no tenant or in the system scope. Repeat it "
-                    + "in the tenant whose settings it is about.", SettingsErrors.TenantRequired);
+    public static AppError? RefuseOutsideStore(IServiceProvider services) {
+        if (services.GetService<ISettingsStore>() is not InProcessSettingsStore)
+            return StoreDoor.RefuseOwnStoreToo(services, "settings", SettingsErrors.StoreRequired);
 
-        return inTenant
-            ? AppError.Forbidden(
-                "The settings are those of the whole application, which the tenants share, and the call is in a tenant. Repeat it "
-                + "in no tenant or in the system scope.", SettingsErrors.ApplicationWide)
-            : null;
+        return StoreDoor.Refuse(services, "settings", SettingsErrors.StoreRequired)
+               ?? (StoreScope.In(services).Kind == StoreScopeKind.Keyed
+                   ? AppError.Forbidden(
+                       "The settings are those of the whole application, and the call is in one of its stores.", SettingsErrors.ApplicationWide)
+                   : null);
     }
 
     /// <summary>The setting a change is about; refused when there is none, or when only its module changes it.</summary>
     public static Result<SettingDefinition> Find(
         string key, ISettingDefinitionCatalog catalog, IAuditScope audit, IServiceProvider services) {
-        if (RefuseTenant(services) is { } refused) return refused;
+        if (RefuseOutsideStore(services) is { } refused) return refused;
         if (!catalog.TryGet(key, out var definition) || !IsOperated(definition, catalog))
             return AppError.NotFound($"The application has no setting '{key}'.", SettingsErrors.NotFound);
 

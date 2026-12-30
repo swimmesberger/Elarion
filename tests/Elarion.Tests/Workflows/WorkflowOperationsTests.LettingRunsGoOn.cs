@@ -1,3 +1,4 @@
+using Elarion.Tests.Infrastructure;
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -165,79 +166,13 @@ public abstract partial class WorkflowOperationsTests {
     }
 
     [Fact]
-    public async Task Spec0165_FR015_Get_AnswersTheTenantToACallerInNone_AndNotToOneInIt() {
-        var host = await OperationsHostAsync(tenants: true);
-        var tag = Tag();
-        WorkflowScripts.On(tag, WaitForApproval);
-        var start = await StartAsync(host, tag, "order:1", tenant: "acme");
-        await DrainAsync(host);
-
-        var inNone = await OkAsync(await CallAsync<GetRun, WorkflowRunDetails>(host, new GetRun { Id = start.RunId }, JobOperationsTests.Application));
-        var listed = await OkAsync(await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns(), JobOperationsTests.Application));
-        var inAcme = await OkAsync(await CallAsync<GetRun, WorkflowRunDetails>(host, new GetRun { Id = start.RunId }, tenant: "acme"));
-        var acme = await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), tenant: "acme"));
-        var globex = await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), tenant: "globex"));
-
-        inNone.Run.TenantId.Should().Be("acme");
-        listed.Items.Should().ContainSingle().Which.TenantId.Should().Be("acme");
-        inAcme.Run.TenantId.Should().BeNull();
-        acme.Workflows.Single(static w => w.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(1);
-        globex.Workflows.Single(static w => w.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(0, "the count is the tenant's");
-    }
-
-    // A person in no tenant
-
-    [Fact]
-    public async Task Spec0165_FR029_InNoTenant_EveryOperationButTheListOfWorkflows_AsksForThePermissionForAllTenants() {
-        var host = await OperationsHostAsync(tenants: true);
+    public async Task Spec0165_FR029_InNoneOfTheStores_EveryOperationButTheListOfWorkflows_IsRefused() {
+        var host = await OperationsHostAsync(static services => services.AddTestStores());
 
         await using var scope = host.CreateScope();
-        var refused = await OperationsInNoTenant.RefusedAsync(scope.Services, typeof(WorkflowsModule), WorkflowOperationErrors.TenantRequired, Ct);
+        var refused = await OperationsInNoStore.RefusedAsync(scope.Services, typeof(WorkflowsModule), WorkflowOperationErrors.StoreRequired, Ct);
 
-        refused.Should().Equal(OperationsInNoTenant.Of(typeof(WorkflowsModule)).Where(static name => name != WorkflowsModule.ListWorkflows));
-    }
-
-    [Fact]
-    public async Task Spec0165_FR024_FR029_ASignInThatNamesNoTenantOrTwo_ReachesNoRun_AndWhoMayReachAllTenantsReachesEvery() {
-        var host = await OperationsHostAsync(tenants: true);
-        var tag = Tag();
-        WorkflowScripts.On(tag, WaitForApproval);
-        var run = (await StartAsync(host, tag, "order:1", tenant: "acme")).RunId;
-        await DrainAsync(host);
-
-        foreach (var claims in new string[][] { [], ["acme", "globex"] }) {
-            AppError[] refused = [
-                (await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns(), claims: claims)).Error,
-                (await CallAsync<GetRun, WorkflowRunDetails>(host, new GetRun { Id = run }, claims: claims)).Error,
-                (await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = run, Undo = false }, claims: claims)).Error
-            ];
-            refused.Should().OnlyContain(static error => error.Kind == ErrorKind.Forbidden && error.Code == WorkflowOperationErrors.TenantRequired);
-            var names = await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), Viewer, claims: claims));
-            names.Workflows.Select(static workflow => workflow.Name).Should().Contain(WorkflowTestRegistration.Scripted);
-            names.Workflows.Should().OnlyContain(static workflow => workflow.Runs == null, "the counts are those of every tenant");
-        }
-
-        (await GetAsync(host, run))!.State.Should().Be(WorkflowRunState.Running, "nobody cancelled it");
-        (await OkAsync(await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns(), claims: ["acme"]))).Items.Should().ContainSingle();
-        (await OkAsync(await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns(), JobOperationsTests.Application, claims: ["globex"])))
-            .Items.Should().BeEmpty("in a tenant the permission changes nothing");
-        (await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), JobOperationsTests.Application)))
-            .Workflows.Single(static workflow => workflow.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(1);
-        (await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = run, Undo = false }, JobOperationsTests.Application)).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Spec0165_FR029_AHostWithoutTenants_AsksNobodyForThePermission() {
-        var host = await OperationsHostAsync();
-        var tag = Tag();
-        WorkflowScripts.On(tag, WaitForApproval);
-        var run = (await StartAsync(host, tag, "order:1")).RunId;
-        await DrainAsync(host);
-
-        (await OkAsync(await CallAsync<ListRuns, WorkflowRunPage>(host, new ListRuns(), Viewer))).Items.Should().ContainSingle();
-        (await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), Viewer)))
-            .Workflows.Single(static workflow => workflow.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(1);
-        (await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = run, Undo = false })).IsSuccess.Should().BeTrue();
+        refused.Should().Equal(OperationsInNoStore.Of(typeof(WorkflowsModule)).Where(static name => name != WorkflowsModule.ListWorkflows));
     }
 
     // An operator lets a run go on, and repeats nothing that succeeded

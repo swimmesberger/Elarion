@@ -395,9 +395,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   the parameters named.
 - **Checked like any fixed text.** A declared query is a [described statement](#described-statements): `db snapshot`
   describes it, its placeholders written `@p0`, `@p1` like an interpolated statement's, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
-  what the method answers as what it reads (`ELSQL074`–`ELSQL077`). Over the table of a [tenant-scoped](#rows-per-tenant) record
-  it must name the tenant column (`ELSQL068`); a query meant for every tenant says so with
-  `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]` on the method.
+  what the method answers as what it reads (`ELSQL074`–`ELSQL077`).
 
 Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
 interface to implement and no repository to inject; the method is the query.
@@ -492,9 +490,7 @@ set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the datab
 - **Chosen from the bound value.** A variant is chosen by whether each value is null as it is bound, after its
   converter: the value the database tests.
 - **Checked per variant.** Each variant is a described statement: `db snapshot` describes it and the build checks it
-  (`ELSQL037`–`ELSQL041`, `ELSQL068`; a finding the variants share is reported once). A filter that holds a query's
-  only test of the tenant column leaves a variant without it, which is `ELSQL068`. Listeners see the variant that
-  runs.
+  (`ELSQL037`–`ELSQL041`; a finding the variants share is reported once). Listeners see the variant that runs.
 - **Limits.** At most five parameters with optional filters, 32 variants: more is the warning `ELSQL072`, and the query
   runs as one text. `[SqlQuery(sql, FoldOptionalFilters = false)]` runs a query as one text on purpose.
 
@@ -804,8 +800,8 @@ created and never run does nothing, which the build reports in the simple case (
   transaction was committed, as for a single `UPDATE … RETURNING`.
 - **Cancellation and time limit.** Cancelling stops the statement that runs; a batch outside a transaction has then
   written everything or nothing. The connection's command timeout counts for the whole batch, not per statement.
-- **Tenant.** The batch runs on the session's connection, so [the tenant's rows](#rows-per-tenant) and
-  [a store per tenant](/docs/capabilities/tenant-stores) hold as for a single statement.
+- **Tenant.** The batch runs on the session's connection, so it works in the
+  [store of its tenant](/docs/capabilities/tenant-stores) as a single statement does.
 
 A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
 answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`, `UpsertManyAsync`), to speed up slow reads (they still run one after
@@ -952,8 +948,7 @@ does, so a handler writes the same call on both databases. A copy has no
 conflict handling: a row that violates a constraint fails the whole copy, and a unique violation is never a declared
 error here. A command listener does not see the copy, which is not a `DbCommand`.
 
-PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, as the forced policy of
-[tenant rows](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session) does under `EnforceTenantRows()`.
+PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, as a forced policy of yours does.
 `CopyInAsync` asks the database first (`row_security_active`) and, when it applies, copies the rows into a temporary
 table and moves them into the table with one `INSERT … SELECT`, which the policy checks row by row: a row it refuses
 fails the copy with SQLSTATE `42501` and no row is stored. The answer is the rows the move stored. The staged copy runs
@@ -1023,9 +1018,6 @@ list or a stream. The clause is yours, so the database's own error comes through
   `NotSupportedException`; `InsertManyAsync(rows, suffix)` applies a clause to each row in turn there.
 - **A record whose columns are all part of the key** has nothing to update: a stored row is left and not counted, and a
   key a stream yields twice is stored once.
-- **A tenant-scoped record** has its rows stamped and checked as by an insert. When another tenant holds one of the
-  keys, `UpsertManyAsync(rows)` throws `TenantScopeViolationException` and stores nothing; a clause of your own that
-  updates must name the tenant column, in the match or in the `WHERE`.
 - **A violation of another constraint** throws the database's exception; the
   [declared errors](#unique-constraints-as-declared-errors) are for one row.
 - **The stored rows are not read back.** Read them with `FindManyAsync(Country.ByKeys(…), ct)` in the same transaction.
@@ -1077,11 +1069,6 @@ build once `db snapshot` ran.
 **A repeated key.** When the query answers one key twice, `InsertMissingFromAsync` inserts it once, and `UpsertFromAsync` fails on
 PostgreSQL (`21000`) and stores nothing: choose the row in the query, for example with `DISTINCT ON`. SQLite updates the
 row twice instead.
-
-**The tenant.** The rows of a [tenant-scoped record](#rows-per-tenant) are written in the session's current tenant,
-whatever the query answers for the tenant column. The query itself is yours: filter what it reads by the tenant, which
-`ELSQL068` checks. The conflict calls leave a row of another tenant alone and do not count it. The system scope has no
-current tenant and is refused.
 
 The query is a `SELECT` or a `WITH`. PostgreSQL refuses one that modifies data. A partial insert, another conflict target
 and a condition on the update stay a hand-written `ExecuteAsync`.
@@ -1204,8 +1191,8 @@ The find refuses to run without a transaction and on another database. The modes
 (`db.AdvisoryLockAsync(scope, key)`) and what a lock means on SQLite are on the
 [Coordination](/docs/capabilities/coordination#row-and-advisory-locks) page.
 
-The generated members reserve six more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys`,
-`SortBy` and `TenantRows` (`ELSQL011`).
+The generated members reserve five more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys` and
+`SortBy` (`ELSQL011`).
 
 ### Unique constraints as declared errors
 
@@ -1360,29 +1347,6 @@ foreign-key column whose type differs from the parent's key column is `ELSQL036`
 **One statement or two.** A handler that shows one order with its lines can load both in one statement, a `json_agg`
 subquery into a [`[SqlJson]`](#json) `List<OrderLine>` property of a projection. For a page or a whole set of
 parents, one statement per level is the default: each row is sent once, and the children keep their own record.
-
-### Rows per tenant
-
-A record marked `[SqlTenantScoped]` keeps the rows of every tenant in one table, by its tenant column: each statement
-by key, by keys, of many rows and of children ends with the tenant predicate, an insert stamps the current tenant, and
-a statement without a tenant throws. `session.TenantId<T>()` binds the tenant in a hand-written statement, and
-`ELSQL068` warns about a fixed-text statement over the table that never names the column, a
-[row record's](#row-records-from-a-statement) included: a row record maps no table and is not marked itself. On PostgreSQL,
-`EnforceTenantRows()` adds row-level security.
-
-Such a record also gets `TenantRows`, every row of the current tenant, with the names of the rows by keys
-([ADR-0191](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0191-the-current-tenants-rows-are-generated-statements.md)):
-
-| Call | Statement |
-| --- | --- |
-| `FindManyAsync(Project.TenantRows, ct)`, `FindManyAsync(Project.TenantRows, orderBy, ct)` | `SELECT … FROM projects WHERE tenant_id = @elarion_tenant`, with the `SqlOrderBy` appended → `List<Project>` |
-| `DeleteManyAsync(Project.TenantRows, ct)` | `DELETE FROM projects WHERE tenant_id = @elarion_tenant` → rows deleted |
-| `Project.TenantRows.Select(db)` | the read as a `SqlStatement` with the session's tenant bound, to [page](#pages) or to narrow |
-
-The system scope has no current tenant, so these refuse it with `TenantScopeViolationException` rather than reading or
-deleting every tenant's rows. Replacing the tenant's rows is `DeleteManyAsync(Project.TenantRows, ct)` and
-`InsertManyAsync(rows, ct)` in one unit of work. See
-[Multi-tenancy → Rows per tenant on the SQL session](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session).
 
 ### Rows a caller may see
 
@@ -1671,8 +1635,7 @@ The generator writes one `init` property per column into the record's partial ha
 - typed by the column (`text` → `string`, `timestamptz` → `DateTimeOffset`, `integer[]` → `int[]` under the Npgsql
   provider), nullable when the column is, and for a view unless its plan proves the column non-null (see
   [Views](#views));
-- `required` when the column is `NOT NULL` and the database does not fill it, except the tenant column of a
-  [tenant-scoped record](#rows-per-tenant), which the insert stamps.
+- `required` when the column is `NOT NULL` and the database does not fill it.
 
 The primary key becomes the key (with [`ByKey`, `Set` and the key statements](#rows-by-key)), identity and computed
 columns are `[SqlGenerated]`, and a non-null `int` or `bigint` column named `version` is the version. On SQLite an
@@ -1851,9 +1814,7 @@ record's mapper:
 
 A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
 that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps
-no table and has no key; it is read, not written. For the same reason it is not [`[SqlTenantScoped]`](#rows-per-tenant)
-(`ELSQL066`): a statement over a scoped table puts the tenant filter in its text (`WHERE i.tenant_id = {tenant}`), and
-`ELSQL068` warns when it does not.
+no table and has no key; it is read, not written.
 
 A new row record is written in two steps: declare it and build, which warns with `ELSQL064` until the snapshot
 describes the statement, run `db snapshot`, then write the code that reads its properties. Until then the record has
@@ -1899,7 +1860,7 @@ source itself. Register it with one of:
 | `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
 | `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
 | `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`); for [statement batches](#several-statements-in-one-round-trip) in one round trip, register the `ISqlBatchDriver` too |
-| `UsePostgreSqlTenantStores(connectionString)`, `UseSqliteTenantStores(connectionString, directory)` (over `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`) | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
+| `UseTenantStores(PostgreSqlTenantStores.On(connectionString))`, `UseTenantStores(SqliteTenantStores.In(connectionString, directory))` (over `AddElarionTenantStores`) | `Elarion.Tenancy` with `Elarion.Sql.PostgreSql` or `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the application's own store, and the session routes to the scope's tenant's database or file |
 | `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
 Beyond feeding the scoped session, the handle is directly usable: `db.OpenSessionAsync(ct)` opens an
@@ -1956,12 +1917,12 @@ public sealed class PlaceOrder(ISqlSession db) {
 - **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
   activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
 
-**The catalog session.** `ISqlCatalogSession` is the scoped session on the database that belongs to no tenant, and
-`ISqlCatalogDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
+**The own store's session.** `ISqlOwnStoreSession` is the scoped session on the database that belongs to no tenant, and
+`ISqlOwnStoreDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
 derive from `ISqlStatementSession`, which carries the statement surface, so every generated statement and every
 `QueryAsync` runs on either; neither converts to the other, so a service that asks for one cannot be handed the other.
-On a host with one database the catalog session *is* the scope's `ISqlSession`, in its transaction; under
-[a store per tenant](/docs/capabilities/tenant-stores) it is a session of its own on the catalog, whose statements
+On a host with one database that session *is* the scope's `ISqlSession`, in its transaction; under
+[a store per tenant](/docs/capabilities/tenant-stores) it is a session of its own on the application's own store, whose statements
 commit one by one. A scope's `ISqlSession` belongs to one database for the whole scope: a router that answers another
 data source after the first statement is refused.
 

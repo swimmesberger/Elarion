@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
+using Elarion.StoreLoop;
 
 namespace Elarion.ClientCommands;
 
@@ -22,7 +23,7 @@ internal sealed class ClientCommandInbox(
 
     /// <inheritdoc />
     public IAsyncEnumerable<ClientCommandToRun> WatchAsync(string principalId, CancellationToken cancellationToken = default) {
-        return watches.WatchAsync(ClientCommandPrincipals.InScope(services, principalId), cancellationToken);
+        return watches.WatchAsync(StoreOfScope.KeyOf(services), ClientCommandPrincipals.InScope(services, principalId), cancellationToken);
     }
 
     /// <inheritdoc />

@@ -198,8 +198,7 @@ export const labels = {
   "jobs.pause.submit": "Pause",
   "jobs.pausedSince": "since {time}",
 
-  "jobs.error.applicationWide": "This change holds for the whole application, and you are working in one tenant. Make it outside a tenant.",
-  "jobs.error.tenantRequired": "You are in no tenant. Enter one to see its jobs, or ask for the permission to see those of every tenant.",
+  "jobs.error.storeRequired": "Each tenant has jobs of its own. Choose the tenant whose jobs you want to see.",
   "jobs.error.notFound": "No such job, or not one of yours.",
   "jobs.error.deadMessageNotFound": "The message is gone, or not dead any more.",
   "jobs.error.emptyFilter": "Set a filter first: a change without one would touch all of them.",

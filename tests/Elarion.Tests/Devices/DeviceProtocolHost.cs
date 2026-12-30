@@ -48,8 +48,6 @@ internal sealed class DeviceProtocolHost(WebApplication app) : IAsyncDisposable 
         builder.Services.AddRouting();
         builder.Services.AddLogging();
         builder.Services.AddSingleton<TimeProvider>(DeviceClock.Create());
-        builder.Services.AddSingleton<ITenantResolver, NoTenantResolver>();
-        builder.Services.AddElarionTenantScoping();
         builder.Services.AddElarionClaimsCurrentUser();
         DeviceKindsUnderTest.Add(builder.Services.AddElarionInMemoryDevices());
         builder.Services.AddSingleton(new OperationDispatcher()

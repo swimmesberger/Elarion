@@ -91,7 +91,7 @@ public sealed partial class SqlRecordMapperGenerator {
     private const string CountPrefix = "SELECT count(*) FROM (\n";
     private const string CountSuffix = "\n) AS elarion_count";
 
-    // The insert from a query (ADR-0250): the described text is the whole insert, with the current tenant as a parameter.
+    // The insert from a query (ADR-0250): the described text is the whole insert.
     private const string InsertFromMethod = "InsertFromAsync";
     private const string InsertMissingFromMethod = "InsertMissingFromAsync";
     private const string UpsertFromMethod = "UpsertFromAsync";
@@ -118,9 +118,6 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<StatementPart> Parts, string? RecordFqn, string Prefix, string Suffix, LocationInfo Location) {
         // The namespace of the type the call is in: the module that reads (ADR-0171).
         public string ReaderNamespace { get; init; } = "";
-
-        // Whether the member the call is in suppresses ELSQL068 (ADR-0190).
-        public bool AcrossTenants { get; init; }
 
         // The call and the record it writes when the site is an insert from a query (ADR-0250).
         public InsertFromSiteModel? InsertFrom { get; init; }
@@ -155,10 +152,6 @@ public sealed partial class SqlRecordMapperGenerator {
     /// module's read surface it reads.
     /// </summary>
     private sealed record ResolvedStatement(string? Text, EquatableArray<DiagnosticInfo> Diagnostics) {
-        // The caller's query of an insert from a query, which the tenant check reads: the insert around it writes the
-        // current tenant by itself. Null for any other statement, whose whole text is the caller's.
-        public string? Query { get; init; }
-
         public SurfaceRelation? ReadSurface { get; init; }
     }
 
@@ -181,25 +174,22 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var resolved = sites.Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
             .Select(static (pair, _) =>
-                CheckTenant(
-                    Resolve(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
-                    pair.Left.Left.Left!, pair.Left.Left.Right))
+                Resolve(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right))
             .WithTrackingName("SqlStatementsChecked");
 
         context.RegisterSourceOutput(resolved, static (spc, statement) => {
             foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
 
-        // A declared query is a fixed-text statement whose text is its attribute's (ADR-0194): checked, tenant-checked
+        // A declared query is a fixed-text statement whose text is its attribute's (ADR-0194): checked
         // and registered as one, with the record its method answers as the record it reads.
         // A query with optional filters is one statement per query variant (spec 0044); a check the variants share is
         // reported once.
         var queryStatements = queries.Where(static query => query.Emit).Select(static (query, _) => query.Sites)
             .Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
             .Select(static (pair, _) => pair.Left.Left.Left
-                .Select(site => CheckTenant(
-                    Resolve(site, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
-                    site, pair.Left.Left.Right))
+                .Select(site =>
+                    Resolve(site, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right))
                 .ToImmutableArray().ToEquatableArray())
             .WithTrackingName("SqlDeclaredQueriesChecked");
 
@@ -208,14 +198,6 @@ public sealed partial class SqlRecordMapperGenerator {
                 spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
         var resolvedQueries = queryStatements.SelectMany(static (statements, _) => statements);
-
-        // The statements of the row records over a tenant-scoped table (ELSQL068): their filter is the only one they get.
-        var rowTenants = rowStatements.Combine(records)
-            .Select(static (pair, _) => CheckRowStatementTenants(pair.Left, pair.Right))
-            .WithTrackingName("SqlRowStatementsTenantChecked");
-        context.RegisterSourceOutput(rowTenants, static (spc, diagnostics) => {
-            foreach (var diagnostic in diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
-        });
 
         // A project without a snapshot that reads another module's read surface, said once (ELSQL045).
         var surfaceReads = completed.Collect()
@@ -325,7 +307,6 @@ public sealed partial class SqlRecordMapperGenerator {
                     is { IsGlobalNamespace: false } ns
                     ? ns.ToDisplayString()
                     : "",
-                AcrossTenants = SuppressesTenantCheck(model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)),
                 InsertFrom = insertFrom
             };
         }
@@ -350,7 +331,7 @@ public sealed partial class SqlRecordMapperGenerator {
     /// The texts around the query of an insert from a query, as <c>SqlInsertFromTexts.Compose</c> writes them; null when the
     /// compilation does not generate the record, or the record cannot make the call, which does not build then.
     /// </summary>
-    private static (string Prefix, string Suffix, bool BindsTenant)? InsertFromTexts(
+    private static (string Prefix, string Suffix)? InsertFromTexts(
         InsertFromSiteModel site, EquatableArray<SqlRecordModel> records) {
         var record = records.FirstOrDefault(r => r.TypeFqn == site.RecordFqn);
         if (record is null || !record.EmitSelfMapping) return null;
@@ -362,8 +343,7 @@ public sealed partial class SqlRecordMapperGenerator {
             UpsertFromMethod => shape is { HasUpsert: true } ? UpsertFromSuffix(record, shape) : null,
             _ => InsertFromSuffix
         };
-        // The current tenant is the statement's first parameter: the select list comes before the query.
-        return suffix is null ? null : (InsertFromPrefix(record, "@p0"), suffix, record.Tenant is not null);
+        return suffix is null ? null : (InsertFromPrefix(record), suffix);
     }
 
     private static IParameterSymbol? ParameterOf(IMethodSymbol method, ArgumentSyntax argument, int index) {
@@ -611,10 +591,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
             builder.Append(texts.Prefix);
             suffix = texts.Suffix;
-            if (texts.BindsTenant) parameter = 1;
         }
 
-        var start = builder.Length;
         foreach (var part in site.Parts)
             switch (part.Kind) {
                 case StatementPartKind.Literal:
@@ -646,7 +624,6 @@ public sealed partial class SqlRecordMapperGenerator {
                     break;
             }
 
-        var query = site.InsertFrom is null ? null : builder.ToString(start, builder.Length - start);
         var text = builder.Append(suffix).ToString();
         // A read of another module's read surface the snapshot does not describe fails the build (ADR-0171), where any
         // other statement warns; a stale snapshot, SQLite's or none switches the check off as for every statement.
@@ -657,7 +634,7 @@ public sealed partial class SqlRecordMapperGenerator {
             return new ResolvedStatement(text, strict
                 ? ImmutableArray.Create(DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation,
                     surface.Owner, reason)).ToEquatableArray()
-                : EquatableArray<DiagnosticInfo>.Empty) { ReadSurface = surface, Query = query };
+                : EquatableArray<DiagnosticInfo>.Empty) { ReadSurface = surface };
         }
 
         var description = described.Descriptions.FirstOrDefault(d => d.Text == text);
@@ -665,7 +642,7 @@ public sealed partial class SqlRecordMapperGenerator {
             return new ResolvedStatement(text, ImmutableArray.Create(strict
                 ? DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation, surface.Owner,
                     "the schema snapshot does not describe it")
-                : DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray()) { ReadSurface = surface, Query = query };
+                : DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray()) { ReadSurface = surface };
 
         var diagnostics = new List<DiagnosticInfo>();
         if (description.ErrorCode is not null) {
@@ -683,7 +660,7 @@ public sealed partial class SqlRecordMapperGenerator {
             CheckResult(read, description, snapshot, site.Location, diagnostics);
         }
 
-        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface, Query = query };
+        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface };
     }
 
     /// <summary>

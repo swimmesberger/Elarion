@@ -174,8 +174,8 @@ public sealed class PostgreSqlBlobCommandTimeoutTests(PostgreSqlSmallRowBlobStor
     /// operation under test runs on the other, whose timeout is 2 s.
     /// </summary>
     private sealed class Hosts(StoreTestHost prepare, StoreTestHost slow) : IAsyncDisposable {
-        private readonly StoreScope _prepare = prepare.CreateScope();
-        private readonly StoreScope _slow = slow.CreateScope();
+        private readonly StoreTestScope _prepare = prepare.CreateScope();
+        private readonly StoreTestScope _slow = slow.CreateScope();
 
         public string ConnectionString => prepare.ConnectionString;
 

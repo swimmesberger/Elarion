@@ -1,7 +1,6 @@
 // The queues (`jobs.queues.list`): waiting and running jobs, the oldest overdue job, the limits, the priority and the weight as
 // the answering node is configured, the pause with its note and the hold of a busy service with its end and reason (spec
-// 0092, FR-027); pause with a note and resume, which ends both, each offered only to a caller who may call it (FR-031). A
-// refusal `jobs.application_wide` is said as what it is.
+// 0092, FR-027); pause with a note and resume, which ends both, each offered only to a caller who may call it (FR-031).
 import {useState} from "react"
 import {Button, EmptyState, PageHeader, RefreshButton, defineColumns} from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"

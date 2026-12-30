@@ -371,9 +371,8 @@ A layer whose consumer is outside the application sets `Outside = true` and has 
 `IQueueStore.TakeAsync`, `ListTakenAsync`, `ExtendAsync` and `EndTakenAsync` with the name and key it stored the message under. `PeekAsync`
 says for many keys in order which message is the first of each, without taking it.
 
-A message belongs to the tenant of the caller. A layer whose record names a tenant, and which may be called in no tenant or in the
-system scope, sets `StoredMessage.TenantId`, so that the consumer of that tenant finds the message. A caller in a tenant cannot name
-another one.
+A message is in the store its caller works in. Where one instance [serves several tenants](/docs/capabilities/tenant-stores) that is the store of
+the tenant, and its consumer works there too.
 
 ## Testing
 

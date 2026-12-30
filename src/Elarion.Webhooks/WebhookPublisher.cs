@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Webhooks;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,15 +27,14 @@ internal sealed class WebhookPublisher(
         var now = records.Now;
         // Before anybody asks for it: an event that is too large must not fail for the first time when the first customer wants it.
         var body = WebhookBody.Write(type.Name, now, webhookEvent, json.GetTypeInfo(clr));
-        var tenant = TenantLabel.Read(services);
-        var receivers = await records.FindReceiversAsync(type.Name, tenant, ct).ConfigureAwait(false);
+        var receivers = await records.FindReceiversAsync(type.Name, ct).ConfigureAwait(false);
         if (receivers.Count == 0 && !tests.KeepsEveryEvent) return;
 
         await using var own = session.CurrentTransaction is null
             ? await services.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false)
             : null;
         await records.AddAsync(new WebhookEventRow {
-            Id = Guid.CreateVersion7(), TenantId = tenant, Type = type.Name, Body = body, TraceId = Activity.Current?.TraceId.ToHexString(), CreatedAt = now
+            Id = Guid.CreateVersion7(), Type = type.Name, Body = body, TraceId = Activity.Current?.TraceId.ToHexString(), CreatedAt = now
         }, receivers, ct).ConfigureAwait(false);
         if (own is not null) await own.CommitAsync(ct).ConfigureAwait(false);
     }

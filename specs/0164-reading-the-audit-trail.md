@@ -1,20 +1,21 @@
 ---
 type: Specification
 title: "Spec 0164: reading the audit trail"
-description: "What a person needs to answer questions with the audit trail: an opt-in module that finds what happened to a record, what a person did and what happened in a time, shows one entry with its changes and its seal, and exports a range; entries that name their tenant, reads that are recorded themselves, a page, and the links and the search that lead from any page to a record's entries and back."
+description: "What a person needs to answer questions with the audit trail: an opt-in module that finds what happened to a record, what a person did and what happened in a time, shows one entry with its changes and its seal, and exports a range; reads that are recorded themselves, a page, and the links and the search that lead from any page to a record's entries and back."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-28T19:00:00Z }
 status: stable
 ---
 # Spec 0164: reading the audit trail
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store. An entry names no tenant, since its store says whose it is, and a seal covers none.
+
 ## Intent
 
 [Auditing](../docs/concepts/auditing.mdx) is the baseline: a handler marked `[Auditable]` leaves an entry with who did
 what to which record, when and with what outcome, and a host can seal the trail so that a later change shows. Nothing
-reads it. Each application writes a statement over the table, and on a database that tenants share none can write it
-correctly, because an entry does not say in which tenant it was made. After this change a host that names the module
+reads it. Each application writes a statement over the table. After this change a host that names the module
 `AuditTrail` answers the questions the trail is kept for: what happened to this record, what did this person do, what
-happened yesterday evening. An entry names its tenant, a tenant's administrator sees that tenant's entries, and whoever
+happened yesterday evening. A tenant's administrator sees that tenant's entries, and whoever
 reads the trail leaves an entry too. The page links to the records an entry names, and other pages link to a record's
 entries. An application reads the trail through the same contract for a history tab of its own.
 
@@ -81,19 +82,19 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ### Tenants (P1)
 
-- **Given** a database that tenants share and entries of `north` and `south`, **when** an administrator in `north` lists,
+- **Given** a store per tenant and entries of `north` and `south`, **when** an administrator in `north` lists,
   opens or exports, **then** they see the entries made in `north` alone; the id of an entry of `south` is answered as not
   found.
-- **Given** entries made in no tenant and entries from before the trail kept the tenant, **when** a caller in `north`
-  lists, **then** they are not in the answer; a caller in no tenant who may read all tenants sees them.
+- **Given** entries made in no tenant, **when** a caller in `north` lists, **then** they are not in the answer: they are in the
+  application's own store.
 - **Given** a person who holds `auditTrail:operate` and whose sign-in names no tenant or two, **when** they list, open or
   export, **then** the call is refused with a sentence that says why, and the refusal is an entry; the same person in
   `north` sees the entries of `north`.
-- **Given** a person who also holds `auditTrail.allTenants`, **when** they do the same in no tenant, **then** they see the
-  entries of every tenant.
+- **Given** a person who also holds `tenants.wholeApplication`, **when** they do the same in no tenant, **then** they see the
+  trail of the application's own store.
 - **Given** a host without tenants, **when** a person with `auditTrail:operate` lists, **then** they see the whole trail.
-- **Given** an application's handler that reads the trail in no tenant, **when** it did not declare that it spans every
-  tenant, **then** the read fails and answers no entry.
+- **Given** an application's handler that reads the trail in no store, **when** it runs, **then** the read fails and answers no
+  entry.
 - **Given** a store per tenant, **when** a caller in `north` lists, **then** they see the trail of that store.
 - **Given** a store per tenant, **when** an operator in no tenant blocks a device, **then** the block succeeds and leaves
   an entry, and a caller in no tenant who lists the trail sees it.
@@ -106,8 +107,6 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
   recorded yet and what makes an operation leave an entry.
 - **Given** a filter that nothing matches, **when** the list is shown, **then** the page names the time it looked at and
   offers to look further back.
-- **Given** a tenant without entries on a shared database with millions of others, **when** its administrator opens the
-  page, **then** the empty answer comes as fast as a full one.
 
 ### Whether it can be trusted (P2)
 
@@ -118,8 +117,6 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 - **Given** a sealed trail, **when** a caller in no tenant opens the page, **then** it shows when the last seal was made and
   how many entries wait, so that a trail that stopped sealing is noticed.
 - **Given** a trail that is not sealed, **when** it is shown, **then** the page says so once and claims nothing.
-- **Given** a deployment in which a node of the build before still seals entries that name a tenant, **when** a node of this
-  build verifies the trail, **then** it holds, and the answer counts the entries whose tenant no seal covers.
 
 ### An auditor takes a range away (P2)
 
@@ -144,19 +141,19 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ### Entries
 
-- **FR-001**: An entry MUST keep the tenant in force when it was made, and none in no tenant or in the system scope.
+- **FR-001**: Withdrawn (ADR-0327): the store an entry is in says whose it is.
 - **FR-002**: Under a store per tenant an audited call in no tenant MUST NOT fail for lack of a tenant's trail and MUST
   leave its entry in the application's own store, where retention and sealing MUST also run. A call that fails or is refused
-  in a tenant whose store is not served MUST leave its entry there too, with the tenant.
-- **FR-003**: A new seal MUST cover the tenant of its entries, and every seal made before this change MUST verify as
-  before.
+  in a tenant whose store is not served MUST leave its entry there too, with the tenant's name in its details.
+- **FR-003**: A seal made before this change MUST verify as before, unless it is of the second layout, which only builds of
+  `main` made and ADR-0327 took away.
 
 ### The module
 
 - **FR-004**: `Elarion.Auditing` MUST declare the module `AuditTrail` as opt-in, with the operations
   `auditTrail.list`, `auditTrail.get`, `auditTrail.status` and `auditTrail.export`.
 - **FR-005**: Every operation MUST require the permission of its name; the set `read` MUST hold the first three, and
-  `operate` all four. Neither MUST hold `auditTrail.allTenants` (FR-023), which is in the set `readAllTenants`.
+  `operate` all four.
 - **FR-006**: No operation MUST change or delete an entry.
 - **FR-007**: The operations MUST NOT be offered to an agent of the application, and the export MUST be served as an HTTP
   route only.
@@ -197,18 +194,16 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ### Tenants
 
-- **FR-022**: A caller in a tenant MUST see the entries of that tenant and no other in every operation, and
+- **FR-022**: Every operation MUST see the entries of the store the caller is in and no other, and
   `auditTrail.get` MUST answer the id of another entry as not found.
-- **FR-023**: In a host with tenants, a caller in no tenant MUST see every entry of the store they are on when they hold
-  `auditTrail.allTenants`, and MUST be refused by the list, the entry and the export otherwise; the state of the trail is then
-  the one a tenant gets. The system scope, which code declares, sees every entry of the store. A host without tenants MUST
-  NOT ask for the permission.
+- **FR-023**: Where one instance serves several tenants, a caller in no store MUST be refused by the list, the entry and the export with
+  `auditTrail.store_required`. A caller in no tenant who holds `tenants.wholeApplication` is in the application's own store.
 
 ### Reading in code
 
 - **FR-024**: `IAuditTrailReader` MUST let an application's handler list entries, read one and read the status, with the
-  filter of the operations, and MUST check no permission. It MUST answer the entries of the tenant in a tenant and every
-  entry in the system scope, and MUST answer no entry in no tenant.
+  filter of the operations, and MUST check no permission. It MUST answer the entries of the store it is called in, and MUST
+  fail in none.
 - **FR-025**: A call through `IAuditTrailReader` MUST NOT leave an entry of its own.
 
 ### What pages share
@@ -253,6 +248,5 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 
 ## Decisions
 
-- [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md): the tenant, the seal's second
-  layout, the reader, and the entry of a call in no tenant.
+- [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md): the reader, and the entry of a call in no tenant.
 - [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md): the module is opt-in, and what pages share.

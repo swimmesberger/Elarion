@@ -91,7 +91,7 @@ The EF Core adapter is then a closed list:
 2. EF Core migrations as steps of the one plan;
 3. the generated `DbSet`s and entity configuration;
 4. Identity's model;
-5. paging, tenant scoping, row rules and change capture as they are today: kept working and fixed, not extended.
+5. paging, row rules and change capture as they are today: kept working and fixed, not extended.
 
 The bulk verbs are the exception
 ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)): they are useful to any EF

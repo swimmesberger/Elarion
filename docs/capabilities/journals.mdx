@@ -196,7 +196,7 @@ function follow(id) {
   `journal.position_lost`, and over HTTP with a 409. The browser loads the state and starts without a position. A browser
   whose order is quiet does not get there while it is connected: the stream sends it the journal's position about once a
   minute when other entries pass.
-- **Tenants.** The stream has the entries of the caller's tenant, in no tenant those of none.
+- **Tenants.** Where one instance serves several, the stream has the entries of the tenant the caller works in.
 - **What it costs.** The streams of one journal on one node share one look for new entries, after each append and once a second, or every 30 seconds on
   the [only node](/docs/capabilities/node-hints#what-one-node-leaves-out), and hold no database connection while they wait. A browser far behind reads its own pages. A node without
   consumers serves streams too.

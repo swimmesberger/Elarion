@@ -81,7 +81,7 @@ internal sealed class SearchedTables : ICodeMigration {
                 search text NOT NULL
                     GENERATED ALWAYS AS (elarion_search_text(number || ' ' || name || ' ' || email)) STORED);
             CREATE TABLE searched_tickets (
-                id uuid PRIMARY KEY, tenant_id uuid NOT NULL, owner_id uuid NOT NULL, title text NOT NULL,
+                id uuid PRIMARY KEY, project_id uuid NOT NULL, owner_id uuid NOT NULL, title text NOT NULL,
                 search text NOT NULL GENERATED ALWAYS AS (elarion_search_text(title)) STORED);
             """, cancellationToken);
     }

@@ -58,7 +58,7 @@ internal sealed class SqlDatabaseProbe(IServiceScopeFactory scopes) : IDatabaseP
                 return;
             }
 
-            await SelectAsync(scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().GetDataSource(),
+            await SelectAsync(scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource(),
                 patience.Token).ConfigureAwait(false);
         }
     }

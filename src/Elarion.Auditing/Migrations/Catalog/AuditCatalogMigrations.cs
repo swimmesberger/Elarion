@@ -13,7 +13,7 @@ internal static class AuditCatalogMigrations {
         Name = "Elarion.Auditing.Catalog",
         HistoryTableName = "elarion_catalog_audit_schema_history",
         Scopes = [new MigrationStreamScope(typeof(AuditCatalogMigrations).Assembly, typeof(AuditCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 
@@ -40,5 +40,31 @@ internal sealed class AuditCatalogLogTableMigration : ICodeMigration {
                 ON elarion_catalog_audit_log (correlation_id) WHERE correlation_id IS NOT NULL;
             """,
             cancellationToken);
+    }
+}
+
+/// <summary>
+/// Version 2 of the stream (ADR-0327): the tenant goes. The records here are of calls in no tenant, or in one whose store was
+/// refused; those keep its name as the detail <c>tenant</c>, as new ones have it.
+/// </summary>
+internal sealed class AuditCatalogLogWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Keep the tenant of a refused call as a detail";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        // Put together as text: jsonb refuses the escaped zero character a detail can hold. Details are never an empty object.
+        await context.ExecuteSqlAsync(
+            """
+            UPDATE elarion_catalog_audit_log
+            SET details = '{"tenant":' || to_json(tenant_id)::text || CASE WHEN details IS NULL THEN '}' ELSE ',' || substr(details, 2) END
+            WHERE tenant_id IS NOT NULL;
+            ALTER TABLE elarion_catalog_audit_log DROP COLUMN tenant_id;
+            """,
+            cancellationToken).ConfigureAwait(false);
     }
 }

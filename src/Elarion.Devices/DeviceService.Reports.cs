@@ -3,8 +3,8 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Serialization;
-using Elarion.AmbientTenant;
 using Elarion.ClientCommands;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Devices;
@@ -33,7 +33,6 @@ internal sealed partial class DeviceService {
         ArgumentNullException.ThrowIfNull(report);
         if (CheckReport(report) is { } invalid) return invalid;
 
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
         await using var work = await store.BeginAsync(cancellationToken).ConfigureAwait(false);
         var device = await LockCallersAsync(work, deviceId, cancellationToken).ConfigureAwait(false);
         if (device is null) return DeviceErrors.NotFound;
@@ -66,7 +65,6 @@ internal sealed partial class DeviceService {
             status = status with { StartedAt = started, UptimeAt = now };
         }
 
-        using var inTenant = TenantLabel.Enter(services, device.TenantId);
         if (await ReportConfigurationAsync(device, report.Configuration, now, cancellationToken).ConfigureAwait(false) is { } failure)
             drafts.Add(failure);
         drafts.AddRange(await NewEntriesAsync(work, deviceId, report.Entries, now, cancellationToken).ConfigureAwait(false));
@@ -86,7 +84,6 @@ internal sealed partial class DeviceService {
                                  || reportedNow.ProtocolVersion != status.ProtocolVersion)
             work.Announce(DeviceChange.Of(device with { Status = reportedNow }, kinds));
         await ReportCommandAsync(device, report.Command, now, cancellationToken).ConfigureAwait(false);
-        // Last: where the versions and commands are committed apart, a crash in between repeats this part and not theirs.
         await work.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new DeviceReportReceipt { DroppedEntries = dropped };
     }
@@ -96,28 +93,26 @@ internal sealed partial class DeviceService {
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         var device = await store.FindAsync(deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is null || !IsCallers(device)) return DeviceErrors.NotFound;
+        if (device is null) return DeviceErrors.NotFound;
         if (device.State != DeviceState.Active) return DeviceErrors.State(device.State);
 
-        await TenantLabel.SaveCallersRowsAsync(services, cancellationToken).ConfigureAwait(false);
-        using var inTenant = TenantLabel.Enter(services, device.TenantId);
         long? known = null;
-        if (started && openWork.Serves(device.TenantId))
+        if (started)
             known = (await openWork.FindConfigurationAsync(deviceId, cancellationToken).ConfigureAwait(false)).Applied ?? 0;
-        return (await reader.ReadAsync(device.ToIdentity(), known, null, cancellationToken).ConfigureAwait(false)).Work;
+        return (await reader.ReadAsync(device.ToIdentity(StoreOfScope.KeyOf(services)), known, null, cancellationToken).ConfigureAwait(false)).Work;
     }
 
     // Answers the history entry of a version that failed anew.
     private async ValueTask<DeviceHistoryDraft?> ReportConfigurationAsync(DeviceEntry device,
         DeviceConfigurationReport? report, DateTimeOffset now, CancellationToken cancellationToken) {
-        if (report is null || kinds.Find(device.Kind)?.Configuration is null || !openWork.Serves(device.TenantId)) return null;
+        if (report is null || kinds.Find(device.Kind)?.Configuration is null) return null;
 
         // Reports of a device come one after the other, under its lock, so only the version wanted can change in between.
         var before = await openWork.FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
         var after = before.After(report, now);
         if (after == before) return null;
 
-        await openWork.PutConfigurationAsync(after, device.TenantId, cancellationToken).ConfigureAwait(false);
+        await openWork.PutConfigurationAsync(after, cancellationToken).ConfigureAwait(false);
         if (after.Failed is not { } failed || failed == before.Failed) return null;
         var message = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{failed}: {report.Error}");
         return new DeviceHistoryDraft {
@@ -128,12 +123,11 @@ internal sealed partial class DeviceService {
 
     private async ValueTask ReportCommandAsync(DeviceEntry device, ClientCommandReport? report, DateTimeOffset now,
         CancellationToken cancellationToken) {
-        if (report is null || !openWork.Serves(device.TenantId)) return;
-        var principal = new CommandPrincipal(device.Id, device.TenantId);
+        if (report is null) return;
         if (report.State == ClientCommandState.Running)
-            await commands.RunAsync(report.Id, principal, now, cancellationToken).ConfigureAwait(false);
+            await commands.RunAsync(report.Id, device.Id, now, cancellationToken).ConfigureAwait(false);
         else
-            await commands.EndAsync(report.Id, principal, report.State,
+            await commands.EndAsync(report.Id, device.Id, report.State,
                 report.State == ClientCommandState.Succeeded ? report.Result?.GetRawText() : null,
                 report.State == ClientCommandState.Failed ? report.Error : null, now, cancellationToken)
                 .ConfigureAwait(false);

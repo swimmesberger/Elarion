@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0163: operating settings
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store.
+
 ## Intent
 
 [Settings](../docs/concepts/settings.mdx) are the baseline: a module declares a setting with its key, type and default,
@@ -98,13 +100,10 @@ elarion.UseAuthorization(grants => grants
 
 ### Settings and tenants (P2)
 
-- **Given** a database that several tenants share, **when** a caller in a tenant calls any of the operations, **then** it
-  is refused with `settings.application_wide`, because the values are those of every tenant.
-- **Given** the same host, **when** a caller in no tenant or in the system scope calls them, **then** they work.
 - **Given** a store per tenant, **when** a caller in the tenant `north` sets a value, **then** `north` alone has it, and a
   caller in `south` sees its own.
 - **Given** a store per tenant, **when** a caller in no tenant calls them, **then** the call is refused with
-  `settings.tenant_required`.
+  `settings.store_required`.
 
 ### An application without settings (P2)
 
@@ -193,10 +192,9 @@ elarion.UseAuthorization(grants => grants
 
 ### Tenants
 
-- **FR-028**: On a database that tenants share, all three operations MUST be refused for a caller in a tenant with
-  `settings.application_wide`.
+- **FR-028**: Removed: no table is shared between tenants ([ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md)).
 - **FR-029**: Under a store per tenant the operations MUST read and change the settings of the caller's tenant, and MUST
-  be refused outside a tenant with `settings.tenant_required`.
+  be refused outside a tenant with `settings.store_required`.
 
 ### The page
 

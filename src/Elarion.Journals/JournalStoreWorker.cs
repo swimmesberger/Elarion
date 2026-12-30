@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
-using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Threading;
 using Elarion.WorkerStores;
@@ -94,7 +93,7 @@ internal sealed class JournalStoreWorker {
             }, logger);
     }
 
-    /// <summary>The tenant whose store it is; empty on one database and in the application's own store.</summary>
+    /// <summary>The key of its store; empty on one database and in the application's own store.</summary>
     public string Key { get; }
 
     public IServiceScopeFactory Scopes { get; }
@@ -442,7 +441,6 @@ internal sealed class JournalStoreWorker {
     public async Task EndAsync(WorkerLease lease, WatchedSlice slice, EntryCall call, IReadOnlyDictionary<int, AppError>? failures,
         int attempts) {
         await InTransactionAsync(async services => {
-            using var tenant = TenantLabel.Enter(services, call.All[0].TenantId);
             await EndAsync(services, lease, slice, call, failures, attempts, CancellationToken.None).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }

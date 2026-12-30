@@ -12,7 +12,7 @@ public static class PostgreSqlLeases {
     /// its run is asked to stop while the lease still lasts. <paramref name="stopped"/> is the <see cref="Stopwatch"/>
     /// timestamp at which the run was.
     /// </summary>
-    public static async Task AssertRunStopsWithinTheLeaseAsync(StoreScope scope, SqlStatement workers, Guid worker, Task<long> stopped, CancellationToken ct) {
+    public static async Task AssertRunStopsWithinTheLeaseAsync(StoreTestScope scope, SqlStatement workers, Guid worker, Task<long> stopped, CancellationToken ct) {
         await using var tx = await scope.Get<ISqlDatabase>().BeginTransactionAsync(ct);
         await tx.ExecuteAsync($"SELECT 1 FROM {workers} WHERE id = {worker} FOR UPDATE", ct);
         // The database says how long the lease still lasts, as its clock need not be the one of this process.

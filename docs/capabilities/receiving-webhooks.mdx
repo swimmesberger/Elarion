@@ -225,10 +225,10 @@ await host.Queues.RunDueAsync();                       // the handler runs
 
 ## One instance for several tenants
 
-Most applications have no tenants in them, and nothing here asks for one. Where one instance serves several, each tenant has an account at the sender,
-and the sources answer whose it is: `new WebhookSource([secret]) { TenantId = row.TenantId }`. The webhook is stored and handled in that tenant. The
-sources are asked before a tenant is known, so read the accounts from a table that is not filtered by one. With a [store per tenant](/docs/capabilities/tenant-stores) keep the accounts in the catalog; the
-webhook is in the store of its tenant, and a host whose secrets come from the configuration does not start, since they name none.
+Most applications have no tenants in them, and nothing here asks for one. Where one instance [serves several](/docs/capabilities/multi-tenancy),
+each tenant has an account at the sender, and the sources answer whose it is: `new WebhookSource([secret]) { Store = row.TenantId }`. The webhook
+is stored and handled in that tenant's store. The sources are asked before a tenant is known, so keep the accounts in the application's own store
+(`ISqlOwnStoreSession`). A host whose secrets come from the configuration does not start, since they name no tenant.
 
 ## Settings
 

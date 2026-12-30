@@ -1,0 +1,51 @@
+using System.Data.Common;
+using Elarion.Migrations;
+using Microsoft.Extensions.Logging;
+
+namespace Elarion.Sql.Tenancy;
+
+/// <summary>
+/// The provider half of a store per tenant (ADR-0160): what only the database's own provider can do with a tenant's
+/// store. <c>Elarion.Sql.PostgreSql</c> keeps a database per tenant on the catalog's server; <c>Elarion.Sql.Sqlite</c> a
+/// file per tenant in a directory.
+/// </summary>
+public interface ITenantStoreProvider {
+    /// <summary>Where a new tenant's store goes: a database name, a file name.</summary>
+    /// <exception cref="ArgumentException">The provider cannot place a store for this id (a name too long).</exception>
+    string Locate(string tenantId);
+
+    /// <summary>
+    /// A data source for serving the tenant of the store at <paramref name="location"/>, with a small pool that opens on
+    /// first use and closes its connections when they are idle. It may lead through a pooler that shares sessions. The
+    /// caller disposes it.
+    /// </summary>
+    DbDataSource CreateDataSource(string location);
+
+    /// <summary>
+    /// A data source whose connections are sessions on the store at <paramref name="location"/> itself, for the migration
+    /// plan and the database tools. The caller disposes it.
+    /// </summary>
+    DbDataSource CreateDirectDataSource(string location);
+
+    /// <summary>Creates the store at <paramref name="location"/>, empty, unless it exists.</summary>
+    Task CreateAsync(string location, CancellationToken cancellationToken);
+
+    /// <summary>Drops the store at <paramref name="location"/> with every connection to it, if it exists.</summary>
+    Task DropAsync(string location, CancellationToken cancellationToken);
+
+    /// <summary>Writes the whole store at <paramref name="location"/> to <paramref name="destination"/>.</summary>
+    Task ExportAsync(string location, Stream destination, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The migration plan's database over <paramref name="dataSource"/>, one of <see cref="CreateDirectDataSource"/>, with
+    /// the plan's options.
+    /// </summary>
+    IMigrationDatabase CreateMigrationDatabase(DbDataSource dataSource, MigrationOptions options, ILogger? logger);
+
+    /// <summary>
+    /// The database tools on the store at <paramref name="location"/>, over <paramref name="dataSource"/>, one of
+    /// <see cref="CreateDirectDataSource"/> (ADR-0166): the database commands check its drift, the test fixture empties its
+    /// tables.
+    /// </summary>
+    IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource);
+}

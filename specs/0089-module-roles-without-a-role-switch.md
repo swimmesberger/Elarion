@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0089: module roles without a role switch
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): `EnforceTenantRows()` and tenant-scoped records are gone, and with them every scenario and requirement here that names them.
+
 ## Intent
 
 The baseline is [spec 0039](0039-module-read-surfaces.md) and the published pages

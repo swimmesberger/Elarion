@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Queues;
 
 /// <summary>
 /// The untyped side of the queue (ADR-0275, point 11), for a package that builds a layer on it. Every call runs on the
-/// scope's SQL session, and one in a tenant finds the messages of that tenant only.
+/// scope's SQL session.
 /// </summary>
 /// <remarks>
 /// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
@@ -190,13 +190,6 @@ public sealed record StoredMessage {
 
     /// <summary>Whether it is the only one of its name and key that waits, and what the send does with another.</summary>
     public OneWaiting OneWaiting { get; init; }
-
-    /// <summary>
-    /// The tenant it belongs to, for a layer that writes it in no tenant or in the system scope; the caller's when it is
-    /// <see langword="null"/>. A caller in a tenant cannot name another one, and neither can one without a tenant where each tenant
-    /// has a store of its own.
-    /// </summary>
-    public string? TenantId { get; init; }
 
     /// <summary>
     /// The W3C trace parent its handling continues, for a layer that sends it on for someone else; the current activity when it

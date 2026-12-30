@@ -16,7 +16,7 @@ public sealed record ScheduleList {
 
 /// <summary>Lists the schedules with their definition, next time, last job and pause: what <see cref="ISchedules.ListAsync"/> answers.</summary>
 /// <remarks>
-/// It asks nobody for <see cref="JobsModule.AllTenants"/>: a schedule is the application's, and in a tenant the list answers the same.
+/// It is refused to nobody who may list them, also in none of the host's stores: which schedules there are is the application's.
 /// </remarks>
 [Operation(JobsModule.ListSchedules, Transports = JobsModule.Transports)]
 [Description("Lists the schedules of the application with their definition, next time, last job and pause.")]
@@ -44,18 +44,14 @@ public sealed record PauseSchedule : ICommand {
 /// pause. Answers the schedule as it is now.
 /// </summary>
 /// <remarks>
-/// On a host with one database a schedule's job runs in no tenant: the schedule is the application's, not a tenant's, so
-/// a caller in a tenant is refused there (<see cref="JobsErrors.ApplicationWide"/>), and pauses it in no tenant, with the
-/// permission <see cref="JobsModule.AllTenants"/>, or in the system scope. Under a store per tenant a tenant pauses the schedule of
-/// its own store.
+/// The pause is the store's: where the host keeps several, the schedule goes on in the others.
 /// </remarks>
 [Operation(JobsModule.PauseSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Pauses a schedule on every node, with a note that says why, until it is resumed. A run in progress goes on.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class PauseScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<PauseSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
@@ -83,16 +79,14 @@ public sealed record ResumeSchedule : ICommand {
 
 /// <summary>
 /// Lets a paused schedule enqueue its job again from its next time on: what <see cref="ISchedules.ResumeAsync"/> does.
-/// Answers the schedule as it is now. The same rule of tenants as <c>jobs.schedules.pause</c>: on a host with one
-/// database a caller in a tenant is refused (<see cref="JobsErrors.ApplicationWide"/>).
+/// Answers the schedule as it is now. As the pause, it holds for the store the call is in.
 /// </summary>
 [Operation(JobsModule.ResumeSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Resumes a paused schedule from its next time on; the times that passed during the pause are not caught up.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class ResumeScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<ResumeSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
@@ -116,17 +110,14 @@ public sealed record RunScheduleNow : ICommand {
 
 /// <summary>
 /// Enqueues a schedule's job now, paused or not, and leaves the schedule's times as they are: what
-/// <see cref="ISchedules.RunNowAsync"/> does. Answers the enqueue's job and outcome. The same rule of tenants as
-/// <c>jobs.schedules.pause</c>: on a host with one database the job runs in no tenant, so a caller in a tenant is refused
-/// (<see cref="JobsErrors.ApplicationWide"/>).
+/// <see cref="ISchedules.RunNowAsync"/> does. Answers the enqueue's job and outcome. The job runs in the store the call is in.
 /// </summary>
 [Operation(JobsModule.RunScheduleNow, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Enqueues a schedule's job now, paused or not, without changing the schedule's times.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
-[ProducesError(JobsErrors.TenantRequired, ErrorKind.Forbidden)]
+[ProducesError(JobsErrors.StoreRequired, ErrorKind.Forbidden)]
 internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<RunScheduleNow, Result<EnqueuedJob>> {
     /// <inheritdoc />
@@ -143,21 +134,16 @@ internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope au
     }
 }
 
-// What the schedule operations share: the rules of tenants, the name's check, the answer of an unknown name and the read
+// What the schedule operations share: the check of the store, the name's check, the answer of an unknown name and the read
 // after a change.
 internal static class Schedule {
     public static AppError? Refuse(string name, IServiceProvider services) {
-        if (JobsModule.OutsideTenant(services) is { } outside) return outside;
+        if (JobsModule.OutsideStore(services) is { } outside) return outside;
         if (name.Length is 0 or > JobsModule.MaxNameLength)
             return AppError.Validation($"A schedule's name has 1 to {JobsModule.MaxNameLength} characters.",
                 JobsErrors.InvalidRequest);
 
-        return JobStores.CrossesTenants(services)
-            ? AppError.Forbidden(
-                $"The schedule of '{name}' is the application's: its job runs in no tenant, for every tenant of the store. "
-                + $"Pause, resume or run it in no tenant, with the permission {JobsModule.AllTenants}, or in the system scope.",
-                JobsErrors.ApplicationWide)
-            : null;
+        return null;
     }
 
     public static AppError NotFound(string name) {

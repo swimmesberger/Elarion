@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.MultiTenancy;
 using Elarion.Tests.Authorization;
 using Xunit;
@@ -108,90 +109,90 @@ public sealed class TenantContextTests {
     }
 
     [Fact]
-    public void SystemScope_IsOffByDefault_AndNestsByDepth() {
+    public void OwnStore_IsOffByDefault_AndNestsByDepth() {
         var context = new TenantContext(new CountingResolver("tenant-a"));
 
-        context.IsSystemScope.Should().BeFalse();
-        using (context.SystemScope()) {
-            using (context.SystemScope()) {
-                context.IsSystemScope.Should().BeTrue();
+        context.IsOwnStore.Should().BeFalse();
+        using (context.OwnStore()) {
+            using (context.OwnStore()) {
+                context.IsOwnStore.Should().BeTrue();
             }
 
             // The inner dispose must not end the outer declaration.
-            context.IsSystemScope.Should().BeTrue();
+            context.IsOwnStore.Should().BeTrue();
         }
 
-        context.IsSystemScope.Should().BeFalse();
+        context.IsOwnStore.Should().BeFalse();
     }
 
     [Fact]
-    public void SystemScope_DisposingTwice_DoesNotEndAnEnclosingScope() {
+    public void OwnStore_DisposingTwice_DoesNotEndAnEnclosingScope() {
         var context = new TenantContext(new CountingResolver(null));
 
-        var outer = context.SystemScope();
-        var inner = context.SystemScope();
+        var outer = context.OwnStore();
+        var inner = context.OwnStore();
         inner.Dispose();
         inner.Dispose();
 
-        context.IsSystemScope.Should().BeTrue();
+        context.IsOwnStore.Should().BeTrue();
         outer.Dispose();
-        context.IsSystemScope.Should().BeFalse();
+        context.IsOwnStore.Should().BeFalse();
     }
 
     // ADR-0294: the innermost scope says what the work is for.
     [Fact]
-    public void Scope_InsideASystemScope_IsWorkOfThatTenant_UntilItIsLeft() {
+    public void Scope_InsideTheOwnStore_IsWorkOfThatTenant_UntilItIsLeft() {
         var context = new TenantContext(new CountingResolver("resolved"));
 
-        using (context.SystemScope()) {
+        using (context.OwnStore()) {
             using (context.Scope("acme")) {
-                context.IsSystemScope.Should().BeFalse();
+                context.IsOwnStore.Should().BeFalse();
                 context.TenantId.Should().Be("acme");
-                using (context.SystemScope()) {
-                    context.IsSystemScope.Should().BeTrue();
+                using (context.OwnStore()) {
+                    context.IsOwnStore.Should().BeTrue();
                     using (context.Scope("globex")) {
-                        context.IsSystemScope.Should().BeFalse();
+                        context.IsOwnStore.Should().BeFalse();
                         context.TenantId.Should().Be("globex");
                     }
 
-                    context.IsSystemScope.Should().BeTrue();
+                    context.IsOwnStore.Should().BeTrue();
                 }
 
-                context.IsSystemScope.Should().BeFalse();
+                context.IsOwnStore.Should().BeFalse();
                 context.TenantId.Should().Be("acme");
             }
 
-            context.IsSystemScope.Should().BeTrue();
+            context.IsOwnStore.Should().BeTrue();
         }
 
-        context.IsSystemScope.Should().BeFalse();
+        context.IsOwnStore.Should().BeFalse();
         context.TenantId.Should().Be("resolved");
     }
 
     [Fact]
-    public void SystemScope_InsideATenant_StillSpansEveryTenant() {
+    public void OwnStore_InsideATenant_IsWorkOfNoTenant() {
         var context = new TenantContext(new CountingResolver(null));
 
         using (context.Scope("acme")) {
-            using (context.SystemScope()) context.IsSystemScope.Should().BeTrue();
-            context.IsSystemScope.Should().BeFalse();
+            using (context.OwnStore()) context.IsOwnStore.Should().BeTrue();
+            context.IsOwnStore.Should().BeFalse();
             context.TenantId.Should().Be("acme");
         }
     }
 
-    // A handle ends its own scope only, whatever the order they are disposed in: none widens the work to every tenant.
+    // A handle ends its own scope only, whatever the order they are disposed in: none takes the work out of its tenant.
     [Fact]
-    public void DisposingTheEnclosingSystemScopeFirst_LeavesTheTenantInForce_AndNoSystemScopeBehind() {
+    public void DisposingTheEnclosingOwnStoreFirst_LeavesTheTenantInForce_AndNoOwnStoreBehind() {
         var context = new TenantContext(new CountingResolver("resolved"));
-        var system = context.SystemScope();
+        var own = context.OwnStore();
         var tenant = context.Scope("acme");
 
-        system.Dispose();
-        context.IsSystemScope.Should().BeFalse();
+        own.Dispose();
+        context.IsOwnStore.Should().BeFalse();
         context.TenantId.Should().Be("acme");
 
         tenant.Dispose();
-        context.IsSystemScope.Should().BeFalse();
+        context.IsOwnStore.Should().BeFalse();
         context.TenantId.Should().Be("resolved");
     }
 
@@ -199,13 +200,13 @@ public sealed class TenantContextTests {
     public void DisposingTheEnclosingTenantFirst_LeavesTheInnerScopeInForce_AndNoTenantBehind() {
         var context = new TenantContext(new CountingResolver("resolved"));
         var acme = context.Scope("acme");
-        var system = context.SystemScope();
+        var own = context.OwnStore();
 
         acme.Dispose();
-        context.IsSystemScope.Should().BeTrue();
+        context.IsOwnStore.Should().BeTrue();
         context.TenantId.Should().Be("resolved");
-        system.Dispose();
-        context.IsSystemScope.Should().BeFalse();
+        own.Dispose();
+        context.IsOwnStore.Should().BeFalse();
 
         var outer = context.Scope("acme");
         var inner = context.Scope("globex");
@@ -216,19 +217,19 @@ public sealed class TenantContextTests {
     }
 
     [Fact]
-    public void DisposingATenantTwice_DoesNotEndTheSystemScopeAroundIt() {
+    public void DisposingATenantTwice_DoesNotEndTheOwnStoreAroundIt() {
         var context = new TenantContext(new CountingResolver(null));
 
-        using (context.SystemScope()) {
+        using (context.OwnStore()) {
             var tenant = context.Scope("acme");
             tenant.Dispose();
             using (context.Scope("globex")) {
                 tenant.Dispose();
                 context.TenantId.Should().Be("globex");
-                context.IsSystemScope.Should().BeFalse();
+                context.IsOwnStore.Should().BeFalse();
             }
 
-            context.IsSystemScope.Should().BeTrue();
+            context.IsOwnStore.Should().BeTrue();
         }
     }
 
@@ -238,22 +239,22 @@ public sealed class TenantContextTests {
             IsAuthenticated = true, Claims = [("workspace", "ws-7")]
         };
 
-        new ClaimsTenantResolver(user, new TenantScopingOptions { ClaimType = "workspace" })
+        new ClaimsTenantResolver(user, new StoreClaim("workspace"))
             .Resolve().Should().Be("ws-7");
     }
 
     [Fact]
-    public void ClaimsResolver_DefaultsToTheTenantClaim() {
+    public void ClaimsResolver_ReadsTheTenantClaim() {
         var user = new FakeCurrentUser { IsAuthenticated = true, Claims = [("tenant", "t-1")] };
 
-        new ClaimsTenantResolver(user, new TenantScopingOptions()).Resolve().Should().Be("t-1");
+        new ClaimsTenantResolver(user, new StoreClaim("tenant")).Resolve().Should().Be("t-1");
     }
 
     [Fact]
     public void ClaimsResolver_UnauthenticatedPrincipalHasNoTenant() {
         var user = new FakeCurrentUser { IsAuthenticated = false, Claims = [("tenant", "t-1")] };
 
-        new ClaimsTenantResolver(user, new TenantScopingOptions()).Resolve().Should().BeNull();
+        new ClaimsTenantResolver(user, new StoreClaim("tenant")).Resolve().Should().BeNull();
     }
 
     [Fact]
@@ -262,14 +263,14 @@ public sealed class TenantContextTests {
             IsAuthenticated = true, Claims = [("tenant", "t-1"), ("tenant", "t-2")]
         };
 
-        new ClaimsTenantResolver(user, new TenantScopingOptions()).Resolve().Should().BeNull();
+        new ClaimsTenantResolver(user, new StoreClaim("tenant")).Resolve().Should().BeNull();
     }
 
     [Fact]
     public void ClaimsResolver_IgnoresABlankClaimValue() {
         var user = new FakeCurrentUser { IsAuthenticated = true, Claims = [("tenant", "   ")] };
 
-        new ClaimsTenantResolver(user, new TenantScopingOptions()).Resolve().Should().BeNull();
+        new ClaimsTenantResolver(user, new StoreClaim("tenant")).Resolve().Should().BeNull();
     }
 
     private sealed class CountingResolver(string? tenantId) : ITenantResolver {

@@ -63,7 +63,6 @@ export function device(overrides: Partial<Device> = {}): Device {
     name: "Valve north",
     state: "Active",
     hardwareId: "chip-1",
-    tenantId: null,
     needsKind: false,
     createdAt: "2026-06-01T10:00:00Z",
     pairedAt: "2026-06-01T10:05:00Z",

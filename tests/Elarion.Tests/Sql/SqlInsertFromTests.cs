@@ -35,11 +35,7 @@ public abstract class SqlInsertFromTests {
         CREATE TABLE stock_tickets (id {identity});
         CREATE TABLE stock_prices (sku text PRIMARY KEY, "PriceCents" int NOT NULL);
         CREATE TABLE stock_counts (sku text PRIMARY KEY, counted int NOT NULL, version int NOT NULL);
-        CREATE TABLE tenant_stock_levels (sku text PRIMARY KEY, tenant_id uuid NOT NULL, quantity int NOT NULL);
         """;
-
-    protected static readonly string TenantA = Guid.CreateVersion7().ToString();
-    protected static readonly string TenantB = Guid.CreateVersion7().ToString();
 
     /// <summary>The tables with the database's own type of a key it assigns.</summary>
     internal static string Schema(string identity) => SchemaTemplate.Replace("{identity}", identity, StringComparison.Ordinal);
@@ -50,17 +46,11 @@ public abstract class SqlInsertFromTests {
 
     protected abstract string SkipReason { get; }
 
-    /// <summary>A session over the database whose statements run in <paramref name="tenant"/>.</summary>
-    private protected abstract SqlSession NewSession(ITenantContext? tenant = null);
+    /// <summary>A session over the database.</summary>
+    private protected abstract SqlSession NewSession();
 
     protected void SkipUnlessAvailable() {
         Assert.SkipUnless(IsAvailable, SkipReason);
-    }
-
-    private protected SqlSession As(string tenantId) {
-        var context = new TenantContext(new NoTenantResolver());
-        context.Scope(tenantId);
-        return NewSession(context);
     }
 
     /// <summary>A sku no other test uses: the tables are shared by the tests of a class.</summary>
@@ -233,41 +223,6 @@ public abstract class SqlInsertFromTests {
         (await session.FindAsync(StockLevel.ByKey(sku), Ct)).Should().BeNull();
     }
 
-    // ---- The current tenant (FR-014 to FR-016) ----------------------------------------------------------
-
-    [Fact]
-    public async Task InsertFrom_ATenantScopedRecord_IsWrittenInTheCurrentTenant_WhateverTheQueryAnswers() {
-        SkipUnlessAvailable();
-        var unset = Sku("unset");
-        var foreign = Sku("foreign");
-        await using var session = As(TenantA);
-
-        await session.InsertFromAsync<TenantStockLevel>($"SELECT {unset} AS sku, {1} AS quantity", Ct);
-        var returned = await session.InsertFromReturningAsync<TenantStockLevel>(
-            $"SELECT {foreign} AS sku, {2} AS quantity, {Guid.Parse(TenantB)} AS tenant_id", Ct);
-
-        returned.Should().ContainSingle().Which.TenantId.Should().Be(Guid.Parse(TenantA));
-        (await session.FindAsync(TenantStockLevel.ByKey(unset), Ct))!.TenantId.Should().Be(Guid.Parse(TenantA));
-    }
-
-    [Fact]
-    public async Task TheConflictCalls_LeaveTheRowOfAnotherTenantAsItIs() {
-        SkipUnlessAvailable();
-        var sku = Sku("shared");
-        await using (var b = As(TenantB))
-            await b.InsertAsync(new TenantStockLevel { Sku = sku, Quantity = 1 }, Ct);
-
-        await using (var a = As(TenantA)) {
-            (await a.UpsertFromAsync<TenantStockLevel>($"SELECT {sku} AS sku, {9} AS quantity", Ct)).Should().Be(0);
-            (await a.InsertMissingFromAsync<TenantStockLevel>($"SELECT {sku} AS sku, {9} AS quantity", Ct)).Should().Be(0);
-        }
-
-        await using var reader = As(TenantB);
-        (await reader.FindAsync(TenantStockLevel.ByKey(sku), Ct))!.Quantity.Should().Be(1);
-        (await reader.UpsertFromAsync<TenantStockLevel>($"SELECT {sku} AS sku, {3} AS quantity", Ct)).Should().Be(1);
-        (await reader.FindAsync(TenantStockLevel.ByKey(sku), Ct))!.Quantity.Should().Be(3);
-    }
-
     // ---- The copy-in of a stream (FR-019 to FR-025) -------------------------------------------------------
 
     [Theory]
@@ -335,24 +290,6 @@ public abstract class SqlInsertFromTests {
 
         await copy.Should().ThrowAsync<OperationCanceledException>();
         (await CountAsync(session, import)).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task CopyIn_OfAStream_StampsTheTenant_AndARowOfAnotherAbortsTheCopy() {
-        SkipUnlessAvailable();
-        var first = Sku("first");
-        var second = Sku("second");
-        await using var session = As(TenantA);
-
-        (await session.CopyInAsync(Stream([new TenantStockLevel { Sku = first, Quantity = 1 }]), Ct)).Should().Be(1);
-        var copy = () => session.CopyInAsync(Stream([
-            new TenantStockLevel { Sku = second, Quantity = 1 },
-            new TenantStockLevel { Sku = Sku("other"), Quantity = 1, TenantId = Guid.Parse(TenantB) }
-        ]), Ct);
-
-        await copy.Should().ThrowAsync<TenantScopeViolationException>();
-        (await session.FindAsync(TenantStockLevel.ByKey(first), Ct))!.TenantId.Should().Be(Guid.Parse(TenantA));
-        (await session.FindAsync(TenantStockLevel.ByKey(second), Ct)).Should().BeNull();
     }
 
     private protected static async Task<long> CountAsync(ISqlSession session, Guid import) {

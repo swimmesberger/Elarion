@@ -37,31 +37,27 @@ public sealed class WorkflowsModuleCompositionTests {
     }
 
     [Fact]
-    public void Spec0165_FR010_FR029_TheModule_DeclaresAPermissionPerOperation_AndOneForAllTenants_InASetOfItsOwn() {
+    public void Spec0165_FR010_TheModule_DeclaresAPermissionPerOperation() {
         var module = Catalog(static services => WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services)).Single();
 
         module.Module.Should().Be("Workflows");
-        module.Permissions.Select(static entry => entry.Permission).Should().BeEquivalentTo([.. Reads, .. Changes, "workflows.allTenants"]);
+        module.Permissions.Select(static entry => entry.Permission).Should().BeEquivalentTo([.. Reads, .. Changes]);
         WorkflowSets.Read.Should().Be("workflows:read");
         WorkflowSets.Operate.Should().Be("workflows:operate");
         module.PermissionSets.Single(static set => set.Id == WorkflowSets.Read).Permissions.Should().BeEquivalentTo(Reads);
         module.PermissionSets.Single(static set => set.Id == WorkflowSets.Operate).Permissions
             .Should().BeEquivalentTo(Reads.Concat(Changes));
-        WorkflowSets.AllTenants.Should().Be("workflows:allTenants");
-        module.PermissionSets.Single(static set => set.Id == WorkflowSets.AllTenants).Permissions
-            .Should().BeEquivalentTo(WorkflowsModule.AllTenants);
     }
 
     [Fact]
-    public void Spec0165_FR029_TheTopicOfTheRuns_AsksForThePermissionForAllTenants() {
+    public void Spec0165_FR029_TheTopicOfTheRuns_IsPerStore() {
         var services = new ServiceCollection();
         WorkflowsClientEventExtensions.AddWorkflowsClientEvents(services);
         using var provider = services.BuildServiceProvider();
 
         var topic = provider.GetRequiredService<ClientEventTopicCatalog>().FindByName("workflows.changed")!;
 
-        topic.PerTenant.Should().BeTrue();
-        topic.AllTenantsPermission.Should().Be(WorkflowsModule.AllTenants);
+        topic.PerStore.Should().BeTrue();
     }
 
     [Fact]

@@ -16,9 +16,24 @@ the upgrade. The second step comes before every other: put each context on the s
 `AddDbContext` compiles with the new calls and loses rows and events without an error.
 
 ### Added
+- **The tenant of a request, and people who run the whole application** (`Elarion.Tenancy`, `Elarion.Tenancy.AspNetCore`, ADR-0327). Accounts are in the
+  tenants' stores, so a request says which one it is for before anybody is signed in:
+  `services.AddElarionTenantOfRequest(TenantOfRequest.Subdomain("example.com"))` and `app.UseElarionTenants()`, or a route value, a header or a function of
+  yours. A sign-in is worth something in the tenant it was made in only. Whoever holds `TenancyPermissions.WholeApplication` and is in no tenant works in the
+  application's own store, or in the tenant the request names. See
+  [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#the-tenant-of-a-request).
+- **A page to manage the tenants** (`Elarion.Tenancy`, ADR-0327). The [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules)
+  `Tenants` lists the tenants, creates, suspends and activates one, and migrates its store. Name it with `[assembly: OptInModules("Tenants")]`, grant
+  `ElarionPermissionSets.Tenants.Read` or `Operate` beside `TenancyPermissions.WholeApplication`, and mount the page of the UI package
+  `@swimmesberger/elarion-tenancy` with `...tenants(rootRoute)`. See
+  [Manage the tenants](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#manage-the-tenants).
+- **A backup of everything in SQLite as one archive** (`Elarion.Sql.Sqlite`, ADR-0327). `dotnet run -- backup create <file>` copies the application's
+  database, and with a store per tenant the file of every tenant, into one tar archive while the application goes on; `backup restore <file>` puts them back, or
+  one tenant with `--store acme`. `ISqliteBackup` writes the same archive from a job. See
+  [Back up](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#8-back-up).
 - **Search over an application's records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Abstractions`, spec 0166, ADR-0319).
   `db.SearchPageAsync` finds records by parts of what a person typed: `mueller` finds "Müller Straßenbau GmbH", and so do `strassenb` and
-  the end of its number. It runs the statement you write, with its joins, its permission rule and its tenant, over a stored text column of the
+  the end of its number. It runs the statement you write, with its joins, and its permission rule, over a stored text column of the
   record's table, and answers a `SearchPage<T>`, a page with its total. `AddElarionPostgreSqlSearch()` registers the function
   `elarion_search_text` that a migration of yours uses for the column. It needs no extension. With `pg_trgm` a larger table gets an index, and
   `SqlSearchOptions.SimilarWords` answers records that resemble a mistyped word and says so in `Similar`. PostgreSQL only. The new page also has
@@ -89,10 +104,8 @@ the upgrade. The second step comes before every other: put each context on the s
   whether an entry's seal holds, and the route `GET /audit-trail/export`, which answers a time as a CSV file. Its page is the UI package
   `@swimmesberger/elarion-audit-trail` inside the NuGet package: mount it with `...auditTrail(rootRoute)`. Name the module with
   `[assembly: OptInModules("AuditTrail")]` and grant `ElarionPermissionSets.AuditTrail.Read` or `Operate`. Each read leaves an entry of its
-  own, and a caller in a tenant sees that tenant's entries. In a host with tenants, a caller in no tenant needs the permission
-  `auditTrail.allTenants` as well (`ElarionPermissionSets.AuditTrail.ReadAllTenants`) and then sees those of every tenant; do not grant it
-  to people of a tenant, since a sign-in that names no tenant or two is in none. `IAuditTrailReader` gives the entries to a history view of
-  your own, in every host with the trail; it reads in a tenant or in the system scope, and throws in no tenant. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
+  own, and where one instance serves several tenants a caller reads the trail of the tenant they work in. `IAuditTrailReader` gives the entries to
+  a history view of your own, in every host with the trail. An application that reads `elarion_audit_log` with a statement of its own should move to it: the columns are no
   contract. A host with an `IAuditTrail` of its own registers a reader of its own, or does not name the module. `AuditOutcome` and
   `AuditChangeKind` are written by their names in JSON; a contract of your own that holds one had its number. See
   [Reading the audit trail](https://elarion.wimmesberger.dev/docs/capabilities/reading-the-audit-trail).
@@ -201,8 +214,7 @@ the upgrade. The second step comes before every other: put each context on the s
   start and provisions tenants. Nothing is prepared through the pooler unless its string gives `Max Auto Prepare`. The
   documentation used to put the pooler in front of the whole server: if you did, nodes can miss client events, settings changes
   and the hints that wake the workers, without an error, and a migration can leave its lock behind on a connection of the
-  pooler. Point the catalog's connection string at the server and name the pooler here. A host that also uses `RunAs` or
-  `EnforceTenantRows()` refuses to start. **Breaking** for your own `ITenantStoreProvider`: add `CreateDirectDataSource`, which
+  pooler. Point the catalog's connection string at the server and name the pooler here. A host that also uses `RunAs` refuses to start. **Breaking** for your own `ITenantStoreProvider`: add `CreateDirectDataSource`, which
   returns what `CreateDataSource` does when no pooler is involved. See [A pooler in front of the tenants'
   databases](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#a-pooler-in-front-of-the-tenants-databases).
 - **Resource filters on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Generators`, ADR-0287,
@@ -369,7 +381,7 @@ the upgrade. The second step comes before every other: put each context on the s
   attempt and without holding up another job; `JobInfo.Role` tells it.
 - **Insert the rows of a query by column name** (`Elarion.Sql`, spec 0091, ADR-0250).
   `db.InsertFromAsync<StockLevel>($"SELECT … ")` inserts what a query answers in one statement: the record supplies the column
-  list and the current tenant, and the query's columns are matched by name. `InsertMissingFromAsync` leaves a row with a stored
+  list, and the query's columns are matched by name. `InsertMissingFromAsync` leaves a row with a stored
   key as it is, `UpsertFromAsync` updates it, and `InsertFromReturningAsync` answers the rows as stored. `db snapshot` describes
   the whole insert, and `ELMOD032` reports one into a record another module writes. Rebuild every project that declares a
   `[SqlRecord]`.
@@ -709,15 +721,12 @@ the upgrade. The second step comes before every other: put each context on the s
   whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
   and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
   [Workflows](https://elarion.wimmesberger.dev/docs/capabilities/workflows).
-- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`,
-  `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
-  topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
-  (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
-  takes the tenant from the request that opens the stream. A publish to `Global` on such a topic throws, as does
-  `Tenant` or `NoTenant` on any other topic. `[PerTenant]` with `[AllowAnyResource]` is the build error `ELCEV004`.
-  Topics without the attribute behave as before. Across nodes, a node of an older build drops an event of the two
-  new scopes with a warning until it is updated. See
-  [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#per-tenant-topics).
+- **Client events per store** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.Generators`, ADR-0240, ADR-0327, spec 0085).
+  `[PerStore]` on an `IClientEvent` contract (or `PerStore()` on the topic options) keeps its topic apart where one instance serves several tenants: a
+  subscriber receives what was published for the store their stream was opened in (`ClientEventScope.InStore(StoreScope.In(services))`), and the server
+  takes the store from the request. On one database it changes nothing. A publish to `Global` on such a topic throws, as does a store on any other topic.
+  `[PerStore]` with `[AllowAnyResource]` is the build error `ELCEV004`. See
+  [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#topics-per-store).
 - **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
   `Elarion`, `Elarion.Generators`, `Elarion.Testing`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
   handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
@@ -812,10 +821,10 @@ the upgrade. The second step comes before every other: put each context on the s
   polling interval and no job. SQLite keeps polling. Since `Elarion:SeveralNodes` (see Changed) a host of several nodes sets that first. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
 - **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
-  `Elarion.Jobs`, `Elarion.Sql`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
+  `Elarion.Jobs`, `Elarion.Sql`, `Elarion.Generators`, ADR-0224, spec 0070). `[OwnStore]` beside `[Job]`
   on a `[NoTransaction]` handler makes the job run once and in no tenant, whatever tenant enqueued it; anything else
   is the build error `ELTEN002`. On a host with one database the job is stored without a tenant. Under a store per
-  tenant the job and its schedule are kept in the tenant catalog (migration stream `Elarion.Jobs.Catalog`, applied by
+  tenant the job and its schedule are kept in the application's own store (migration stream `Elarion.Jobs.Catalog`, applied by
   the migration plan), so it runs once for the application and does not depend on the state of any tenant, and
   `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
   `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
@@ -837,9 +846,7 @@ the upgrade. The second step comes before every other: put each context on the s
   counts by outcome, an empty filter refused), `jobs.queues.list`, `.pause` and `.resume`, and `jobs.schedules.list`,
   `.pause`, `.resume` and `.runNow`. **A paused queue** starts no job on any node until it is resumed, across restarts
   and deployments, while running jobs go on and enqueues are accepted; the pause is read inside the claim's own
-  statement, so a claim sends no further round trip. In a store that tenants share, a caller in a tenant cannot pause
-  or resume a queue or a schedule, or run a schedule now, since both are the application's there
-  (`jobs.application_wide`). Pausing a paused queue or schedule replaces the
+  statement, so a claim sends no further round trip. Pausing a paused queue or schedule replaces the
   note and keeps the time of the first pause. Each
   operation requires the permission of its name, which nobody holds until the host grants it;
   `ElarionPermissionSets.Jobs.Read` and `.Operate` bundle them. **A role that holds every permission (`GrantAll`)
@@ -1401,7 +1408,7 @@ the upgrade. The second step comes before every other: put each context on the s
   handler answers a `SqlQuery<T>`, which `db.RunAsync(query, ct)` runs, and the generator writes the body: the text in both forms as constants (as written, and with `$n` for
   PostgreSQL, numbered by first appearance), each parameter bound as a column of its type binds, a `null` typed, the
   rows read by the record's mapper, in the session's transaction. A declared query is a described statement, checked
-  against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
+  against the schema snapshot like any fixed text. New diagnostics: `ELSQL069` (a
   placeholder without a parameter or a parameter without a placeholder), `ELSQL070` (a method the generator cannot
   write), `ELSQL071` (`$n` placeholders or two statements).
 - **Combobox, date, duration and sheet components** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`,
@@ -1426,31 +1433,6 @@ the upgrade. The second step comes before every other: put each context on the s
   `IModelSchemaDescriber`, registered by `AddEntityFrameworkCreateScripts()` (called by the package defaults); new API
   `SchemaDrift.CompareModel`. See
   [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
-- **The current tenant's rows are generated** (`Elarion.Sql`, ADR-0191, spec 0042). A `[SqlTenantScoped]` record now
-  gets `TenantRows`: `db.FindManyAsync(Project.TenantRows, ct)` (or with a `SqlOrderBy`) reads every row of the current
-  tenant, `db.DeleteManyAsync(Project.TenantRows, ct)` deletes them, and `Project.TenantRows.Select(db)` is the read as a
-  `SqlStatement` for `QueryOffsetPageAsync`/`QueryKeysetPageAsync` or a narrower statement, each with a generated
-  `WHERE tenant_id = @elarion_tenant`. In the system scope, or without a tenant, they throw
-  `TenantScopeViolationException` instead of reading or deleting every tenant's rows. Replace the tenant's rows with the
-  delete and `InsertManyAsync(rows, ct)` in one unit of work. `TenantRows` is a new reserved member name (`ELSQL011`) on
-  every record: rename a member of that name. See
-  [Rows per tenant on the SQL tier](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
-- **Rows per tenant on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Messaging.Outbox`, ADR-0190,
-  spec 0042). A `[SqlRecord]` marked `[SqlTenantScoped]` (tenant column `tenant_id`, or `Column = "…"`; a non-nullable
-  `Guid`, `string`, `int` or `long`) keeps every tenant's rows in one table: each generated statement by key, by keys, of
-  many rows, of children and of the archive ends with `AND tenant_id = @elarion_tenant`, bound to the scope's
-  `ITenantContext`; insert, insert many and COPY stamp an unset tenant and refuse a row of another tenant; no update
-  assigns the tenant column; upsert and insert-or-get of a key another tenant holds throw `TenantScopeViolationException`;
-  a statement without a tenant throws; the system scope drops the predicate. `session.TenantId<T>()` binds the tenant in a
-  hand-written statement. New diagnostics: `ELSQL066` (error, an unusable tenant column), `ELSQL067` (warning, a mapped
-  unique constraint without the tenant column), `ELSQL068` (warning, a fixed-text statement over a scoped table that never
-  names the tenant column; suppressed by `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the member). On PostgreSQL,
-  `UsePostgreSql(…).EnforceTenantRows()` has `db migrate` give each scoped table forced row-level security with the
-  policy `elarion_tenant_rows`, and the SQL session set `elarion.tenant` on its connection, so hand-written statements,
-  raw connections and EF Core queries over those tables see only the tenant's rows; the host warns about a superuser or
-  `BYPASSRLS` login. The outbox records the publisher's tenant (migration 2 of its stream adds `tenant_id`) and delivers
-  to the consumers inside it. A tenant-scoped record's whole-row writes now read the row back (`RETURNING`). See
-  [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 - **A request member the schema requires but the server does not is a build warning** (`Elarion`, ADR-0184). A settable,
   non-nullable value-type member of a handler's request (`bool StartRaising { get; set; }`) without an initializer,
   `required`, `[JsonRequired]` or `[Required]` is required in `rpc-schema.json`, while the serializer binds its default
@@ -1588,7 +1570,7 @@ the upgrade. The second step comes before every other: put each context on the s
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
 - **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   `Elarion.EntityFrameworkCore`, `Elarion.Testing`, ADR-0172, ADR-0248, spec 0089).
-  `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
+  `UsePostgreSql(…).UseModuleRoles()` (or after `UseTenantStores`) gives every module with a schema a
   `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
   `PostgreSqlModuleRoleOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants the
@@ -1668,7 +1650,7 @@ the upgrade. The second step comes before every other: put each context on the s
   from its recorded history. `db drop-stream <schema> [--force]` drops it deliberately: the schema with its tables,
   data and history on PostgreSQL (`DROP SCHEMA … CASCADE`), the history table alone on SQLite. It refuses a stream of
   the plan, switched off or not, a schema without history, and outside Development a call without `--force`; on a
-  store per tenant it takes `--tenant`, `--all-tenants` and `--catalog`. New API: `MigrationValidationResult.Orphaned`,
+  store per tenant it takes `--store`, `--all-stores` and `--own-store`. New API: `MigrationValidationResult.Orphaned`,
   `IMigrationRunner.FindOrphanedStreamsAsync` and `DropStreamAsync`, and `IMigrationSession.FindHistoriesAsync` and
   `DropStreamAsync` for a provider, each a default interface member. See
   [When the composition changes](https://elarion.wimmesberger.dev/docs/capabilities/migrations#when-the-composition-changes).
@@ -1681,10 +1663,10 @@ the upgrade. The second step comes before every other: put each context on the s
   its required data again. See
   [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/testing#a-store-per-tenant).
 - **Database commands per tenant** (`Elarion.Sql`, ADR-0166, spec 0037). On a store per
-  tenant, `db migrate`, `db status`, `db seed` and `db reset` take `--tenant <id>`, `--all-tenants` or `--catalog`.
+  tenant, `db migrate`, `db status`, `db seed` and `db reset` take `--store <id>`, `--all-stores` or `--own-store`.
   Without one, `db migrate` and `db status` act on the catalog and then every active tenant's store, each under a
   heading; `db seed` runs on scopes without a tenant; `db reset` drops every tenant store the catalog records, then
-  the catalog. `db reset --tenant` rebuilds one tenant's store and `db reset --catalog` is refused. A tenant migrated
+  the catalog. `db reset --store` rebuilds one tenant's store and `db reset --own-store` is refused. A tenant migrated
   on its own is recorded in the catalog. **Breaking** for code written against an earlier build of
   `Elarion.Sql`: `ITenantStoreMigrator` gains `ListTenantsAsync`, `OpenAsync` (a `TenantStoreTarget`) and
   `DropStoresAsync`, and `ITenantStoreProvider` gains `CreateTools`. `db status` on a store per tenant now checks every
@@ -1693,7 +1675,7 @@ the upgrade. The second step comes before every other: put each context on the s
 - **The in-memory integration bus carries the publisher's tenant** (`Elarion`, ADR-0166, spec
   0037). An integration event published in a scope inside a tenant is delivered to consumers in a scope inside the same
   tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,
-  it ran without a tenant and was refused there. A system scope is not carried. See
+  it ran without a tenant and was refused there. See
   [In-memory integration bus](https://elarion.wimmesberger.dev/docs/capabilities/events/backends#in-memory-integration-bus).
 - **Settings change notifications from a tenant store** (`Elarion.Settings`, ADR-0166, spec 0037). A setting written in a
   tenant's store is told on the catalog once the write's unit of work commits, so the matching watches fire on
@@ -1801,24 +1783,24 @@ the upgrade. The second step comes before every other: put each context on the s
   `NULLS LAST` and orders NULLs alike on PostgreSQL and SQLite; `Reversed()` gives the exact reverse of an order, and
   `SqlOrderTerm` carries `Nulls` and `Reversed()`. A nullable column still cannot be a `SqlSortMap` key. See
   [Sorting by a column a request names](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names).
-- **A store per tenant on the SQL tier** (`Elarion.Sql`, ADR-0160, spec 0033). Each tenant's data lives in a
+- **A store per tenant on the SQL tier** (`Elarion.Tenancy`, ADR-0160, spec 0033). Each tenant's data lives in a
   database (PostgreSQL) or a file (SQLite) of its own inside one instance: register
-  `AddElarionPostgreSqlTenantStores(catalogConnectionString)` or
-  `AddElarionSqliteTenantStores(catalogConnectionString, directory)` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
+  `AddElarionTenantStores(PostgreSqlTenantStores.On(catalogConnectionString))` or
+  `AddElarionTenantStores(SqliteTenantStores.In(catalogConnectionString, directory))` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
   The configured database is the tenant catalog (`ITenantCatalog`: tenants, their state, their store, the tenants a
   login may enter); `ITenantStores` provisions a tenant as one operation that resumes after a failure, and suspends,
   activates, exports (`pg_dump`, `VACUUM INTO`) and erases one; the host's migration plan runs the catalog's steps and
   then the tenant's on every active tenant's store, a few at a time, and records where each stands. The scope's
-  `ISqlSession` is its tenant's store and refuses a scope without a tenant, a system scope, and a tenant that is
+  `ISqlSession` is its tenant's store and refuses a scope without a tenant, and a tenant that is
   unknown, not active or behind the node's plan (`TenantStoreUnavailableException`); `ITenantLoop` runs work in every
   active tenant with bounded concurrency and one result each. Pools per tenant are small, opened on first use and
-  closed when idle. `TenantStoreOptions.Tenant` runs the same application as an instance for one tenant. See
+  closed when idle. See
   [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
-- **A store per tenant in the composition entry** (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, ADR-0152,
-  ADR-0160): `builder.AddElarion(e => e.UsePostgreSqlTenantStores(catalogConnectionString))` and
-  `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
+- **A store per tenant in the composition entry** (`Elarion.Tenancy`, ADR-0152,
+  ADR-0160): `builder.AddElarion(e => e.UseTenantStores(PostgreSqlTenantStores.On(catalogConnectionString)))` and
+  `e.UseTenantStores(SqliteTenantStores.In(catalogConnectionString, directory))` name the tenant catalog as the host's database, so a
   host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
-  `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
+  `ElarionDatabase.IsOwnStore` tells a package default that the database is the application's own store. The package defaults put
   the outbox, idempotency keys and the audit trail on the tenant's store; the handler cache's
   PostgreSQL second level is not registered under a store per tenant, so no tenant's cached results land in the
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
@@ -1836,11 +1818,11 @@ the upgrade. The second step comes before every other: put each context on the s
   a host with one database registers none and its workers run as before. `TenantRunResult` moves to
   `Elarion.Abstractions.MultiTenancy`. See
   [The framework's own background work](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#the-frameworks-own-background-work).
-- **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
+- **The session on the application's own store** (`Elarion.Sql`, ADR-0160): `ISqlOwnStoreSession` and `ISqlOwnStoreDatabase`, the session and
   handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one
-  database the catalog session is the scope's session; `AddElarionSqlCatalogDatabase(factory)` keeps it apart.
+  database that session is the scope's session; `AddElarionSqlOwnStoreDatabase(factory)` keeps it apart.
 - **Two sets of migration steps** (`Elarion.Sql`, ADR-0160): `MigrationStream.Store` puts a stream in the
-  catalog's set (`MigrationStore.Catalog`) or the tenant's (the default); `MigrationRunnerFactory` builds a runner of one
+  application's own set (`MigrationStore.Own`) or every tenant's (`Every`, the default); `MigrationRunnerFactory` builds a runner of one
   set over any database, `MigrationPosition` says where a store stands, and `MigrationStreamInfo.Store` reports the set.
 - **Pagination on the SQL session** (`Elarion.Sql`, ADR-0158, spec 0031). `db.QueryOffsetPageAsync<T>(sql, request,
   sort, maxSize, ct)` and `db.QueryKeysetPageAsync<T>(sql, request, sort, requestedSort, maxSize, ct)` page the
@@ -2189,20 +2171,46 @@ the upgrade. The second step comes before every other: put each context on the s
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **A person in no tenant needs a permission to operate the jobs, workflows, mails and webhooks of all tenants** (`Elarion.Jobs`,
-  `Elarion.Workflows`, `Elarion.Mail`, `Elarion.Webhooks`, `Elarion.Abstractions`, `Elarion.ClientEvents`, ADR-0326) **[BREAKING]** in a host
-  with tenants. A sign-in that names no tenant, or two, counted as somebody who works for the whole application, so with a role meant for their
-  own tenant such a person saw and changed the records of every tenant. The operations of the four modules now refuse them with
-  `jobs.tenant_required`, `workflows.tenant_required`, `mail.tenant_required` or `webhooks.tenant_required`. **What to do:** nothing in an
-  application without tenants, which is never asked. In a host with tenants, grant the people and service accounts who work for all of them,
-  in no tenant, the module's new set beside the one they have:
-  `.Grant("operator", ElarionPermissionSets.Jobs.Operate, ElarionPermissionSets.Jobs.AllTenants)`, and `Workflows.AllTenants`,
-  `Mail.AllTenants` and `Webhooks.AllTenants` in the same way. Do not grant it to people of a tenant, and look at who has a role with `GrantAll`: it
-  holds the new permissions as well. In a tenant nothing changes, and `IJobs`, `IWorkflows`, `ISchedules` and `IMailer` ask for nothing.
-  `mail.tenant_required` and `webhooks.tenant_required` are of the kind `Forbidden` now and were `BusinessRule`, so a caller that looks at
-  the status over HTTP gets 403. `jobs.changed` and `workflows.changed` tell a subscriber in no tenant nothing without the permission. For an event of your own,
-  `[PerTenant(AllTenantsPermission = "invoices.allTenants")]` or `PerTenant("invoices.allTenants")` does the same. See
-  [Tenants](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#tenants).
+- **Several tenants in one application: each has a store, and nothing is shared** (`Elarion.Tenancy`, every package with a table, ADR-0327)
+  **[BREAKING]** for an application with tenants in it. An application without tenants has nothing to do: its tables lose a column that was always
+  empty, and no page, permission or setting asks for a tenant any more. **What went:** tables that keep the rows of several tenants. The
+  tenant filter of EF Core that 0.5.2 had, `[SqlTenantScoped]`, `EnforceTenantRows()` and `TenantStoreOptions.Tenant` have no replacement. An
+  application that shares its tables between tenants has three ways on:
+
+  - **Give each tenant a store**, with the package `Elarion.Tenancy` and the data on the SQL session: provision each tenant, copy its rows into its
+    store with a command of yours, drop the column. See [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy).
+  - **Keep the filter in the application**: a query filter and a `SaveChanges` interceptor of your own on the `DbContext`. Register an `IScopeStore` that
+    answers `StoreScope.Of(tenantId)` as well: without it `[Cacheable]` queries serve one tenant what was read for another.
+  - **Run an instance per tenant.**
+
+  | Remove | Write instead |
+  |---|---|
+  | `ITenantScoped<T>`, `[GenerateElarionTenantScoping]`, `ApplyElarionTenantScoping`, `AddElarionTenantScopingEntityFrameworkCore<T>()` | one of the three ways above |
+  | `[SqlTenantScoped]`, `TenantRows`, `session.TenantId<T>()`, `EnforceTenantRows()`, suppressions of `ELSQL066` to `ELSQL068` and `ELTEN001` | nothing, in a store per tenant |
+  | `services.AddElarionTenantScoping(o => o.ClaimType = "workspace")` | `elarion.UseTenantStores(source, o => o.TenantClaim = "workspace")` |
+  | `ITenantContext.SystemScope()`, `IsSystemScope` | `OwnStore()`, `IsOwnStore`: the application's own store. There is no scope over all tenants; use `ITenantLoop` or a job in each |
+  | `elarion.UsePostgreSqlTenantStores(catalog, configure, configurePostgreSql, advisoryLockKey)` | `elarion.UseTenantStores(PostgreSqlTenantStores.On(catalog, configurePostgreSql, advisoryLockKey), configure)` |
+  | `elarion.UseSqliteTenantStores(catalog, directory, configure)` | `elarion.UseTenantStores(SqliteTenantStores.In(catalog, directory), configure)` |
+  | `services.AddElarionPostgreSqlTenantStores(…)`, `services.AddElarionSqliteTenantStores(…)` | `services.AddElarionTenantStores(…)` with the same source |
+  | `[AcrossTenants]` | `[OwnStore]` |
+  | `[PerTenant]`, `ClientEventScope.Tenant(id)`, `ClientEventScope.NoTenant` | `[PerStore]`, `ClientEventScope.InStore(StoreScope.In(services))` |
+  | `ISqlCatalogDatabase`, `ISqlCatalogSession`, `MigrationStore.Catalog`, `MigrationStore.Tenant` | `ISqlOwnStoreDatabase`, `ISqlOwnStoreSession`, `MigrationStore.Own`, `MigrationStore.Every` |
+  | `--tenant <id>`, `--all-tenants`, `--catalog` | `--store <id>`, `--all-stores`, `--own-store` |
+  | `TenantId` on jobs, messages, journal entries, workflow runs, mails, webhooks, agent sessions, devices and client commands | nothing: enter the tenant first (`tenant.Scope(id)`). `WebhookSource.TenantId` is `Store` |
+  | `ElarionPermissionSets.Jobs.AllTenants`, and those of Workflows, Mail, Webhooks and the audit trail | `TenancyPermissions.WholeApplication`, granted by name; `GrantAll` does not include it |
+  | the codes `jobs.tenant_required`, `workflows.…`, `mail.…`, `webhooks.…`, `audit_trail.…`, `settings.…` | the same with `store_required` |
+
+  **Tables.** The next `db migrate` drops the column `tenant_id` of the framework's tables. A
+  table that holds rows of more than one tenant stops the migration before that table changes, and the steps that ran before it stay: move those rows into the tenants' stores or delete
+  them first. In a tenant's store that a preview made, entries of a journal written before the upgrade are not found by their key, and the order of a key does
+  not reach across the upgrade: let the consumers finish before you deploy.
+
+  **Devices** of a preview were in the application's own store and are in their tenants' now. Stop the nodes, run `db migrate`, and for each tenant copy its rows
+  of `elarion_devices`, `elarion_device_keys`, `elarion_device_status` and `elarion_device_history` into the same tables of its store, without `tenant_id` and without the `id` of the history. Then
+  tell the index where each device is, in the application's own store: `INSERT INTO elarion_store_names (name, tenant_id) SELECT 'device:' || device_id, tenant_id
+  FROM elarion_devices WHERE tenant_id IS NOT NULL`. A pairing that was open starts again.
+
+  **SQLite.** The catalog names a tenant's file and no longer its path. All files have to be in the directory that `SqliteTenantStores.In` names.
 - **A command waits for PostgreSQL once less** (`Elarion.Sql`). The lock timeout of a transaction goes to the server with the
   transaction's first statement instead of before it, and a transaction that sends nothing sends no timeout either. A `COPY`, a write of
   many rows and a scope whose EF Core context or own code holds the connection still set it first. **Breaking** for code that uses
@@ -2235,17 +2243,17 @@ the upgrade. The second step comes before every other: put each context on the s
   the application mounted the module. Write `search: (text, { signal }) => …` where you used the signal. The navigation items of the Jobs,
   Devices and DeviceUpdates packages name the section `elarion.operations`: a shell that groups its items by section contributes
   `operationsSection` or uses `navigationTree`, which shows an item of an unknown section at the top.
-- **A record of the audit trail names its tenant** (`Elarion.Abstractions`, `Elarion`, `Elarion.Auditing`, spec 0164,
-  ADR-0318). `AuditRecord.TenantId` is the tenant in force when the record was made, and `null` in no tenant and in the system
-  scope; records from before keep none. The migration stream `Elarion.Auditing` adds the column `tenant_id` and two indexes, by
-  tenant and by trace id. The indexes are built without holding up a write, so the first start after the update takes longer on a
-  large trail. An audit seal covers the tenant from now on; seals made before verify as they did. **What to do:** nothing in a
-  host that does not seal. In one that does, pause a scheduled verification while the update is deployed: a node of the build
-  before does not know the new seals and calls them altered, in a host without tenants too. After a rollback it goes on to do so
-  for as long as such a seal is kept: verify with this build then. No release could seal, so this is for an application that runs a
-  build of `main` from before this change. `AuditTrailVerification.TenantNotCovered` counts the records whose
-  tenant such a node left out of a seal. See
-  [What a record contains](https://elarion.wimmesberger.dev/docs/concepts/auditing#what-a-record-contains).
+- **The audit trail is found by trace id** (`Elarion.Auditing`, spec 0164, ADR-0318). The migration stream `Elarion.Auditing` adds an index,
+  built without holding up a write, so the first start after the update takes longer on a large trail.
+- **A record of the audit trail names no tenant, and neither does its seal** (`Elarion.Abstractions`, `Elarion.Auditing`, ADR-0327)
+  **[BREAKING]** for an application that runs a build of `main` from 2026-12-29 or later; no release had it. `AuditRecord.TenantId`,
+  `AuditTrailItem.TenantId`, both `TenantNotCovered` and the column `tenant_id` of the CSV export are gone: the store a record is in says
+  whose it is. A call refused in an unknown or suspended tenant is in the application's own store, with the tenant's name as the detail
+  `tenant`. **Seals that such a build made no longer verify**, in a host without tenants too: `IAuditTrailVerifier` answers that the
+  signature of the first one does not verify. Seals from before 2026-12-29 do. No release could seal. **What to do** where you sealed
+  with such a build: verify and export the trail with it before you update. Then, if you accept a chain that starts anew, set `seal_no`
+  to `NULL` in `elarion_audit_log` and delete the rows of `elarion_audit_seals`, in each store, and in the application's own store in
+  `elarion_catalog_audit_log` and `elarion_catalog_audit_seals`.
 - **The id of a workflow's step is another one** (`Elarion.Workflows`, spec 0165), for an application that runs a build of `main` from
   before this change; no release had workflows. It has the time of its run in front, so a step's job is listed among the jobs of its time.
   Recorded steps keep theirs. A step that was tried before the update and is tried again after it, or after a rollback, has two ids,
@@ -2292,7 +2300,8 @@ the upgrade. The second step comes before every other: put each context on the s
 
   | Remove the reference to | Reference instead |
   |---|---|
-  | `Elarion.Paging`, `Elarion.Migrations`, `Elarion.Sql.Tenancy` | `Elarion.Sql` |
+  | `Elarion.Paging`, `Elarion.Migrations` | `Elarion.Sql` |
+  | `Elarion.Sql.Tenancy` | `Elarion.Tenancy` |
   | `Elarion.Idempotency.PostgreSql`, `Elarion.Authorization.PostgreSql`, `Elarion.Coordination.PostgreSql` | `Elarion.Sql.PostgreSql` |
   | `Elarion.Settings.Sql`, `Elarion.Settings.Configuration` | `Elarion.Settings` |
   | `Elarion.AppPasswords.PostgreSql` | `Elarion.AppPasswords` |
@@ -2426,10 +2435,9 @@ the upgrade. The second step comes before every other: put each context on the s
   | --- | --- | --- |
   | `IQueryAuthorizer<T>`, `IPrincipalQueryAuthorizer<T>`, `QueryAuthorizers`, `WhereAuthorized` and its variants, `QuerySets`, `IPrincipalDirectory<TKey>`, `PrincipalRole<TKey>`, `PrincipalClaim<TKey>` | `Elarion.Abstractions.Authorization` | `using Elarion.EntityFrameworkCore.Authorization;` |
   | `Rule`, `Expr`, `Expand()` | `Elarion.Expressions` in `Elarion` | `using Elarion.EntityFrameworkCore.Expressions;` |
-  | `ITenantScoped<TTenantId>` | `Elarion.Abstractions.MultiTenancy` | `using Elarion.EntityFrameworkCore.MultiTenancy;` |
   | `SortMap<T>`, `SortKeySelector<T>`, `SortNulls`, `[Keyset<T>]`, `IKeysetDefinition<T>` | `Elarion.Paging` | the namespace stays `Elarion.Paging` |
 
-  `[ResourceFilter<T>]`, `[RequireResource]`, `[SqlTenantScoped]`, `SqlSortMap<T>` and `ISqlPrincipalDirectory<TKey>` did not move. An
+  `[ResourceFilter<T>]`, `[RequireResource]`, `SqlSortMap<T>` and `ISqlPrincipalDirectory<TKey>` did not move. An
   application on the SQL session changes nothing.
 - **An EF Core context on the SQL session begins no transaction of its own** (`Elarion.EntityFrameworkCore`, spec 0152,
   ADR-0303) **[BREAKING]** for a context registered with `UseDbContext` or `AddElarionDbContext`. `db.Database.BeginTransactionAsync()`
@@ -2489,14 +2497,6 @@ the upgrade. The second step comes before every other: put each context on the s
   `StreamPosition?` in place of a `long?`. The `id:` of an event is a text such as `3f9c0a51d27be846-5000`, and a client that
   parsed it as a number keeps it as it is. In JSON the position is the same text. A stream from a journal keeps its numbers. See
   [Ordered streams](https://elarion.wimmesberger.dev/docs/capabilities/events/streams).
-- **A tenant entered inside the system scope is that tenant's work** (`Elarion`, `Elarion.Abstractions`, ADR-0294) **[BREAKING]**.
-  `ITenantContext.Scope(id)` inside `SystemScope()` used to change nothing: queries, a bulk delete of EF Core included, still
-  spanned every tenant, and events and jobs belonged to none. Now the scope entered last is in force until its handle is
-  disposed, and `IsSystemScope` is false inside the tenant. **What to do:** search for `SystemScope()` around `Scope(…)`. Where the
-  inner code is meant to span every tenant, remove the `Scope(…)` or declare `SystemScope()` inside it. With EF Core, call
-  `SaveChangesAsync` before you enter a tenant and before you leave it, and, in the system scope without a unit of work, before a
-  call that works on a tenant's job, workflow run, message or device. An `ITenantContext` of your own follows the same rule. See
-  [Work that spans every tenant](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#work-that-spans-every-tenant).
 - **An app password store says whose app passwords it deleted, and reads many at once** (`Elarion.AppPasswords`, spec 0141) **[BREAKING]**
   for an application with an `IAppPasswordStore` of its own. `RemoveAsync` returns the `AppPasswordOwner` of the deleted app password, or
   null, in place of a `bool`; `RemoveHeldAsync` returns one owner for each deleted one, in place of their number; the new `FindManyAsync`
@@ -2747,7 +2747,7 @@ the upgrade. The second step comes before every other: put each context on the s
   | `NodeTimerDescriptor.DeclaringType` (`Elarion.Abstractions`), which a run entered the module's code by | delete it where a test builds a descriptor; the generated registration no longer sets it |
   | `ModuleContractServiceDescriptor` (`Elarion`) and the generated contract forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
   | `ModuleCodeMetadata` (`Elarion.AspNetCore`) | nothing |
-  | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing; `TenantRowsLoginSkipsPolicies` still warns under `EnforceTenantRows()` |
+  | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing |
   | `ELMOD028`, a module that opens a connection past the SQL session | nothing; remove it from `#pragma` lines, `NoWarn` and `.editorconfig` |
   | `ELSG021`, a module contract its forwarder could not implement | nothing; remove its suppressions |
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
@@ -3124,9 +3124,7 @@ the upgrade. The second step comes before every other: put each context on the s
   rewrites a text with named parameters on every execution, and sends one whose parameters are all unnamed as written:
   an interpolated statement the tier runs is now bound as `$1`, `$2` from its own numbering, and every other text the
   tier executes is rewritten from `@name` to `$n` once and the result kept. The generated binders add their parameters
-  in the order of their placeholders, so a command is only unnamed, never reordered; for that the tenant predicate of
-  a tenant-scoped record now ends each `WHERE` clause by key, after the version predicate, in the generated constants
-  too. 0.1 to 0.4 KB less per statement: a read by key allocates 1.50 KB instead of 1.69 KB, a versioned update
+  in the order of their placeholders, so a command is only unnamed, never reordered. 0.1 to 0.4 KB less per statement: a read by key allocates 1.50 KB instead of 1.69 KB, a versioned update
   2.08 KB instead of 2.52 KB (the key statement benchmark). The texts stay named in the generated constants,
   `SqlStatement.Text` and what an `ISqlCommandListener` observes; Npgsql's own command log shows the `$n` it sends. A
   command that cannot be numbered exactly stays named, and commands an application executes itself are untouched
@@ -3198,8 +3196,7 @@ the upgrade. The second step comes before every other: put each context on the s
   it; `Columns.*` holds the quoted text, so pass the real name to `GetOrdinal`. See
   [Names and quoting](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#names-and-quoting).
 - **BREAKING: registration extensions live in the namespace of the type they extend** (every package, ADR-0189).
-  The `IServiceCollection` extensions (`AddElarionMigrations`, `AddElarionTenantScoping`,
-  `AddElarionSettingsDataProtection`, …) are in `Microsoft.Extensions.DependencyInjection`, the `IApplicationBuilder`
+  The `IServiceCollection` extensions (`AddElarionMigrations`, `AddElarionSettingsDataProtection`, …) are in `Microsoft.Extensions.DependencyInjection`, the `IApplicationBuilder`
   and `IEndpointRouteBuilder` ones (`MapElarionStream`, `MapElarionMcp`, `UseElarionCrossOriginProtection`, …) in
   `Microsoft.AspNetCore.Builder`, and a host calls them with the usings the SDK adds implicitly. A `using` that only
   served those calls can go. `Elarion.Substitution`, `Elarion.AspNetCore.Streams` and
@@ -3305,13 +3302,13 @@ the upgrade. The second step comes before every other: put each context on the s
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
   `[SqlColumn("…")]`.
 - **BREAKING: the statement surface of the SQL session is `ISqlStatementSession`** (`Elarion.Sql`, ADR-0160).
-  `ISqlSession` and the new `ISqlCatalogSession` both derive from it, and the statement extensions (`QueryAsync`,
+  `ISqlSession` and the new `ISqlOwnStoreSession` both derive from it, and the statement extensions (`QueryAsync`,
   `ExecuteAsync`, the key and archive statements, the locks) take it, so they run on either session. Calling code is
   unaffected; a class that implemented `ISqlSession` itself implements the same members as before. A scope's
   `ISqlSession` now refuses a routed database (`AddElarionSqlDatabase<T>()`) that answers another data source after
   the scope's first statement: route once per scope.
-- **The scheduler claims, role leases, app passwords and device identity live in the catalog** (ADR-0160): their
-  streams are the catalog's set, and they open their sessions on `ISqlCatalogDatabase`. On a host with one database
+- **The scheduler claims, role leases and app passwords live in the application's own store** (ADR-0160): their
+  streams are its set, and they open their sessions on `ISqlOwnStoreDatabase`. On a host with one database
   that is the same database as before; nothing changes there.
 - **BREAKING: `Elarion.Paging`, now in `Elarion.Sql`, no longer depends on EF Core, and the `IQueryable` paging helpers move to
   `Elarion.EntityFrameworkCore`** (ADR-0158). `ToKeysetPageAsync`, `ToOffsetPageAsync` and
@@ -3780,7 +3777,7 @@ the upgrade. The second step comes before every other: put each context on the s
   | polling a table for work every few seconds | a `[Job]` enqueued by whoever writes the row |
   | `InitialDelay` alone, once after the start | a hosted service |
   | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
-  | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[AcrossTenants]` with `ITenantJobs.EnqueueInEachAsync` |
+  | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[OwnStore]` with `ITenantJobs.EnqueueInEachAsync` |
 
   A job a schedule starts is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
   and its command has no required member. A schedule needs the job store, which a host with a SQL database and
@@ -3957,16 +3954,6 @@ the upgrade. The second step comes before every other: put each context on the s
   with `db dump`; databases that exist never run it. **[BREAKING]** for a custom `IMigrationDatabaseTools`: `DescribeObjectsAsync` takes
   the options of the dump, names every entry of it, tables and indexes included, and has no default. A table in `ExcludedObjects` goes
   alone, one in `ExcludedTables` with everything on it.
-- **`EnforceTenantRows()` refuses a connection pooler instead of reading another tenant's rows** (`Elarion.Sql`,
-  `Elarion.Sql.PostgreSql`, ADR-0321) **[BREAKING]** for a host whose connection string leads to one. The tenant is a setting of the
-  database session. Behind a pooler in transaction mode, such as PgBouncer, and with Npgsql's `Multiplexing=true`, a hand-written
-  statement without the tenant predicate or an EF Core query could run in a session where another client had set its tenant, and read
-  that tenant's rows, or every row after the system scope. The SQL session, an EF Core context on it and `db migrate` now throw before
-  they set a tenant, the host logs `TenantRowsBehindPooler` when it starts, and a host with `Multiplexing=true` does not start. A pooler
-  in session mode and a proxy that answers the login itself are refused too. **What to do:** name the PostgreSQL server itself in the
-  connection string, or remove `EnforceTenantRows()` and keep the predicate of the generated statements as the only guard. Generated
-  statements were not affected. `SqlTenantRowsSetting.Instance` is gone; nothing replaces it. See
-  [Behind a connection pooler](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#behind-a-connection-pooler).
 - **The export of the schema takes a relative path from the project** (`Elarion.AspNetCore.SchemaGeneration`). A build that was started
   in another folder, as the build of a solution is, wrote `rpc-schema.json` and the OpenAPI documents into the `obj` of that folder when
   their path was relative, which the default is. An `ElarionSchemaOutputPath` relative to the folder of the solution is now relative to
@@ -3976,21 +3963,6 @@ the upgrade. The second step comes before every other: put each context on the s
   outsider found out with the first call. The header is `required` there now. It stays optional for `KeyRequired = false`, for a request
   that carries the key itself, and in the application's own document. A client generated from the document of an HTTP API asks for the
   header at such a call. See [Idempotency parity](https://elarion.wimmesberger.dev/docs/capabilities/transports/openapi#idempotency-parity).
-- **Work the system scope does for a tenant stays in that tenant** (`Elarion.Jobs`, `Elarion.Workflows`, `Elarion.Queues`,
-  `Elarion.Devices`, ADR-0294). A job of a tenant that was retried in the system scope ran in no tenant, a signal or a repair sent
-  from there woke the workflow run in none, and the consumers of `DeviceCommandEnded` ran in none when the command was cancelled
-  there.
-- **Unsaved EF Core rows keep their tenant when a job across tenants is enqueued or a schedule is changed** (`Elarion.Jobs`,
-  ADR-0294). Called in a tenant on a host with one database, `IJobs.EnqueueAsync` of an `[AcrossTenants]` job, and `PauseAsync`,
-  `ResumeAsync` and `RunNowAsync` of `ISchedules`, saved the caller's unsaved rows neither stamped nor checked: always outside a unit of
-  work, and inside one for a job with `WhenWaiting.Merge`. A new row was stored under no tenant, where nobody finds it. In a unit of work the rows are
-  now written in the caller's tenant. Outside one the call commits on its own and leaves them unsaved; call `SaveChangesAsync`.
-  To find rows stored that way, look for an empty tenant column (`00000000-…` for a `Guid`). See
-  [Work that spans every tenant](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#work-that-spans-every-tenant).
-- **The tenant of `EnforceTenantRows()` stays set after a failed save or a refused retry** (`Elarion.EntityFrameworkCore`,
-  `Elarion.Queues`). An EF Core save that failed in a unit of work, and `IQueueStore.RetryAsync` that answered `AnotherWaits`, went
-  back to a savepoint and took back the tenant set after it, unnoticed: the next hand-written statement saw the rows of the
-  tenant entered before.
 - **`ElarionTestFixture.ResetAsync` no longer fails with `40P01: deadlock detected`** (`Elarion.Sql.PostgreSql`). The reset locks the tables by
   name, and the host under test may write the same ones in another order at that moment: at its start it stores the consumers of its
   journals in the background, also with its worker off. When the database ended the reset to resolve that, the test failed in its first
@@ -4101,20 +4073,6 @@ the upgrade. The second step comes before every other: put each context on the s
   and the connection is free within milliseconds. Inside the session's transaction or an ambient `TransactionScope` it
   still reads the rest, because PostgreSQL aborts the transaction a cancelled statement ran in. See
   [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
-- **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore`,
-  ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
-  enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran
-  with no `elarion.tenant` and saw no row; one on a connection the session had opened ran in the tenant of the session's
-  last statement, so after the scope changed it saw the previous tenant's rows; and inside a unit of work it ran in the
-  tenant the transaction began with. The context now sets the tenant before each command whenever the host enforces
-  tenant rows, and empties it before it closes a connection it opened.
-- **`CopyInAsync` writes to a table under a forced tenant policy** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0174).
-  PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, so with
-  `EnforceTenantRows()` and a login without `SUPERUSER` or `BYPASSRLS` every copy of a `[SqlTenantScoped]` record failed
-  with `COPY FROM not supported with row-level security`. The copy now asks `row_security_active` first and, where the
-  policy applies, copies into a temporary table and moves the rows with one `INSERT … SELECT` that the policy checks, in
-  the session's transaction or one of its own. Other tables keep the direct copy. The login needs the `TEMPORARY`
-  privilege on the database, which PostgreSQL grants by default.
 - **The schema keeps the type discriminator of a polymorphic case required** (`Elarion.Schema`, spec 0087). The export
   rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
   always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
@@ -4188,13 +4146,6 @@ the upgrade. The second step comes before every other: put each context on the s
   names another snapshot. `IModelScriptGenerator.GenerateCreateScript` now returns a `ModelCreateScript` (the script and
   the tables it creates; EF Core's leaves out a table excluded from migrations): an implementation of the seam returns
   one. See [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#from-an-ef-core-context).
-- **`[SqlTenantScoped]` on a row record from a statement is a build error** (`Elarion.Sql`, ADR-0190, spec 0042,
-  FR-001, FR-010). A `[SqlRecord(FromStatement = …)]` record maps no table, so the attribute scoped nothing, yet it
-  registered the record's snake_case type name as a tenant table, which `db migrate` under `EnforceTenantRows()` then
-  only logged as missing. It is now `ELSQL066` and registers no table: remove the attribute and put the tenant filter in
-  the statement (`WHERE tenant_id = {tenant}`). `ELSQL068` now also checks a row record's statement, which it did not
-  see before; suppress it on the member that builds the statement for work in the system scope. See
-  [Row records from a statement](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#row-records-from-a-statement).
 - **`migration add <name>` writes where the stream reads its scripts** (`Elarion.Sql`, spec 0023, FR-025).
   Without `--from-dbcontext` it still wrote the empty script to `Migrations/` of the host, where a stream that reads
   its scripts from another assembly never picked it up. It now finds the folder as `--from-dbcontext` does, takes
@@ -4217,13 +4168,6 @@ the upgrade. The second step comes before every other: put each context on the s
   after the rows, after the sort map, and after the requested sort of a keyset page; the calls that name it
   (`cancellationToken: ct`) are unchanged. See
   [Reads and writes](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#reads-and-writes).
-- **The tenant column of a record from the schema is no longer `required`** (`Elarion.Sql`, spec 0042). A
-  `[SqlRecord(…, FromSchema = true)]` marked `[SqlTenantScoped]` got a `required` tenant property, because its column is
-  `NOT NULL` without a default, so `new Row { … }` failed with `CS9035` unless the caller set the tenant the insert
-  stamps. The generated tenant property of a scoped record from the schema, or from a statement, is now a plain `init`
-  property with its default, which the insert replaces with the current tenant. A tenant property the record declares
-  stays as declared. See
-  [Rows per tenant on the SQL tier](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 - **A `required` member no longer makes a request's initialized members required** (`Elarion.Schema`): in a request
   with a `required` member, or a positional record, the schema listed every non-nullable member with an initializer
   (`int Take { get; init; } = 50`) in `required`, although the server accepts it missing, so the generated client made
@@ -4238,15 +4182,6 @@ the upgrade. The second step comes before every other: put each context on the s
   The generated client then typed `tip: StepTip | null` in one place and `tip?: StepTip | null` in the other. The
   export now reads the nullability from the node the reference points to, so both places are typed alike. Regenerate
   `rpc-schema.json` and the client.
-- **A tenant read before the principal is seeded no longer leaves the request without one** (`Elarion`, ADR-0186). An
-  operation runs in the HTTP request scope, which the application's middleware shares. A middleware ahead of
-  `app.UseElarion()` that touched tenant-scoped state (a user provisioned through EF Core's `SaveChangesAsync`) made the
-  tenant context resolve and cache "no tenant", so every tenant-scoped write of that request threw
-  `TenantScopeViolationException` and handlers read a null tenant. `TenantContext` now caches only a tenant it found,
-  asks the resolver again after an answer of none, and resolves again when the scope is seeded with a different
-  principal (`SeedElarionCurrentUser()`, a promoted connection identity); a found tenant stays the request's. A custom
-  `ITenantResolver` is now asked on every read while it answers none, so it must answer that cheaply. See
-  [Multi-tenancy › When the tenant is read](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#when-the-tenant-is-read).
 - **The in-memory unit of work warns once per host** (`Elarion`): a host on `UseInMemory()` logged its warning that
   commit and rollback do nothing for every command, since the unit of work is scoped and kept its "warned" flag per
   instance. The flag is now the host's.
@@ -4346,17 +4281,6 @@ the upgrade. The second step comes before every other: put each context on the s
 - The versions table on [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) now has a row for every outside package Elarion's packages bring, directly or through another package, that an application may reference itself: among them the MCP SDK, `Microsoft.OpenApi`, OpenFeature, gRPC, the Azure SDK's core and MSAL, IdentityModel, Polly, Microsoft.FeatureManagement, the SQLite packages, Testcontainers, and JwtBearer, `Microsoft.AspNetCore.OpenApi`, `Microsoft.Extensions.Caching.Hybrid` and `Microsoft.Extensions.Resilience`, which ship outside the shared framework with a 10.x line that runs on .NET 11. The Microsoft.Extensions.AI row says that 10.11.0 also raises the OpenAI SDK, and with it `Azure.AI.OpenAI`'s, to 2.14.0. A test now also fails when a package Elarion brings is in neither the table, the shared framework, nor a reviewed list of packages left out.
 - The versions table on [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) adds `Microsoft.Extensions.AI.Abstractions` 10.11.0, which `Elarion.AspNetCore.Mcp` brings through the MCP SDK: an application that pinned an older Microsoft.Extensions.AI ran a mixed set of its packages without a warning. A test now fails when a row names less than Elarion's own packages resolve.
 - [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) lists the versions an application pins at least (EF Core and Identity 10.0.16, Npgsql 10.0.3, `Microsoft.Bcl.Cryptography` 10.0.16 beside JwtBearer): NuGet raises a lower pin to Elarion's without saying so. The hosting tutorial adds the `Microsoft.Bcl.Cryptography` reference beside JwtBearer.
-- **What the tenant row policy guards against** (`Elarion.Sql.PostgreSql`, ADR-0190). The row-level security of
-  `EnforceTenantRows()` trusts the `elarion.tenant` setting, which the application's own login can set: it catches a
-  statement that forgot the tenant, on the session, a raw connection or an EF Core context, but not SQL the login runs on
-  purpose or injected SQL, which can `SET elarion.tenant = '*'`. The page now says so, and that parameterised SQL (which
-  the tier enforces) stops injection and a store or a login per tenant isolates tenants from the application's login.
-  See [Row-level security](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#row-level-security).
-- **Tenant scoping on EF Core names the composition entry's context** (`Elarion.EntityFrameworkCore`).
-  `AddElarionTenantScopingEntityFrameworkCore` said to register the context with `AddDbContext`; with the composition
-  entry it is `UseDbContext<T>(…)`. Its documentation and
-  [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#2-wire-it-up) now say so, and that
-  the tenant registrations may come before `builder.AddElarion(…)` or after it, which a test now holds for both orders.
 - **Npgsql's command log is quiet in the samples** (Billing, EdgeTelemetry, TimeTracking): their `appsettings.json` sets
   `"Npgsql": "Warning"`, since Npgsql logs every command at `Information` under its own categories, which
   `"Microsoft.EntityFrameworkCore": "Warning"` does not reach. [Hosting › Logging](https://elarion.wimmesberger.dev/docs/capabilities/hosting#logging)

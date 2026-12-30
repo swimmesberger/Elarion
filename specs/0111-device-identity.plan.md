@@ -68,9 +68,9 @@ alone. Using a code therefore sets `expires_on_utc` to now, and `repeat_until` t
 
 ## The store
 
-- `IDevices` is scoped and writes on `ISqlCatalogSession`, which on one database is the request's session and its unit of
+- `IDevices` is scoped and writes on `ISqlOwnStoreSession`, which on one database is the request's session and its unit of
   work. Under a store per tenant that session commits per statement, so the calls with several statements open a
-  transaction on `ISqlCatalogDatabase`; one private method makes that choice.
+  transaction on `ISqlOwnStoreDatabase`; one private method makes that choice.
 - **`PairAsync`**, in one transaction:
   1. Read the code without a lock: it names the device, and every operation locks in one order, hardware id, devices by
      their ids, code, so that none waits for another in a circle.

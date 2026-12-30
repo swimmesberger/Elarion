@@ -2,8 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Channels;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -79,24 +78,6 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintLi
 
         if (_hints.ReachesOtherNodes) _hints.Send(Channel, string.Create(CultureInfo.InvariantCulture, $"l:{number}:{device.Id}"));
         return link;
-    }
-
-    /// <inheritdoc />
-    public async ValueTask<bool> CanServeAsync(DeviceIdentity device, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(device);
-        if (device.TenantId is null || _services.GetService<IStoreLoop>() is null) return true;
-
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        try {
-            using var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(device.TenantId);
-            await scope.ServiceProvider.GetRequiredService<IDeviceOpenWorkStore>()
-                .FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested) {
-            _logger.LogWarning(ex, "Device {DeviceId} is asked to come back: the store of its tenant is not available.", device.Id);
-            return false;
-        }
     }
 
     /// <inheritdoc />
@@ -188,8 +169,8 @@ internal sealed class DeviceLinks : BackgroundService, IDeviceLinks, INodeHintLi
 
     private async ValueTask<(DeviceOpenWork Work, DateTimeOffset? LookAgainAt)> ReadAsync(DeviceIdentity device, long known,
         Guid? sent, CancellationToken cancellationToken) {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        using var tenant = TenantLabel.Enter(scope.ServiceProvider, device.TenantId);
+        var scopes = device.Store is { } store && _services.GetService<IStoreLoop>() is { } stores ? stores.Store(store) : _scopeFactory;
+        await using var scope = scopes.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<DeviceOpenWorkReader>()
             .ReadAsync(device, known, sent, cancellationToken).ConfigureAwait(false);
     }

@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-07)
 - Date: 2026-12-07
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (the store per tenant is the only form, is in `Elarion.Tenancy`, and has the devices)
 - Amends: [ADR-0143](0143-module-migration-streams.md) (a stream belongs to the catalog's set of steps or to the
   tenant's), [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (each store says where it lives)
 - Related: [ADR-0075](0075-ambient-tenant-scoping.md) (the tenant context, and the filter the EF tier keeps),

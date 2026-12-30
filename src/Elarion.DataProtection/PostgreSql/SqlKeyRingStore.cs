@@ -45,10 +45,10 @@ internal sealed class SqlKeyRingStore(IServiceScopeFactory scopes) {
         });
     }
 
-    private async Task<T> OnTableAsync<T>(Func<ISqlCatalogDatabase, Task<T>> work) {
+    private async Task<T> OnTableAsync<T>(Func<ISqlOwnStoreDatabase, Task<T>> work) {
         await using var scope = scopes.CreateAsyncScope();
         try {
-            return await work(scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()).ConfigureAwait(false);
+            return await work(scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>()).ConfigureAwait(false);
         }
         catch (DbException ex) when (StoreDatabase.IsMissingTableOrColumn(ex)) {
             throw new KeyRingException(KeyRingFailure.TableMissing,

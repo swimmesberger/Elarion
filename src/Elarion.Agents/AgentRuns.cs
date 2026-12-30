@@ -220,7 +220,7 @@ public sealed class AgentRuns(
             await live.Cancellation.CancelAsync().ConfigureAwait(false);
             if (awaitRunning)
                 await live.Running.ConfigureAwait(false);
-            await AgentTranscript.RecordNotRunAsync(store, live.SessionId, open, code, live.Finished, CancellationToken.None)
+            await AgentTranscript.RecordNotRunAsync(store.Of(live.Turn.Session), live.SessionId, open, code, live.Finished, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) {

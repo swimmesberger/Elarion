@@ -4,11 +4,11 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// A device has been silent for longer than its kind allows (ADR-0270). Published once per silence, in the transaction that
-/// marks the device, and consumed in the tenant of the device.
+/// marks the device, and consumed in the store of the device.
 /// </summary>
 /// <remarks>
 /// It is not published for a device whose kind has no <see cref="DeviceKindAttribute.OfflineAfter"/>, nor because the server
-/// itself was away. On a host with a store per tenant a crash can publish it twice.
+/// itself was away.
 /// </remarks>
 /// <example>
 /// <code>

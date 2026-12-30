@@ -2,7 +2,8 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
+using Elarion.Tests.Infrastructure;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Auditing;
 using Elarion.Pipeline;
@@ -185,52 +186,6 @@ public sealed class AuditDecoratorTests {
         await outer.HandleAsync(new TestCommand(), Ct);
 
         trail.Records.Single().Record.ResourceType.Should().BeNull();
-    }
-
-    [Fact]
-    public void Spec0164_FR001_ARecord_NamesTheTenantInForce_AndNoneInTheSystemScope() {
-        using var provider = AuditedHost(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
-        using var services = provider.CreateScope();
-        var tenant = services.ServiceProvider.GetRequiredService<ITenantContext>();
-        var audit = services.ServiceProvider.GetRequiredService<AuditScope>();
-        audit.Begin("sales.createOrder", "Sales", "max", null);
-
-        TenantOfARecord().Should().BeNull("the call is in no tenant");
-        using (tenant.Scope("north")) {
-            TenantOfARecord().Should().Be("north");
-            using (tenant.SystemScope()) TenantOfARecord().Should().BeNull("the system scope is work of no tenant");
-            TenantOfARecord().Should().Be("north");
-        }
-
-        string? TenantOfARecord() {
-            return audit.BuildRecord(AuditOutcome.Succeeded, null).TenantId;
-        }
-    }
-
-    [Fact]
-    public void Spec0164_FR001_AHostWithoutTenants_RecordsNone() {
-        using var provider = AuditedHost(static _ => { });
-        using var services = provider.CreateScope();
-        var audit = services.ServiceProvider.GetRequiredService<AuditScope>();
-        audit.Begin("sales.createOrder", "Sales", "max", null);
-
-        audit.BuildRecord(AuditOutcome.Succeeded, null).TenantId.Should().BeNull();
-    }
-
-    private static ServiceProvider AuditedHost(Action<IServiceCollection> configure) {
-        var services = new ServiceCollection();
-        services.AddElarionAuditing();
-        configure(services);
-        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    }
-
-    private sealed class NoTenantResolver : ITenantResolver {
-        public string? Resolve() {
-            return null;
-        }
     }
 
     [Fact]

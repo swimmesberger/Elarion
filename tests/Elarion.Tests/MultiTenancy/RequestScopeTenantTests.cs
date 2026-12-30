@@ -9,7 +9,8 @@ using Elarion.Abstractions.Serialization;
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
 using Elarion.Hosting;
-using Elarion.MultiTenancy;
+using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -36,7 +37,7 @@ public sealed class RequestScopeTenantTests {
         string? seenByMiddleware = "unread";
         await using var app = WebHost();
         app.Use((context, next) => {
-            // What the save interceptor of an EF Core context does when the middleware provisions the user.
+            // What a statement of the session does when the middleware provisions the user.
             seenByMiddleware = context.RequestServices.GetRequiredService<ITenantContext>().TenantId;
             // The tenant claim appears only afterwards (claims transformation, the provisioned membership).
             context.User = Principal("ada", "tenant-a");
@@ -134,7 +135,8 @@ public sealed class RequestScopeTenantTests {
             e.Services.AddSingleton(new ElarionEndpointMap(static (endpoints, _) => endpoints.MapGroup(string.Empty)));
             if (resolver is not null)
                 e.Services.AddScoped(_ => resolver);
-            e.Services.AddElarionTenantScoping();
+            // Nothing asks for a database, so the stores are named and never opened.
+            e.Services.AddElarionTenantStores(SqliteTenantStores.In("Data Source=unused.db", Path.GetTempPath()));
             AspNetCorePackageDefaults.Register(e);
         }, static (services, validate) =>
             services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));

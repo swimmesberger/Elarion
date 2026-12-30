@@ -8,7 +8,7 @@ namespace Elarion.Abstractions.Jobs;
 /// </summary>
 /// <remarks>
 /// Scoped, as <see cref="IJobs"/> is: every call runs on the scope's SQL session, in its transaction when one is open, and
-/// in the scope's tenant.
+/// in the scope's store.
 /// </remarks>
 [UsesCapability(ElarionCapability.Jobs)]
 public interface IJobStore {
@@ -50,7 +50,7 @@ public interface IJobStore {
 /// </summary>
 /// <remarks>
 /// Register it as a singleton with <c>TryAddEnumerable</c>; one answers for a resource. Both calls get the scope whose
-/// transaction changes the job, inside the job's tenant, so what they write on the scope's SQL session commits with the
+/// transaction changes the job, in the job's store, so what they write on the scope's SQL session commits with the
 /// change, or not at all.
 /// </remarks>
 public interface IJobParentObserver {

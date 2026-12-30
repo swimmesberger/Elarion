@@ -1,4 +1,4 @@
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,43 +13,37 @@ namespace Elarion.Auditing.PostgreSql;
 internal sealed class AuditOwnStoreTables;
 
 /// <summary>The store a scope's audit trail is in: the session its statements run on, and its tables there.</summary>
-internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTables Tables) {
-    /// <summary>
-    /// Whether the store is one tenant's own, so that everything in it is that tenant's, an entry from before the trail kept
-    /// the tenant included.
-    /// </summary>
-    public bool IsOneTenants { get; init; }
-}
+internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTables Tables);
 
 /// <summary>
 /// Which store the audit trail of a scope is in (spec 0164, FR-002). On a host with one database there is one. Under a
-/// store per tenant it is the store of the scope's tenant; a scope that has none, in no tenant or in the system scope, uses
-/// the application's own store, the tenant catalog, and so does a scope that works on that store itself, as a job of the
+/// store per tenant it is the store of the scope's tenant; a scope outside a tenant uses
+/// the application's own store, and so does a scope that works on that store itself, as a job of the
 /// whole application does.
 /// </summary>
 /// <remarks>
-/// The catalog session is not the scope's unit of work (ADR-0160), so a record in no tenant commits on its own, after what
+/// The session on the application's own store is not the scope's unit of work (ADR-0160), so a record in no tenant commits on its own, after what
 /// the handler wrote there. A job of the whole application has its unit of work on the application's own store, and its
 /// record commits with it.
 /// </remarks>
 internal sealed class AuditStores(
     ISqlSession session,
     ISqlDatabase database,
-    ISqlCatalogSession catalogSession,
-    ISqlCatalogDatabase catalog,
+    ISqlOwnStoreSession catalogSession,
+    ISqlOwnStoreDatabase catalog,
     IStoreLoop? stores = null,
     AuditOwnStoreTables? ownTables = null) {
     internal const string OwnTablesMissing =
         "The call is in no tenant and its audit record belongs in the application's own store, which has no audit tables: "
         + "the audit trail adds them when the host keeps a store per tenant, and it was added before the stores. Add the "
-        + "stores first (UsePostgreSqlTenantStores or AddElarionPostgreSqlTenantStores), then the trail "
+        + "stores first (UseTenantStores or AddElarionTenantStores), then the trail "
         + "(AddElarionPostgreSqlAuditing) and its sealing.";
 
     /// <summary>The store of the scope's trail.</summary>
     /// <exception cref="InvalidOperationException">It is the application's own, which has no audit tables.</exception>
     public AuditStore Current() {
         return OnScopesDatabase(out var tables)
-            ? new AuditStore(session, tables) { IsOneTenants = stores is not null && tables == AuditTables.Default }
+            ? new AuditStore(session, tables)
             : new AuditStore(catalogSession, tables);
     }
 

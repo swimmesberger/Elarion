@@ -29,7 +29,7 @@ public interface IConfiguredBy<TSource> where TSource : class;
 /// and keeps only versions, so a configuration may hold a secret (ADR-0280).
 /// </summary>
 /// <remarks>
-/// It runs in a scope of the device's tenant, without a user. When it fails, or answers more than
+/// It runs in a scope of the device's store, without a user. When it fails, or answers more than
 /// <see cref="DeviceConfigurationLimits.MaxBytes"/> or no JSON object, the failure is logged, the device keeps what it has and
 /// is asked for again within a minute.
 /// </remarks>

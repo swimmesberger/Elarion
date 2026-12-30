@@ -2,7 +2,7 @@ namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
 /// A job's command that can be merged with another of its kind, for <see cref="WhenWaiting.Merge"/>: when a job of the
-/// same tenant, name and key waits, an enqueue leaves one waiting job that carries the merged command.
+/// same name and key waits, an enqueue leaves one waiting job that carries the merged command.
 /// </summary>
 /// <remarks>
 /// Use it for work that collects requests and does them in one run: the ids of the records one sync must push, the

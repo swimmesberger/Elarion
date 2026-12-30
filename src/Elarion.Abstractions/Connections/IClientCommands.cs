@@ -9,8 +9,8 @@ namespace Elarion.Abstractions.Connections;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A command belongs to a principal in a tenant, the caller's. A caller in a tenant reads and cancels the commands of that
-/// tenant; one in no tenant or in the system scope those of every tenant in the database.
+/// A command is in the store of the scope that sends it. In a host with several stores the same id in two of them is two principals,
+/// and a scope that is in none, or in the application's own, is refused.
 /// </para>
 /// <para>
 /// Nobody checks that such a principal exists: a command to a wrong id expires. To ask a client that is connected now, and wait
@@ -34,7 +34,7 @@ public interface IClientCommands {
     /// commands of the principal are open.
     /// </returns>
     /// <exception cref="ArgumentException">
-    /// The arguments are larger than <see cref="ClientCommandLimits.MaxBytes"/>, or a caller in a tenant names another one.
+    /// The arguments are larger than <see cref="ClientCommandLimits.MaxBytes"/>.
     /// </exception>
     ValueTask<Result<Guid>> SendAsync(string principalId, IClientCommand command, ClientCommandOptions? options = null,
         CancellationToken cancellationToken = default);

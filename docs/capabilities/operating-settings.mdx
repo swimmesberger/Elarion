@@ -140,12 +140,13 @@ holds no value. A host without a trail runs the operations unrecorded.
 
 ## In a tenant
 
-Which settings a caller works on follows from where the settings are kept:
+An application without tenants has nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), each tenant has
+settings of its own in its [store](/docs/capabilities/tenant-stores), and a caller works on those of the tenant they are in. Who works for the
+[whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application) names the tenant with the request. A call in no tenant is
+refused with `settings.store_required`.
 
-| Host | A caller in a tenant | A caller in no tenant or in the system scope |
-| --- | --- | --- |
-| No tenants, or tenants that share a database | Refused with `settings.application_wide`: the values are those of every tenant. | Works on the application's settings, also when the person is in no tenant because their sign-in names none or two. |
-| A [store per tenant](/docs/capabilities/tenant-stores) | Works on the settings of that tenant. | Refused with `settings.tenant_required`. |
+Settings kept in memory are one set for all tenants. They are changed from the application's own store, and a caller in a tenant is refused
+with `settings.application_wide`.
 
 ## Where the values are
 

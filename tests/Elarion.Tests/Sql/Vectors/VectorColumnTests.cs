@@ -246,7 +246,7 @@ public sealed class VectorColumnTests(VectorFixture fixture) : IClassFixture<Vec
     public async Task ATenantsStore_UsesTheTypesOfItsMigration() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var catalog = await fixture.CreateDatabaseAsync();
-        var services = TenantHost.Register(s => s.AddElarionPostgreSqlTenantStores(catalog));
+        var services = TenantHost.Register(s => s.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog)));
         services.AddCodeMigration<EmbeddedTenantTable>();
         await using var host = services.BuildServiceProvider();
         await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);

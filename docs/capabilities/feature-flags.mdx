@@ -75,7 +75,7 @@ backend wholesale (a custom store, a test double), register your own `IBackendFe
 <Callout type="info">
   Targeting comes from the **explicit** `FeatureEvaluationContext`: the OpenFeature context is built from its
   user id (targeting key, plus `UserId`/`Groups`), tenant id (`TenantId`) and custom attributes. For the ambient
-  request that context is derived from [`ICurrentUser`](/docs/capabilities/current-user) and the tenant scope, so
+  request that context is derived from [`ICurrentUser`](/docs/capabilities/current-user) and the tenant, so
   rollouts work off-HTTP the same as on, with no `HttpContext`.
 </Callout>
 

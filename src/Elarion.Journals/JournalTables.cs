@@ -5,7 +5,7 @@ namespace Elarion.Journals;
 
 /// <summary>The table names of one store of journals; the statements take them from here.</summary>
 internal sealed class JournalTables {
-    /// <summary>On one database, and in the store of a tenant.</summary>
+    /// <summary>On one database, and in every store but the application's own.</summary>
     public static readonly JournalTables Default = new("elarion_journal");
 
     /// <summary>

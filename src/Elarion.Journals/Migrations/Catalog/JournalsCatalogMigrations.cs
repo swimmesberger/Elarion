@@ -11,7 +11,7 @@ internal static class JournalsCatalogMigrations {
         Name = "Elarion.Journals.Catalog",
         HistoryTableName = "elarion_catalog_journals_schema_history",
         Scopes = [new MigrationStreamScope(typeof(JournalsCatalogMigrations).Assembly, typeof(JournalsCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 
@@ -27,5 +27,20 @@ internal sealed class JournalCatalogTablesMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(JournalsMigrations.Tables(context, JournalTables.Own), cancellationToken);
+    }
+}
+
+/// <summary>Version 2: what <see cref="JournalWithoutTenantMigration"/> does in every other store.</summary>
+internal sealed class JournalCatalogWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of an entry of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return JournalsMigrations.WithoutTenantAsync(context, JournalTables.Own, cancellationToken);
     }
 }

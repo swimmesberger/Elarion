@@ -5,6 +5,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Operations;
 using Elarion.Devices;
@@ -33,6 +34,9 @@ namespace Elarion.Tests.Auditing;
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IClassFixture<PostgreSqlMigrationsFixture> {
+    // Who runs the whole application, and so works in its own store (ADR-0327).
+    private const string Application = "application";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private async Task<(TenantHost Host, string Catalog)> HostAsync(bool trail = true, Action<IServiceCollection>? more = null) {
@@ -40,16 +44,17 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         var host = TenantHost.Create(services => {
             services.AddLogging();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
             services.AddElarionPostgreSqlDevices();
             services.AddElarionQueues(configure: static options => options.RunWorker = false).AddElarionJobs();
             DeviceKindsUnderTest.Add(services);
             DevicesModuleElarionModuleServices.ConfigureDefaultServices(services);
             JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
             if (trail) AuditTrailModuleElarionModuleServices.ConfigureDefaultServices(services);
-            services.AddElarionAuthorization(static options => options.GrantAllToAuthenticated());
+            services.AddElarionAuthorization(static options =>
+                options.GrantAllToAuthenticated().Grant(Application, TenancyPermissions.WholeApplication));
             services.AddScoped<ICurrentUser>(static provider => new FakeCurrentUser {
-                UserId = "op-1", IsAuthenticated = true, Grants = provider.GetRequiredService<IPermissionGrants>()
+                UserId = "op-1", IsAuthenticated = true, Roles = [Application], Grants = provider.GetRequiredService<IPermissionGrants>()
             });
             if (trail) services.AddElarionPostgreSqlAuditing();
             more?.Invoke(services);
@@ -62,29 +67,14 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Spec0164_FR002_ADeviceIsBlockedInNoTenant(bool trail) {
-        var (host, _) = await HostAsync(trail);
-        await using var _1 = host;
-        var device = await PairedDeviceAsync(host);
-
-        var blocked = await CallAsync<BlockDevice, Device>(host, null, new BlockDevice { Id = device });
-
-        blocked.IsSuccess.Should().BeTrue(blocked.IsSuccess ? null : blocked.Error.Message);
-        blocked.Value.State.Should().Be(DeviceState.Blocked);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Spec0164_FR002_ACallInNoTenant_IsRecordedInTheApplicationsOwnStore(bool systemScope) {
+    public async Task Spec0164_FR002_ACallInNoTenant_IsRecordedInTheApplicationsOwnStore(bool ownStore) {
         var (host, catalog) = await HostAsync();
         await using var _1 = host;
-        var device = await PairedDeviceAsync(host);
 
-        // The system scope counts as no tenant, also where it was entered from one.
-        await CallAsync<BlockDevice, Device>(host, systemScope ? "north" : null, new BlockDevice { Id = device }, systemScope);
+        // The application's own store, also where it was entered from a tenant.
+        await PauseAsync(host, ownStore ? "north" : null, ownStore);
 
-        (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().Equal($"devices.block {device} Succeeded op-1 -");
+        (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().Equal("jobs.queues.pause mails Succeeded op-1 -");
         (await RecordsAsync(TenantOf(catalog), "elarion_audit_log")).Should().BeEmpty();
         (await TablesAsync(TenantOf(catalog))).Should().Contain("elarion_audit_log").And.NotContain("elarion_catalog_audit_log");
         (await TablesAsync(catalog)).Should().Contain("elarion_catalog_audit_log").And.NotContain("elarion_audit_log");
@@ -98,7 +88,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var created = await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "North 3" });
 
         (await RecordsAsync(TenantOf(catalog), "elarion_audit_log"))
-            .Should().Equal($"devices.create {created.Value.Id} Succeeded op-1 north");
+            .Should().Equal($"devices.create {created.Value.Id} Succeeded op-1 -");
         (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().BeEmpty();
     }
 
@@ -107,9 +97,9 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var (host, catalog) = await HostAsync();
         await using var _1 = host;
 
-        (await CallAsync<BlockDevice, Device>(host, null, new BlockDevice { Id = "none" })).IsSuccess.Should().BeFalse();
+        (await CallAsync<PauseQueue, QueueInfo>(host, null, new PauseQueue { Name = "" })).IsSuccess.Should().BeFalse();
 
-        (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().Equal("devices.block none Failed op-1 -");
+        (await RecordsAsync(catalog, "elarion_catalog_audit_log")).Should().Equal("jobs.queues.pause Failed op-1 -");
     }
 
     [Theory]
@@ -166,20 +156,52 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     [Fact]
+    public async Task Adr0327_TheTenantOfAnEarlierRefusedCall_BecomesADetail() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var catalog = await fixture.CreateDatabaseAsync(Ct);
+        await MigrateAsync(withoutTenant: false);
+        await ExecuteAsync(catalog,
+            """
+            INSERT INTO elarion_catalog_audit_log (id, occurred_at_utc, action, outcome, tenant_id, details) VALUES
+                (gen_random_uuid(), '2026-12-29T08:00Z', 'a', 'Failed', 'ghost', NULL),
+                (gen_random_uuid(), '2026-12-29T09:00Z', 'b', 'Failed', 'no"rth', '{"note":"x\u0000y"}'),
+                (gen_random_uuid(), '2026-12-29T10:00Z', 'c', 'Succeeded', NULL, '{"note":"z"}');
+            """);
+
+        await MigrateAsync(withoutTenant: true);
+
+        (await ReadAsync(catalog, "SELECT coalesce(details, '-') FROM elarion_catalog_audit_log ORDER BY occurred_at_utc")).Should()
+            .Equal("""{"tenant":"ghost"}""", """{"tenant":"no\"rth","note":"x\u0000y"}""", """{"note":"z"}""");
+        (await ReadAsync(catalog, "SELECT column_name FROM information_schema.columns WHERE table_name = 'elarion_catalog_audit_log'"))
+            .Should().NotContain("tenant_id");
+
+        async Task MigrateAsync(bool withoutTenant) {
+            await using var host = TenantHost.Create(services => {
+                services.AddLogging();
+                services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
+                services.AddElarionPostgreSqlAuditing();
+                if (withoutTenant) return;
+                foreach (var step in services.Where(static service => service.ServiceType == typeof(ICodeMigration)
+                                                                      && service.ImplementationType?.Name.Contains("WithoutTenant") == true).ToArray())
+                    services.Remove(step);
+            });
+            await host.MigrateAsync(Ct);
+        }
+    }
+
+    [Fact]
     public async Task Spec0164_FR022_FR023_ACallerReadsTheTrailOfTheStoreTheyAreIn() {
         var (host, catalog) = await HostAsync();
         await using var _1 = host;
-        await CallAsync<CreateDevice, Device>(host, null, new CreateDevice { Kind = "own-store", Name = "A" });
+        await PauseAsync(host, null);
         await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "B" });
-        // From before the trail kept the tenant: in the tenant's own store it is that tenant's all the same.
-        await ExecuteAsync(TenantOf(catalog), "UPDATE elarion_audit_log SET tenant_id = NULL");
 
         var own = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, null, new ListAuditTrail())).Value;
-        var system = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail(), true)).Value;
+        var fromATenant = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail(), true)).Value;
         var north = (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail())).Value;
 
-        own.Items.Should().ContainSingle().Which.TenantId.Should().BeNull();
-        system.Items.Should().Equal(own.Items);
+        own.Items.Should().ContainSingle();
+        fromATenant.Items.Should().Equal(own.Items);
         north.Items.Should().ContainSingle().Which.Id.Should().NotBe(own.Items[0].Id);
         (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, null, new GetAuditEntry { Id = north.Items[0].Id })).IsSuccess.Should().BeFalse();
         (await CallAsync<GetAuditEntry, AuditTrailEntry>(host, "north", new GetAuditEntry { Id = north.Items[0].Id })).IsSuccess.Should().BeTrue();
@@ -188,13 +210,14 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     [Fact]
-    public async Task Spec0164_FR023_ACallerInNoTenant_ReadsTheApplicationsOwnTrail_OnlyWithThePermissionForAllTenants() {
-        var (host, _) = await HostAsync(true, static services => services.AddSingleton<IPermissionGrants>(
-            new AuthorizationOptions().GrantToAuthenticated(AuditTrailModule.List)));
+    public async Task Spec0164_FR023_ACallerInNoTenant_WhoDoesNotWorkForTheWholeApplication_ReadsNoTrail() {
+        var (host, _) = await HostAsync(true, static services => services.AddScoped<ICurrentUser>(static provider => new FakeCurrentUser {
+            UserId = "admin-1", IsAuthenticated = true, Grants = provider.GetRequiredService<IPermissionGrants>()
+        }));
         await using var _1 = host;
 
         (await CallAsync<ListAuditTrail, AuditTrailPage>(host, null, new ListAuditTrail())).Error.Code
-            .Should().Be(AuditTrailErrors.TenantRequired);
+            .Should().Be(AuditTrailErrors.StoreRequired);
         (await CallAsync<ListAuditTrail, AuditTrailPage>(host, "north", new ListAuditTrail())).IsSuccess.Should().BeTrue();
     }
 
@@ -207,7 +230,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
             });
         });
         await using var _1 = host;
-        await CallAsync<CreateDevice, Device>(host, null, new CreateDevice { Kind = "own-store", Name = "A" });
+        await PauseAsync(host, null);
         await CallAsync<CreateDevice, Device>(host, "north", new CreateDevice { Kind = "own-store", Name = "B" });
 
         var worker = host.Services.GetServices<IHostedService>().OfType<AuditSealService>().Single();
@@ -218,7 +241,6 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var own = await VerifyAsync(host, null);
         own.Intact.Should().BeTrue(own.Finding);
         own.SealedRecords.Should().Be(1);
-        own.TenantNotCovered.Should().Be(0);
 
         // Every record is older than the window: the purge takes both stores' and says so in each chain.
         var retention = new AuditRetentionService(host.Services.GetRequiredService<IServiceScopeFactory>(),
@@ -232,7 +254,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         (await VerifyAsync(host, null)).Intact.Should().BeTrue();
 
         // A change there is found there.
-        await CallAsync<CreateDevice, Device>(host, null, new CreateDevice { Kind = "own-store", Name = "C" });
+        await PauseAsync(host, null);
         await host.Services.GetRequiredService<AuditSealer>()
             .SealAsync(host.Services.GetRequiredService<IStoreLoop>().OwnStore, Ct);
         await ExecuteAsync(catalog, "UPDATE elarion_catalog_audit_log SET user_id = 'somebody'");
@@ -244,7 +266,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     public async Task Spec0164_FR002_RetentionWithoutSealing_PurgesTheApplicationsOwnStore() {
         var (host, catalog) = await HostAsync();
         await using var _1 = host;
-        await CallAsync<CreateDevice, Device>(host, null, new CreateDevice { Kind = "own-store", Name = "A" });
+        await PauseAsync(host, null);
         var retention = new AuditRetentionService(host.Services.GetRequiredService<IServiceScopeFactory>(),
             new AuditRetentionOptions { RetainFor = TimeSpan.FromTicks(1), PollingInterval = TimeSpan.FromHours(1) }, TimeProvider.System,
             NullLogger<AuditRetentionService>.Instance, host.Services.GetRequiredService<IStoreLoop>(), null,
@@ -261,7 +283,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         var services = new ServiceCollection();
         services.AddElarionAuditSealing(static seals => seals.SignWith("k", new byte[32]));
         services.AddElarionPostgreSqlAuditing(static options => options.RetainFor = TimeSpan.FromDays(30));
-        services.AddElarionPostgreSqlTenantStores("Host=localhost;Database=none");
+        services.AddElarionTenantStores(PostgreSqlTenantStores.On("Host=localhost;Database=none"));
         CatalogStreams(services).Should().BeEmpty();
 
         services.AddElarionPostgreSqlAuditing();
@@ -286,7 +308,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         await using var host = TenantHost.Create(services => {
             services.AddLogging();
             services.AddElarionPostgreSqlAuditing();
-            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog));
         });
         await host.MigrateAsync(Ct);
         await using var scope = host.Enter(null);
@@ -310,9 +332,10 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
         retried.IsSuccess.Should().BeTrue(retried.IsSuccess ? null : retried.Error.Message);
     }
 
-    private static async Task<string> PairedDeviceAsync(TenantHost host) {
-        await using var caller = new DeviceCaller(host.Services);
-        return (await caller.PairAsync((await caller.CreateAsync("own-store")).Id)).Device.Id;
+    // An operation that works in the application's own store as in a tenant's.
+    private static async Task PauseAsync(TenantHost host, string? tenant, bool ownStore = false) {
+        var paused = await CallAsync<PauseQueue, QueueInfo>(host, tenant, new PauseQueue { Name = "mails" }, ownStore);
+        paused.IsSuccess.Should().BeTrue(paused.IsSuccess ? null : paused.Error.Message);
     }
 
     private static async Task<AuditTrailVerification> VerifyAsync(TenantHost host, string? tenant) {
@@ -332,7 +355,7 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
 
     private static Task<List<string>> RecordsAsync(string database, string table) {
         return ReadAsync(database,
-            "SELECT concat_ws(' ', action, resource_id, outcome, coalesce(user_id, '-'), coalesce(tenant_id, '-')) "
+            "SELECT concat_ws(' ', action, resource_id, outcome, coalesce(user_id, '-'), coalesce(details::json ->> 'tenant', '-')) "
             + $"FROM {table} ORDER BY occurred_at_utc, id");
     }
 
@@ -354,9 +377,9 @@ public sealed class AuditOwnStoreTests(PostgreSqlMigrationsFixture fixture) : IC
     }
 
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(TenantHost host, string? tenant, TRequest request,
-        bool systemScope = false) {
+        bool ownStore = false) {
         await using var scope = host.Enter(tenant);
-        using var _ = systemScope ? scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope() : null;
+        using var _ = ownStore ? scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore() : null;
         return await scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
 }

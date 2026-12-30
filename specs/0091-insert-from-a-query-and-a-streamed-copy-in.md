@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0091: insert the rows of a query by column name, copy in a stream of rows, and read a query in batches
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): `EnforceTenantRows()` and tenant-scoped records are gone, and with them every scenario and requirement here that names them.
+
 ## Intent
 
 The published page [SQL mapping](../docs/capabilities/sql-mapping.mdx) is the baseline: `ExecuteAsync($"INSERT INTO …

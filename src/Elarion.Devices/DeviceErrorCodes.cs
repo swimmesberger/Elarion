@@ -5,7 +5,7 @@ namespace Elarion.Devices;
 
 /// <summary>The stable codes of the errors <see cref="IDevices"/> returns.</summary>
 public static class DeviceErrorCodes {
-    /// <summary>No such device, or it is another tenant's; a not-found.</summary>
+    /// <summary>No such device in the caller's store; a not-found.</summary>
     public const string NotFound = "device.not_found";
 
     /// <summary>The id is not of the form ids have; a validation error.</summary>
@@ -70,7 +70,7 @@ public static class DeviceErrorCodes {
     /// <summary>As many commands of the device are open as may be; a conflict.</summary>
     public const string CommandsFull = "device.commands_full";
 
-    /// <summary>No such command, or it is another tenant's; a not-found.</summary>
+    /// <summary>No such command in the caller's store; a not-found.</summary>
     public const string CommandNotFound = "device.command_not_found";
 
     /// <summary>The command was sent or has ended, so it cannot be cancelled; a conflict.</summary>

@@ -4,9 +4,8 @@ using Elarion.Sql.Stores;
 namespace Elarion.Devices.PostgreSql.WorkMigrations;
 
 /// <summary>
-/// The migration stream of what is open for devices (spec 0121): configuration versions commit with the application's data, so
-/// under a store per tenant they are in each tenant's store, while the devices are in the catalog. Their commands are in the
-/// stream <c>Elarion.ClientCommands</c>.
+/// The migration stream of what is open for devices (spec 0121): their configuration versions. Their commands are in the stream
+/// <c>Elarion.ClientCommands</c>.
 /// </summary>
 internal static class DeviceWorkMigrations {
     /// <summary>The stream, registered once by <c>AddElarionPostgreSqlDevices</c>.</summary>

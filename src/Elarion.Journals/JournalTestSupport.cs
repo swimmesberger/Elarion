@@ -1,9 +1,9 @@
 using Elarion.Abstractions.Journals;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Queues;
 using Elarion.Sql;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,16 +27,15 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(journal);
         await using var store = JournalStoreCall.Open(scope);
-        var tenant = TenantLabel.Matches(store.Tenant);
         var numbered = await store.Session.QueryAsync<EntryRow>(
                 $"""
-                 SELECT * FROM {store.Tables.E} WHERE part IN (SELECT part FROM {store.Tables.P} WHERE journal = {journal}){tenant} ORDER BY number
+                 SELECT * FROM {store.Tables.E} WHERE part IN (SELECT part FROM {store.Tables.P} WHERE journal = {journal}) ORDER BY number
                  """, ct)
             .ConfigureAwait(false);
         var waiting = await store.Session.QueryAsync<EntryRow>(
                 $"""
-                 SELECT seq AS number, id, name, bucket, key, body, tenant_id, trace_parent, appended_on_utc FROM {store.Tables.I}
-                 WHERE journal = {journal}{tenant} ORDER BY seq
+                 SELECT seq AS number, id, name, bucket, key, body, trace_parent, appended_on_utc FROM {store.Tables.I}
+                 WHERE journal = {journal} ORDER BY seq
                  """, ct)
             .ConfigureAwait(false);
         return [.. numbered.Select(static row => row.ToStored("")), .. waiting.Select(static row => row.ToStored("") with { Number = null })];
@@ -100,13 +99,12 @@ internal sealed class JournalTestSupport(IServiceProvider services, JournalCatal
 
     private async Task<JournalStoreWorker> StoreAsync(IServiceScopeFactory scopes, IOptionsMonitor<JournalsOptions> options, ILogger logger,
         CancellationToken ct) {
-        string? tenant;
-        await using (var asked = scopes.CreateAsyncScope()) tenant = asked.ServiceProvider.GetService<ITenantContext>()?.TenantId;
-        // In no tenant, where the host keeps stores apart, a session opens on the application's own store only.
-        var own = services.GetService<IStoreLoop>() is { } loop && tenant is null ? loop.OwnStore : null;
+        string? key;
+        await using (var asked = scopes.CreateAsyncScope()) key = StoreOfScope.KeyOf(asked.ServiceProvider);
+        var own = services.GetService<IStoreLoop>() is { } loop && key is null ? loop.OwnStore : null;
         await using var scope = (own ?? scopes).CreateAsyncScope();
         var dialect = await database.DialectAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct).ConfigureAwait(false);
-        return new JournalStoreWorker(tenant ?? "", own ?? scopes, dialect, own is null ? JournalTables.Default : JournalTables.Own, catalog, database, options,
+        return new JournalStoreWorker(key ?? "", own ?? scopes, dialect, own is null ? JournalTables.Default : JournalTables.Own, catalog, database, options,
             services.GetRequiredService<TimeProvider>(), services.GetRequiredService<JournalHints>(), logger,
             [.. services.GetServices<IConcurrencyFailureClassifier>()]);
     }

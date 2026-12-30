@@ -42,8 +42,8 @@ public class MigrationRunner : IMigrationRunner {
     /// include the streams the generated bootstrapper registers for modules).
     /// </param>
     /// <param name="store">
-    /// The one set of steps this runner runs (ADR-0160): the streams of <see cref="MigrationStore.Catalog"/> on a
-    /// catalog, those of <see cref="MigrationStore.Tenant"/> on a tenant's store. <see langword="null"/>, the default,
+    /// The one set of steps this runner runs (ADR-0160): the streams of <see cref="MigrationStore.Own"/> on the
+    /// application's own store, those of <see cref="MigrationStore.Every"/> on the others. <see langword="null"/>, the default,
     /// runs both on one database. Every stream still takes part in deciding which stream a step belongs to.
     /// </param>
     /// <exception cref="MigrationException">A stream is malformed, named twice, or shares its history with another.</exception>
@@ -466,14 +466,14 @@ public class MigrationRunner : IMigrationRunner {
         var definition = _streams.Find(name);
         if (_store is { } store && definition.Store != store)
             throw new MigrationException(
-                $"{char.ToUpperInvariant(definition.DisplayName[0])}{definition.DisplayName[1..]} belongs to the "
-                + $"{Describe(definition.Store)}'s steps; this runner runs the {Describe(store)}'s.");
+                $"{char.ToUpperInvariant(definition.DisplayName[0])}{definition.DisplayName[1..]} is a stream of the "
+                + $"{Describe(definition.Store)}; this runner runs those of the {Describe(store)}.");
 
         return definition;
     }
 
     private static string Describe(MigrationStore store) {
-        return store == MigrationStore.Catalog ? "catalog" : "tenant store";
+        return store == MigrationStore.Own ? "application's own store" : "other stores";
     }
 
     private static async Task<IReadOnlyList<AppliedMigrationRow>> LoadIfExistsAsync(IMigrationHistory history,

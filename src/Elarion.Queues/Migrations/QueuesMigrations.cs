@@ -1,4 +1,5 @@
 using Elarion.Migrations;
+using Elarion.TenantColumns;
 using Elarion.WorkerStores;
 
 namespace Elarion.Queues.Migrations;
@@ -74,6 +75,27 @@ internal static class QueuesMigrations {
                    CONSTRAINT pk_{keys} PRIMARY KEY (queue, key)
                );
                """;
+    }
+
+    /// <summary>
+    /// What version 5 does: no message names a tenant (ADR-0327), so its key loses the tenant it began with (behind the name of
+    /// its queue for what a journal's consumer failed at), and one of a name and a key waits in the whole store.
+    /// </summary>
+    public static async Task WithoutTenantAsync(MigrationStepContext context, string messages, CancellationToken cancellationToken) {
+        await TenantColumn.ThrowIfSharedAsync(context, messages, cancellationToken).ConfigureAwait(false);
+        await context.ExecuteSqlAsync(
+            $"""
+             DROP INDEX ux_{messages}_one_waiting;
+             UPDATE {messages} SET key = CASE
+                     WHEN substr(key, 1, length(tenant_id) + 1) = tenant_id || '/' THEN substr(key, length(tenant_id) + 2)
+                     ELSE name || ':' || substr(key, length(name) + length(tenant_id) + 3) END
+                 WHERE key IS NOT NULL AND tenant_id IS NOT NULL
+                       AND (substr(key, 1, length(tenant_id) + 1) = tenant_id || '/'
+                            OR substr(key, 1, length(name) + length(tenant_id) + 2) = name || ':' || tenant_id || '/');
+             ALTER TABLE {messages} DROP COLUMN tenant_id;
+             CREATE UNIQUE INDEX ux_{messages}_one_waiting
+                 ON {messages} (name, coalesce(key, '')) WHERE state = 'waiting' AND one_waiting;
+             """, cancellationToken).ConfigureAwait(false);
     }
 
     // The functions name the table they fire on, so they work in any schema.
@@ -363,5 +385,20 @@ internal sealed class QueueKeysMigration : ICodeMigration {
     public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(context);
         return context.ExecuteSqlAsync(QueuesMigrations.Keys(context, QueueTables.Keys), cancellationToken);
+    }
+}
+
+/// <summary>Version 5: a message is in the store of its tenant, so no row names one (ADR-0327).</summary>
+internal sealed class QueueWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a message";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return QueuesMigrations.WithoutTenantAsync(context, QueueTables.Messages, cancellationToken);
     }
 }

@@ -1,6 +1,6 @@
 using Elarion.Abstractions.Journals;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.ConfigurationSections;
 using Elarion.Journals;
 using Elarion.Journals.Migrations;
@@ -42,6 +42,7 @@ public static class JournalsServiceCollectionExtensions {
             services.AddSingleton<JournalsOwnStoreTables>();
             StoreDatabase.AddStream(services, JournalsCatalogMigrations.Stream);
             services.AddCodeMigration<JournalCatalogTablesMigration>();
+            services.AddCodeMigration<JournalCatalogWithoutTenantMigration>();
         }
 
         return services;
@@ -67,6 +68,7 @@ public static class JournalsServiceCollectionExtensions {
         services.AddSingleton<IJournalTestSupport, JournalTestSupport>();
         StoreDatabase.AddStream(services, JournalsMigrations.Stream);
         services.AddCodeMigration<JournalTablesMigration>();
+        services.AddCodeMigration<JournalWithoutTenantMigration>();
         services.AddSingleton<JournalWorker>();
         services.AddHostedService(static sp => sp.GetRequiredService<JournalWorker>());
     }

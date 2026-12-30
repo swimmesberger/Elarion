@@ -5,6 +5,7 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Coordination;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
+using Elarion.StoreLoop;
 
 namespace Elarion.ClientCommands;
 
@@ -17,25 +18,29 @@ internal sealed class ClientCommandLayer(ClientCommandWakes wakes) : ICommandLay
     public string Queue => QueueName;
 
     /// <inheritdoc />
-    public string KeyOf(CommandPrincipal principal) {
-        return Key(principal);
+    public string KeyOf(string principalId) {
+        return "client:" + principalId;
     }
 
-    /// <summary>The key of a principal. The length of the tenant keeps one with a slash apart from every other.</summary>
-    public static string Key(CommandPrincipal principal) {
-        return principal.TenantId is { } tenant
-            ? string.Create(CultureInfo.InvariantCulture, $"client:{tenant.Length}:{tenant}/{principal.Id}")
-            : $"client:-/{principal.Id}";
+    /// <summary>
+    /// What a hint calls a principal. A hint reaches nodes and not stores, so it names the store of the scope; the length keeps one with
+    /// a slash apart from every other.
+    /// </summary>
+    public static string HintOf(string? store, string principalId) {
+        return store is null
+            ? $"-/{principalId}"
+            : string.Create(CultureInfo.InvariantCulture, $"{store.Length}:{store}/{principalId}");
     }
 
     /// <inheritdoc />
     public void Changed(IServiceProvider services, ISqlSession? session, LedgerCommand command, bool wakesNext) {
         var ended = command.IsOpen ? null : command;
+        var hint = wakesNext ? HintOf(StoreOfScope.KeyOf(services), command.PrincipalId) : null;
         if (session?.CurrentTransaction is not null)
-            services.GetRequiredService<ClientCommandNotice>().AfterCommit((ISqlSessionEnlistment)session, wakesNext ? Key(command.Principal) : null, ended);
+            services.GetRequiredService<ClientCommandNotice>().AfterCommit((ISqlSessionEnlistment)session, hint, ended);
         else {
             if (ended is not null) ClientCommandTelemetry.RecordEnded(ended);
-            if (wakesNext) AmbientCommit.WakeNow((wakes, Key: Key(command.Principal)), static who => who.wakes.Send(who.Key));
+            if (hint is not null) AmbientCommit.WakeNow((wakes, hint), static who => who.wakes.Send(who.hint));
         }
     }
 
@@ -44,7 +49,7 @@ internal sealed class ClientCommandLayer(ClientCommandWakes wakes) : ICommandLay
         // Without a consumer registered anywhere there is no bus.
         return services.GetService<IIntegrationEventBus>() is { } bus
             ? bus.PublishAsync(new ClientCommandEnded {
-                CommandId = command.Id, PrincipalId = command.Principal.Id, Name = command.Name, State = command.State,
+                CommandId = command.Id, PrincipalId = command.PrincipalId, Name = command.Name, State = command.State,
                 Result = command.Result is null ? null : JsonElement.Parse(command.Result), Error = command.Error,
                 EndedAt = command.EndedAt!.Value
             }, cancellationToken)

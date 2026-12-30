@@ -11,7 +11,7 @@ namespace Elarion.Devices;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IDeviceNotes {
     /// <summary>
-    /// Joins the unit of work that is open on the scope's catalog session, or begins one that
+    /// Joins the unit of work that is open on the scope's session, or begins one that
     /// <see cref="IDeviceNotesWork.CommitAsync"/> commits.
     /// </summary>
     /// <param name="cancellationToken">Cancels the beginning.</param>
@@ -23,12 +23,11 @@ public interface IDeviceNotes {
 public interface IDeviceNotesWork : IAsyncDisposable {
     /// <summary>Adds an entry to the history of a device, and tells of the device once the transaction committed.</summary>
     /// <param name="deviceId">The device.</param>
-    /// <param name="tenantId">Its tenant, or <see langword="null"/>.</param>
     /// <param name="kind">One of <see cref="DeviceHistoryKinds"/>.</param>
     /// <param name="message">What an operator reads, at most <see cref="DeviceReportEntry.MaxMessageLength"/> characters.</param>
     /// <param name="at">When it happened.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    ValueTask AddAsync(string deviceId, string? tenantId, string kind, string message, DateTimeOffset at,
+    ValueTask AddAsync(string deviceId, string kind, string message, DateTimeOffset at,
         CancellationToken cancellationToken);
 
     /// <summary>Commits what <see cref="IDeviceNotes.BeginAsync"/> began; a joined unit of work is its owner's to commit.</summary>

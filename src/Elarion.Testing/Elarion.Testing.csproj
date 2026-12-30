@@ -10,6 +10,8 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion.Connections\Elarion.Connections.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- TenantStoreTestFixture. -->
+    <ProjectReference Include="..\Elarion.Tenancy\Elarion.Tenancy.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

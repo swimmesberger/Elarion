@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Webhooks;
 
@@ -32,34 +32,34 @@ public sealed record CardWebhook : ReceivedWebhook;
 
 /// <summary>What the handlers got, and what they do.</summary>
 public sealed class ReceiverProbe {
-    /// <summary>Every call of a handler, with the tenant it ran in.</summary>
-    public ConcurrentQueue<(ReceivedWebhook Webhook, string? Tenant)> Handled { get; } = new();
+    /// <summary>Every call of a handler, with the store it ran in.</summary>
+    public ConcurrentQueue<(ReceivedWebhook Webhook, string? Store)> Handled { get; } = new();
 
     /// <summary>Runs in the handler, and answers its error.</summary>
     public Func<ReceivedWebhook, CancellationToken, Task<AppError?>>? During { get; set; }
 
-    public async ValueTask<Result> HandleAsync(ReceivedWebhook webhook, ITenantContext? tenant, CancellationToken ct) {
-        Handled.Enqueue((webhook, tenant?.TenantId));
+    public async ValueTask<Result> HandleAsync(ReceivedWebhook webhook, IServiceProvider services, CancellationToken ct) {
+        Handled.Enqueue((webhook, StoreScope.In(services).Key));
         return During is { } during && await during(webhook, ct) is { } error ? error : Result.Success();
     }
 }
 
 [ConsumeQueue(MaxAttempts = 3)]
-public sealed class BookPayment(ReceiverProbe probe, ITenantContext? tenant = null) : IHandler<PaymentWebhook> {
+public sealed class BookPayment(ReceiverProbe probe, IServiceProvider services) : IHandler<PaymentWebhook> {
     public ValueTask<Result> HandleAsync(PaymentWebhook webhook, CancellationToken ct) {
-        return probe.HandleAsync(webhook, tenant, ct);
+        return probe.HandleAsync(webhook, services, ct);
     }
 }
 
-public sealed class BuildCommit(ReceiverProbe probe, ITenantContext? tenant = null) : IHandler<ForgeWebhook> {
+public sealed class BuildCommit(ReceiverProbe probe, IServiceProvider services) : IHandler<ForgeWebhook> {
     public ValueTask<Result> HandleAsync(ForgeWebhook webhook, CancellationToken ct) {
-        return probe.HandleAsync(webhook, tenant, ct);
+        return probe.HandleAsync(webhook, services, ct);
     }
 }
 
-public sealed class BookCard(ReceiverProbe probe, ITenantContext? tenant = null) : IHandler<CardWebhook> {
+public sealed class BookCard(ReceiverProbe probe, IServiceProvider services) : IHandler<CardWebhook> {
     public ValueTask<Result> HandleAsync(CardWebhook webhook, CancellationToken ct) {
-        return probe.HandleAsync(webhook, tenant, ct);
+        return probe.HandleAsync(webhook, services, ct);
     }
 }
 

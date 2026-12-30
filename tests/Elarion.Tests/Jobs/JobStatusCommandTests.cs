@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -154,7 +155,7 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
         root.GetProperty("storesWithProblems").GetBoolean().Should().BeFalse();
         var store = root.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
         store.GetProperty("kind").GetString().Should().Be("Database", "enums by name");
-        store.GetProperty("tenantId").ValueKind.Should().Be(JsonValueKind.Null);
+        store.GetProperty("store").ValueKind.Should().Be(JsonValueKind.Null);
         store.GetProperty("problem").ValueKind.Should().Be(JsonValueKind.Null);
         var queues = store.GetProperty("queues").EnumerateArray().ToDictionary(static queue => queue.GetProperty("name").GetString()!);
         queues["default"].GetProperty("waiting").GetInt64().Should().Be(3);
@@ -239,12 +240,12 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
     public async Task Spec0082_FR020_OnAHostWithOneDatabase_TheTenantOptions_AreAUsageError() {
         var (_, services) = await CommandHostAsync();
 
-        var tenant = await RunAsync(services, "status", "--tenant", "acme");
-        var json = await RunAsync(services, "status", "--json", "--catalog");
+        var tenant = await RunAsync(services, "status", "--store", "acme");
+        var json = await RunAsync(services, "status", "--json", "--own-store");
         var unknown = await RunAsync(services, "status", "--everything");
 
         tenant.ExitCode.Should().Be(2);
-        tenant.Output.Should().Contain("jobs status --tenant acme acts on a store per tenant; this host keeps one database.");
+        tenant.Output.Should().Contain("jobs status --store acme picks one of several stores; this host keeps one database.");
         json.ExitCode.Should().Be(2);
         json.Output.Should().BeEmpty("a JSON run writes nothing but the document on the output");
         json.Error.Should().Contain("this host keeps one database");
@@ -329,7 +330,7 @@ public sealed class SqliteJobStatusCommandTests(SqliteJobStoreFixture fixture)
 
 /// <summary>
 /// <c>jobs status</c> under a store per tenant (spec 0082, FR-020): it covers the tenant catalog and every active
-/// tenant's store, each as a section of its own, and <c>--tenant</c> limits it to one. The stores are SQLite files.
+/// tenant's store, each as a section of its own, and <c>--store</c> limits it to one. The stores are SQLite files.
 /// </summary>
 public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fixture)
     : IClassFixture<SqliteMigrationsFixture>, IDisposable {
@@ -348,30 +349,30 @@ public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fix
             await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
             await using var scope = host.Enter("acme");
             await StoredJobs.AddAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(),
-                new StoredJob(Guid.CreateVersion7(), "waiting", DateTimeOffset.UtcNow) { Name = "reports.build", TenantId = "acme" });
+                new StoredJob(Guid.CreateVersion7(), "waiting", DateTimeOffset.UtcNow) { Name = "reports.build" });
         }
 
         var all = await JobStatusCommandTests.RunAsync(services, "status");
-        var globex = await JobStatusCommandTests.RunAsync(services, "status", "--tenant", "globex");
+        var globex = await JobStatusCommandTests.RunAsync(services, "status", "--store", "globex");
         var json = await JobStatusCommandTests.RunAsync(services, "status", "--json");
-        var catalog = await JobStatusCommandTests.RunAsync(services, "status", "--catalog");
+        var catalog = await JobStatusCommandTests.RunAsync(services, "status", "--own-store");
 
         all.ExitCode.Should().Be(1, all.Output);
-        all.Output.Should().Contain("Catalog:").And.Contain("Tenant 'acme':").And.Contain("Tenant 'globex':");
-        var acme = all.Output[all.Output.IndexOf("Tenant 'acme':", StringComparison.Ordinal)..all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)];
+        all.Output.Should().Contain("The application's own store:").And.Contain("Store 'acme':").And.Contain("Store 'globex':");
+        var acme = all.Output[all.Output.IndexOf("Store 'acme':", StringComparison.Ordinal)..all.Output.IndexOf("Store 'globex':", StringComparison.Ordinal)];
         acme.Should().MatchRegex(@"(?m)^reports\.build\s+1\s+0");
         globex.ExitCode.Should().Be(0, globex.Output);
-        globex.Output.Should().Contain("Tenant 'globex':").And.NotContain("Catalog:").And.NotContain("acme")
+        globex.Output.Should().Contain("Store 'globex':").And.NotContain("The application's own store:").And.NotContain("acme")
             .And.NotContain("reports.build");
         catalog.ExitCode.Should().Be(0, catalog.Output);
-        catalog.Output.Should().Contain("Catalog:").And.NotContain("Tenant '");
+        catalog.Output.Should().Contain("The application's own store:").And.NotContain("Store '");
 
         json.ExitCode.Should().Be(1);
         using var document = JsonDocument.Parse(json.Output);
         var stores = document.RootElement.GetProperty("stores").EnumerateArray()
-            .Select(static store => (store.GetProperty("kind").GetString(), store.GetProperty("tenantId").GetString()))
+            .Select(static store => (store.GetProperty("kind").GetString(), store.GetProperty("store").GetString()))
             .ToList();
-        stores.Should().Equal(("Catalog", null), ("Tenant", "acme"), ("Tenant", "globex"));
+        stores.Should().Equal(("Own", null), ("Keyed", "acme"), ("Keyed", "globex"));
     }
 
     private ServiceCollection Registrations() {
@@ -379,7 +380,7 @@ public sealed class JobStatusTenantStoreCommandTests(SqliteMigrationsFixture fix
     }
 
     private void Register(IServiceCollection services) {
-        services.AddElarionSqliteTenantStores(_catalog, _directory);
+        services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));
         services.AddLogging();
         JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript { Default = static _ => Task.FromResult(Result.Success()) },
             runWorker: false);

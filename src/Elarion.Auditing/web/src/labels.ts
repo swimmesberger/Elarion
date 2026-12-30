@@ -8,7 +8,7 @@ export const labels = {
   "auditTrail.title": "Audit trail",
   "auditTrail.description": "Who did what, and when. Looking at it leaves an entry too.",
   "auditTrail.none": "–",
-  "auditTrail.tenantRequired": "You are in no tenant. Enter one to see its entries, or ask for the permission to see those of every tenant.",
+  "auditTrail.storeRequired": "Each tenant has a trail of its own. Choose the tenant whose entries you want to see.",
 
   "auditTrail.status.sealed": "Sealed: a later change shows.",
   "auditTrail.status.notSealed": "Not sealed: nothing shows whether an entry was changed.",
@@ -69,7 +69,6 @@ export const labels = {
   "auditTrail.entry.back": "Audit trail",
   "auditTrail.entry.module": "Module",
   "auditTrail.entry.parent": "Belongs to",
-  "auditTrail.entry.tenant": "Tenant",
   "auditTrail.entry.error": "Error",
   "auditTrail.entry.trace": "Trace",
   "auditTrail.entry.trace.what": "the trace id",
@@ -95,7 +94,6 @@ export const labels = {
   "auditTrail.seal.NotSealed": "The audit trail is not sealed: nothing shows whether the entry was changed.",
   "auditTrail.seal.Broken": "The seal does not hold",
   "auditTrail.seal.Broken.description": "This entry or another of seal {number} was changed, removed or added since {time}, or the application no longer has the key of the seal. Verify the whole trail.",
-  "auditTrail.seal.tenantNotCovered": "The seal says nothing about the tenant: it is older than the sealing of tenants.",
 
   "auditTrail.export": "Export",
   "auditTrail.export.title": "Export entries",

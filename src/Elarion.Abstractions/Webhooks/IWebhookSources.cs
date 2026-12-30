@@ -5,7 +5,7 @@ namespace Elarion.Abstractions.Webhooks;
 /// with several accounts at one sender registers its own, which reads them from its rows.
 /// </summary>
 /// <remarks>
-/// It is asked at each call, in a scope of its own that has no user and no tenant. An exception is answered with <c>503</c>, and the sender
+/// It is asked at each call, in a scope of its own that has no user and is in none of the host's stores. An exception is answered with <c>503</c>, and the sender
 /// comes again.
 /// </remarks>
 /// <example>
@@ -32,9 +32,10 @@ public interface IWebhookSources {
 /// <param name="Secrets">The secrets that count, several while one is replaced.</param>
 public sealed record WebhookSource(IReadOnlyList<string> Secrets) {
     /// <summary>
-    /// The tenant the webhook is stored and handled in, where one instance serves several tenants. An application without tenants leaves it.
+    /// The key of the store the webhook is kept and handled in, where the host keeps several: with <c>Elarion.Tenancy</c> the id of a tenant.
+    /// An application with one database leaves it.
     /// </summary>
-    public string? TenantId { get; init; }
+    public string? Store { get; init; }
 
     /// <summary>Its type without the secrets.</summary>
     public override string ToString() {

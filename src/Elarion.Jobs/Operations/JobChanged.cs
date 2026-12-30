@@ -11,11 +11,8 @@ namespace Elarion.Jobs.Operations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>jobs.get</c> (FR-042): a subscriber in
-/// a tenant receives the changes of that tenant's jobs, a subscriber in no tenant those of every job <c>jobs.get</c> answers
-/// it: in a store that several tenants share, every job; under a store per tenant, the jobs of the application's own
-/// store. In a host with tenants that takes the permission <see cref="JobsModule.AllTenants"/>: a subscriber in no tenant without it is
-/// told nothing.
+/// <b>Who receives it.</b> The topic is per store and requires the permission of <c>jobs.get</c>: a subscriber is told of the jobs in
+/// the store its stream was opened in, which in a host with one database is all of them.
 /// </para>
 /// <para>
 /// <b>What it carries.</b> The job's id, name, queue, state, attempts, progress, end time and whether it is postponed;
@@ -24,13 +21,13 @@ namespace Elarion.Jobs.Operations;
 /// </para>
 /// <para>
 /// <b>Read again.</b> Each node keeps the last change of each job for a quarter of a second and sends one event per job.
-/// When more than 50 jobs of one tenant, or of no tenant, changed in that time it sends one event with
+/// When more than 50 jobs of one store changed in that time it sends one event with
 /// <see cref="ReadAgain"/> set and no job instead (FR-044). Like every client event it is a hint that may be lost: a
 /// subscriber reads again when it reconnects.
 /// </para>
 /// </remarks>
 [ClientEvent("jobs.changed")]
-[PerTenant(AllTenantsPermission = JobsModule.AllTenants)]
+[PerStore]
 [RequirePermission("jobs", "get")]
 public sealed record JobChanged : IClientEvent {
     /// <summary>The job's id; <see langword="null"/> on an event that tells to read again.</summary>

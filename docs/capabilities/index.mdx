@@ -118,7 +118,7 @@ wire the runtime in your host.
     Elarion.Sql: generated row mapping, statements by key and injection-safe SQL, NativeAOT included.
   </Card>
   <Card title="Multi-tenancy" href="/docs/capabilities/multi-tenancy">
-    For one instance that serves many tenants — a predicate on reads and a stamp on writes from one marker on the record. An instance per tenant needs none of it.
+    For one instance that serves several tenants: each has a database or a file of its own, and no handler names a tenant. An instance per tenant needs none of it.
   </Card>
   <Card title="Pagination" href="/docs/capabilities/pagination">
     Transport-neutral keyset and offset paging that produces a `Page<T>` or an `OffsetPage<T>`.

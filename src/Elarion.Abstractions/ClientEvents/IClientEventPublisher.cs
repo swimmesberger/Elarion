@@ -38,10 +38,8 @@ public interface IClientEventPublisher {
     /// <param name="ct">A cancellation token observed while handing the event over.</param>
     /// <exception cref="InvalidOperationException"><typeparamref name="TEvent"/> is not registered as a topic;
     /// or <paramref name="scope"/> is <see cref="ClientEventScope.Global"/> and the topic is
-    /// <see cref="PerTenantAttribute">per tenant</see> (publish for <see cref="ClientEventScope.Tenant"/> or
-    /// <see cref="ClientEventScope.NoTenant"/>); or <paramref name="scope"/> is a tenant scope or
-    /// <see cref="ClientEventScope.NoTenant"/> and the topic is not per tenant, so no subscriber could receive
-    /// it.</exception>
+    /// <see cref="PerStoreAttribute">per store</see> (publish with <see cref="ClientEventScope.InStore"/>); or
+    /// <paramref name="scope"/> is a store's and the topic is not per store, so no subscriber could receive it.</exception>
     ValueTask PublishAsync<TEvent>(TEvent @event, ClientEventScope scope, CancellationToken ct = default)
         where TEvent : class, IClientEvent;
 }

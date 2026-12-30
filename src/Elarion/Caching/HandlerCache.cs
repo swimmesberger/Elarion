@@ -7,9 +7,9 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Caching;
@@ -19,10 +19,9 @@ namespace Elarion.Caching;
 /// command that made them old (ADR-0301).
 /// </summary>
 /// <remarks>
-/// When ambient tenant scoping is registered (an <see cref="ITenantContext"/> resolves), the tenant in scope is part of every key and
-/// tag. A hit never runs the handler, so it never runs the tenant read filter either: only the key keeps one tenant's result from
-/// answering another. A <see cref="ITenantContext.SystemScope">system scope</see> gets a namespace of its own, and a scope with no tenant
-/// resolved bypasses the cache.
+/// In a host with several stores (an <see cref="IScopeStore"/> resolves), the store the scope is in is part of every key and tag. A hit
+/// never runs the handler, so it never opens the store either: only the key keeps the result of one store from answering in another.
+/// The application's own store has a namespace like any other, and a scope in no store bypasses the cache.
 /// </remarks>
 internal sealed class HandlerCache(
     HandlerCacheStore store,
@@ -33,7 +32,7 @@ internal sealed class HandlerCache(
     ICommitHints hints,
     ICacheFreshness freshness) : IHandlerCache {
     private const string GlobalScope = "global";
-    private const string SystemTenantSegment = "tenant:system";
+    private const string OwnStoreSegment = "store:own";
 
     /// <inheritdoc />
     public async ValueTask<TResponse> GetOrCreateAsync<TRequest, TResponse>(
@@ -49,11 +48,11 @@ internal sealed class HandlerCache(
         try {
             var physicalScope = CreatePhysicalScope(policy.Scope);
             ValidateTags(policy.Tags);
-            var tenant = ResolveTenant();
-            if (tenant.Kind == TenantKind.Unresolved) {
-                // Fails closed, like the tenant read filter: with no tenant there is no namespace that names whose result this is. A
-                // shared "no tenant" namespace would be poisoned by a handler that enters a tenant itself.
-                return await BypassAsync("bypass-no-tenant").ConfigureAwait(false);
+            var origin = ResolveStore();
+            if (origin.Kind == StoreScopeKind.None) {
+                // Fails closed: without a store there is no namespace that names whose result this is. A shared "no store" namespace
+                // would be poisoned by a handler that enters a store itself.
+                return await BypassAsync("bypass-no-store").ConfigureAwait(false);
             }
 
             // Reads its own changes, which nobody else may see and which may still be rolled back.
@@ -66,10 +65,10 @@ internal sealed class HandlerCache(
 
             // A policy's own tags count as cached too, so that one that no registration names is still evicted with the commit.
             cachedTags.Saw(policy.Tags);
-            var key = CreatePhysicalKey(policy.KeyPrefix, tenant, physicalScope, policy.CreateKey(request));
+            var key = CreatePhysicalKey(policy.KeyPrefix, origin, physicalScope, policy.CreateKey(request));
             while (true) {
-                var slot = store.Enter(key, (tenant, physicalScope, policy), static state => CreateEntryTags(
-                    state.tenant, state.policy.Scope, state.physicalScope, state.policy.Tags), policy.Expiration, out var isNew);
+                var slot = store.Enter(key, (origin, physicalScope, policy), static state => CreateEntryTags(
+                    state.origin, state.policy.Scope, state.physicalScope, state.policy.Tags), policy.Expiration, out var isNew);
                 if (slot is null) return await BypassAsync("bypass-not-hearing").ConfigureAwait(false);
 
                 if (isNew) {
@@ -124,7 +123,7 @@ internal sealed class HandlerCache(
         try {
             var physicalScope = CreatePhysicalScope(policy.Scope);
             ValidateTags(policy.Tags);
-            foreach (var text in HandlerCacheEviction.Write(CreateInvalidationTags(ResolveTenant(), physicalScope, policy.Tags)))
+            foreach (var text in HandlerCacheEviction.Write(CreateInvalidationTags(ResolveStore(), physicalScope, policy.Tags)))
                 if (isCached) await hints.SendAsync(HandlerCacheEviction.Channel, text, ct).ConfigureAwait(false);
                 else hints.SendAfterCommit(HandlerCacheEviction.Channel, text);
             outcome = "success";
@@ -170,11 +169,11 @@ internal sealed class HandlerCache(
             || Transaction.Current is not null;
     }
 
-    private static string CreatePhysicalKey(string keyPrefix, TenantNamespace tenant, string physicalScope, string requestKey) {
+    private static string CreatePhysicalKey(string keyPrefix, StoreNamespace origin, string physicalScope, string requestKey) {
         // Prefixing each part avoids accidental collisions between scopes and request keys.
-        return tenant.Segment is null
+        return origin.Segment is null
             ? $"{keyPrefix}:scope:{physicalScope}:request:{requestKey}"
-            : $"{keyPrefix}:{tenant.Segment}:scope:{physicalScope}:request:{requestKey}";
+            : $"{keyPrefix}:{origin.Segment}:scope:{physicalScope}:request:{requestKey}";
     }
 
     /// <summary>
@@ -183,26 +182,26 @@ internal sealed class HandlerCache(
     /// results. A user-scoped eviction still clears only the calling user's.
     /// </summary>
     /// <remarks>
-    /// Under tenant scoping a result carries that same set twice: once cross-tenant and once inside its tenant's namespace. An eviction
-    /// inside a tenant clears the tenant's; a system-scope or tenant-less one clears the cross-tenant one, which reaches every tenant
+    /// With several stores a result carries that same set twice: once for all of them and once inside the namespace of its store. An
+    /// eviction in a store clears that store's; one in the application's own store, or in none, clears the results of every store
     /// (see <see cref="CreateInvalidationTags"/>).
     /// </remarks>
     private static string[] CreateEntryTags(
-        TenantNamespace tenant,
+        StoreNamespace origin,
         HandlerCacheScope scope,
         string physicalScope,
         IReadOnlyList<string> tags) {
         var perUser = scope != HandlerCacheScope.Global;
-        var namespaceCount = (perUser ? 2 : 1) * (tenant.Segment is null ? 1 : 2);
+        var namespaceCount = (perUser ? 2 : 1) * (origin.Segment is null ? 1 : 2);
         var physicalTags = new string[namespaceCount * tags.Count];
         var offset = 0;
 
         AppendTags(physicalTags, ref offset, physicalScope, tags);
         if (perUser) AppendTags(physicalTags, ref offset, GlobalScope, tags);
-        if (tenant.Segment is null) return physicalTags;
+        if (origin.Segment is null) return physicalTags;
 
-        AppendTags(physicalTags, ref offset, $"{tenant.Segment}:{physicalScope}", tags);
-        if (perUser) AppendTags(physicalTags, ref offset, $"{tenant.Segment}:{GlobalScope}", tags);
+        AppendTags(physicalTags, ref offset, $"{origin.Segment}:{physicalScope}", tags);
+        if (perUser) AppendTags(physicalTags, ref offset, $"{origin.Segment}:{GlobalScope}", tags);
         return physicalTags;
     }
 
@@ -211,23 +210,22 @@ internal sealed class HandlerCache(
     /// carries (see <see cref="CreateEntryTags"/>); CurrentUser clears only the calling user's.
     /// </summary>
     /// <remarks>
-    /// Inside a tenant, that namespace is the tenant's own plus the system scope's: tenant-guarded writes can only change the tenant's
-    /// rows, so other tenants keep their results, while a cross-tenant read cached under <see cref="ITenantContext.SystemScope"/> spans the
-    /// rows that changed. A system scope, or a scope with no tenant resolved, clears the cross-tenant namespace every result carries: its
-    /// writes are not tenant-guarded (or, with no tenant, can only reach data that is not tenant-scoped), so any tenant's results may be
-    /// old.
+    /// In one of several stores, that namespace is the store's plus the one of the application's own store: a command there changes the
+    /// rows of its store alone, so the others keep their results, while a result cached in the application's own store may have been
+    /// gathered from all of them. A command in the application's own store clears the results of every store, since a handler in any of
+    /// them may have read the application's own rows; so does one in no store, which nothing keeps from reaching any.
     /// </remarks>
-    private static string[] CreateInvalidationTags(TenantNamespace tenant, string physicalScope, IReadOnlyList<string> tags) {
+    private static string[] CreateInvalidationTags(StoreNamespace origin, string physicalScope, IReadOnlyList<string> tags) {
         var offset = 0;
-        if (tenant.Kind != TenantKind.Tenant) {
-            var crossTenant = new string[tags.Count];
-            AppendTags(crossTenant, ref offset, physicalScope, tags);
-            return crossTenant;
+        if (origin.Kind != StoreScopeKind.Keyed) {
+            var everyStore = new string[tags.Count];
+            AppendTags(everyStore, ref offset, physicalScope, tags);
+            return everyStore;
         }
 
         var physicalTags = new string[tags.Count * 2];
-        AppendTags(physicalTags, ref offset, $"{tenant.Segment}:{physicalScope}", tags);
-        AppendTags(physicalTags, ref offset, $"{SystemTenantSegment}:{physicalScope}", tags);
+        AppendTags(physicalTags, ref offset, $"{origin.Segment}:{physicalScope}", tags);
+        AppendTags(physicalTags, ref offset, $"{OwnStoreSegment}:{physicalScope}", tags);
         return physicalTags;
     }
 
@@ -244,20 +242,17 @@ internal sealed class HandlerCache(
                 throw new InvalidOperationException($"Invalid handler cache tag '{tag}'.");
     }
 
-    private TenantNamespace ResolveTenant() {
-        // Tenant scoping is opt-in: without an ITenantContext, keys and tags have no tenant.
-        var tenantContext = services.GetService<ITenantContext>();
-        if (tenantContext is null) return new TenantNamespace(TenantKind.NotScoped, null);
-
-        // Checked first, as the tenant read filter does: a system scope spans every tenant whatever is resolved.
-        if (tenantContext.IsSystemScope) return new TenantNamespace(TenantKind.System, SystemTenantSegment);
-
-        var tenantId = tenantContext.TenantId;
-        if (string.IsNullOrWhiteSpace(tenantId)) return new TenantNamespace(TenantKind.Unresolved, null);
-
-        // Hashed like user ids, because a hint can be read by whoever may connect to the database. The fixed-length hex segment also can
-        // never read as the system segment, whatever a tenant id looks like.
-        return new TenantNamespace(TenantKind.Tenant, $"tenant:{Hash(tenantId)}");
+    private StoreNamespace ResolveStore() {
+        var scope = StoreScope.In(services);
+        return scope.Kind switch {
+            // A host with one database: keys and tags name no store.
+            StoreScopeKind.Only => new StoreNamespace(scope.Kind, null),
+            StoreScopeKind.Own => new StoreNamespace(scope.Kind, OwnStoreSegment),
+            // Hashed like user ids, because a hint can be read by whoever may connect to the database. The fixed-length hex segment also
+            // can never read as the segment of the application's own store, whatever a key looks like.
+            StoreScopeKind.Keyed => new StoreNamespace(scope.Kind, $"store:{Hash(scope.Key!)}"),
+            _ => default
+        };
     }
 
     private string CreatePhysicalScope(HandlerCacheScope scope) {
@@ -316,16 +311,9 @@ internal sealed class HandlerCache(
         activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
     }
 
-    private enum TenantKind {
-        NotScoped,
-        Unresolved,
-        System,
-        Tenant
-    }
-
     /// <summary>
-    /// The tenant dimension of a key or tag. <see cref="Segment"/> is the namespace text for a tenant or the system scope, and
-    /// <see langword="null"/> when there is none to add.
+    /// The store dimension of a key or tag. <see cref="Segment"/> is the namespace text of the store, and <see langword="null"/> when
+    /// there is none to add.
     /// </summary>
-    private readonly record struct TenantNamespace(TenantKind Kind, string? Segment);
+    private readonly record struct StoreNamespace(StoreScopeKind Kind, string? Segment);
 }

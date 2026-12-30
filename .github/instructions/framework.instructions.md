@@ -239,7 +239,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   (`RunReaderAsync`, `RunNonQueryAsync`, `RunScalarAsync`), which sends it to PostgreSQL with positional parameters,
   and reads the rows of its own statements by position (`ReadInColumnOrder`). A tier path that runs a `SqlStatement` as
   it is uses `CreateCommandToRun`, or `AddToRun` in a batch. A generated binder adds its parameters in the order its
-  text names them (what the tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
+  text names them and declares the type of a null, so no command is reordered and a prepared statement
   serves nulls too. A new provider brings the same: what its driver does per execution, and the form that avoids it.
 - A statement whose text never changes is a declared query (ADR-0194): plain SQL with `@name` placeholders in
   `[SqlQuery]` on a `static partial` method kept in the handler (or its module), never behind an interface or a

@@ -1,5 +1,5 @@
+using Elarion.Abstractions.Stores;
 using Elarion.Identity;
-using Elarion.MultiTenancy;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,7 +64,7 @@ internal static class DeviceRegistration {
         services.TryAddSingleton<DeviceChangeFeed>();
         services.TryAddSingleton<HmacChallengeVerifier>(static provider => new HmacChallengeVerifier(
             provider.GetRequiredService<IDeviceCredentials>(), provider.GetService<ClaimsCurrentUserOptions>(),
-            provider.GetService<TenantScopingOptions>()) {
+            provider.GetService<StoreClaim>()) {
             Contacts = provider.GetRequiredService<DeviceContacts>()
         });
         services.TryAddSingleton<DevicePresenceService>();

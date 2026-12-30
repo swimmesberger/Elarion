@@ -1,3 +1,4 @@
+using Elarion.Sql.Tenancy;
 using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
@@ -308,19 +309,6 @@ public sealed class SettingsModuleTests(SettingsModuleFixture fixture) : IClassF
         (await OkAsync<ResetSetting, SettingInfo>(host, new ResetSetting { Key = "mail:retries", Version = 1 })).Version.Should().Be(0);
     }
 
-    [Fact]
-    public async Task Spec0163_FR028_InADatabaseTenantsShare_ATenantSeesAndChangesNothing_AndNoTenantAndTheSystemScopeDo() {
-        await using var host = await HostAsync(customize: static services => services.AddElarionTenantScoping());
-
-        (await CallAsync<ListSettings, SettingList>(host, new ListSettings(), tenant: "north")).Error.Code.Should().Be(SettingsErrors.ApplicationWide);
-        (await CallAsync<SetSetting, SettingInfo>(host, Set("mail:retries", "8"), tenant: "north")).Error.Code
-            .Should().Be(SettingsErrors.ApplicationWide);
-        (await CallAsync<ResetSetting, SettingInfo>(host, new ResetSetting { Key = "mail:retries", Version = 0 }, tenant: "north")).Error.Code
-            .Should().Be(SettingsErrors.ApplicationWide);
-        (await CallAsync<ListSettings, SettingList>(host, new ListSettings(), tenant: "*")).IsSuccess.Should().BeTrue();
-        (await CallAsync<SetSetting, SettingInfo>(host, Set("mail:retries", "8"))).IsSuccess.Should().BeTrue();
-    }
-
     // The module uses the settings, so the host registers them where it keeps its data (ADR-0306).
     [Theory]
     [InlineData(true)]
@@ -455,7 +443,7 @@ public sealed class SettingsModuleTenantStoreTests(SettingsModuleTenantStoreTest
         (await RetriesAsync("south")).Should().Be(5);
         foreach (var outside in new[] { null, "*" })
             (await SettingsModuleFixture.CallAsync<ListSettings, SettingList>(host.HostServices, new ListSettings(), tenant: outside)).Error.Code
-                .Should().Be(SettingsErrors.TenantRequired);
+                .Should().Be(SettingsErrors.StoreRequired);
     }
 
     private async Task<int> RetriesAsync(string tenant) {
@@ -471,7 +459,7 @@ public sealed class SettingsModuleTenantStoreTests(SettingsModuleTenantStoreTest
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken cancellationToken) {
             _provider = TenantHost.Register(services => {
                 services.AddLogging();
-                services.AddElarionSqliteTenantStores(database.ConnectionString, database.TenantDirectory!);
+                services.AddElarionTenantStores(SqliteTenantStores.In(database.ConnectionString, database.TenantDirectory!));
                 services.AddElarionSqlSettings();
                 SettingsModuleFixture.Compose(services);
             }).BuildServiceProvider();
@@ -512,14 +500,14 @@ public sealed class SettingsModuleFixture : PostgreSqlStoreFixture {
             [ModuleSettings.Title, ModuleSettings.Theme, ModuleSettings.Ghost, ModuleSettings.GhostSmtp, ModuleSettings.Retries]));
     }
 
-    /// <summary>A caller's call through the generated pipeline; the tenant <c>*</c> is the system scope.</summary>
+    /// <summary>A caller's call through the generated pipeline; the tenant <c>*</c> is the application's own store.</summary>
     internal static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(
         IServiceProvider services, TRequest request, string role = "administrator", string? tenant = null) {
         await using var scope = services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<Caller>().Role = role;
         using var entered = tenant switch {
             null => null,
-            "*" => scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope(),
+            "*" => scope.ServiceProvider.GetRequiredService<ITenantContext>().OwnStore(),
             _ => scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenant)
         };
         return await scope.ServiceProvider.GetRequiredService<IOperation<TRequest, Result<TResponse>>>()

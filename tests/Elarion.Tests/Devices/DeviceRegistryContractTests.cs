@@ -499,20 +499,6 @@ public abstract class DeviceRegistryContractTests {
         }
     }
 
-    [Fact]
-    public async Task AnotherTenantsDevice_CannotBeReadOrReported() {
-        await using var acme = await CallerAsync("acme-" + Guid.CreateVersion7().ToString("N"));
-        await using var other = await CallerAsync("other");
-        var device = await acme.InStateAsync(DeviceState.Active);
-        await acme.Devices.ReportAsync(device.Id, new DeviceReport { Status = Parse("{}"), SoftwareVersion = device.Id }, Ct);
-
-        (await other.Devices.ReportAsync(device.Id, new DeviceReport(), Ct)).Error!.Code.Should().Be(DeviceErrorCodes.NotFound);
-        (await other.Devices.GetStatusAsync<JsonElement>(device.Id, Ct)).Should().BeNull();
-        (await other.Devices.ListHistoryAsync(device.Id, cancellationToken: Ct)).Items.Should().BeEmpty();
-        (await other.Devices.ListAsync(new DeviceQuery { SoftwareVersion = device.Id }, Ct)).Items.Should().BeEmpty();
-        (await acme.Devices.GetStatusAsync<JsonElement>(device.Id, Ct)).Should().NotBeNull();
-    }
-
     private static JsonElement Parse(string json) {
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
@@ -653,8 +639,6 @@ internal sealed class PresenceNode(DevicePresenceService service, FakeTimeProvid
 public sealed class InMemoryDeviceRegistryTests : DeviceRegistryContractTests, IAsyncDisposable {
     private readonly ServiceProvider _services = DeviceKindsUnderTest.Add(new ServiceCollection()
             .AddSingleton<TimeProvider>(DeviceClock.Create())
-            .AddSingleton<ITenantResolver, NoTenantResolver>()
-            .AddElarionTenantScoping()
             .AddElarionInMemoryDevices())
         .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

@@ -2,9 +2,8 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql.Operations;
 using Elarion.Paging;
 using Elarion.Sql;
@@ -24,8 +23,6 @@ internal sealed partial record AuditListRow {
     public string? Module { get; init; }
 
     public string? UserId { get; init; }
-
-    public string? TenantId { get; init; }
 
     public string? ResourceType { get; init; }
 
@@ -48,15 +45,14 @@ internal sealed partial record AuditListRow {
     /// person from the rest of the list. <c>json</c>, not <c>jsonb</c>, which refuses the escaped zero character a value can hold.
     /// </summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(
-        "id, occurred_at_utc, action, module, user_id, tenant_id, resource_type, resource_id, parent_resource_type, "
+        "id, occurred_at_utc, action, module, user_id, resource_type, resource_id, parent_resource_type, "
         + "parent_resource_id, outcome, error_kind, correlation_id, "
         + "CASE WHEN changes IS JSON ARRAY THEN json_array_length(changes::json) ELSE 0 END AS change_count");
 }
 
 /// <summary>
 /// The <see cref="IAuditTrailReader"/> of the durable trail (ADR-0318, spec 0164): each read is one statement over the index
-/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>), limited to the caller's tenant. Every
-/// tenant's entries are read in the system scope alone.
+/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>).
 /// </summary>
 internal sealed class PostgreSqlAuditTrailReader(
     AuditStores stores,
@@ -94,10 +90,10 @@ internal sealed class PostgreSqlAuditTrailReader(
         DateTimeOffset? bound = IsNarrow(filter) ? null : cursor?.From ?? (filter.Before ?? time.GetUtcNow()) - LooksBack;
         var from = filter.From ?? bound;
         var leavesOut = LeavesReadsOut(filter);
-        var store = stores.Current();
+        var store = Current();
         var size = PageSize.Normalize(page.Size, MaxPageSize);
 
-        var where = Matching(filter, from, TenantOf(store));
+        var where = Matching(filter, from);
         if (leavesOut) {
             string[] reads = [AuditTrailModule.List, AuditTrailModule.Get, AuditTrailModule.Export];
             // One that was refused read nothing, and is what somebody who looks for an attempt must see.
@@ -130,9 +126,9 @@ internal sealed class PostgreSqlAuditTrailReader(
 
     /// <inheritdoc />
     public async ValueTask<AuditTrailEntry?> FindAsync(Guid id, CancellationToken cancellationToken = default) {
-        var store = stores.Current();
+        var store = Current();
         var row = await store.Session.QueryFirstOrDefaultAsync<AuditLogRow>(
-                $"SELECT * FROM {store.Tables.Log} WHERE id = {id}{TenantLabel.Matches(TenantOf(store))}", cancellationToken)
+                $"SELECT * FROM {store.Tables.Log} WHERE id = {id}", cancellationToken)
             .ConfigureAwait(false);
         if (row is null) return null;
 
@@ -142,7 +138,7 @@ internal sealed class PostgreSqlAuditTrailReader(
         return new AuditTrailEntry {
             Item = new AuditTrailItem {
                 Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-                UserName = NameOf(row.UserId, names), TenantId = row.TenantId, Resource = row.ResourceType,
+                UserName = NameOf(row.UserId, names), Resource = row.ResourceType,
                 ResourceId = row.ResourceId, ParentResource = row.ParentResourceType, ParentResourceId = row.ParentResourceId,
                 Outcome = record.Outcome, ErrorKind = row.ErrorKind, TraceId = row.CorrelationId,
                 ChangeCount = record.Changes.Count
@@ -157,8 +153,8 @@ internal sealed class PostgreSqlAuditTrailReader(
         ArgumentNullException.ThrowIfNull(filter);
         if (Contradiction(filter) is { } contradiction) throw new ArgumentException(contradiction.Message, nameof(filter));
 
-        var store = stores.Current();
-        var where = Matching(filter, filter.From, TenantOf(store));
+        var store = Current();
+        var where = Matching(filter, filter.From);
         if (filter is { Resource: { } resource, ResourceId: { } id })
             where += new SqlStatement(
                 $" AND ((resource_type = {resource} AND resource_id = {id}) OR (parent_resource_type = {resource} AND parent_resource_id = {id}))");
@@ -170,11 +166,10 @@ internal sealed class PostgreSqlAuditTrailReader(
 
     /// <inheritdoc />
     public async ValueTask<AuditTrailStatus> StatusAsync(CancellationToken cancellationToken = default) {
-        var store = stores.Current();
         var status = new AuditTrailStatus { Sealed = sealing is not null, RetainFor = retention.RetainFor };
-        if (!store.IsOneTenants && (NoTenantCaller.IsIn(services) || TenantLabel.Read(services) is not null)) return status;
+        if (StoreScope.In(services).Kind == StoreScopeKind.None) return status;
 
-        var (session, tables) = store;
+        var (session, tables) = Current();
         var extent = new AuditTrailExtent {
             OldestAt = await session.QueryValueAsync<DateTimeOffset?>(
                 $"SELECT min(occurred_at_utc) FROM {tables.Log}", cancellationToken).ConfigureAwait(false)
@@ -197,8 +192,8 @@ internal sealed class PostgreSqlAuditTrailReader(
 
     /// <summary>The statement of a list's first page, for a test of its plan.</summary>
     internal SqlStatement StatementOf(AuditTrailFilter filter, int limit) {
-        var store = stores.Current();
-        return ListStatement(filter, store.Tables, Matching(filter, filter.From, TenantOf(store)), NewestFirst, limit);
+        var store = Current();
+        return ListStatement(filter, store.Tables, Matching(filter, filter.From), NewestFirst, limit);
     }
 
     /// <summary>What a filter contradicts itself in; <see langword="null"/> for one that does not.</summary>
@@ -211,16 +206,15 @@ internal sealed class PostgreSqlAuditTrailReader(
             : null;
     }
 
-    // The tenant whose entries the caller sees; null for the whole store.
-    private string? TenantOf(AuditStore store) {
-        if (store.IsOneTenants) return null;
-
-        return NoTenantCaller.IsIn(services)
-            ? throw new TenantScopeViolationException(
-                "The audit trail was read in no tenant, in a host that has tenants. Enter the tenant (ITenantContext.Scope), or declare "
-                + "that the work spans every tenant (ITenantContext.SystemScope). A person without a tenant, such as one whose sign-in "
-                + "names none or two, is in no tenant too.")
-            : TenantLabel.Read(services);
+    // Where the host keeps several stores, a caller in none of them is somebody whose sign-in names none, and must not read the trail of
+    // the whole application for it.
+    private AuditStore Current() {
+        return StoreScope.In(services).Kind == StoreScopeKind.None
+            ? throw new InvalidOperationException(
+                "The audit trail was read in a scope that is in none of the host's stores. Open the scope in the store whose trail is meant: "
+                + "IStoreLoop.Store, or IStoreLoop.OwnStore for that of the whole application (with Elarion.Tenancy also "
+                + "ITenantContext.Scope and ITenantContext.OwnStore).")
+            : stores.Current();
     }
 
     // An index finds the entries of one record, of a person and of a trace, whatever their age. Any other filter walks the
@@ -236,8 +230,8 @@ internal sealed class PostgreSqlAuditTrailReader(
     }
 
     // Every part of the filter but the id of a record, which is two branches (ListStatement).
-    private static SqlStatement Matching(AuditTrailFilter filter, DateTimeOffset? from, string? tenant) {
-        var where = new SqlStatement($"1 = 1{TenantLabel.Matches(tenant)}");
+    private static SqlStatement Matching(AuditTrailFilter filter, DateTimeOffset? from) {
+        var where = new SqlStatement($"1 = 1");
         if (from is { } start) where += new SqlStatement($" AND occurred_at_utc >= {start.ToUniversalTime()}");
         if (filter.Before is { } end) where += new SqlStatement($" AND occurred_at_utc < {end.ToUniversalTime()}");
         if (filter.UserId is { } user) where += new SqlStatement($" AND user_id = {user}");
@@ -289,14 +283,14 @@ internal sealed class PostgreSqlAuditTrailReader(
         if (seal is not { Kind: AuditSealRow.SealKind }) return new AuditTrailSeal { State = AuditSealState.Broken, Number = number };
 
         var broken = new AuditTrailSeal { State = AuditSealState.Broken, Number = number, SealedAt = seal.SealedAtUtc };
-        if (await PostgreSqlAuditTrailVerifier.LayoutOfAsync(signer, seal, cancellationToken).ConfigureAwait(false) is not { } layout)
+        if (!await PostgreSqlAuditTrailVerifier.IsSignedAsync(signer, seal, cancellationToken).ConfigureAwait(false))
             return broken;
 
-        var (_, finding) = await PostgreSqlAuditTrailVerifier.RecordsOfAsync(session, tables, seal, layout, cancellationToken)
+        var (_, finding) = await PostgreSqlAuditTrailVerifier.RecordsOfAsync(session, tables, seal, cancellationToken)
             .ConfigureAwait(false);
         return finding is not null
             ? broken
-            : broken with { State = AuditSealState.Holds, TenantNotCovered = layout == AuditSealLayout.V1 };
+            : broken with { State = AuditSealState.Holds };
     }
 
     private async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>?> NamesAsync(IEnumerable<string?> users,
@@ -315,7 +309,7 @@ internal sealed class PostgreSqlAuditTrailReader(
     private static AuditTrailItem ItemOf(AuditListRow row, IReadOnlyDictionary<string, DirectoryPerson>? names) {
         return new AuditTrailItem {
             Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-            UserName = NameOf(row.UserId, names), TenantId = row.TenantId, Resource = row.ResourceType,
+            UserName = NameOf(row.UserId, names), Resource = row.ResourceType,
             ResourceId = row.ResourceId, ParentResource = row.ParentResourceType, ParentResourceId = row.ParentResourceId,
             Outcome = OutcomeOf(row.Outcome), ErrorKind = row.ErrorKind, TraceId = row.CorrelationId, ChangeCount = row.ChangeCount
         };
@@ -356,7 +350,7 @@ internal sealed class PostgreSqlAuditTrailReader(
 
         return new AuditRecord {
             Id = row.Id, OccurredAt = row.OccurredAtUtc, Action = row.Action, Module = row.Module, UserId = row.UserId,
-            TenantId = row.TenantId, ResourceType = row.ResourceType, ResourceId = row.ResourceId,
+            ResourceType = row.ResourceType, ResourceId = row.ResourceId,
             ParentResourceType = row.ParentResourceType, ParentResourceId = row.ParentResourceId, Outcome = OutcomeOf(row.Outcome),
             ErrorKind = row.ErrorKind, CorrelationId = row.CorrelationId, Changes = changes ?? [],
             Details = details ?? new Dictionary<string, string>(0)

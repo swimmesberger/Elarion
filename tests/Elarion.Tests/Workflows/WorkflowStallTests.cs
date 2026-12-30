@@ -315,7 +315,7 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         root.GetProperty("storesWithProblems").GetBoolean().Should().BeFalse();
         var store = root.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
         store.GetProperty("kind").GetString().Should().Be("Database", "enums by name");
-        store.GetProperty("tenantId").ValueKind.Should().Be(JsonValueKind.Null);
+        store.GetProperty("store").ValueKind.Should().Be(JsonValueKind.Null);
         store.GetProperty("openRuns").GetInt64().Should().Be(1);
         var run = store.GetProperty("runs").EnumerateArray().Should().ContainSingle().Subject;
         run.GetProperty("workflow").GetString().Should().Be(WorkflowTestRegistration.Scripted);
@@ -337,17 +337,17 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
     public async Task Spec0083_FR034_OnAHostWithOneDatabase_TheTenantOptions_AreAUsageError() {
         var (_, services) = await CheckHostAsync();
 
-        var tenant = await CheckAsync(services, "check", "--tenant", "acme");
-        var json = await CheckAsync(services, "check", "--json", "--all-tenants");
-        var unknown = await CheckAsync(services, "check", "--catalog");
+        var tenant = await CheckAsync(services, "check", "--store", "acme");
+        var json = await CheckAsync(services, "check", "--json", "--all-stores");
+        var unknown = await CheckAsync(services, "check", "--own-store");
 
         tenant.ExitCode.Should().Be(2);
-        tenant.Output.Should().Contain("workflows check --tenant acme acts on a store per tenant; this host keeps one database.");
+        tenant.Output.Should().Contain("workflows check --store acme picks one of several stores; this host keeps one database.");
         json.ExitCode.Should().Be(2);
         json.Output.Should().BeEmpty("a JSON run writes nothing but the document on the output");
         json.Error.Should().Contain("this host keeps one database");
         unknown.ExitCode.Should().Be(2);
-        unknown.Output.Should().Contain("does not take --catalog");
+        unknown.Output.Should().Contain("does not take --own-store");
     }
 
     // Runs started on a node of v1 record the steps of its method and wait for the approval; a node of v2 replays the run
@@ -465,9 +465,9 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         DateTimeOffset? ended = state == "running" ? null : now;
         await host.ExecuteAsync(
             $"""
-             INSERT INTO elarion_workflow_runs (id, tenant_id, workflow, run_key, latest, started_on_utc, input, state, advances,
+             INSERT INTO elarion_workflow_runs (id, workflow, run_key, latest, started_on_utc, input, state, advances,
                  undoing, undo_incomplete, ended_on_utc)
-             VALUES ({id}, {""}, {workflow}, {"gone:1"}, {true}, {now}, {"{}"}, {state}, 0, {false}, {false}, {ended})
+             VALUES ({id}, {workflow}, {"gone:1"}, {true}, {now}, {"{}"}, {state}, 0, {false}, {false}, {ended})
              """);
     }
 

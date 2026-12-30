@@ -16,8 +16,6 @@ internal sealed partial record ClientCommandRow {
 
     public required string PrincipalId { get; init; }
 
-    public string? TenantId { get; init; }
-
     public string? Label { get; init; }
 
     public required string Name { get; init; }
@@ -43,7 +41,7 @@ internal sealed partial record ClientCommandRow {
     /// <summary>The command the row holds.</summary>
     public LedgerCommand ToCommand() {
         return new LedgerCommand {
-            Id = Id, Seq = Seq, Principal = new CommandPrincipal(PrincipalId, TenantId), Label = Label, Name = Name,
+            Id = Id, Seq = Seq, PrincipalId = PrincipalId, Label = Label, Name = Name,
             Arguments = Arguments, State = (ClientCommandState)State, RunsFor = RunsFor, CreatedAt = CreatedAt, ExpiresAt = ExpiresAt,
             SentAt = SentAt, EndedAt = EndedAt, Result = Result, Error = Error
         };

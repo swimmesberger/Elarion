@@ -118,7 +118,7 @@ public sealed class PostgreSqlAppPasswordHolderTests(PostgreSqlAppPasswordFixtur
         var owner = NewUser();
         var issued = await CreateAsync(appPasswords, owner, NewSession());
         var id = issued.Password.Id;
-        await using (var session = await scope.Get<ISqlCatalogDatabase>().OpenSessionAsync(Ct))
+        await using (var session = await scope.Get<ISqlOwnStoreDatabase>().OpenSessionAsync(Ct))
             await session.ExecuteAsync(
                 $"UPDATE elarion_app_passwords SET holder_kind = {holderKind}, holder_id = {holderId} WHERE id = {id}", Ct);
 

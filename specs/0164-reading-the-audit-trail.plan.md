@@ -7,6 +7,10 @@ status: stable
 ---
 # Plan 0164: reading the audit trail
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the tenant column, its index, `AuditRecord.TenantId`,
+> the second seal layout and `TenantNotCovered` are gone. Version 4 of `Elarion.Auditing` and version 2 of `Elarion.Auditing.Catalog` drop the
+> column. The tests of a changed and of an uncovered tenant went with them.
+
 Needs the opt-in module of [plan 0165](0165-operating-workflows.plan.md), slice 1. Creates
 [ADR-0318](../docs/decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md); relies on
 [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md),
@@ -83,7 +87,7 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
   registered when the host keeps a store per tenant (`JobsOwnStoreTables` is the model). The statements get their table
   names from a small `AuditTables`, as `JobTables` does.
 - `AuditStores` picks the store: the scope's session with a tenant or without a store per tenant; otherwise
-  `ISqlCatalogSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
+  `ISqlOwnStoreSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
   that of a job across tenants is, records there in its own transaction. Retention and sealing run on that store too. A tenant
   whose store is refused, an unknown or a suspended one, has the record of its refused call there, with the tenant's name.
 - The tests showed two failures and not one: every transactional command in no tenant was refused before the trail was

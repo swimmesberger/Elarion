@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,7 +28,7 @@ internal sealed class EventDispatchPump : BackgroundService {
     private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();
 
     private readonly EventSubscriptionRegistry _registry;
-    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IServiceProvider _services;
     private readonly EventBusOptions _options;
     private readonly ILogger<EventDispatchPump> _logger;
     private readonly Channel<EventEnvelope> _channel;
@@ -44,11 +43,11 @@ internal sealed class EventDispatchPump : BackgroundService {
 
     public EventDispatchPump(
         EventSubscriptionRegistry registry,
-        IServiceScopeFactory scopeFactory,
+        IServiceProvider services,
         EventBusOptions options,
         ILogger<EventDispatchPump> logger) {
         _registry = registry;
-        _scopeFactory = scopeFactory;
+        _services = services;
         _options = options;
         _logger = logger;
         _channel = Channel.CreateBounded<EventEnvelope>(
@@ -209,13 +208,8 @@ internal sealed class EventDispatchPump : BackgroundService {
             activity.SetTag("messaging.correlation_id", envelope.Context.CorrelationId);
         }
 
-        await using var scope = _scopeFactory.CreateAsyncScope();
-
-        // Enter the publisher's tenant, so a consumer reads and writes where the event was published (under a store
-        // per tenant, the tenant's store), as a durable delivery does (ADR-0166).
-        using var tenant = envelope.TenantId is { } tenantId
-            ? scope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
-            : null;
+        // In the publisher's store, so a consumer reads and writes where the event was published, as a durable delivery does (ADR-0166).
+        await using var scope = envelope.Store.ScopesOf(_services).CreateAsyncScope();
 
         // Seed the delivered message id as the scope's idempotency key so the inbox decorator on handler-form
         // consumers (ADR-0022) claims per (consumer, message). Soft-resolved: without AddElarionIdempotency the

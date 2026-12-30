@@ -54,17 +54,6 @@ public sealed partial record StockPrice {
     [SqlColumn("PriceCents")] public required int PriceCents { get; init; }
 }
 
-/// <summary>A tenant-scoped stock level, whose key every tenant shares.</summary>
-[SqlRecord("tenant_stock_levels")]
-[SqlTenantScoped]
-public sealed partial record TenantStockLevel {
-    [SqlKey] public required string Sku { get; init; }
-
-    public Guid TenantId { get; init; }
-
-    public required int Quantity { get; init; }
-}
-
 /// <summary>A versioned record, which has no upsert.</summary>
 [SqlRecord("stock_counts")]
 public sealed partial record StockCount {

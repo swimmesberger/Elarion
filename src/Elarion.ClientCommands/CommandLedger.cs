@@ -5,12 +5,6 @@ using Elarion.Sql;
 
 namespace Elarion.ClientCommands;
 
-/// <summary>Whom a command is for: a principal in a tenant, or one in no tenant. The same id in two tenants is two principals.</summary>
-/// <param name="Id">The principal's id.</param>
-/// <param name="TenantId">Its tenant, or <see langword="null"/>.</param>
-[EditorBrowsable(EditorBrowsableState.Never)]
-public readonly record struct CommandPrincipal(string Id, string? TenantId);
-
 /// <summary>A command as a ledger keeps it: the row of <c>elarion_client_commands</c>.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed record LedgerCommand {
@@ -20,11 +14,11 @@ public sealed record LedgerCommand {
     /// <summary>The id, which is its message's too.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>The order of the commands of a principal; the ledger sets it.</summary>
+    /// <summary>The order of the commands of a principalId; the ledger sets it.</summary>
     public long Seq { get; init; }
 
-    /// <summary>Whom it is for.</summary>
-    public required CommandPrincipal Principal { get; init; }
+    /// <summary>The id of the principal it is for, which is one of the store the command is in.</summary>
+    public required string PrincipalId { get; init; }
 
     /// <summary>What the layer notes of the command for itself.</summary>
     public string? Label { get; init; }
@@ -96,11 +90,11 @@ public interface ICommandLayer {
     string Queue { get; }
 
     /// <summary>The key of a principal's messages, which go out one after the other; no two principals share one.</summary>
-    string KeyOf(CommandPrincipal principal);
+    string KeyOf(string principalId);
 
     /// <summary>The name a principal takes messages by, which an operator of the queue reads; no two principals share one.</summary>
-    string TakerOf(CommandPrincipal principal) {
-        return KeyOf(principal);
+    string TakerOf(string principalId) {
+        return KeyOf(principalId);
     }
 
     /// <summary>
@@ -118,7 +112,7 @@ public interface ICommandLayer {
 
 /// <summary>
 /// The rules of a command, whoever serves the client: which one is next, when it is over, how it ends. It works in the
-/// caller's unit of work, and in the store and the tenant of the scope, which is the principal's.
+/// caller's unit of work, and in the store of the scope, which is the principal's.
 /// </summary>
 /// <typeparam name="TLayer">Whose commands.</typeparam>
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -132,8 +126,8 @@ public interface ICommandLedger<TLayer> where TLayer : class, ICommandLayer {
     /// <summary>Reads a command of the layer, or null.</summary>
     ValueTask<LedgerCommand?> FindAsync(Guid id, CancellationToken cancellationToken);
 
-    /// <summary>Reads commands of an id, the newest first: in one tenant, or in all when it is null.</summary>
-    ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, string? tenantId, long? before, int limit,
+    /// <summary>Reads commands of an id, the newest first.</summary>
+    ValueTask<IReadOnlyList<LedgerCommand>> ListAsync(string principalId, long? before, int limit,
         CancellationToken cancellationToken);
 
     /// <summary>Cancels a command that waits; answers null, and changes nothing, when it does not.</summary>
@@ -143,22 +137,22 @@ public interface ICommandLedger<TLayer> where TLayer : class, ICommandLayer {
     /// Answers the command the principal has or else gives it the next one, after it ended what is over. Whoever asks at the
     /// same moment gets the same command. One whose time is over is answered until its grace is.
     /// </summary>
-    ValueTask<NextCommand> TakeAsync(CommandPrincipal principal, DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<NextCommand> TakeAsync(string principalId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
     /// Notes that a command runs, once; from now on it has the time it may run. Null when that changed nothing.
     /// </summary>
-    ValueTask<LedgerCommand?> RunAsync(Guid id, CommandPrincipal principal, DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<LedgerCommand?> RunAsync(Guid id, string principalId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
     /// Ends an open command of the principal with the outcome it reported. Null, and nothing changes, for one that is not open or
     /// is somebody else's.
     /// </summary>
-    ValueTask<LedgerCommand?> EndAsync(Guid id, CommandPrincipal principal, ClientCommandState state, string? result, string? error,
+    ValueTask<LedgerCommand?> EndAsync(Guid id, string principalId, ClientCommandState state, string? result, string? error,
         DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>The first open command of each principal that has one.</summary>
-    ValueTask<IReadOnlyDictionary<CommandPrincipal, Guid>> PeekAsync(IReadOnlyCollection<CommandPrincipal> principals,
+    ValueTask<IReadOnlyDictionary<string, Guid>> PeekAsync(IReadOnlyCollection<string> principalIds,
         CancellationToken cancellationToken);
 
     /// <summary>Deletes the commands that ended before a time.</summary>

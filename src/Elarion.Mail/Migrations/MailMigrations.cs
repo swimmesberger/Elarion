@@ -1,5 +1,6 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.TenantColumns;
 
 namespace Elarion.Mail.Migrations;
 
@@ -144,5 +145,28 @@ internal sealed class MailTablesMigration : ICodeMigration {
                 """
         };
         return context.ExecuteSqlAsync(tables + "\n" + indexes, cancellationToken);
+    }
+}
+
+/// <summary>Version 2: a mail is in the store of its tenant, so its row names none (ADR-0327).</summary>
+internal sealed class MailsWithoutTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Drop the tenant of a mail";
+
+    /// <inheritdoc />
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        await TenantColumn.ThrowIfSharedAsync(context, "elarion_mails", cancellationToken).ConfigureAwait(false);
+        // The index first: SQLite drops no column that an index has.
+        await context.ExecuteSqlAsync(
+            """
+            DROP INDEX ux_elarion_mails_once_key;
+            ALTER TABLE elarion_mails DROP COLUMN tenant_id;
+            CREATE UNIQUE INDEX ux_elarion_mails_once_key ON elarion_mails (once_key)
+                WHERE once_key IS NOT NULL AND state NOT IN ('Failed', 'Expired', 'Bounced', 'Cancelled');
+            """, cancellationToken).ConfigureAwait(false);
     }
 }

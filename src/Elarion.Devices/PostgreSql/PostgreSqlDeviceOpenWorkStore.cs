@@ -1,4 +1,3 @@
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.ClientCommands;
 using Elarion.ClientCommands.PostgreSql;
 using Elarion.Sql;
@@ -13,13 +12,7 @@ namespace Elarion.Devices.PostgreSql;
 internal sealed class PostgreSqlDeviceOpenWorkStore(
     ISqlSession session,
     PostgreSqlCommandLedger<DeviceCommandLayer> commands,
-    DeviceOpenWorkNotice notice,
-    IServiceProvider services) : IDeviceOpenWorkStore {
-    /// <inheritdoc />
-    public bool Serves(string? tenantId) {
-        return tenantId is not null || services.GetService<IStoreLoop>() is null;
-    }
-
+    DeviceOpenWorkNotice notice) : IDeviceOpenWorkStore {
     /// <inheritdoc />
     public async ValueTask RaiseAsync(IReadOnlyCollection<string> deviceIds, CancellationToken cancellationToken) {
         // The first change is version 2: a device without a row wants version 1.
@@ -42,7 +35,7 @@ internal sealed class PostgreSqlDeviceOpenWorkStore(
     }
 
     /// <inheritdoc />
-    public async ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration, string? tenantId,
+    public async ValueTask PutConfigurationAsync(DeviceConfigurationEntry configuration,
         CancellationToken cancellationToken) {
         await session.ExecuteAsync(
                 $"""
@@ -56,23 +49,23 @@ internal sealed class PostgreSqlDeviceOpenWorkStore(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        notice.Announce(session, DeviceChange.OfWork(configuration.DeviceId, tenantId));
+        notice.Announce(session, DeviceChange.OfWork(configuration.DeviceId));
         notice.Wake(session, configuration.DeviceId);
     }
 
     /// <inheritdoc />
-    public async ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(CommandPrincipal device, DateTimeOffset now,
+    public async ValueTask<DeviceOpenWorkEntry> TakeOpenAsync(string deviceId, DateTimeOffset now,
         CancellationToken cancellationToken) {
         SqlBatchResult<DeviceConfigurationRow?> versions = null!;
-        var (command, wasSeen) = await commands.TakeAsync(device, now,
+        var (command, wasSeen) = await commands.TakeAsync(deviceId, now,
                 look => versions = look.QueryFirstOrDefault<DeviceConfigurationRow>(
-                    $"{DeviceConfigurationRow.Select} WHERE device_id = {device.Id}"),
+                    $"{DeviceConfigurationRow.Select} WHERE device_id = {deviceId}"),
                 cancellationToken)
             .ConfigureAwait(false);
         // The command the look saw has expired, and the one that follows can have been committed with a newer version.
         var configuration = wasSeen
-            ? versions.Value?.ToEntry() ?? DeviceConfigurationEntry.None(device.Id)
-            : await FindConfigurationAsync(device.Id, cancellationToken).ConfigureAwait(false);
+            ? versions.Value?.ToEntry() ?? DeviceConfigurationEntry.None(deviceId)
+            : await FindConfigurationAsync(deviceId, cancellationToken).ConfigureAwait(false);
         return new DeviceOpenWorkEntry(configuration, command);
     }
 }

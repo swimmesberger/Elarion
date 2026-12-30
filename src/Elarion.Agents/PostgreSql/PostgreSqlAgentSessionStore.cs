@@ -1,5 +1,6 @@
 using System.Text;
 using Elarion.Abstractions.Agents;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -7,17 +8,24 @@ namespace Elarion.Agents.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IAgentSessionStore"/>, written once against the SQL session (ADR-0145, ADR-0207): every call
-/// runs on a session of its own on the host's <see cref="ISqlCatalogDatabase"/>, outside any request's unit of work,
+/// runs on a session of its own on the host's <see cref="ISqlDatabase"/>, outside any request's unit of work,
 /// because the agent runtime writes a session's state while a turn streams, not as part of a business transaction.
 /// </summary>
 /// <remarks>
 /// A file is a row of <c>elarion_agent_session_files</c>, a directory a row too, so a session's tree is read by its
 /// <c>parent</c> column. Moves and removals of a directory touch the rows under its path prefix in one transaction. The
-/// rows go with their session: deleting it cascades. On a store per tenant (ADR-0160) the sessions live in the
-/// catalog, with the tenant in their ownership record.
+/// rows go with their session: deleting it cascades. Where the host keeps several stores, each has the
+/// tables and its own sessions (ADR-0327).
 /// </remarks>
-internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFactory, TimeProvider time)
+internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFactory, TimeProvider time, IStoreLoop? stores = null, string? key = null)
     : IAgentSessionStore {
+    /// <inheritdoc />
+    public IAgentSessionStore InStore(string key) {
+        return stores is null
+            ? throw new InvalidOperationException($"The agent sessions of the store '{key}' cannot be read: this host has one database.")
+            : new PostgreSqlAgentSessionStore(stores.Store(key), time, stores, key);
+    }
+
     /// <inheritdoc />
     public async ValueTask CreateAsync(AgentSession session, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(session);
@@ -25,8 +33,8 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
         await using var sql = await Database(scope).OpenSessionAsync(ct).ConfigureAwait(false);
         var inserted = await sql.ExecuteAsync(
                 $"""
-                 INSERT INTO {AgentSessionRow.Table} (id, owner_id, tenant_id, agent, title, created_at, access_mode)
-                 VALUES ({session.Id}, {session.OwnerId}, {session.TenantId}, {session.Agent}, {session.Title},
+                 INSERT INTO {AgentSessionRow.Table} (id, owner_id, agent, title, created_at, access_mode)
+                 VALUES ({session.Id}, {session.OwnerId}, {session.Agent}, {session.Title},
                          {session.CreatedAt}, {ModeName(session.AccessMode)})
                  ON CONFLICT (id) DO NOTHING
                  """,
@@ -47,14 +55,14 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
     }
 
     /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, string? tenantId, CancellationToken ct) {
+    public async ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(ownerId);
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var sql = await Database(scope).OpenSessionAsync(ct).ConfigureAwait(false);
         var rows = await sql.QueryAsync<AgentSessionRow>(
                 $"""
                  {AgentSessionRow.Select}
-                 WHERE owner_id = {ownerId} AND tenant_id IS NOT DISTINCT FROM CAST({tenantId} AS character varying)
+                 WHERE owner_id = {ownerId}
                  ORDER BY created_at DESC, id
                  """,
                 ct)
@@ -258,14 +266,13 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
         return slash < 0 ? "" : path[..slash];
     }
 
-    // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
-    private static ISqlCatalogDatabase Database(AsyncServiceScope scope) {
-        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+    private static ISqlDatabase Database(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
     }
 
-    private static AgentSession ToSession(AgentSessionRow row) {
+    private AgentSession ToSession(AgentSessionRow row) {
         return new AgentSession {
-            Id = row.Id, OwnerId = row.OwnerId, TenantId = row.TenantId, Agent = row.Agent, Title = row.Title,
+            Id = row.Id, OwnerId = row.OwnerId, Store = key, Agent = row.Agent, Title = row.Title,
             CreatedAt = row.CreatedAt,
             // A name this version does not know is the least power, never more.
             AccessMode = row.AccessMode == "readWrite" ? AgentAccessMode.ReadWrite : AgentAccessMode.ReadOnly

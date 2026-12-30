@@ -34,20 +34,19 @@ public sealed partial record SearchedClientHit {
     public required int Position { get; init; }
 }
 
-/// <summary>A record with a tenant, whose statement names the tenant itself.</summary>
+/// <summary>A record with a second condition, which the statement names itself.</summary>
 [SqlRecord("searched_tickets")]
-[SqlTenantScoped]
 public sealed partial record SearchedTicket {
     [SqlKey] public required Guid Id { get; init; }
 
-    public Guid TenantId { get; init; }
+    public required Guid ProjectId { get; init; }
 
     public required Guid OwnerId { get; init; }
 
     public required string Title { get; init; }
 }
 
-/// <summary>Who may see a ticket, which says nothing about its tenant.</summary>
+/// <summary>Who may see a ticket, which says nothing about its project.</summary>
 [ResourceFilter<SearchedTicket>(OwnerProperty = nameof(SearchedTicket.OwnerId), Shared = true)]
 public sealed partial class SearchedTicketAccess;
 

@@ -30,7 +30,7 @@ internal static class ClientEventFeedLimits {
 /// <para>
 /// <b>The window.</b> The send waits <see cref="ClientEventFeedLimits.Window"/> (a quarter of a second, on the
 /// application's clock) from the first change, then publishes the last change of each key once per audience. An audience
-/// is a tenant, or the subscribers in no tenant. When more than <see cref="ClientEventFeedLimits.MostChanges"/> keys of one
+/// is the subscribers in one store. When more than <see cref="ClientEventFeedLimits.MostChanges"/> keys of one
 /// audience changed in the window, that audience gets one event that names nothing instead (<see cref="ReadAgain"/>), and
 /// the other audiences their events as usual. Changes made while a send publishes wait for the next window.
 /// </para>
@@ -96,10 +96,9 @@ internal abstract class ClientEventFeed<TKey, TChange, TEvent> : IAsyncDisposabl
     protected abstract TKey KeyOf(TChange change);
 
     /// <summary>
-    /// Who is told of a change: the tenant it is published for, or <see langword="null"/> for none, and whether the
-    /// subscribers in no tenant are told as well.
+    /// Who is told of a change: the subscribers in the store it was made in.
     /// </summary>
-    protected abstract (string? Tenant, bool NoTenant) AudienceOf(TChange change);
+    protected abstract ClientEventScope AudienceOf(TChange change);
 
     /// <summary>The client event of a change.</summary>
     protected abstract TEvent ToEvent(TChange change);
@@ -112,12 +111,11 @@ internal abstract class ClientEventFeed<TKey, TChange, TEvent> : IAsyncDisposabl
         if (_publisher is null) return;
 
         var key = KeyOf(change);
-        var (tenant, noTenant) = AudienceOf(change);
+        var audience = AudienceOf(change);
         lock (_gate) {
             if (_disposed) return;
 
-            if (tenant is not null) HoldLocked(ClientEventScope.Tenant(tenant), key, change);
-            if (noTenant || tenant is null) HoldLocked(ClientEventScope.NoTenant, key, change);
+            HoldLocked(audience, key, change);
             if (_sendRunning) return;
 
             _sendRunning = true;

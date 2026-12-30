@@ -133,12 +133,10 @@ internal sealed partial record DeviceUpdateRow {
     public string? Error { get; init; }
 }
 
-/// <summary>An update that failed, or whose device did not return in time, with the device's name.</summary>
+/// <summary>An update that failed, or whose device did not return in time.</summary>
 [SqlRecord]
 internal sealed partial record FailedDeviceUpdateRow {
     public required string DeviceId { get; init; }
-
-    public required string DeviceName { get; init; }
 
     public required DateTimeOffset OfferedAt { get; init; }
 
@@ -154,20 +152,25 @@ internal sealed partial record DeviceReleaseIdRow {
     public required Guid Id { get; init; }
 }
 
-/// <summary>The id of a device.</summary>
-[SqlRecord("elarion_devices")]
-internal sealed partial record DeviceIdRow {
+/// <summary>The version of a release.</summary>
+[SqlRecord("elarion_device_releases")]
+internal sealed partial record DeviceReleaseVersionRow {
     [SqlKey]
-    public required string DeviceId { get; init; }
+    public required string Version { get; init; }
 }
 
-/// <summary>What a device runs, and whether a release or an update may concern it.</summary>
+/// <summary>What an active device runs, from the store it is in.</summary>
 [SqlRecord("elarion_devices")]
 internal sealed partial record DeviceSoftwareRow {
+    /// <summary>Reads the active devices; add a condition on <c>d</c>.</summary>
+    public static readonly SqlStatement Active = SqlStatement.Verbatim(
+        """
+        SELECT d.device_id, d.kind, s.software_version, s.hardware_model, s.started_at
+        FROM elarion_devices d LEFT JOIN elarion_device_status s ON s.device_id = d.device_id WHERE d.state = 1
+        """);
+
     [SqlKey]
     public required string DeviceId { get; init; }
-
-    public string? TenantId { get; init; }
 
     public required string Kind { get; init; }
 
@@ -176,7 +179,11 @@ internal sealed partial record DeviceSoftwareRow {
     public string? HardwareModel { get; init; }
 
     public DateTimeOffset? StartedAt { get; init; }
+}
 
+/// <summary>Whether a release or an update may concern a device that reported.</summary>
+[SqlRecord]
+internal sealed partial record DeviceStandingRow {
     /// <summary>The number of the release it runs; null when that is no release this application knows.</summary>
     public long? Number { get; init; }
 
@@ -188,6 +195,27 @@ internal sealed partial record DeviceSoftwareRow {
     /// was offered.
     /// </summary>
     public required bool HasUpdate { get; init; }
+}
+
+/// <summary>How many active devices of one store run the same software on the same hardware.</summary>
+[SqlRecord]
+internal sealed partial record DeviceSoftwareCountRow {
+    public required string Kind { get; init; }
+
+    public string? SoftwareVersion { get; init; }
+
+    public string? HardwareModel { get; init; }
+
+    public required int Devices { get; init; }
+}
+
+/// <summary>The name of a device.</summary>
+[SqlRecord("elarion_devices")]
+internal sealed partial record DeviceNameRow {
+    [SqlKey]
+    public required string DeviceId { get; init; }
+
+    public required string Name { get; init; }
 }
 
 /// <summary>How many devices of a rollout are in which state.</summary>
@@ -204,9 +232,6 @@ internal sealed partial record DeviceRolloutCountsRow {
 
     /// <summary>Of the failed, those that are not back in time and of which nothing was noted yet.</summary>
     public required int Late { get; init; }
-
-    /// <summary>The active devices it fits that run other software; counted for the page alone.</summary>
-    public required int Others { get; init; }
 
     /// <summary>Of the devices it named to be first, those that are active and run other software.</summary>
     public required int FirstWaiting { get; init; }

@@ -2,7 +2,6 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 
 namespace Elarion.Sql;
@@ -32,20 +31,14 @@ namespace Elarion.Sql;
 /// such setting and ignore it.
 /// </para>
 /// <para>
-/// The same class is the scope's <see cref="ISqlCatalogSession"/>: on a host with one database the catalog is that
-/// database and the session is one instance; on a store per tenant the catalog's session is a second instance over the
-/// catalog's database, which no decorator drives, so its statements commit on their own (ADR-0160).
+/// The same class is the scope's <see cref="ISqlOwnStoreSession"/>: on a host with one store that is the
+/// application's own and the session is one instance; with several the session of the own store is a second instance over its
+/// database, which no decorator drives, so its statements commit on their own (ADR-0160).
 /// </para>
 /// <para>
 /// The session asks the <see cref="ISqlDatabase"/> for its data source again on every use and refuses a different one:
-/// a database that routes per scope (the tenant in scope) is then asked each time, and a scope that changed its tenant
-/// after its first statement fails instead of running on the first tenant's store.
-/// </para>
-/// <para>
-/// With <see cref="SqlTenantRowsSetting"/> (a PostgreSQL host that enforces tenant rows, ADR-0190) the session sets
-/// <c>elarion.tenant</c> to the tenant of <paramref name="tenant"/> the same way: with <c>set_config</c> when it differs
-/// from the value it last set on the connection, again after a rollback took that back, and empty before the connection
-/// goes back to the pool. A connection that a pooler shares between clients is refused with the first value (ADR-0321).
+/// a database that routes per scope is then asked each time, and a scope that changed its store after its first statement
+/// fails instead of running on the first one.
 /// </para>
 /// <para>
 /// The hints of the scope's <see cref="ICommitHints"/> are handed over after every participant has written and right before the
@@ -54,18 +47,12 @@ namespace Elarion.Sql;
 /// </remarks>
 internal sealed class SqlSession(
     ISqlDatabase database,
-    ITenantContext? tenant = null,
-    SqlTenantRowsSetting? tenantRows = null,
     INodeHints? hints = null)
-    : ISqlSession, ISqlCatalogSession, ISqlSessionEnlistment, IUnitOfWork {
+    : ISqlSession, ISqlOwnStoreSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
     private DbDataSource? _dataSource;
     private List<ISqlSessionParticipant>? _participants;
     private SqlCommitHints? _commitHints;
-
-    // The value of elarion.tenant this session last set on the connection, or null when it is not known: never set, or
-    // taken back by a rollback or the connection's return to the pool. Only tracked with tenantRows.
-    private string? _tenantSetting;
 
     // Monotonic per-scope counter so nested savepoint names never collide when a command chain nests more than one
     // level deep.
@@ -88,9 +75,6 @@ internal sealed class SqlSession(
     /// <summary>The hints that go with this session's commits: the scope's <see cref="ICommitHints"/>.</summary>
     internal ICommitHints CommitHints => _commitHints ??= new SqlCommitHints(this, hints ?? throw new InvalidOperationException(
         "Nothing carries hints (INodeHints). The composition of a host registers it; without one, call AddElarionNodeHints()."));
-
-    /// <inheritdoc />
-    public ITenantContext? TenantContext => tenant;
 
     /// <inheritdoc />
     public ISqlBatchDriver? BatchDriver => database.BatchDriver;
@@ -128,24 +112,20 @@ internal sealed class SqlSession(
             // The unit of work has no transaction this statement could be part of, and its handler would take it for one.
             if (_unitsWithoutDatabase > 0)
                 throw new InvalidOperationException(
-                    "The unit of work began in no tenant or in the system scope, where the scope has no database, and the "
-                    + "scope entered a tenant since: a statement in that tenant's store would not be part of the unit of "
-                    + "work. Enter the tenant before the command is sent, or do the tenant's work in a scope of its own "
-                    + "(ITenantLoop does).");
+                    "The unit of work began in a scope in no store, which has no database, and the scope entered a store "
+                    + "since: a statement there would not be part of the unit of work. Enter the store before the command is "
+                    + "sent, or do its work in a scope of its own (IStoreLoop does).");
 
             if (_connection is null) {
                 _dataSource = dataSource;
                 _connection = dataSource.CreateConnection();
-                // A closed connection goes back to the pool, whose reset ends the tenant setting made on it: whoever
-                // closed it (a participant that opened it itself), the next open starts without one.
-                if (tenantRows is not null) _connection.StateChange += OnStateChange;
                 return _connection;
             }
 
             if (!ReferenceEquals(dataSource, _dataSource))
                 throw new InvalidOperationException(
                     "The database of the scope's SQL session changed after its first statement: a session belongs to one " +
-                    "database for the whole scope. Work in another tenant runs in a scope of its own.");
+                    "database for the whole scope. Work in another store runs in a scope of its own.");
             return _connection;
         }
     }
@@ -160,10 +140,8 @@ internal sealed class SqlSession(
     /// The connection for a command that runs through <see cref="SqlSessionExecution"/>. When the open transaction still has to
     /// set its lock timeout, that command takes the statement with it, and a transaction waits for the server once less.
     /// </summary>
-    internal async ValueTask<DbConnection> ConnectionToRunAsync(CancellationToken cancellationToken) {
-        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
-        return connection;
+    internal ValueTask<DbConnection> ConnectionToRunAsync(CancellationToken cancellationToken) {
+        return OpenAsync(cancellationToken);
     }
 
     /// <summary>The connection for any other command of the tier: the open transaction has its lock timeout.</summary>
@@ -263,53 +241,6 @@ internal sealed class SqlSession(
         return command;
     }
 
-    /// <inheritdoc />
-    public async ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) {
-        if (_connection is not { State: ConnectionState.Open } connection) return;
-
-        if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, cancellationToken).ConfigureAwait(false);
-        await SetLockTimeoutAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc />
-    public void PrepareStatement() {
-        if (_connection is not { State: ConnectionState.Open } connection) return;
-
-        SetLockTimeout();
-        if (tenantRows is not null) {
-            var value = TenantValue();
-            if (!string.Equals(value, _tenantSetting, StringComparison.Ordinal)) {
-                tenantRows.Apply(connection, CurrentTransaction, value);
-                _tenantSetting = value;
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public void ReleaseConnection() {
-        if (CurrentTransaction is not null || _connection is not { State: ConnectionState.Open } connection) return;
-
-        if (tenantRows is not null && !string.IsNullOrEmpty(_tenantSetting)) {
-            tenantRows.Apply(connection, null, "");
-            _tenantSetting = "";
-        }
-    }
-
-    // The value elarion.tenant takes for the code that runs now: '*' in the system scope, the tenant, else empty.
-    private string TenantValue() {
-        return SqlTenantRowsSetting.ValueOf(tenant);
-    }
-
-    // Sets elarion.tenant on the connection when the value differs from the one this session set last.
-    private async ValueTask ApplyTenantAsync(SqlTenantRowsSetting setting, DbConnection connection,
-        CancellationToken cancellationToken) {
-        var value = TenantValue();
-        if (string.Equals(value, _tenantSetting, StringComparison.Ordinal)) return;
-
-        await setting.ApplyAsync(connection, this, value, cancellationToken).ConfigureAwait(false);
-        _tenantSetting = value;
-    }
-
     private async ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken) {
         // One connection object for the scope. It is opened here when it is not open: a participant that opened it
         // itself outside a transaction may have closed it again, which returns it to the pool and is harmless.
@@ -319,12 +250,6 @@ internal sealed class SqlSession(
         if (connection.State == ConnectionState.Broken) await connection.CloseAsync().ConfigureAwait(false);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         return connection;
-    }
-
-    private void OnStateChange(object sender, StateChangeEventArgs e) {
-        if (e.CurrentState is not (ConnectionState.Closed or ConnectionState.Broken)) return;
-
-        _tenantSetting = null;
     }
 
     /// <inheritdoc />
@@ -338,7 +263,7 @@ internal sealed class SqlSession(
     /// <inheritdoc />
     /// <remarks>
     /// In a scope without a database (<see cref="ISqlDatabase.HasDataSource"/>) the unit of work holds no transaction
-    /// (ADR-0160): a command that works on the catalog runs, whose statements commit on their own, and a statement on this
+    /// (ADR-0160): a command that works on the application's own store runs, whose statements commit on their own, and a statement on this
     /// session is refused as it is without a unit of work.
     /// </remarks>
     public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
@@ -374,7 +299,6 @@ internal sealed class SqlSession(
                 restoreLockTimeout = await ExchangeLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
             }
 
-            if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
 
             return new NestedScope(this, connection, ambient, savepoint, restoreLockTimeout);
         }
@@ -401,7 +325,6 @@ internal sealed class SqlSession(
                 if (_connectionIsShared) await SetLockTimeoutAsync(ct).ConfigureAwait(false);
             }
 
-            if (tenantRows is not null) await ApplyTenantAsync(tenantRows, connection, ct).ConfigureAwait(false);
         }
         catch {
             await EndAsync(transaction, false, CancellationToken.None).ConfigureAwait(false);
@@ -464,14 +387,6 @@ internal sealed class SqlSession(
 
         if (_connection is null) return;
 
-        // A tenant setting made outside a transaction stays on the connection: clear it before the connection goes back to
-        // the pool, so the next scope on the connection starts with none. Unknown counts as set: a transaction disposed
-        // above may have taken it back to a value set before it. A broken connection is discarded by the pool anyway.
-        if (tenantRows is not null && _tenantSetting != "") {
-            await tenantRows.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
-            _tenantSetting = null;
-        }
-
         await _connection.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -501,11 +416,7 @@ internal sealed class SqlSession(
         CurrentTransaction = null;
         // Not sent: the transaction ran no statement that could have waited.
         _setLockTimeout = null;
-        // A rollback takes back a set_config made inside the transaction: set the tenant again before the next statement.
-        if (!committed) {
-            _tenantSetting = null;
-            _commitHints?.Clear();
-        }
+        if (!committed) _commitHints?.Clear();
 
         if (_participants is not { } participants) return;
 
@@ -605,7 +516,6 @@ internal sealed class SqlSession(
 
         public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
             await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
-            session.RolledBackToSavepoint();
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
         }
 
@@ -623,7 +533,7 @@ internal sealed class SqlSession(
 
     /// <summary>
     /// The unit of work of a scope that has no database: there is no transaction, so nothing to commit, to roll back or to
-    /// run again. Until it is disposed the session refuses every statement, also after the scope entered a tenant.
+    /// run again. Until it is disposed the session refuses every statement, also after the scope entered a store.
     /// </summary>
     private sealed class ScopeWithoutDatabase(SqlSession session) : IUnitOfWorkScope {
         private bool _disposed;
@@ -687,7 +597,6 @@ internal sealed class SqlSession(
         public async ValueTask RollbackAsync(CancellationToken ct) {
             await transaction.RollbackAsync(savepoint, ct).ConfigureAwait(false);
             _completed = true;
-            session._tenantSetting = null;
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, ct).ConfigureAwait(false);
         }
 
@@ -698,7 +607,6 @@ internal sealed class SqlSession(
 
         public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
             await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
-            session.RolledBackToSavepoint();
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
         }
 
@@ -709,14 +617,8 @@ internal sealed class SqlSession(
             // transaction the outer scope still owns.
             _completed = true;
             await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            session._tenantSetting = null;
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, CancellationToken.None)
                 .ConfigureAwait(false);
         }
-    }
-
-    // Rolling back to a savepoint takes back every set_config made after it.
-    private void RolledBackToSavepoint() {
-        _tenantSetting = null;
     }
 }

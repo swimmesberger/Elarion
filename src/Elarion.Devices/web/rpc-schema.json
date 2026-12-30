@@ -48,12 +48,6 @@
               "null"
             ]
           },
-          "tenantId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "needsKind": {
             "type": "boolean"
           },
@@ -212,12 +206,6 @@
             ]
           },
           "hardwareId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tenantId": {
             "type": [
               "string",
               "null"
@@ -626,12 +614,6 @@
               "null"
             ]
           },
-          "tenantId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "needsKind": {
             "type": "boolean"
           },
@@ -790,12 +772,6 @@
                 ]
               },
               "hardwareId": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "tenantId": {
                 "type": [
                   "string",
                   "null"
@@ -1293,12 +1269,6 @@
                     "null"
                   ]
                 },
-                "tenantId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
                 "needsKind": {
                   "type": "boolean"
                 },
@@ -1462,12 +1432,6 @@
               "null"
             ]
           },
-          "tenantId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "needsKind": {
             "type": "boolean"
           },
@@ -1623,12 +1587,6 @@
             ]
           },
           "hardwareId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tenantId": {
             "type": [
               "string",
               "null"
@@ -1839,12 +1797,6 @@
             ]
           },
           "hardwareId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tenantId": {
             "type": [
               "string",
               "null"

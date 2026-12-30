@@ -43,10 +43,11 @@
   <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
 
   <ItemGroup>
-    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <Compile Include="..\Shared\StoreDoor\**\*.cs" LinkBase="StoreDoor"/>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\TenantColumn\**\*.cs" LinkBase="TenantColumn"/>
   </ItemGroup>
 
   <!-- The operator's page (spec 0164, FR-031): the module's UI package, built (web/dist), travels in this NuGet package

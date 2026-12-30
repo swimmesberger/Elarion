@@ -15,7 +15,7 @@ namespace Elarion.Jobs;
 /// </summary>
 internal sealed class JobEndings(JobCatalog catalog, JobParents parents, JobChangeFeed changes, IElarionJsonSerialization json, TimeProvider time) {
     /// <summary>The message of a job ended.</summary>
-    /// <param name="services">The services of the scope whose transaction ends the message, in the job's tenant.</param>
+    /// <param name="services">The services of the scope whose transaction ends the message.</param>
     /// <param name="end">The end.</param>
     /// <param name="ct">Cancels the writes.</param>
     public async ValueTask EndedAsync(IServiceProvider services, MessageEnd end, CancellationToken ct) {
@@ -104,9 +104,9 @@ internal sealed class JobEndings(JobCatalog catalog, JobParents parents, JobChan
     /// </summary>
     /// <returns>Why it could not be merged: the job then failed, and the newer one stays as it was.</returns>
     private async Task<AppError?> MergeIntoNewerAsync(JobStoreCall store, JobDescriptor job, MessageEnd end, CancellationToken ct) {
-        if (await JobRecords.FindAsync(store, end.Id, null, ct).ConfigureAwait(false) is not { } older) return null;
+        if (await JobRecords.FindAsync(store, end.Id, ct).ConfigureAwait(false) is not { } older) return null;
 
-        foreach (var (newer, _) in await JobRecords.WaitingAsync(store, job, older.JobKey, older.TenantId, ct).ConfigureAwait(false)) {
+        foreach (var (newer, _) in await JobRecords.WaitingAsync(store, job, older.JobKey, ct).ConfigureAwait(false)) {
             if (newer.Id == end.Id) continue;
 
             AppError? unmerged = null;

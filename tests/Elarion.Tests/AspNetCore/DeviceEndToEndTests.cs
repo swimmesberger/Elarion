@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Devices;
 using Elarion.Devices.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
@@ -56,13 +55,13 @@ public sealed class DeviceEndToEndTests {
             [Operation(Transports = OperationTransports.None)]
             [RequirePermission("watering", "read")]
             [HttpEndpoint("plan")]
-            public sealed class GetPlan(ICurrentUser user, ITenantContext tenant)
+            public sealed class GetPlan(ICurrentUser user)
                 : IHandler<GetPlan.Query, Result<GetPlan.Response>> {
                 public sealed record Query : IQuery;
-                public sealed record Response(string? Device, string? Kind, string? Tenant);
+                public sealed record Response(string? Device, string? Kind);
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<Response>>(
-                        new Response(user.GetDeviceId(), user.GetDeviceKind(), tenant.TenantId));
+                        new Response(user.GetDeviceId(), user.GetDeviceKind()));
             }
         }
         """;
@@ -78,11 +77,10 @@ public sealed class DeviceEndToEndTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task ADevicePairs_AndCallsWhatItsKindMay_InItsTenant() {
+    public async Task ADevicePairs_AndCallsWhatItsKindMay() {
         await using var app = Host.Value(static builder => {
             builder.WebHost.UseTestServer();
             builder.Services.AddElarionInMemoryDevices();
-            builder.Services.AddElarionTenantScoping();
             builder.Services.AddElarionAuthorization(static grants =>
                 grants.Grant("device:greenhouse.valve", "watering.read", "devices.list"));
             builder.Services.AddAuthorization();
@@ -100,7 +98,6 @@ public sealed class DeviceEndToEndTests {
         var body = JsonNode.Parse(await plan.Content.ReadAsStringAsync(Ct))!;
         body["device"]!.GetValue<string>().Should().Be(valve.Id);
         body["kind"]!.GetValue<string>().Should().Be("greenhouse.valve");
-        body["tenant"]!.GetValue<string>().Should().Be("acme");
         (await GetPlanAsync(scale.Bearer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await GetPlanAsync(null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         // Spec 0120, FR-035: the module is composed, and holding its permission does not let a device in.
@@ -112,7 +109,6 @@ public sealed class DeviceEndToEndTests {
         async Task<(string Id, string Bearer)> PairAsync(string kind) {
             string code;
             await using (var scope = app.Services.CreateAsyncScope()) {
-                using var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope("acme");
                 var devices = scope.ServiceProvider.GetRequiredService<IDevices>();
                 var created = await devices.CreateAsync(new DeviceCreateOptions { Kind = kind, Name = "North 3" }, Ct);
                 code = (await devices.IssueCodeAsync(created.Value.Id, cancellationToken: Ct)).Value.Code;

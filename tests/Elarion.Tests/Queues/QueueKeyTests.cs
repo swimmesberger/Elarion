@@ -307,39 +307,6 @@ public sealed class QueueKeyTests(QueueFixture fixture) : IClassFixture<QueueFix
         Assert.Equal(0, await test.CountAsync("dead"));
     }
 
-    // ADR-0294. The refused retry goes back to its savepoint. The tenant for row-level security is not taken back with it: the
-    // statements after it would see the rows of every tenant.
-    [Fact]
-    public async Task Spec0126_FR008_ARefusedRetry_InATenantInsideTheSystemScope_LeavesTheTenantSet() {
-        await using var test = await fixture.StartAsync(start: false, services: static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            services.AddPostgreSqlTenantRows();
-        });
-        await using var scope = test.Host.CreateScope();
-        var tenant = scope.Get<ITenantContext>();
-        EnqueuedMessage dead;
-        using (tenant.Scope("acme")) {
-            dead = await scope.Get<IQueue<KeepMessage>>().EnqueueAsync(new KeepMessage("a", 1), Ct);
-            await scope.Session.ExecuteAsync($"UPDATE elarion_queue_messages SET state = 'dead' WHERE id = {dead.Id}", Ct);
-            await scope.Get<IQueue<KeepMessage>>().EnqueueAsync(new KeepMessage("a", 2), Ct);
-        }
-
-        using var system = tenant.SystemScope();
-        await using var unit = await scope.UnitOfWork.BeginAsync(default, Ct);
-        Assert.Equal("*", await SettingAsync());
-        using (tenant.Scope("acme")) {
-            Assert.Equal(MessageChange.AnotherWaits, await scope.Get<IQueueStore>().RetryAsync(dead.Id, Ct));
-            Assert.Equal("acme", await SettingAsync());
-        }
-
-        Assert.Equal("*", await SettingAsync());
-
-        async Task<string> SettingAsync() {
-            return await scope.Session.QueryValueAsync<string>($"SELECT current_setting('elarion.tenant', true)", Ct);
-        }
-    }
-
     [Fact]
     public async Task Spec0126_FR008_AMessageUnderAFormerName_IsTheOneThatWaits() {
         await using var test = await fixture.StartAsync(start: false);

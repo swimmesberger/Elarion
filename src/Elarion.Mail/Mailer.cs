@@ -6,8 +6,7 @@ using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Queues;
-using Elarion.Abstractions.MultiTenancy;
-using Elarion.AmbientTenant;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -75,7 +74,7 @@ internal sealed class Mailer(ISqlSession session, IQueueStore queue, MailRecords
                 return new EnqueuedMail(row.Id, MailState.Waiting, EnqueuedMailOutcome.Added);
             }
 
-            if (row.OnceKey is not null && await records.FindHolderAsync(row.TenantId, row.OnceKey, ct).ConfigureAwait(false) is { } holder)
+            if (row.OnceKey is not null && await records.FindHolderAsync(row.OnceKey, ct).ConfigureAwait(false) is { } holder)
                 return new EnqueuedMail(holder.Id, holder.State, EnqueuedMailOutcome.AlreadyEnqueued);
             if (row.AgainOf is { } first && await records.FindAgainAsync(first, ct).ConfigureAwait(false) is { } again)
                 return new EnqueuedMail(again.Id, again.State, EnqueuedMailOutcome.AlreadyEnqueued);
@@ -91,7 +90,7 @@ internal sealed class Mailer(ISqlSession session, IQueueStore queue, MailRecords
                 JsonSerializer.Serialize(new MailContent(mail.Subject, mail.Text, mail.Html), MailStoredJson.Default.MailContent))
             : null;
         return new MailRow {
-            Id = id, TenantId = TenantLabel.Read(services), State = MailState.Waiting, Recipient = mail.To, Sender = account.From,
+            Id = id, State = MailState.Waiting, Recipient = mail.To, Sender = account.From,
             ReplyTo = mail.ReplyTo ?? account.ReplyTo, Subject = mail.Confidential ? null : mail.Subject, Text = mail.Confidential ? null : mail.Text,
             Html = mail.Confidential ? null : mail.Html, ProtectedContent = content, Confidential = mail.Confidential,
             Unsubscribe = mail.Unsubscribe?.AbsoluteUri, OnceKey = options?.OnceKey, TraceId = Activity.Current?.TraceId.ToHexString(),
@@ -114,10 +113,11 @@ internal sealed class Mailer(ISqlSession session, IQueueStore queue, MailRecords
         };
     }
 
-    // Under a store per tenant the application's own store has no mails.
+    // Where the host keeps several stores, the application's own has no mails.
     private void RequireStore() {
-        if (TenantLabel.Read(services) is null && services.GetService<IStoreLoop>() is not null)
+        if (StoreScope.In(services).Key is null && services.GetService<IStoreLoop>() is not null)
             throw new InvalidOperationException(
-                "A mail is in the store of a tenant, and this scope is in none or in the system scope. Enter the tenant first.");
+                "A mail is in one of the host's stores, and this scope is in none of them, or in the application's own. Open the scope in that store "
+                + "first (IStoreLoop.Store; with Elarion.Tenancy also ITenantContext.Scope or ITenantLoop).");
     }
 }

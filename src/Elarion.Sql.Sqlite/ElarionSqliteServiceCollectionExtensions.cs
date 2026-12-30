@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Elarion;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
 using Elarion.Sql;
@@ -47,10 +48,17 @@ public static class ElarionSqliteServiceCollectionExtensions {
         services.TryAddSingleton<IMigrationDatabaseFactory>(new SqliteMigrationDatabaseFactory(connectionString));
         // The database commands and the drift check (ADR-0150).
         services.TryAddSingleton<IMigrationDatabaseTools>(new SqliteMigrationDatabaseTools(connectionString));
+        services.TryAddSqliteBackup(new SqliteBackup(connectionString));
         // A busy or locked database ends a command's unit of work as concurrency.locked, not an unexpected error.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IConcurrencyFailureClassifier, SqliteConcurrencyFailureClassifier>());
 
         return services;
+    }
+
+    /// <summary>Registers the backup of the host's files, once: tenant stores name their directory before the catalog is registered.</summary>
+    internal static void TryAddSqliteBackup(this IServiceCollection services, SqliteBackup backup) {
+        services.TryAddSingleton<ISqliteBackup>(backup);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IElarionCommand>(new SqliteBackupCommands(backup)));
     }
 }

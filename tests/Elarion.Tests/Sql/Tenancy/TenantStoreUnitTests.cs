@@ -17,18 +17,18 @@ public sealed class TenantStoreUnitTests {
     public void EachFrameworkStoreSaysWhereItLives() {
         // The catalog: what belongs to a login or to the node, not to a tenant.
         // The jobs of the whole application, those across tenants (spec 0070, FR-009).
-        Elarion.Jobs.Migrations.Catalog.JobsCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        Elarion.Jobs.Migrations.Catalog.JobsCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Own);
         // The audit records of calls in no tenant, and their seals (spec 0164, FR-002).
-        Elarion.Auditing.PostgreSql.Migrations.Catalog.AuditCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.Auditing.PostgreSql.Sealing.Catalog.AuditSealCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.Devices.PostgreSql.Migrations.DeviceMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.WebPush.Sql.Migrations.Keys.VapidKeyMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
-        Elarion.Sql.Tenancy.Migrations.TenantCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        Elarion.Auditing.PostgreSql.Migrations.Catalog.AuditCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Own);
+        Elarion.Auditing.PostgreSql.Sealing.Catalog.AuditSealCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Own);
+        Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Own);
+        Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Own);
+        Elarion.WebPush.Sql.Migrations.Keys.VapidKeyMigrations.Stream.Store.Should().Be(MigrationStore.Own);
+        Elarion.Sql.Tenancy.Migrations.TenantCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Own);
 
         // The tenant's store: what a request of the tenant writes in its unit of work.
         MigrationStream[] tenant = [
+            Elarion.Devices.PostgreSql.Migrations.DeviceMigrations.Stream,
             Elarion.Jobs.Migrations.JobsMigrations.Stream,
             Elarion.Settings.Sql.Migrations.SettingsMigrations.Stream,
             Elarion.Idempotency.PostgreSql.Migrations.IdempotencyMigrations.Stream,
@@ -39,7 +39,7 @@ public sealed class TenantStoreUnitTests {
             Elarion.Blobs.PostgreSql.Migrations.Blobs.BlobMigrations.Stream,
             Elarion.Blobs.PostgreSql.Migrations.StagedUploads.StagedUploadMigrations.Stream
         ];
-        tenant.Should().OnlyContain(stream => stream.Store == MigrationStore.Tenant);
+        tenant.Should().OnlyContain(stream => stream.Store == MigrationStore.Every);
     }
 
     [Fact]

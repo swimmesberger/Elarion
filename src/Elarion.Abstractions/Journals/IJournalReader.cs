@@ -8,7 +8,7 @@ namespace Elarion.Abstractions.Journals;
 /// </summary>
 /// <remarks>
 /// Every node answers the same entries under the same numbers, so a reader goes on at another one. It gets the entries of
-/// its tenant, in no tenant those of none, and in the system scope all.
+/// the store its scope is in.
 /// </remarks>
 /// <example>
 /// <code>

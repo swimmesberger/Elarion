@@ -25,7 +25,7 @@ public static class DeviceUpdateErrorCodes {
     /// <summary>An option of the rollout cannot be used; a validation error.</summary>
     public const string RolloutInvalid = "device_update.rollout_invalid";
 
-    /// <summary>The caller works in a tenant, and releases are the whole application's; forbidden.</summary>
+    /// <summary>The caller works in one of several stores, and releases are the whole application's; forbidden.</summary>
     public const string ApplicationWide = "device_update.application_wide";
 }
 
@@ -47,7 +47,7 @@ internal static class DeviceUpdateErrors {
         "None of the host's public keys fits the signature of the manifest.", DeviceUpdateErrorCodes.SignatureInvalid);
 
     public static AppError ApplicationWide => AppError.Forbidden(
-        "Releases and rollouts are the whole application's. Repeat this in no tenant.", DeviceUpdateErrorCodes.ApplicationWide);
+        "Releases and rollouts are the whole application's. Repeat this in the application's own store.", DeviceUpdateErrorCodes.ApplicationWide);
 
     public static AppError ReleaseInvalid(string what) {
         return AppError.Validation(what, DeviceUpdateErrorCodes.ReleaseInvalid);

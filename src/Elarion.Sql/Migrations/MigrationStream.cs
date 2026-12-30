@@ -67,25 +67,24 @@ public sealed record MigrationStream {
     public IReadOnlyList<MigrationStreamScope> Scopes { get; init; } = [];
 
     /// <summary>
-    /// The set of steps the stream belongs to (ADR-0160): <see cref="MigrationStore.Tenant"/>, the default, runs on the
-    /// store the application's data lives in; <see cref="MigrationStore.Catalog"/> runs on the catalog, the store that
-    /// belongs to no tenant. On a host with one database both sets run there; on a store per tenant the catalog's set
-    /// runs on the catalog first, then the tenant's on every tenant store. The application's own stream is in the
-    /// tenant's set.
+    /// The set of steps the stream belongs to (ADR-0160): <see cref="MigrationStore.Every"/>, the default, runs on every
+    /// store the application's data lives in; <see cref="MigrationStore.Own"/> runs on the application's own store only. On a
+    /// host with one store both sets run there; on one with several the set of its own store runs first, then the other on
+    /// every other store. The stream of the application's own steps is in the set of every store.
     /// </summary>
-    public MigrationStore Store { get; init; } = MigrationStore.Tenant;
+    public MigrationStore Store { get; init; } = MigrationStore.Every;
 }
 
 /// <summary>
 /// The two sets of steps of a migration plan (ADR-0160): which store a <see cref="MigrationStream"/> runs on when the host
-/// keeps a store per tenant. On a host with one database both run on it.
+/// has several. On a host with one database both run on it.
 /// </summary>
 public enum MigrationStore {
-    /// <summary>The store the application's data lives in: the one database, or every tenant's store.</summary>
-    Tenant,
+    /// <summary>The store the application's data lives in: the one database, or every store but the application's own.</summary>
+    Every,
 
-    /// <summary>The catalog, the store that belongs to no tenant.</summary>
-    Catalog
+    /// <summary>The application's own store, which there is once.</summary>
+    Own
 }
 
 /// <summary>

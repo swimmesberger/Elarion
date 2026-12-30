@@ -115,33 +115,22 @@ public sealed class PostgreSqlTenantPoolerTests {
             .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"), "a host of all modules has no start-up role");
     }
 
-    // elarion.tenant is a setting of the session too: behind the pooler a statement would run without it.
-    [Fact]
-    public void APoolerBesideEnforcedTenantRows_StopsTheHost() {
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: true)
-            .Should().Contain(static gap => gap.Contains("PoolerConnectionString") && gap.Contains("EnforceTenantRows"));
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: false)
-            .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"));
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: true, tenant: "acme")
-            .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"),
-                "an instance for one tenant serves from the catalog's connections, which go to the server");
-    }
-
     private static NpgsqlConnectionStringBuilder Settings(string connectionString) {
         return new NpgsqlConnectionStringBuilder(connectionString);
     }
 
     private static ServiceProvider Compose(Action<PostgreSqlTenantStoreOptions> configure) {
         return new ServiceCollection().AddLogging()
-            .AddElarionPostgreSqlTenantStores(Catalog, configurePostgreSql: configure)
+            .AddElarionTenantStores(PostgreSqlTenantStores.On(Catalog, configure))
             .BuildServiceProvider();
     }
 
-    private static List<string> StartGaps(Action<IElarionBuilder> configure, bool pooler, string? tenant = null) {
+    private static List<string> StartGaps(Action<IElarionBuilder> configure, bool pooler) {
         var host = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         var elarion = new ElarionBuilder(host.Services, host.Configuration, host.Environment);
-        elarion.UsePostgreSqlTenantStores(Catalog, stores => stores.Tenant = tenant,
-            postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null);
+        elarion.UseTenantStores(
+            PostgreSqlTenantStores.On(Catalog,
+                postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null));
         configure(elarion);
         using var services = host.Services.BuildServiceProvider();
         return [.. elarion.StartChecks.Select(check => check(services)).OfType<string>()];
@@ -162,8 +151,8 @@ public sealed class PostgreSqlTenantPoolerIntegrationTests(PostgreSqlMigrationsF
         var catalog = await fixture.CreateDatabaseAsync(Ct);
         var server = new NpgsqlConnectionStringBuilder(catalog);
         await using var pooler = new Relay(server.Host!, server.Port);
-        await using var host = TenantHost.Create(services => services.AddElarionPostgreSqlTenantStores(catalog,
-            configurePostgreSql: postgres => postgres.PoolerConnectionString = $"Host=127.0.0.1;Port={pooler.Port}"));
+        await using var host = TenantHost.Create(services => services.AddElarionTenantStores(PostgreSqlTenantStores.On(catalog,
+            postgres => postgres.PoolerConnectionString = $"Host=127.0.0.1;Port={pooler.Port}")));
 
         await host.MigrateAsync(Ct);
         await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);

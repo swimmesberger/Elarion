@@ -529,7 +529,7 @@ See [Authorization](/docs/concepts/authorization) and
 
 ## Module roles (options, not config)
 
-`UseModuleRoles(roles => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
+`UseModuleRoles(roles => …)` after `UsePostgreSql(…)` or `UseTenantStores(…)` gives every module with a
 schema a PostgreSQL role of its own, which owns the module's objects and may read another module's schema only through
 its read surface (`[ReadSurface]`); `db migrate` creates and grants the roles and runs each module's migrations under
 its role. While the host serves it sends no role statement: a host of several modules runs as the login, which inherits

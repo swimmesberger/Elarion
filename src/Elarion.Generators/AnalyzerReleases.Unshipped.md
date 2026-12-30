@@ -177,7 +177,7 @@
  ELCEV001   | Elarion.Abstractions.ClientEvents  | Warning  | Client event is not in any module
  ELCEV002   | Elarion.Abstractions.ClientEvents  | Error    | Duplicate client-event topic name
  ELCEV003   | Elarion.Abstractions.ClientEvents  | Warning  | Client events are not registered without Elarion.ClientEvents
- ELCEV004   | Elarion.Abstractions.ClientEvents  | Error    | A per-tenant client event cannot allow any resource
+ ELCEV004   | Elarion.Abstractions.ClientEvents  | Error    | A per-store client event cannot allow any resource
  ELREQ001   | Elarion.Abstractions.Requests      | Error    | Self-typed request marker must name the implementing type
  ELREQ002   | Elarion.Abstractions.Requests      | Warning  | Handler response does not match the request's self-typed marker
  ELREQ003   | Elarion.Abstractions.Requests      | Warning  | Stream handler item does not match the request's self-typed marker
@@ -228,7 +228,7 @@
 ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
  ELJOB014   | Elarion.Generators                 | Error    | A job's saved state has a type the build cannot know
  ELJOB015   | Elarion.Generators                 | Error    | MaxPostponed cannot be used
- ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
+ ELTEN002   | Elarion.Generators                 | Error    | [OwnStore] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
  ELDEV001   | Elarion.Generators                 | Error    | [DeviceKind] cannot be used
  ELWF001    | Elarion.Generators                 | Error    | Invalid workflow

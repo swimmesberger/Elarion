@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
-using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -34,35 +33,18 @@ public static partial class SqlManyStatements {
         var set = Distinct<T, TKey>(rows);
         if (set.Length == 0) return 0;
 
-        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            if (CanUpsertInOneStatement<T>(connection)) {
-                var clause = SqlStatement.Verbatim(orderBy + " " + conflict);
-                // One statement is all or none by itself. A row another tenant holds is found by the count, after the
-                // statement: only then is there something to undo.
-                if (tenant is null)
-                    return await UpsertListAsync(connection, session.CurrentTransaction, set, clause, null, true,
-                        cancellationToken).ConfigureAwait(false);
-
-                var scope = await Scope.BeginAsync(connection, session, cancellationToken).ConfigureAwait(false);
-                await using (scope.ConfigureAwait(false)) {
-                    var stored = await UpsertListAsync(connection, scope.Transaction, set, clause, tenant, true,
-                        cancellationToken).ConfigureAwait(false);
-                    if (stored < set.Length) throw SqlKeyStatements.OtherTenantsKey<T>();
-
-                    await scope.CompleteAsync(cancellationToken).ConfigureAwait(false);
-                    return stored;
-                }
-            }
+            // One statement is all or none by itself.
+            if (CanUpsertInOneStatement<T>(connection))
+                return await UpsertListAsync(connection, session.CurrentTransaction, set,
+                    SqlStatement.Verbatim(orderBy + " " + conflict), true, cancellationToken).ConfigureAwait(false);
 
             var each = await Scope.BeginAsync(connection, session, cancellationToken).ConfigureAwait(false);
             await using (each.ConfigureAwait(false)) {
-                var written = await connection.InsertManyAsync(set, " " + conflict, each.Transaction, cancellationToken, tenant)
+                var written = await connection.InsertManyAsync(set, " " + conflict, each.Transaction, cancellationToken)
                     .ConfigureAwait(false);
-                if (tenant is not null && written < set.Length) throw SqlKeyStatements.OtherTenantsKey<T>();
-
                 await each.CompleteAsync(cancellationToken).ConfigureAwait(false);
                 return written;
             }
@@ -89,7 +71,6 @@ public static partial class SqlManyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
-        var tenant = SqlTenantRows.For<T>(session);
         var stream = rows.GetAsyncEnumerator(cancellationToken);
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
@@ -99,12 +80,11 @@ public static partial class SqlManyStatements {
             try {
                 var scope = await Scope.BeginAsync(connection, session, cancellationToken).ConfigureAwait(false);
                 await using (scope.ConfigureAwait(false)) {
-                    long read;
                     int stored;
                     if (T.CopyIn is { } copy && copy.CanCopy(connection)) {
-                        (read, stored) = await UpsertStagedAsync(connection, scope.Transaction, copy,
-                            () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken),
-                            SqlStatement.Verbatim(orderBy + " " + conflict), true, cancellationToken).ConfigureAwait(false);
+                        stored = (await UpsertStagedAsync(connection, scope.Transaction, copy,
+                            () => copy.CopyStreamAsync(connection, stream, true, cancellationToken),
+                            SqlStatement.Verbatim(orderBy + " " + conflict), true, cancellationToken).ConfigureAwait(false)).Stored;
                     }
                     else {
                         // The rows are written one by one, so a key twice would update in turn: the keys are compared here.
@@ -112,13 +92,10 @@ public static partial class SqlManyStatements {
                         var distinct = DistinctAsync(stream, keys, cancellationToken).GetAsyncEnumerator(cancellationToken);
                         await using (distinct.ConfigureAwait(false)) {
                             await distinct.MoveNextAsync().ConfigureAwait(false);
-                            stored = (int)await connection.InsertStreamAsync(distinct, " " + conflict, scope.Transaction, tenant,
+                            stored = (int)await connection.InsertStreamAsync(distinct, " " + conflict, scope.Transaction,
                                 cancellationToken).ConfigureAwait(false);
-                            read = keys.Count;
                         }
                     }
-
-                    if (tenant is not null && stored < read) throw SqlKeyStatements.OtherTenantsKey<T>();
 
                     await scope.CompleteAsync(cancellationToken).ConfigureAwait(false);
                     return stored;
@@ -140,13 +117,12 @@ public static partial class SqlManyStatements {
         var set = rows as T[] ?? [.. rows];
         if (set.Length == 0) return 0;
 
-        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (!CanUpsertInOneStatement<T>(connection)) throw NoSetBasedUpsert<T>(connection);
 
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            return await UpsertListAsync(connection, session.CurrentTransaction, set, conflict, tenant, false,
+            return await UpsertListAsync(connection, session.CurrentTransaction, set, conflict, false,
                 cancellationToken).ConfigureAwait(false);
         }
         finally {
@@ -161,7 +137,6 @@ public static partial class SqlManyStatements {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
         EnsureConflictClause<T>(conflict);
-        var tenant = SqlTenantRows.For<T>(session);
         var stream = rows.GetAsyncEnumerator(cancellationToken);
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
@@ -172,7 +147,7 @@ public static partial class SqlManyStatements {
             var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try {
                 return (await UpsertStagedAsync(connection, session.CurrentTransaction, copy,
-                    () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken), conflict, false,
+                    () => copy.CopyStreamAsync(connection, stream, true, cancellationToken), conflict, false,
                     cancellationToken).ConfigureAwait(false)).Stored;
             }
             finally {
@@ -183,13 +158,13 @@ public static partial class SqlManyStatements {
 
     // One statement over arrays, or the staged copy for a record unnest cannot carry.
     private static async ValueTask<int> UpsertListAsync<T>(
-        DbConnection connection, DbTransaction? transaction, T[] rows, SqlStatement conflict, SqlTenantStamp? tenant,
+        DbConnection connection, DbTransaction? transaction, T[] rows, SqlStatement conflict,
         bool byKey, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         if (T.InsertMany is not { ArrayCommandText: { } arrayText } arrays) {
             var copy = T.CopyIn!;
             return (await UpsertStagedAsync(connection, transaction, copy,
-                () => copy.CopyStagedAsync(connection, rows, tenant, cancellationToken), conflict, byKey, cancellationToken)
+                () => copy.CopyStagedAsync(connection, rows, cancellationToken), conflict, byKey, cancellationToken)
                 .ConfigureAwait(false)).Stored;
         }
 
@@ -200,7 +175,6 @@ public static partial class SqlManyStatements {
             var values = command.Parameters.Count;
             arrays.BindArrays(command, rows);
             EnsureOwnNames(command.Parameters, values);
-            tenant?.Apply(command);
             SqlCommandListeners.Notify(command);
             try {
                 return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -250,14 +224,6 @@ public static partial class SqlManyStatements {
             throw new ArgumentException(
                 "An upsert with a clause of its own needs the clause from ON CONFLICT on, such as "
                 + "'ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name'.", nameof(conflict));
-
-        // As ELSQL068 judges a statement over a tenant-scoped table: one that never names the column is not scoped.
-        if (T.Tenant is { } tenant && text.Contains("DO UPDATE", StringComparison.OrdinalIgnoreCase)
-                                   && !text.Contains(tenant.Column, StringComparison.OrdinalIgnoreCase))
-            throw new TenantScopeViolationException(
-                $"The conflict clause updates rows of the tenant-scoped record '{typeof(T).Name}' and never names its tenant "
-                + $"column '{tenant.Column}': name it in the conflict target, or end the clause with WHERE "
-                + $"<table>.{tenant.Column} = EXCLUDED.{tenant.Column} (ADR-0190).");
     }
 
     // A column named like a value of the clause (p0) would bind one of the two for both.

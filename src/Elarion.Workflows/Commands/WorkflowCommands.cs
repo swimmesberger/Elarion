@@ -43,10 +43,10 @@ internal sealed class WorkflowCommands : IElarionCommand {
                                          build does not know; exit 1 when it lists a run, a run of an unknown name is
                                          open, or a store cannot be read; --json writes the same as one JSON document
 
-        On a store per tenant, where runs live in the tenants' stores, workflows check takes one of
-          --tenant <id>    the store of one tenant
-          --all-tenants    the store of every active tenant
-        and without one covers every active tenant's store.
+        On a host with several stores, workflows check takes one of
+          --store <key>    one store (with Elarion.Tenancy, the id of its tenant)
+          --all-stores     every active store
+        and without one covers every active store.
         """;
 
     public static readonly WorkflowCommands Instance = new();
@@ -89,11 +89,11 @@ internal sealed class WorkflowCommands : IElarionCommand {
 
     private static async Task<int> CheckAsync(ElarionCommandContext context, CommandLine line, bool json,
         CancellationToken ct) {
-        var tenantId = line.Option("tenant");
-        var allTenants = line.Flag("all-tenants");
+        var key = line.Option("store");
+        var allStores = line.Flag("all-stores");
         line.ExpectNoOther();
-        if (tenantId is not null && allTenants)
-            throw new CommandException("workflows check takes one of --tenant and --all-tenants.", UsageError);
+        if (key is not null && allStores)
+            throw new CommandException("workflows check takes one of --store and --all-stores.", UsageError);
 
         // A copy, as the database commands build theirs: the application's own provider is not built, and no hosted
         // service of this one is resolved, so no worker starts.
@@ -101,28 +101,28 @@ internal sealed class WorkflowCommands : IElarionCommand {
         foreach (var descriptor in context.Services) copy.Add(descriptor);
         await using var provider = copy.BuildServiceProvider();
 
-        var tenants = provider.GetService<ITenantStoreMigrator>();
-        if ((tenantId is not null || allTenants) && tenants is null)
+        var others = provider.GetService<IStoreMigrator>();
+        if ((key is not null || allStores) && others is null)
             throw new CommandException(
-                $"workflows check {(tenantId is null ? "--all-tenants" : $"--tenant {tenantId}")} acts on a store per "
-                + "tenant; this host keeps one database.", UsageError);
+                $"workflows check {(key is null ? "--all-stores" : $"--store {key}")} picks one of several "
+                + "stores; this host keeps one database.", UsageError);
 
         var stores = new List<WorkflowCheckStore>();
-        if (tenants is null) {
+        if (others is null) {
             stores.Add(await ReadAsync(provider, WorkflowCheckStoreKind.Database, null,
                 provider.GetService<IMigrationRunner>(), ct).ConfigureAwait(false));
         }
         else {
-            IReadOnlyList<string> ids = tenantId is { } one ? [one] : await tenants.ListTenantsAsync(ct).ConfigureAwait(false);
+            IReadOnlyList<string> ids = key is { } one ? [one] : await others.ListStoresAsync(ct).ConfigureAwait(false);
             foreach (var id in ids) {
                 try {
-                    await using var store = await tenants.OpenAsync(id, ct).ConfigureAwait(false);
-                    stores.Add(await ReadAsync(store.Services, WorkflowCheckStoreKind.Tenant, id, store.Runner, ct)
+                    await using var store = await others.OpenAsync(id, ct).ConfigureAwait(false);
+                    stores.Add(await ReadAsync(store.Services, WorkflowCheckStoreKind.Keyed, id, store.Runner, ct)
                         .ConfigureAwait(false));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or DbException or IOException
                                                or MigrationException) {
-                    throw new CommandException($"workflows check failed on tenant '{id}': {ex.Message}", Failure);
+                    throw new CommandException($"workflows check failed on store '{id}': {ex.Message}", Failure);
                 }
             }
         }
@@ -142,7 +142,7 @@ internal sealed class WorkflowCommands : IElarionCommand {
                     .ConfigureAwait(false);
         }
         else {
-            await WorkflowCheckText.WriteAsync(context.Output, document, tenants is not null).ConfigureAwait(false);
+            await WorkflowCheckText.WriteAsync(context.Output, document, others is not null).ConfigureAwait(false);
         }
 
         return document.RunsListed > 0 || document.UnknownWorkflowsOpen || document.StoresWithProblems
@@ -153,15 +153,15 @@ internal sealed class WorkflowCommands : IElarionCommand {
     // One store in a scope of its own; a store whose workflow tables are missing or behind the build answers a
     // sentence that says so instead: the command changes nothing, so it does not migrate them.
     private static async Task<WorkflowCheckStore> ReadAsync(IServiceProvider services, WorkflowCheckStoreKind kind,
-        string? tenantId, IMigrationRunner? runner, CancellationToken ct) {
+        string? key, IMigrationRunner? runner, CancellationToken ct) {
         try {
             var scope = services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
-                return await WorkflowCheckReader.ReadAsync(scope.ServiceProvider, kind, tenantId, ct).ConfigureAwait(false);
+                return await WorkflowCheckReader.ReadAsync(scope.ServiceProvider, kind, key, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoreDatabase.IsMissingTableOrColumn(ex)) {
             return new WorkflowCheckStore {
-                Kind = kind, TenantId = tenantId, Problem = await MissingTablesAsync(runner, ex, ct).ConfigureAwait(false)
+                Kind = kind, Store = key, Problem = await MissingTablesAsync(runner, ex, ct).ConfigureAwait(false)
             };
         }
     }
@@ -187,13 +187,13 @@ internal sealed class WorkflowCommands : IElarionCommand {
     }
 
     internal static string? Heading(WorkflowCheckStore store) {
-        return store.Kind == WorkflowCheckStoreKind.Tenant ? $"Tenant '{store.TenantId}':" : null;
+        return store.Kind == WorkflowCheckStoreKind.Keyed ? $"Store '{store.Store}':" : null;
     }
 }
 
 /// <summary>
 /// The text of <c>workflows check</c>: a table of the runs that do not fit and one of the unknown names, in aligned
-/// columns without colours, so it reads in a pipeline's log; under a store per tenant each store under a heading.
+/// columns without colours, so it reads in a pipeline's log; with several stores each under a heading.
 /// </summary>
 internal static class WorkflowCheckText {
     private const string None = "-";
@@ -207,7 +207,7 @@ internal static class WorkflowCheckText {
             await WriteStoreAsync(output, store).ConfigureAwait(false);
         }
 
-        if (document.Stores.Count == 0) await output.WriteLineAsync("No tenant store to check.").ConfigureAwait(false);
+        if (document.Stores.Count == 0) await output.WriteLineAsync("No store to check.").ConfigureAwait(false);
     }
 
     private static async Task WriteStoreAsync(TextWriter output, WorkflowCheckStore store) {

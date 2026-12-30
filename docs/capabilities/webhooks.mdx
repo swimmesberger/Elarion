@@ -208,25 +208,13 @@ paid.Data.GetProperty("number").GetString().Should().Be("2026-0117");
 
 ## One instance for several tenants
 
-Most applications have no tenants in them, and nothing here asks for one. Where one instance serves several, an endpoint belongs to the tenant of
-the caller who created it, and gets only the events that are published in that tenant. What is published in no tenant goes to the endpoints of no
-tenant. A caller in a tenant sees and changes that tenant's endpoints only, and the limit of 20 counts for each. With a
-[store per tenant](/docs/capabilities/tenant-stores) the endpoints and their events are in the store of their tenant.
+Most applications have no tenants in them, and nothing here asks for one. Where one instance [serves several](/docs/capabilities/multi-tenancy),
+the endpoints and their events are in the [store of their tenant](/docs/capabilities/tenant-stores). An endpoint gets only the events published in
+its tenant, and the limit of 20 counts for each tenant.
 
-An operation in no tenant is refused with `webhooks.tenant_required`, until the host grants the caller `webhooks.allTenants` beside the permission
-of the operation. Then they reach the endpoints of every tenant, and create one that is no tenant's:
-
-```csharp
-builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
-    .Grant("tenant-admin", ElarionPermissionSets.Webhooks.Operate)  // in their tenant
-    .Grant("operator",                                              // for the whole application, in no tenant
-        ElarionPermissionSets.Webhooks.Operate, ElarionPermissionSets.Webhooks.AllTenants)));
-```
-
-Do not grant it to people of a tenant, and give them no role with every permission (`GrantAll`), which holds it too: a person whose sign-in names
-no tenant, or two, is in no tenant as well. In a tenant the permission changes nothing. With a store per tenant there is nothing outside a
-tenant, and a call in none is refused with it too. `webhooks.eventTypes.list` answers everywhere. A host without tenants does not ask for the
-permission.
+A caller sees and changes the endpoints of the tenant they work in: their own, or the one the request names when they work for the
+[whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application). A call in none is refused with `webhooks.store_required`.
+`webhooks.eventTypes.list` answers everywhere.
 
 ## Settings
 
