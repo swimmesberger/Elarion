@@ -24,6 +24,7 @@
     "operating-workflows",
     "reading-the-audit-trail",
     "operating-settings",
+    "operating-service-accounts",
     "durable-objects",
     "events",
     "coordination",

@@ -25,6 +25,11 @@ public sealed record ServiceAccount {
     /// </summary>
     public bool AllowsAppPasswords { get; init; } = true;
 
+    /// <summary>
+    /// Counts the changes, from 1. Name it in an update to have that refused when somebody changed the account since.
+    /// </summary>
+    public long Version { get; init; } = 1;
+
     /// <summary>When it was created.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
@@ -117,6 +122,9 @@ public static class ServiceAccountErrorCodes {
 
     /// <summary>Another service account has that name, ignoring case; a conflict.</summary>
     public const string NameTaken = "service_account.name_taken";
+
+    /// <summary>The account was changed since the version an update names; a conflict. Read it again.</summary>
+    public const string Changed = "service_account.changed";
 
     /// <summary>
     /// The service account refuses app passwords (<see cref="ServiceAccountDetails.AllowsAppPasswords"/>), so none was created

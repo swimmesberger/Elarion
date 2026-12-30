@@ -254,10 +254,9 @@ administrator's rights. Agents do not message people's assistants.
 
 ### 12. Tenants, nodes, databases
 
-> **To be decided again.** The point on tenants was decided the day [ADR-0327](0327-tenancy-is-a-package-over-stores.md) was
-> accepted, and before it was merged. No table of the framework names a tenant since, and service accounts are in the
-> application's own store. So the tenant of an account is not built, and how an agent belongs to a tenant's store gets a
-> decision of its own before agents work in an application with tenants.
+> **Amended by [ADR-0329](0329-an-agent-belongs-to-the-store-that-has-its-purpose.md).** The point on tenants was decided the day
+> [ADR-0327](0327-tenancy-is-a-package-over-stores.md) made a tenant a store. A service account names no tenant. It is an agent of the
+> store that has its purpose.
 
 - **Without tenants** nothing is said about them.
 - **With tenants** a service account can belong to one, and only such an account can be an agent, in that tenant alone.

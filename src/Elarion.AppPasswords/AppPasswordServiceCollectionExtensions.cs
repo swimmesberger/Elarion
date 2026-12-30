@@ -1,6 +1,8 @@
+using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.AppPasswords;
+using Elarion.AppPasswords.Operations;
 using Elarion.ConfigurationSections;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -60,6 +62,13 @@ public static class AppPasswordServiceCollectionExtensions {
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IOpenSignIns>()));
         services.AddElarionServiceAccountPrincipals();
+        // For the operations of the opt-in module alone, which a host with authorization names; hence the factory.
+        services.TryAddScoped(static provider => new ServiceAccountRights(
+            provider.GetRequiredService<IPermissionCatalog>(), provider.GetRequiredService<IPermissionGrants>(),
+            provider.GetRequiredService<IPermissionChecker>(), provider.GetRequiredService<ICurrentUser>()));
+        services.TryAddScoped(static provider => new ServiceAccountOperator(
+            provider.GetRequiredService<IServiceAccounts>(), provider.GetRequiredService<IAppPasswords>(),
+            provider.GetRequiredService<ServiceAccountRights>(), provider.GetRequiredService<IAuditScope>()));
         // What a revoked, expired or replaced app password opened ends, and so does what a disabled service account has open
         // (spec 0141).
         services.AddElarionSignInCheck<AppPasswordSignInCheck>();

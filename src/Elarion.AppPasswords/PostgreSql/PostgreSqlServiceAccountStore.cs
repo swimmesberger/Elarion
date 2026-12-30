@@ -37,11 +37,12 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
     }
 
     /// <inheritdoc />
-    public async ValueTask<ServiceAccountUpdateOutcome> UpdateAsync(Guid id, ServiceAccountDetails details,
+    public async ValueTask<ServiceAccountUpdateOutcome> UpdateAsync(Guid id, ServiceAccountDetails details, long? version,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(details);
         var roles = SqlArray.Of(details.Roles.ToArray());
         var permissions = SqlArray.Of(details.Permissions.ToArray());
+        var current = version is { } expected ? new SqlStatement($"id = {id} AND version = {expected}") : new SqlStatement($"id = {id}");
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         try {
@@ -49,12 +50,18 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
                     $"""
                      UPDATE {ServiceAccountRow.Table}
                      SET name = {details.Name}, description = {details.Description}, roles = {roles}, permissions = {permissions},
-                         allows_app_passwords = {details.AllowsAppPasswords}
-                     WHERE id = {id}
+                         allows_app_passwords = {details.AllowsAppPasswords}, version = version + 1
+                     WHERE {current}
                      """,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return updated > 0 ? ServiceAccountUpdateOutcome.Updated : ServiceAccountUpdateOutcome.NotFound;
+            if (updated > 0) return ServiceAccountUpdateOutcome.Updated;
+
+            return version is not null
+                   && await session.QueryValueOrDefaultAsync<bool>(
+                       $"SELECT true FROM {ServiceAccountRow.Table} WHERE id = {id}", cancellationToken).ConfigureAwait(false)
+                ? ServiceAccountUpdateOutcome.Changed
+                : ServiceAccountUpdateOutcome.NotFound;
         }
         catch (DbException exception) when (exception.SqlState == UniqueViolation) {
             return ServiceAccountUpdateOutcome.NameTaken;
@@ -66,14 +73,23 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
         CancellationToken cancellationToken = default) {
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
-        // Disabling again keeps the first time: it says since when the account is stopped.
+        // Disabling again keeps the first time: it says since when the account is stopped. Only a change counts as a version.
         var changed = disabledAt is { } at
             ? await session.ExecuteAsync(
-                    $"UPDATE {ServiceAccountRow.Table} SET disabled_at = coalesce(disabled_at, {at}) WHERE id = {id}",
+                    $"""
+                     UPDATE {ServiceAccountRow.Table}
+                     SET disabled_at = coalesce(disabled_at, {at}), version = version + CASE WHEN disabled_at IS NULL THEN 1 ELSE 0 END
+                     WHERE id = {id}
+                     """,
                     cancellationToken)
                 .ConfigureAwait(false)
             : await session.ExecuteAsync(
-                    $"UPDATE {ServiceAccountRow.Table} SET disabled_at = NULL WHERE id = {id}", cancellationToken)
+                    $"""
+                     UPDATE {ServiceAccountRow.Table}
+                     SET disabled_at = NULL, version = version + CASE WHEN disabled_at IS NULL THEN 0 ELSE 1 END
+                     WHERE id = {id}
+                     """,
+                    cancellationToken)
                 .ConfigureAwait(false);
         return changed > 0;
     }

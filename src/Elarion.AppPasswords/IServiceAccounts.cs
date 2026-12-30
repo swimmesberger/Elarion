@@ -44,6 +44,18 @@ public interface IServiceAccounts {
     ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, ServiceAccountDetails details,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The same for details that are based on a <see cref="ServiceAccount.Version"/>, so that a right somebody took away since does
+    /// not come back. Fails also with <see cref="ServiceAccountErrorCodes.Changed"/> (a conflict) when the account has another version.
+    /// </summary>
+    /// <param name="id">The service account.</param>
+    /// <param name="version">The version the caller read.</param>
+    /// <param name="details">The values that replace the stored ones, all of them.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <exception cref="ArgumentException">A value of <paramref name="details"/> is empty where it may not be, or too long.</exception>
+    ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, long version, ServiceAccountDetails details,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The service account with <paramref name="id"/>, or null.</summary>
     ValueTask<ServiceAccount?> FindAsync(Guid id, CancellationToken cancellationToken = default);
 
@@ -79,13 +91,18 @@ public interface IServiceAccountStore {
 
     /// <summary>
     /// Replaces the name, the description, the roles, the permissions and whether app passwords are allowed of the service
-    /// account <paramref name="id"/>, and nothing else, so an account that is disabled meanwhile stays disabled.
+    /// account <paramref name="id"/>, and nothing else, so an account that is disabled meanwhile stays disabled. Adds one to <see cref="ServiceAccount.Version"/>.
     /// </summary>
-    ValueTask<ServiceAccountUpdateOutcome> UpdateAsync(Guid id, ServiceAccountDetails details,
+    /// <param name="id">The service account.</param>
+    /// <param name="details">The new values.</param>
+    /// <param name="version">The version the account must have, checked in the same step as the write; null for any.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    ValueTask<ServiceAccountUpdateOutcome> UpdateAsync(Guid id, ServiceAccountDetails details, long? version,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Sets when the account was disabled, or enables it with null. An account that is disabled already keeps its time.
+    /// Sets when the account was disabled, or enables it with null. An account that is disabled already keeps its time. Adds one to
+    /// <see cref="ServiceAccount.Version"/> when it changed something.
     /// </summary>
     /// <returns><see langword="false"/> when no account has the id.</returns>
     ValueTask<bool> SetDisabledAsync(Guid id, DateTimeOffset? disabledAt, CancellationToken cancellationToken = default);
@@ -111,4 +128,7 @@ public enum ServiceAccountUpdateOutcome {
 
     /// <summary>Another service account has the name, ignoring case.</summary>
     NameTaken = 2,
+
+    /// <summary>The account has another version than the one the call names. Nothing changed.</summary>
+    Changed = 3,
 }

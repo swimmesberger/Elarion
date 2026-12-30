@@ -14,7 +14,7 @@ reviewed again. What is still open is under [To check first](#to-check-first).
 
 ## Decided, and open to change
 
-1. **An agent has no id of its own.** It is addressed by the id of its service account, which belongs to at most one tenant.
+1. **An agent has no id of its own.** It is addressed by the id of its service account, in the store that has its purpose.
    A row is made when somebody first saves a purpose.
 2. **Permissions of an account become permission claims** (`IPermissionGrants.PermissionClaimType`), which
    `PermissionGrantsExtensions.Holds` reads already. The authorizer does not change. A claim names one permission, so the
@@ -24,7 +24,7 @@ reviewed again. What is still open is under [To check first](#to-check-first).
    is checked when an app password is created and when one is verified, which reads the account anyway. *Instead:* the
    agent's page looks whether the account owns one, which says nothing about tomorrow.
 4. **One place makes the principal of a service account.** Today the scheme does. An agent signs in with no scheme and has to
-   get the same claims (FR-004), so it moves into `Elarion.AppPasswords`: id, name, roles, permissions, tenant, kind, and
+   get the same claims (FR-004), so it moves into `Elarion.AppPasswords`: id, name, roles, permissions, kind, and
    what a hook of the application adds, which gets the account and no request. The scheme's event
    `OnCreateServiceAccountPrincipal` stays as a second step, because it reads the request and the app password, and an agent
    has neither. *Instead:* one hook for both, which every host that reads the request there could not move.
@@ -61,9 +61,9 @@ reviewed again. What is still open is under [To check first](#to-check-first).
     tasks a day, so the form shows that number.
 12. **What a person starts is always a new task.** Running an agent once and repeating a task do not go through the unique
     key of waiting tasks, so neither is lost in a task that waits. *Instead:* merging them, which loses who ran it and why.
-13. **The tenant of an operation is entered, not found.** The scope of each call enters the account's tenant with
-    `ITenantContext.Scope`, which is in force before any resolver is asked. *Instead:* the claim alone, which a host with a
-    resolver of its own does not read.
+13. **The store of an operation is the one its task is in.** A task's message is handled in a scope of the store that has the task, and the
+    scope of each call is one of that store as well (`StoreScope.ScopesOf`), whatever a resolver of the application would find for the
+    account. *Instead:* a claim that names the store, which a host with a resolver of its own does not read.
 14. **No preview is put before a command.** The runtime makes one for a person to look at. One that the model asks for itself
     runs as a preview: taking `preview` out of its arguments would turn a dry run into a write. `previewFingerprint` stays as
     well, because it can only make the operation refuse.
@@ -111,7 +111,7 @@ reviewed again. What is still open is under [To check first](#to-check-first).
   arguments, the step is written, the account's principal is made anew, the command runs, and a declared decision becomes
   `agents.needs_person`. The step is a preview only when the operation is previewable, the arguments have its preview member
   once, under the name the serializer reads it by, and it is true. Everything else counts as a command. The scope of the call
-  enters the task's tenant before the operation runs.
+  is one of the store the task is in.
 - `AgentScheduleHandler`, the handler of the messages of the schedules, in the same queue.
 - `AgentTaskRunner`, the handler of the messages in the queue `agents`, which has places of its own (two per node unless the
   queue is configured), so tasks do not take those of other messages.
@@ -130,11 +130,11 @@ table (FR-010):
 
 | Table | Holds | Keys |
 | --- | --- | --- |
-| `elarion_independent_agents` | tenant, service account, on, responsible, since when, instructions, muted occasions, schedule, time zone, the next time it comes, how often it was turned off, version | service account |
-| `elarion_agent_tasks` | id, tenant, service account, what woke it (occasions, schedule, person), key (none for a schedule), who ran it, texts with the occasion of each, how often the agent had been turned off, how many were left out, trace id, the task it follows from, the accounts in its chain, state, why it waits, attempt, stop asked for, given, started and ended, session, report, error, model, tokens, the instructions it ran with | One waiting task per service account, what woke it and key, those a person started left out: partial unique, `NULLS NOT DISTINCT`. Trace id: unique |
+| `elarion_independent_agents` | service account, on, responsible, since when, instructions, muted occasions, schedule, time zone, the next time it comes, how often it was turned off, version | service account |
+| `elarion_agent_tasks` | id, service account, what woke it (occasions, schedule, person), key (none for a schedule), who ran it, texts with the occasion of each, how often the agent had been turned off, how many were left out, trace id, the task it follows from, the accounts in its chain, state, why it waits, attempt, stop asked for, given, started and ended, session, report, error, model, tokens, the instructions it ran with | One waiting task per service account, what woke it and key, those a person started left out: partial unique, `NULLS NOT DISTINCT`. Trace id: unique |
 | `elarion_agent_task_steps` | task, attempt, number, operation, whether it is a query, a preview or a command, started, ended, error code, whether it was refused | task, attempt, number |
 
-No row in the first table means that the account has no purpose. With a store per tenant all three are in the tenant's store,
+No row in the first table means that the account has no purpose. With a store per tenant all three are in the tenant's store (ADR-0329),
 so a task commits with the event that led to it. The service accounts and the sessions stay in the catalog, where they are
 today.
 
@@ -144,7 +144,7 @@ Each is one transaction. The order of the locks is always: agent, then task.
 
 | When | What | Holds |
 | --- | --- | --- |
-| **Announce** | The configuration keeps agents off: nothing. Read the agents of the tenant that are on and for which the occasion is not muted, their accounts, and the task whose trace this call is in. For each agent whose account holds the permission and that is not in that task's chain, in the order of their ids: `INSERT … ON CONFLICT … WHERE state = 'waiting' DO UPDATE` adds the text. A task that several announcements fed keeps in its chain only the agents that every one of them had. Send its message, with `Keep`, also when a text was added | FR-011 to FR-018, FR-024, FR-025 |
+| **Announce** | The configuration keeps agents off: nothing. Read the agents of the store that are on and for which the occasion is not muted, their accounts, and the task whose trace this call is in. For each agent whose account holds the permission and that is not in that task's chain, in the order of their ids: `INSERT … ON CONFLICT … WHERE state = 'waiting' DO UPDATE` adds the text. A task that several announcements fed keeps in its chain only the agents that every one of them had. Send its message, with `Keep`, also when a text was added | FR-011 to FR-018, FR-024, FR-025 |
 | **The schedule comes** | `FOR UPDATE` on the agent's row. Off or without a schedule: nothing, and no next message. The next time is still ahead: send the message for it. Otherwise make the task without a key, `ON CONFLICT DO NOTHING` when one waits, unless the account cannot act or the configuration keeps agents off. Write the next time counted from now, and send its message | FR-020 to FR-022 |
 | **Start an attempt** | `FOR UPDATE` on the agent's row. The configuration keeps agents off, the agent is off or was turned off since the task was given, its account cannot act, or occasions led to the task and the agent does not hear any of them any more: end as `Cancelled`. Leave out the texts of occasions it does not hear any more. Past its time: end as `Expired`. Lock the open task of the same key, or without one as this one, that has started, if there is one, and read it again: still open means wait. A limit is reached: wait. Then lock the task with `NOWAIT` (one that is locked is being announced to: give up this transaction and send the message again for a second later), raise its attempt, and only then read the steps of the one before: a command begun means `Interrupted` | FR-011, FR-016, FR-019, FR-032 to FR-036, FR-038, FR-044 |
 | **Before each operation** | Insert the step from a `SELECT … FOR SHARE` on the task: running, this attempt, no stop asked for. No row inserted: the operation does not run. Then read the account and make its principal. The account cannot act, accepts app passwords, or the configuration keeps agents off: the operation does not run and the task ends | FR-003, FR-004, FR-006, FR-011, FR-034, FR-043, FR-044 |
@@ -202,9 +202,9 @@ Slice 1 is useful without agents and can be released alone. [Plan 0168](0168-ope
 the accounts, starts after it and is finished before slice 7: without it nobody but a developer can set an agent up. Nothing
 is released between slices 2 and 3: without slice 3 an agent can wake itself.
 
-Slice 5 needs a decision first. This plan was written before [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md):
-a tenant is a store now, no table names one, and service accounts are in the application's own store. What this plan says of a
-tenant column, of `ITenantContext` and of rows per tenant no longer holds, and FR-060 to FR-063 are written anew with that decision.
+[ADR-0329](../docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md) says what an agent is in a host with several
+stores. Slices 2 to 4 are built on the scope's store from the start, so slice 5 adds the rule on the first purpose, the refusals and
+the tests with two stores and two nodes.
 
 ## Tests
 
@@ -254,9 +254,8 @@ tenant column, of `ITenantContext` and of rows per tenant no longer holds, and F
   preview, alone and with the member written twice.
 - **What people see** (FR-046, FR-048 to FR-055, FR-058): the list as a tool holds no text and no report; a task without the
   permission for its report; the audit record of a changed text; what the clean-up leaves.
-- **Tenants** (FR-059 to FR-064): without tenants, with rows per tenant and with a store per tenant, an account of another
-  tenant and one of none, a person in no tenant with and without the permission for all, and a host whose tenant comes from a
-  resolver of its own.
+- **Stores** (FR-059 to FR-063): one store, and two with an account that is an agent in both. A person of a store and the first purpose,
+  each operation in no store and in the application's own, and a host that finds the store of a request by its host name.
 - **What one node pays** (FR-010, SC-007): the statements of a host without independent agents, counted before and after, and
   those of an announcement while no agent is on: one.
 

@@ -169,16 +169,19 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
         }
     }
 
-    ValueTask<ServiceAccountUpdateOutcome> IServiceAccountStore.UpdateAsync(Guid id, ServiceAccountDetails details,
+    ValueTask<ServiceAccountUpdateOutcome> IServiceAccountStore.UpdateAsync(Guid id, ServiceAccountDetails details, long? version,
         CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(details);
         lock (_gate) {
             if (!_accounts.TryGetValue(id, out var account))
                 return ValueTask.FromResult(ServiceAccountUpdateOutcome.NotFound);
+            if (version is { } expected && expected != account.Version)
+                return ValueTask.FromResult(ServiceAccountUpdateOutcome.Changed);
             if (IsNameTaken(details.Name, id)) return ValueTask.FromResult(ServiceAccountUpdateOutcome.NameTaken);
             _accounts[id] = account with {
                 Name = details.Name, Description = details.Description, Roles = details.Roles,
                 Permissions = details.Permissions, AllowsAppPasswords = details.AllowsAppPasswords,
+                Version = account.Version + 1,
             };
             return ValueTask.FromResult(ServiceAccountUpdateOutcome.Updated);
         }
@@ -188,7 +191,8 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
         CancellationToken cancellationToken) {
         lock (_gate) {
             if (!_accounts.TryGetValue(id, out var account)) return ValueTask.FromResult(false);
-            _accounts[id] = account with { DisabledAt = disabledAt is null ? null : account.DisabledAt ?? disabledAt };
+            if (disabledAt is null != account.DisabledAt is null)
+                _accounts[id] = account with { DisabledAt = disabledAt, Version = account.Version + 1 };
             return ValueTask.FromResult(true);
         }
     }

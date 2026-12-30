@@ -225,6 +225,21 @@ equal "the session's tokens" 1 "$(cat "$work/body")"
 call 401 GET /whoami -H "Authorization: Bearer $session"
 call 200 GET /whoami -H "Authorization: Bearer $rotated"
 
+# An administrator makes a service account with a right of its own, sees where it comes from, and loses to a change in between.
+call 200 POST /rpc/serviceAccounts.permissions.list "${person[@]}" "${as_json[@]}" --data '{}'
+equal "a permission that a member may give" 'true' \
+  "$(jq -c '[.modules[].permissions[] | select(.permission == "serviceAccounts.list")][0].canGive' "$work/body")"
+call 200 POST /rpc/serviceAccounts.create "${person[@]}" "${as_json[@]}" \
+  --data '{"name":"Agent","permissions":["serviceAccounts.list"],"allowsAppPasswords":false}'
+agent_id=$(jq -r .account.id "$work/body")
+equal "the right of the account" '["serviceAccounts.list",true,true]' "$(jq -c '.rights[0] | [.permission, .isGiven, .isDeclared]' "$work/body")"
+change=$(jq -cn --arg id "$agent_id" '{id: $id, version: 1, name: "Agent", permissions: [], roles: [], allowsAppPasswords: false}')
+call 200 POST /rpc/serviceAccounts.update "${person[@]}" "${as_json[@]}" --data "$change"
+call 409 POST /rpc/serviceAccounts.update "${person[@]}" "${as_json[@]}" --data "$change"
+call 400 POST /rpc/serviceAccounts.create "${person[@]}" "${as_json[@]}" \
+  --data '{"name":"Other","permissions":["nobody.knows"],"allowsAppPasswords":false}'
+equal "the code of an unknown permission" service_account.unknown_permission "$(json .code)"
+
 # A service account signs in as itself until it is disabled.
 call 200 POST /service-accounts "${person[@]}" "${as_json[@]}" --data '{"name":"Build","roles":["robot"]}'
 robot=$(json .secret)
