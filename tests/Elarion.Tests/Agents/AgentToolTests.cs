@@ -1,9 +1,13 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Serialization;
 using Elarion.Agents;
 using Elarion.JsonRpc.Mcp;
+using Elarion.Tests.Caching;
+using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -34,6 +38,51 @@ public sealed class AgentToolTests {
         decision.Value.PerItem.Should().BeFalse();
         tools.Single(static t => t.Name == "notes_create").InputSchema.GetProperty("properties")
             .TryGetProperty("title", out _).Should().BeTrue();
+    }
+
+    // Spec 0058, FR-009: the model is not offered the member that answers a decision. An MCP client's caller may answer, so
+    // the schema MCP builds from the same request keeps it.
+    [Fact]
+    public async Task An_agents_schema_leaves_out_the_users_decisions_and_an_mcp_tools_keeps_them() {
+        await using var host = AgentTestHost.Create();
+        var tools = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant);
+        var json = host.Services.GetRequiredService<IElarionJsonSerialization>().Options;
+
+        Members(tools.Single(static t => t.Name == "notes_archive").InputSchema).Should().Equal("id");
+        Members(RpcMcpInputSchema.Build(json.GetTypeInfo(typeof(ArchiveNote)), [])).Should().Equal("id", "decisions");
+        Members(tools.Single(static t => t.Name == "notes_import").InputSchema)
+            .Should().Equal("count", "preview", "previewFingerprint");
+    }
+
+    // Over the JSON metadata the build writes for a module, as an application has it: no reflection.
+    [Theory]
+    [InlineData(false, "preview", "previewFingerprint")]
+    [InlineData(true, "preview", "preview_fingerprint")]
+    public void Generated_metadata_names_the_preview_members_as_the_applications_options_do(
+        bool snakeCase, string preview, string fingerprint) {
+        var services = new ServiceCollection();
+        CacheTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        WorkflowsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        if (snakeCase)
+            services.ConfigureElarionJson(static json => json.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredService<IElarionJsonSerialization>();
+        var notes = new OperationClientMetadata { Module = "Notes" };
+        // One request with constructor parameters and one with init properties.
+        var catalog = new AgentToolCatalog(new OperationDispatcher()
+            .Map<RenamePreviewedCacheNote.Command, RenamePreviewedCacheNote.Outcome>("cacheNotes.renamePreviewed", client: notes)
+            .Map<RetryRun, RepairedRun>("workflows.runs.retry", client: notes)
+            .Freeze(), json);
+
+        var tools = catalog.For(Assistant);
+
+        tools.Should().HaveCount(2).And.OnlyContain(static t => t.IsPreviewable);
+        tools.Select(static t => t.PreviewMembers).Should()
+            .AllBeEquivalentTo(new AgentPreviewMembers(preview, fingerprint, fingerprint));
+    }
+
+    private static IEnumerable<string> Members(JsonElement schema) {
+        return schema.GetProperty("properties").EnumerateObject().Select(static p => p.Name);
     }
 
     [Fact]

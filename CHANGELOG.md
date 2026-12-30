@@ -3828,6 +3828,20 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A model cannot answer a decision that is the user's** (`Elarion.Agents`, spec 0058, FR-009). A model that put `decisions` into its
+  tool call answered the operation's `[RequiresDecision]` itself: no `elarion:decision` interrupt was raised, and under an
+  `IAgentApprovalPolicy` that runs the call without asking nobody saw it. Such an answer is now dropped before the policy, the approval and the
+  operation see the call, and an agent's tool schema no longer offers the member. MCP tools are unchanged: there the caller
+  may answer. See [Approvals](https://elarion.wimmesberger.dev/docs/capabilities/agents#approvals).
+- **An agent's approved call writes what the user approved** (`Elarion.Agents`, spec 0058, FR-007). When the model set `preview` on a previewable
+  command itself, the user was asked, and the approved call was a second preview: it wrote nothing and reported success. The model
+  now reads the preview, and nobody is asked until it calls the command to write.
+- **An agent previews and commits under the application's JSON names** (`Elarion.Agents`, spec 0058, FR-007). The agent asked for a preview as
+  `preview` and looked for `previewFingerprint`, whatever the JSON options say. With `PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower` an
+  approved call was committed without the fingerprint, so a command whose outcome had changed since the preview was written all the same. Where the
+  request reads `Preview` under another name (`[JsonPropertyName]`, or options that are case-sensitive and not camel case), the preview
+  itself wrote before the user was asked. The names now come from the serializer, also for the user's answer to a decision. A command
+  whose preview members are not in its JSON (`[JsonIgnore]`) is no longer previewable for an agent: it asks first, like any command.
 - **A type that a migration creates can be used without a restart** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
   spec 0166, ADR-0319). A host that had connected before its migration ran `CREATE EXTENSION citext`, `CREATE EXTENSION
   vector` or `CREATE TYPE … AS ENUM` could not write a parameter of that type until it started again. The data source now reads the

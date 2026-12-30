@@ -1,10 +1,15 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AGUI.Abstractions;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Previews;
+using Elarion.Abstractions.Results;
 using Elarion.Agents;
 using Elarion.Tests.Agents.Fakes;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -175,6 +180,253 @@ public sealed class AgentSessionTests {
             .Which.Should().Be(new DecisionAnswer { Code = "notes.archive_shared", Option = "archive" });
         decided.Results.Should().ContainSingle().Which.Content.ToString().Should().NotContain("error");
         decided.Text.Should().NotContain("keep", "the model never sees the options");
+    }
+
+    // Spec 0058, FR-009: a decision is the user's. A model that sends an answer itself does not answer it, whatever the
+    // casing or the number of times it writes the member.
+    [Theory]
+    [InlineData("""{"id":1,"decisions":[{"code":"notes.archive_shared","option":"archive"}]}""")]
+    [InlineData("""{"id":1,"Decisions":[{"code":"notes.archive_shared","option":"archive"}]}""")]
+    [InlineData("""{"decisions":[],"id":1,"DECISIONS":[{"code":"notes.archive_shared","option":"archive"}]}""")]
+    [InlineData("""{"id":1,"decisions":[],"decisions":[{"code":"notes.archive_shared","option":"archive"}]}""")]
+    public async Task A_decision_the_model_answers_itself_still_goes_to_the_user(string arguments) {
+        await using var host = AgentTestHost.Create();
+        var session = await OpenAsync(host, Ed);
+
+        var approval = (await host.RunAsync(Ed, session, "call notes_archive " + arguments)).Interrupts.Single();
+        var asked = await host.ResumeAsync(Ed, session, Approve(approval));
+
+        var interrupt = asked.Interrupts.Should().ContainSingle().Subject;
+        interrupt.Reason.Should().Be("elarion:decision");
+        host.Notes.Archives.Should().ContainSingle().Which.Decisions.Should().BeNull();
+
+        await host.ResumeAsync(Ed, session, AgentTestHost.Answer(interrupt, """{"option":"keep"}"""));
+
+        host.Notes.Archives.Last().Decisions.Should().ContainSingle("only the user's answer reaches the operation")
+            .Which.Should().Be(new DecisionAnswer { Code = "notes.archive_shared", Option = "keep" });
+        approval.Metadata!.Value.GetProperty("elarion:arguments").GetRawText().Should().Be("""{"id":1}""",
+            "the user approves what runs");
+    }
+
+    [Fact]
+    public async Task A_decision_the_model_answers_itself_goes_to_the_user_under_a_policy_that_does_not_ask() {
+        await using var host = AgentTestHost.Create(services: RunWithoutAsking);
+        var session = await OpenAsync(host, Ed);
+
+        var asked = await host.RunAsync(Ed, session,
+            """call notes_archive {"id":1,"decisions":[{"code":"notes.archive_shared","option":"archive"}]}""");
+
+        asked.Interrupts.Should().ContainSingle().Which.Reason.Should().Be("elarion:decision");
+        host.Notes.Archives.Should().ContainSingle().Which.Decisions.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_decisions_member_with_a_wire_name_of_its_own_is_the_users_too() {
+        var merges = new List<MergeNotes>();
+        await using var host = AgentTestHost.Create(services: services => {
+            RunWithoutAsking(services);
+            services.AddSingleton(new OperationDispatcher()
+                .Map<MergeNotes, Unit>("notes.merge", client: new OperationClientMetadata { Module = "Notes" }, errors: [
+                    new ErrorContract {
+                        Code = MergeNotesHandler.Code, Kind = ErrorKind.DecisionRequired,
+                        Decision = new DecisionContract { Options = [DecisionAnswer.Confirm] }
+                    }
+                ])
+                .Freeze());
+            services.AddScoped<IHandler<MergeNotes, Result<Unit>>>(_ => new MergeNotesHandler(merges));
+            services.AddWayIn<MergeNotes, Result<Unit>>();
+        });
+        var session = await OpenAsync(host, Ed);
+
+        var asked = await host.RunAsync(Ed, session,
+            """call notes_merge {"id":1,"answers":[{"code":"notes.merge_shared"}]}""");
+        host.Runtime.Turns.Single().Tools.Single().InputSchema.GetProperty("properties").EnumerateObject()
+            .Select(static p => p.Name).Should().Equal("id");
+        var interrupt = asked.Interrupts.Should().ContainSingle().Subject;
+        interrupt.Reason.Should().Be("elarion:decision");
+        var decided = await host.ResumeAsync(Ed, session, AgentTestHost.Answer(interrupt, """{"option":"confirm"}"""));
+
+        decided.Interrupts.Should().BeEmpty("the user's answer reaches the member the request reads");
+        merges.Select(static m => m.Decisions?.Count).Should().Equal(null, 1);
+    }
+
+    private sealed record MergeNotes(int Id) : ICommand, IDecidingRequest {
+        [JsonPropertyName("answers")]
+        public IReadOnlyList<DecisionAnswer>? Decisions { get; init; }
+    }
+
+    private sealed class MergeNotesHandler(List<MergeNotes> merges) : IHandler<MergeNotes, Result<Unit>> {
+        public const string Code = "notes.merge_shared";
+
+        public ValueTask<Result<Unit>> HandleAsync(MergeNotes command, CancellationToken ct) {
+            merges.Add(command);
+            return ValueTask.FromResult<Result<Unit>>(command.IsConfirmed(Code)
+                ? Unit.Value
+                : AppError.DecisionRequired(Code, "The note is shared; merge it for everyone?"));
+        }
+    }
+
+    // An approved call that is itself a preview would write nothing and tell the user and the model that it did.
+    [Theory]
+    [InlineData("""{"count":3,"preview":true}""")]
+    [InlineData("""{"count":3,"preview":false,"Preview":true}""")]
+    public async Task A_model_that_asks_for_a_preview_reads_it_and_nobody_approves_a_call_that_writes_nothing(
+        string arguments) {
+        await using var host = AgentTestHost.Create();
+        var session = await OpenAsync(host, Ed);
+
+        var run = await host.RunAsync(Ed, session, "call notes_import " + arguments);
+
+        run.Interrupts.Should().BeEmpty();
+        run.Results.Should().ContainSingle().Which.Content.ToString().Should().Contain(ImportNotesHandler.Fingerprint);
+        host.Notes.Imports.Should().ContainSingle().Which.Preview.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_fingerprint_the_model_sends_does_not_replace_the_one_of_the_preview_the_user_saw() {
+        await using var host = AgentTestHost.Create();
+        var session = await OpenAsync(host, Ed);
+
+        var asked = await host.RunAsync(Ed, session, """call notes_import {"count":3,"previewFingerprint":"made-up"}""");
+        asked.Interrupts.Single().Metadata!.Value.GetProperty("elarion:preview").GetProperty("count").GetInt32().Should().Be(3);
+        await host.ResumeAsync(Ed, session, Approve(asked.Interrupts.Single()));
+
+        host.Notes.Imports.Select(static i => i.Preview).Should().Equal(true, false);
+        host.Notes.Imports.Last().PreviewFingerprint.Should().Be(ImportNotesHandler.Fingerprint);
+    }
+
+    // The members have the names the application's JSON options give them, in the request and in the outcome.
+    [Theory]
+    [InlineData("""{"count":3}""")]
+    [InlineData("""{"count":3,"preview_fingerprint":"made-up"}""")]
+    public async Task Under_a_snake_case_policy_the_commit_sends_the_fingerprint_of_the_preview(string arguments) {
+        await using var host = AgentTestHost.Create(services: static services =>
+            services.ConfigureElarionJson(static json => json.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower));
+        var session = await OpenAsync(host, Ed);
+
+        var runs = await host.RunToEndAsync(Ed, session, "call notes_import " + arguments, static i => Approve(i));
+
+        host.Notes.Imports.Select(static i => i.Preview).Should().Equal(true, false);
+        host.Notes.Imports.Last().PreviewFingerprint.Should().Be(ImportNotesHandler.Fingerprint);
+        runs[^1].Text.Should().NotContain("error");
+    }
+
+    // A preview asked for under a name the request does not read is no preview: the command would write before anybody
+    // approved it.
+    [Fact]
+    public async Task Preview_members_with_wire_names_of_their_own_still_preview_before_the_user_approves() {
+        var moves = new List<MoveNotes>();
+        await using var host = HostOf<MoveNotes, MoveOutcome>("notes.move", new MoveNotesHandler(moves));
+        var session = await OpenAsync(host, Ed);
+
+        var asked = await host.RunAsync(Ed, session, """call notes_move {"count":3}""");
+        moves.Should().ContainSingle().Which.Preview.Should().BeTrue("nothing is written before the approval");
+        await host.ResumeAsync(Ed, session, Approve(asked.Interrupts.Single()));
+
+        moves.Select(static m => (m.Preview, m.PreviewFingerprint)).Should().Equal((true, (string?)null), (false, "fp-3"));
+    }
+
+    [Fact]
+    public async Task Options_that_read_only_the_exact_name_get_the_preview_the_fingerprint_and_the_decision() {
+        await using var host = AgentTestHost.Create(services: static services => services.ConfigureElarionJson(static json => {
+            json.PropertyNamingPolicy = null;
+            json.PropertyNameCaseInsensitive = false;
+        }));
+        var session = await OpenAsync(host, Ed);
+
+        await host.RunToEndAsync(Ed, session, """
+            call notes_import {"Count":3}
+            call notes_archive {"Id":1}
+            """, static i => i.Reason == "tool_call" ? Approve(i) : AgentTestHost.Answer(i, """{"option":"keep"}"""));
+
+        host.Notes.Imports.Select(static i => (i.Preview, i.PreviewFingerprint)).Should()
+            .Equal((true, (string?)null), (false, ImportNotesHandler.Fingerprint));
+        host.Notes.Archives.Last().Decisions.Should().ContainSingle()
+            .Which.Should().Be(new DecisionAnswer { Code = "notes.archive_shared", Option = "keep" });
+    }
+
+    [Fact]
+    public async Task A_command_whose_preview_cannot_be_asked_for_on_the_wire_asks_like_any_command() {
+        var calls = new List<HiddenPreview>();
+        await using var host = HostOf<HiddenPreview, MoveOutcome>("notes.hide", new HiddenPreviewHandler(calls));
+        var session = await OpenAsync(host, Ed);
+
+        var asked = await host.RunAsync(Ed, session, """call notes_hide {"count":3}""");
+        calls.Should().BeEmpty("nothing runs before the approval");
+        await host.ResumeAsync(Ed, session, Approve(asked.Interrupts.Should().ContainSingle().Subject));
+
+        calls.Should().ContainSingle();
+    }
+
+    private static AgentTestHost HostOf<TRequest, TResponse>(string operation, IHandler<TRequest, Result<TResponse>> handler)
+        where TRequest : class {
+        return AgentTestHost.Create(services: services => {
+            services.AddSingleton(new OperationDispatcher()
+                .Map<TRequest, TResponse>(operation, client: new OperationClientMetadata { Module = "Notes" })
+                .Freeze());
+            services.AddScoped(_ => handler);
+            services.AddWayIn<TRequest, Result<TResponse>>();
+        });
+    }
+
+    private sealed record MoveNotes(
+        int Count,
+        [property: JsonPropertyName("dryRun")] bool Preview = false,
+        [property: JsonPropertyName("seen")] string? PreviewFingerprint = null) : IPreviewableRequest;
+
+    private sealed record HiddenPreview(int Count) : IPreviewableRequest {
+        [JsonIgnore]
+        public bool Preview { get; init; }
+
+        [JsonIgnore]
+        public string? PreviewFingerprint { get; init; }
+    }
+
+    private sealed record MoveOutcome(int Count) : IPreviewOutcome<MoveOutcome> {
+        [JsonPropertyName("stamp")]
+        public string? PreviewFingerprint { get; init; }
+
+        public MoveOutcome WithPreviewFingerprint(string? fingerprint) => this with { PreviewFingerprint = fingerprint };
+    }
+
+    private sealed class MoveNotesHandler(List<MoveNotes> moves) : IHandler<MoveNotes, Result<MoveOutcome>> {
+        public ValueTask<Result<MoveOutcome>> HandleAsync(MoveNotes command, CancellationToken ct) {
+            moves.Add(command);
+            return ValueTask.FromResult<Result<MoveOutcome>>(new MoveOutcome(command.Count) {
+                PreviewFingerprint = $"fp-{command.Count}"
+            });
+        }
+    }
+
+    private sealed class HiddenPreviewHandler(List<HiddenPreview> calls) : IHandler<HiddenPreview, Result<MoveOutcome>> {
+        public ValueTask<Result<MoveOutcome>> HandleAsync(HiddenPreview command, CancellationToken ct) {
+            calls.Add(command);
+            return ValueTask.FromResult<Result<MoveOutcome>>(new MoveOutcome(command.Count));
+        }
+    }
+
+    // Both members only narrow a call. Dropping them would turn the model's dry run into a write, and a commit it tied to
+    // what it saw into one that is not checked.
+    [Fact]
+    public async Task Under_a_policy_that_does_not_ask_the_model_may_preview_and_commit_what_it_saw() {
+        await using var host = AgentTestHost.Create(services: RunWithoutAsking);
+        var session = await OpenAsync(host, Ed);
+
+        await host.RunAsync(Ed, session, """
+            call notes_import {"count":3,"preview":true}
+            call notes_import {"count":3,"previewFingerprint":"fp-1"}
+            """);
+
+        host.Notes.Imports.Select(static i => (i.Preview, i.PreviewFingerprint)).Should()
+            .Equal((true, (string?)null), (false, ImportNotesHandler.Fingerprint));
+    }
+
+    private static void RunWithoutAsking(IServiceCollection services) {
+        services.AddSingleton<IAgentApprovalPolicy, NeverAsks>();
+    }
+
+    private sealed class NeverAsks : IAgentApprovalPolicy {
+        public AgentApprovalMode Decide(AgentApprovalRequest request) => AgentApprovalMode.RunWithoutAsking;
     }
 
     [Fact]
