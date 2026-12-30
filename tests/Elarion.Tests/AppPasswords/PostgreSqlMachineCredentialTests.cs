@@ -1,9 +1,11 @@
 using AwesomeAssertions;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.PostgreSql;
+using Elarion.Migrations;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Npgsql;
 using Xunit;
 
 namespace Elarion.Tests.AppPasswords;
@@ -284,6 +286,87 @@ public sealed class PostgreSqlMachineCredentialTests(PostgreSqlAppPasswordFixtur
                 "a write that loses the race is answered, never failed by the database");
             (await setup.Get<IAppPasswords>().ListAsync(owner, Ct)).Should().BeEmpty();
         }
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Spec0167_FR001_FR002_PermissionsAndTheRefusal_RoundTrip_AndAnUpdateReplacesThem(StoreHost kind) {
+        await using var host = await fixture.CreateHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var accounts = scope.Get<IServiceAccounts>();
+        var details = new ServiceAccountDetails {
+            Name = "Complaints", Permissions = ["mail.read", "drafts.write"], AllowsAppPasswords = false,
+        };
+
+        var agent = (await accounts.CreateAsync(details, Ct)).Value;
+        var plain = (await accounts.CreateAsync(new ServiceAccountDetails { Name = "build" }, Ct)).Value;
+
+        var found = (await accounts.FindAsync(agent.Id, Ct))!;
+        found.Permissions.Should().Equal("mail.read", "drafts.write");
+        found.AllowsAppPasswords.Should().BeFalse();
+        (await accounts.FindAsync(plain.Id, Ct))!.Should().BeEquivalentTo(
+            new { Permissions = Array.Empty<string>(), AllowsAppPasswords = true });
+
+        var updated = (await accounts.UpdateAsync(agent.Id,
+            details with { Permissions = ["mail.read"], AllowsAppPasswords = true }, Ct)).Value;
+        updated.Permissions.Should().Equal("mail.read");
+        updated.AllowsAppPasswords.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Spec0167_FR002_AnAccountThatRefusesAppPasswords_GetsNone_AndTheOnesItOwnsStopWorking(StoreHost kind) {
+        await using var scope = (await fixture.GetHostAsync(kind)).CreateScope();
+        var (accounts, appPasswords) = (scope.Get<IServiceAccounts>(), scope.Get<IAppPasswords>());
+        var account = await CreateAccountAsync(accounts);
+        var owner = AppPasswordOwner.ServiceAccount(account.Id);
+        var issued = (await appPasswords.CreateAsync(owner, "CI", AppPasswordScope.Dav, cancellationToken: Ct)).Value;
+
+        await accounts.UpdateAsync(account.Id, new ServiceAccountDetails { Name = account.Name, AllowsAppPasswords = false }, Ct);
+
+        (await appPasswords.VerifyAsync(issued.Secret, AppPasswordScope.Dav, Ct)).Should().BeNull();
+        (await appPasswords.CreateAsync(owner, "Other", AppPasswordScope.Dav, cancellationToken: Ct)).Error.Code
+            .Should().Be(ServiceAccountErrorCodes.AppPasswordsRefused);
+        (await appPasswords.RotateAsync(owner, issued.Password.Id, cancellationToken: Ct)).Error.Code
+            .Should().Be(ServiceAccountErrorCodes.AppPasswordsRefused);
+        (await appPasswords.RotateAsync(owner, Guid.CreateVersion7(), cancellationToken: Ct)).Error.Code
+            .Should().Be(AppPasswordErrorCodes.NotFound);
+        (await appPasswords.RevokeAsync(owner, issued.Password.Id, Ct)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Spec0167_FR001_FR002_AnAccountOfAnEarlierVersion_KeepsWorkingAfterTheUpgrade() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        var id = Guid.CreateVersion7();
+        // The table as version 4 of the stream left it, with one account and its app password.
+        await using (var connection = new NpgsqlConnection(host.ConnectionString)) {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(
+                """
+                ALTER TABLE elarion_service_accounts DROP COLUMN permissions, DROP COLUMN allows_app_passwords;
+                DELETE FROM elarion_app_passwords_schema_history WHERE version = '5';
+                """, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+            command.CommandText =
+                "INSERT INTO elarion_service_accounts (id, name, roles, created_at) VALUES ($1, 'build', '{robot}', now())";
+            command.Parameters.Add(new NpgsqlParameter { Value = id });
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var upgraded = fixture.CreatePeer(host);
+        await upgraded.Services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        await using var scope = upgraded.CreateScope();
+        var accounts = scope.Get<IServiceAccounts>();
+        (await accounts.FindAsync(id, Ct))!.Should().BeEquivalentTo(new {
+            Name = "build", Roles = new[] { "robot" }, Permissions = Array.Empty<string>(), AllowsAppPasswords = true,
+        });
+        (await scope.Get<IAppPasswords>().CreateAsync(AppPasswordOwner.ServiceAccount(id), "CI", AppPasswordScope.Dav,
+            cancellationToken: Ct)).IsSuccess.Should().BeTrue();
+        (await accounts.CreateAsync(new ServiceAccountDetails { Name = "Build" }, Ct)).Error.Code
+            .Should().Be(ServiceAccountErrorCodes.NameTaken);
     }
 
     [Fact]

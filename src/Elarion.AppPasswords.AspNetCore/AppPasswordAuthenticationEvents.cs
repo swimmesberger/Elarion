@@ -49,12 +49,22 @@ public class AppPasswordAuthenticationEvents {
     public Func<AppPasswordPrincipalContext, ValueTask<ClaimsPrincipal?>>? OnCreatePrincipal { get; set; }
 
     /// <summary>
-    /// Creates the principal of a service account on every request; <see langword="null"/> refuses. Default: a principal of
-    /// <see cref="AppPasswordMatch.ServiceAccount"/> with its id, its name and its roles, under the claim types of the host's
-    /// <c>ClaimsCurrentUserOptions</c>. Set it to add claims of the application, such as a tenant.
+    /// Creates the principal of a service account on every request; <see langword="null"/> refuses. Default: what
+    /// <see cref="IServiceAccountPrincipals"/> makes of <see cref="AppPasswordMatch.ServiceAccount"/>, with its id, name, roles
+    /// and permissions. Claims of the application come from an <see cref="IServiceAccountClaims"/>. Set this for what
+    /// depends on the request or the app password, and call the default first: a principal made from nothing lacks the
+    /// account's permissions.
     /// </summary>
+    /// <example>
+    /// <code>
+    /// var create = o.Events.OnCreateServiceAccountPrincipal;
+    /// o.Events.OnCreateServiceAccountPrincipal = ctx =&gt; IsFromTheBuildNetwork(ctx.Request)
+    ///     ? create(ctx)
+    ///     : ValueTask.FromResult&lt;ClaimsPrincipal?&gt;(null);   // refuses
+    /// </code>
+    /// </example>
     public Func<AppPasswordPrincipalContext, ValueTask<ClaimsPrincipal?>> OnCreateServiceAccountPrincipal { get; set; } =
-        static context => ValueTask.FromResult(AppPasswordPrincipals.OfServiceAccount(context));
+        CreateWithServiceAccountPrincipalsAsync;
 
     /// <summary>Observes a successful authentication, for audit and metrics. Default: nothing.</summary>
     public Func<AppPasswordAuthenticatedContext, ValueTask> OnAuthenticated { get; set; } =
@@ -124,6 +134,14 @@ public class AppPasswordAuthenticationEvents {
         return $"The app-password scheme '{scheme}' cannot create a principal: set Events.OnCreatePrincipal in "
                + "AddElarionAppPasswordAuthentication(o => ...) or AddElarionApiTokenAuthentication(o => ...), or call "
                + "services.AddElarionIdentityAppPasswordPrincipals<TUser>() to create it through ASP.NET Core Identity.";
+    }
+
+    // A verifier of the application's own may name no account: there is nothing to sign in then.
+    private static ValueTask<ClaimsPrincipal?> CreateWithServiceAccountPrincipalsAsync(AppPasswordPrincipalContext context) {
+        return context.Match.ServiceAccount is { } account
+            ? context.Services.GetRequiredService<IServiceAccountPrincipals>()
+                .CreateAsync(account, context.Scheme.Name, context.CancellationToken)
+            : ValueTask.FromResult<ClaimsPrincipal?>(null);
     }
 
     private static ValueTask<AppPasswordMatch?> VerifyWithAppPasswordsAsync(AppPasswordCredentialContext context) {

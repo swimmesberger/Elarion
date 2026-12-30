@@ -36,8 +36,11 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false))
-            return AppPasswordStoreOutcome.NotFound; // disposing the transaction rolls it back, here and below
+        // Disposing the transaction rolls it back, here and below.
+        switch (await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false)) {
+            case OwnerState.Unknown: return AppPasswordStoreOutcome.NotFound;
+            case OwnerState.Refuses: return AppPasswordStoreOutcome.Refused;
+        }
 
         await RemoveExpiredAsync(transaction, owner, record.CreatedAt, cancellationToken).ConfigureAwait(false);
         var held = await transaction.QueryValueAsync<long>(
@@ -59,14 +62,15 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false))
-            return AppPasswordStoreOutcome.NotFound;
+        var state = await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false);
+        if (state == OwnerState.Unknown) return AppPasswordStoreOutcome.NotFound;
 
         // The owner's lock is held, so what is read here holds until the commit.
         var replaced = await transaction.QueryFirstOrDefaultAsync<AppPasswordRow>(
                 $"{AppPasswordRow.Select} {Of(owner)} AND id = {id}", cancellationToken)
             .ConfigureAwait(false);
         if (replaced is null) return AppPasswordStoreOutcome.NotFound;
+        if (state == OwnerState.Refuses) return AppPasswordStoreOutcome.Refused;
         if (replaced.ReplacedAt is not null) return AppPasswordStoreOutcome.AlreadyReplaced;
 
         await RemoveExpiredAsync(transaction, owner, successor.CreatedAt, cancellationToken).ConfigureAwait(false);
@@ -154,7 +158,8 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         // The owner never changes, so reading it before its lock is safe; another owner's app password is not found.
         var row = await transaction.FindAsync(AppPasswordRow.ByKey(id), cancellationToken).ConfigureAwait(false);
         if (row is null || (owner is not null && row.GetOwner() != owner)) return null;
-        if (!await LockOwnerAsync(transaction, row.GetOwner(), cancellationToken).ConfigureAwait(false)) return null;
+        if (await LockOwnerAsync(transaction, row.GetOwner(), cancellationToken).ConfigureAwait(false) == OwnerState.Unknown)
+            return null;
 
         var removed = await RemoveWithReplacedAsync(transaction, id, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -253,19 +258,30 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>();
     }
 
+    // What an owner's row says once its lock is held. The numbers are those the statement below answers; no row answers 0.
+    private enum OwnerState {
+        Unknown = 0,
+        Refuses = 1,
+        Accepts = 2,
+    }
+
     // Takes the owner's advisory lock until the transaction ends. A service account's row is locked before any app password
     // is, the order in which deleting the account locks them, and FOR KEY SHARE keeps it from being deleted meanwhile
-    // without blocking a change of its name or roles. False when the service account does not exist.
-    private static async ValueTask<bool> LockOwnerAsync(ISqlTransaction transaction, AppPasswordOwner owner,
+    // without blocking a change of its details. An account that starts to refuse app passwords in this moment can still get
+    // one; it is never accepted, because a verification reads the account.
+    private static async ValueTask<OwnerState> LockOwnerAsync(ISqlTransaction transaction, AppPasswordOwner owner,
         CancellationToken cancellationToken) {
         var lockKey = OwnerLockKey(owner);
         await transaction.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
                 cancellationToken)
             .ConfigureAwait(false);
-        if (owner.Kind != AppPasswordPrincipalKind.ServiceAccount) return true;
+        if (owner.Kind != AppPasswordPrincipalKind.ServiceAccount) return OwnerState.Accepts;
         var accountId = Guid.Parse(owner.Id);
-        return await transaction.QueryValueOrDefaultAsync<bool>(
-                $"SELECT true FROM {ServiceAccountRow.Table} WHERE id = {accountId} FOR KEY SHARE", cancellationToken)
+        return (OwnerState)await transaction.QueryValueOrDefaultAsync<int>(
+                $"""
+                 SELECT CASE WHEN allows_app_passwords THEN 2 ELSE 1 END FROM {ServiceAccountRow.Table}
+                 WHERE id = {accountId} FOR KEY SHARE
+                 """, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -281,7 +297,7 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
     private static async ValueTask<int> RemoveHeldAsync(ISqlOwnStoreDatabase database, AppPasswordOwner owner,
         AppPasswordHolder holder, CancellationToken cancellationToken) {
         await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false)) return 0;
+        if (await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false) == OwnerState.Unknown) return 0;
         // A rotation carries the holder over, so the replaced ones are among these.
         var removed = await transaction.ExecuteAsync(
                 $"""

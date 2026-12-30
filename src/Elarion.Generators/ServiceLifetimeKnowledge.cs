@@ -135,6 +135,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Devices.Updates.IDeviceReleases",
         "global::Elarion.AppPasswords.IAppPasswords",
         "global::Elarion.AppPasswords.IServiceAccounts",
+        "global::Elarion.AppPasswords.IServiceAccountPrincipals",
         "global::Elarion.CalDav.ICalDavPublisher",
         "global::Elarion.CardDav.ICardDavPublisher",
         "global::Elarion.WebDav.IDavCollectionStore",

@@ -39,6 +39,7 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
             (typeof(AppPasswordsTableMigration), "1"),
             (typeof(AppPasswordsExpiryMigration), "2"),
             (typeof(ServiceAccountsMigration), "3"),
-            (typeof(AppPasswordHolderMigration), "4"));
+            (typeof(AppPasswordHolderMigration), "4"),
+            (typeof(ServiceAccountPermissionsMigration), "5"));
     }
 }

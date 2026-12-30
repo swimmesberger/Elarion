@@ -50,6 +50,7 @@ internal sealed class AppPasswordService(
             AppPasswordStoreOutcome.Stored => new AppPasswordIssued { Password = record.ToInfo(), Secret = secret },
             AppPasswordStoreOutcome.NotFound => AppError.NotFound(
                 $"No service account '{owner.Id}' exists.", ServiceAccountErrorCodes.NotFound),
+            AppPasswordStoreOutcome.Refused => Refused(),
             _ => LimitReached(
                 $"The owner already holds the maximum of {maxPerOwner} app passwords{(holder is null ? "" : " with a holder")}; "
                 + "revoke one first.", maxPerOwner),
@@ -100,6 +101,7 @@ internal sealed class AppPasswordService(
             return outcome switch {
                 AppPasswordStoreOutcome.NotFound => NotFound(),
                 AppPasswordStoreOutcome.AlreadyReplaced => AlreadyReplaced(),
+                AppPasswordStoreOutcome.Refused => Refused(),
                 _ => LimitReached(
                     $"The owner already holds {maxReplaced} replaced app passwords that still work; revoke one, "
                     + "or rotate without an overlap.", maxReplaced),
@@ -168,9 +170,10 @@ internal sealed class AppPasswordService(
         var now = timeProvider.GetUtcNow();
         // An expired password is refused like an unknown one, whatever its scope (spec 0081, FR-004).
         if (record.ExpiresAt <= now) return null;
-        // So is one whose service account is disabled, or whose account the store did not return (spec 0094, FR-005).
+        // So is one whose service account is disabled or refuses app passwords, or whose account the store did not return
+        // (spec 0094, FR-005; spec 0167, FR-002).
         if (record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
-            && record.ServiceAccount is not { DisabledAt: null })
+            && record.ServiceAccount is not { DisabledAt: null, AllowsAppPasswords: true })
             return null;
 
         var staleBefore = now - settings.Value.LastUseInterval;
@@ -232,6 +235,11 @@ internal sealed class AppPasswordService(
     private static AppError AlreadyReplaced() {
         return AppError.Conflict("The app password was replaced already; rotate the one that replaced it.",
             AppPasswordErrorCodes.AlreadyReplaced);
+    }
+
+    private static AppError Refused() {
+        return AppError.BusinessRule("The service account refuses app passwords.",
+            ServiceAccountErrorCodes.AppPasswordsRefused);
     }
 
     private static AppError LimitReached(string message, int maxPerUser) {

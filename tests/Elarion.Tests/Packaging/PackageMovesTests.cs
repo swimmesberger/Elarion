@@ -17,7 +17,7 @@ public sealed class PackageMovesTests {
         "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration, "
         + "3 AgentSessionWithoutTenantMigration",
         "Elarion.AppPasswords in elarion_app_passwords_schema_history: 1 AppPasswordsTableMigration, 2 AppPasswordsExpiryMigration, "
-        + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration",
+        + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration, 5 ServiceAccountPermissionsMigration",
         "Elarion.Auditing in elarion_audit_schema_history: 1 AuditLogTableMigration, 2 AuditLogTenantMigration, "
         + "3 AuditLogTenantIndexMigration, 4 AuditLogWithoutTenantMigration",
         "Elarion.Auditing.Catalog in elarion_catalog_audit_schema_history: 1 AuditCatalogLogTableMigration, "

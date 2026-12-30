@@ -514,9 +514,9 @@ routes, never as the default. An app with its own credential table keeps it behi
 
 Don't hand-roll API keys, a user for a machine or a second token table either. A script sends an API token
 (`AppPasswordScope.Api(permissions)`) on `AddElarionApiTokenAuthentication()`. A machine gets a service account:
-`IServiceAccounts.CreateAsync(new ServiceAccountDetails { Name, Roles })`, then
-`IAppPasswords.CreateAsync(AppPasswordOwner.ServiceAccount(id), …)`; grant permissions to its roles, stop it with
-`DisableAsync`, ask `user.IsServiceAccount()` in a handler. Replace a secret with `RotateAsync` (the old one works for
+`IServiceAccounts.CreateAsync(new ServiceAccountDetails { Name, Roles, Permissions })`, then
+`IAppPasswords.CreateAsync(AppPasswordOwner.ServiceAccount(id), …)`; grant permissions to its roles or give it its own, stop it with
+`DisableAsync`, change it with `UpdateAsync` from the stored values (what is left out is reset), ask `user.IsServiceAccount()` in a handler. Replace a secret with `RotateAsync` (the old one works for
 24 h; `Overlap = TimeSpan.Zero` after a leak), never by revoking and creating. Tools that cannot send Bearer:
 `o.AcceptBasic = true` or `o.TokenHeaders.Add("X-Api-Key")`. A right that is no permission (a path pattern):
 `AppPasswordScope.Application(name, argument)` with `o.AcceptScope(name, check)`. A protocol's own `401` challenge:

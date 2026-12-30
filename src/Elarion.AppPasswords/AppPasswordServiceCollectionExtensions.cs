@@ -59,9 +59,21 @@ public static class AppPasswordServiceCollectionExtensions {
                 + "register an IServiceAccountStore beside your own IAppPasswordStore."),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IOpenSignIns>()));
+        services.AddElarionServiceAccountPrincipals();
         // What a revoked, expired or replaced app password opened ends, and so does what a disabled service account has open
         // (spec 0141).
         services.AddElarionSignInCheck<AppPasswordSignInCheck>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <see cref="IServiceAccountPrincipals"/> (scoped), which needs no store. <see cref="AddElarionAppPasswords"/>
+    /// and the authentication schemes call it, so a host that checks credentials of its own has it too. Safe to call repeatedly.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    public static IServiceCollection AddElarionServiceAccountPrincipals(this IServiceCollection services) {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<IServiceAccountPrincipals, ServiceAccountPrincipals>();
         return services;
     }
 

@@ -20,6 +20,8 @@ internal sealed class ServiceAccountService(
             Name = details.Name,
             Description = details.Description,
             Roles = details.Roles,
+            Permissions = details.Permissions,
+            AllowsAppPasswords = details.AllowsAppPasswords,
             CreatedAt = timeProvider.GetUtcNow(),
         };
         return await store.TryAddAsync(account, cancellationToken).ConfigureAwait(false) ? account : NameTaken(details);
@@ -31,7 +33,7 @@ internal sealed class ServiceAccountService(
         details = details.Checked(nameof(details));
         var outcome = await store.UpdateAsync(id, details, cancellationToken).ConfigureAwait(false);
         if (outcome == ServiceAccountUpdateOutcome.NameTaken) return NameTaken(details);
-        // It may have lost a role.
+        // It may have lost a role or a permission, or refuse app passwords now.
         if (outcome == ServiceAccountUpdateOutcome.Updated) signIns?.AskAgain(id.ToString());
         // Read back for the times this call does not set; deleted in between is not found, as before the call.
         var updated = outcome == ServiceAccountUpdateOutcome.Updated

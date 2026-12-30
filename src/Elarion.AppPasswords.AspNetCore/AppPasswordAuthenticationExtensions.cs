@@ -116,6 +116,7 @@ public static class AppPasswordAuthenticationExtensions {
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
         IServiceCollection services, string authenticationScheme)
         where TOptions : AppPasswordSchemeOptions {
+        services.AddElarionServiceAccountPrincipals();
         services.TryAddEnumerable(ServiceDescriptor
             .Singleton<IValidateOptions<TOptions>, AppPasswordSchemeOptionsValidator<TOptions>>());
         services.AddOptions<TOptions>(authenticationScheme).PostConfigure(ForwardWithoutCredential).ValidateOnStart();
