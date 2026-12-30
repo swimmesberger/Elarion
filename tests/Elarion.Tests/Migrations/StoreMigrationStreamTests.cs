@@ -26,7 +26,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly (string Stream, string History, string Table, string Versions)[] Stores = [
-        ("Elarion.Auditing", "elarion_audit_schema_history", "elarion_audit_log", "1,2,3"),
+        ("Elarion.Auditing", "elarion_audit_schema_history", "elarion_audit_log", "1,2,3,4"),
         ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1")
     ];
 
@@ -70,6 +70,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             ("Elarion.Auditing", "1", MigrationOutcome.Applied),
             ("Elarion.Auditing", "2", MigrationOutcome.Applied),
             ("Elarion.Auditing", "3", MigrationOutcome.Applied),
+            ("Elarion.Auditing", "4", MigrationOutcome.Applied),
             ("Elarion.Idempotency", "1", MigrationOutcome.Applied)
         ]);
         foreach (var (_, history, table, versions) in Stores) {
@@ -253,7 +254,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(4);
+        applied.Should().HaveCount(5);
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_idempotency_keys")).Should().Be(1);
         foreach (var (_, history, _, versions) in Stores)
             (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',' ORDER BY version) FROM {history}"))
