@@ -11,6 +11,7 @@
 
   <!-- The packages whose modules it names. -->
   <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing/Elarion.Auditing.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>

@@ -31,11 +31,12 @@ the upgrade. The second step comes before every other: put each context on the s
   database, and with a store per tenant the file of every tenant, into one tar archive while the application goes on; `backup restore <file>` puts them back, or
   one tenant with `--store acme`. `ISqliteBackup` writes the same archive from a job. See
   [Back up](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#8-back-up).
-- **Operations to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
+- **Operations and a page to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AppPasswords` lists the service accounts, makes one,
   gives and takes rights, disables, enables and deletes. Name it with `[assembly: OptInModules("AppPasswords")]` and grant
   `ElarionPermissionSets.AppPasswords.Read` or `Operate`. Nobody gives an account a permission or a role that they do not hold themselves, and
-  `serviceAccounts.get` says what an account may do and why. `ServiceAccount.Version` and an overload of `IServiceAccounts.UpdateAsync` refuse a
+  `serviceAccounts.get` says what an account may do and why. Mount the page of the UI package `@swimmesberger/elarion-app-passwords` with
+  `...serviceAccounts(rootRoute)`. `ServiceAccount.Version` and an overload of `IServiceAccounts.UpdateAsync` refuse a
   change that is based on an older account (`service_account.changed`); migration 6 of the stream `Elarion.AppPasswords` adds the column. See
   [Operating service accounts](https://elarion.wimmesberger.dev/docs/capabilities/operating-service-accounts).
 - **A service account holds permissions of its own and can refuse app passwords** (`Elarion.AppPasswords`,
@@ -3852,6 +3853,9 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+
+- **`Checkbox` shows "some" apart from "all"** (`@swimmesberger/elarion-ui`). The box for all rows of a `DataTable` had the same tick
+  when only some rows were selected. It shows a line now.
 - **A model cannot answer a decision that is the user's** (`Elarion.Agents`, spec 0058, FR-009). A model that put `decisions` into its
   tool call answered the operation's `[RequiresDecision]` itself: no `elarion:decision` interrupt was raised, and under an
   `IAgentApprovalPolicy` that runs the call without asking nobody saw it. Such an answer is now dropped before the policy, the approval and the

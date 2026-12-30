@@ -2,7 +2,7 @@ using Elarion;
 using Elarion.OperatorHost;
 using Elarion.Sql.PostgreSql;
 
-[assembly: Elarion.Abstractions.Modules.OptInModules("AuditTrail", "Jobs", "Settings", "Tenants", "Workflows")]
+[assembly: Elarion.Abstractions.Modules.OptInModules("AppPasswords", "AuditTrail", "Jobs", "Settings", "Tenants", "Workflows")]
 
 // The operator modules in one host, for the schemas of the pages their packages carry. After a change to an operation, write
 // them again from the repository root (one --ui-package per page) and commit them:

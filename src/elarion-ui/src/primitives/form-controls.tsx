@@ -1,7 +1,7 @@
 // Input, textarea, label, checkbox, switch and select: shadcn/ui's component APIs on Radix.
 import type {ComponentProps} from "react"
 import {Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Select as SelectPrimitive, Switch as SwitchPrimitive} from "radix-ui"
-import {CheckIcon, ChevronDownIcon, ChevronUpIcon} from "lucide-react"
+import {CheckIcon, ChevronDownIcon, ChevronUpIcon, MinusIcon} from "lucide-react"
 import {cn} from "../lib/cn.js"
 
 const fieldClasses =
@@ -50,7 +50,7 @@ export function Checkbox({className, ...props}: ComponentProps<typeof CheckboxPr
       {...props}
     >
       <CheckboxPrimitive.Indicator data-slot="checkbox-indicator" className="flex items-center justify-center text-current">
-        <CheckIcon className="size-3.5" aria-hidden/>
+        {props.checked === "indeterminate" ? <MinusIcon className="size-3.5" aria-hidden/> : <CheckIcon className="size-3.5" aria-hidden/>}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )
