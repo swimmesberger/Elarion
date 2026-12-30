@@ -1,0 +1,209 @@
+using Elarion.Abstractions;
+using Elarion.Abstractions.Agents;
+using Elarion.Abstractions.Messaging;
+using Elarion.Queues;
+using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Elarion.Agents.Independent;
+
+/// <summary>What a turn leaves for the row of its task.</summary>
+internal sealed record AgentTaskOutcome(string State, AppError? Error = null, string? Report = null, string? Model = null,
+    long InputTokens = 0, long OutputTokens = 0);
+
+/// <summary>
+/// The statements that decide about a task (plan 0167). Every call runs in the open transaction of the scope's session. The
+/// order of the locks is always: agent, then task.
+/// </summary>
+internal sealed class AgentTaskStore(
+    ISqlSession session,
+    AgentTaskMessages messages,
+    TimeProvider time,
+    IServiceProvider services) {
+    /// <summary>Reads a task without a lock.</summary>
+    public Task<AgentTaskRow?> FindAsync(Guid taskId, CancellationToken ct) {
+        return session.QueryFirstOrDefaultAsync<AgentTaskRow>(
+            $"SELECT {AgentTaskRow.Columns} FROM elarion_agent_tasks WHERE id = {taskId}", ct);
+    }
+
+    /// <summary>Locks the row of an agent, which every start, switch and change of the agent locks first.</summary>
+    public Task<IndependentAgentRow?> LockAgentAsync(Guid serviceAccountId, CancellationToken ct) {
+        return session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
+            $"""
+             SELECT {IndependentAgentRow.Columns} FROM elarion_independent_agents
+             WHERE service_account_id = {serviceAccountId} FOR UPDATE
+             """, ct);
+    }
+
+    /// <summary>
+    /// Whether another task of the agent for the same key, or without one as this one, has started and not ended (FR-016). It
+    /// waits for the end of that task when it is being written, and then sees it.
+    /// </summary>
+    public async ValueTask<bool> IsKeyBusyAsync(AgentTaskRow task, CancellationToken ct) {
+        return await session.QueryFirstOrDefaultAsync<AgentTaskId>(
+                $"""
+                 SELECT id FROM elarion_agent_tasks
+                 WHERE service_account_id = {task.ServiceAccountId} AND task_key IS NOT DISTINCT FROM {task.TaskKey}::text
+                     AND state = {AgentTaskStates.Running} AND id <> {task.Id}
+                 FOR UPDATE
+                 """, ct)
+            .ConfigureAwait(false) is not null;
+    }
+
+    /// <summary>
+    /// Locks a task without waiting; <see langword="null"/> when somebody else has it, such as an announcement whose transaction
+    /// is open.
+    /// </summary>
+    public Task<AgentTaskRow?> TryLockAsync(Guid taskId, CancellationToken ct) {
+        return session.QueryFirstOrDefaultAsync<AgentTaskRow>(
+            $"SELECT {AgentTaskRow.Columns} FROM elarion_agent_tasks WHERE id = {taskId} FOR UPDATE SKIP LOCKED", ct);
+    }
+
+    /// <summary>
+    /// Raises the attempt, after which the one before cannot record a call any more (FR-034); <see langword="null"/> when the
+    /// message is another worker's now.
+    /// </summary>
+    public Task<AgentTaskRow?> BeginAttemptAsync(AgentTaskRow task, string sessionId, string instructions,
+        IReadOnlyList<AgentTaskText> texts, MessageHold hold, CancellationToken ct) {
+        return session.QueryFirstOrDefaultAsync<AgentTaskRow>(
+            $"""
+             UPDATE elarion_agent_tasks
+             SET state = {AgentTaskStates.Running}, attempt = attempt + 1, started_at = coalesce(started_at, {time.GetUtcNow()}),
+                 session_id = {sessionId}, instructions = {instructions}, texts = {AgentTaskTexts.Write(texts)}::jsonb
+             WHERE id = {task.Id} AND {hold.UntilCommit}
+             RETURNING {AgentTaskRow.Columns}
+             """, ct);
+    }
+
+    /// <summary>Whether an attempt of the task began a command that was not refused, so it must not run again (FR-033).</summary>
+    public async ValueTask<bool> HasBegunCommandAsync(Guid taskId, CancellationToken ct) {
+        return await session.QueryValueAsync<bool>(
+                $"""
+                 SELECT EXISTS (SELECT 1 FROM elarion_agent_task_steps
+                     WHERE task_id = {taskId} AND kind = {AgentStepKinds.Command} AND NOT refused)
+                 """, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ends an open task, tells of its end (FR-056), and makes the task go on that waits for its key. It answers whether the task
+    /// was open.
+    /// </summary>
+    /// <param name="task">The task.</param>
+    /// <param name="outcome">How it ended.</param>
+    /// <param name="also">A further condition, such as that the message is still this worker's.</param>
+    /// <param name="ct">A cancellation token.</param>
+    public async ValueTask<bool> EndAsync(AgentTaskRow task, AgentTaskOutcome outcome, SqlStatement also, CancellationToken ct) {
+        var ended = await session.ExecuteAsync(
+                $"""
+                 UPDATE elarion_agent_tasks
+                 SET state = {outcome.State}, ended_at = {time.GetUtcNow()}, report = {outcome.Report},
+                     error_code = {outcome.Error?.Code}, error_message = {outcome.Error?.Message}, model = {outcome.Model},
+                     input_tokens = input_tokens + {outcome.InputTokens}, output_tokens = output_tokens + {outcome.OutputTokens}
+                 WHERE id = {task.Id} AND ended_at IS NULL{also}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (ended == 0) return false;
+
+        if (services.GetService<IIntegrationEventBus>() is { } events)
+            await events.PublishAsync(new AgentTaskEnded {
+                ServiceAccountId = task.ServiceAccountId, TaskId = task.Id, State = AgentTaskStates.Of(outcome.State),
+                ErrorCode = outcome.Error?.Code,
+                ResponsibleUserId = await session.QueryFirstOrDefaultAsync<IndependentAgentRow>(
+                    $"""
+                     SELECT {IndependentAgentRow.Columns} FROM elarion_independent_agents
+                     WHERE service_account_id = {task.ServiceAccountId}
+                     """, ct).ConfigureAwait(false) is { } agent ? agent.ResponsibleUserId : null
+            }, ct).ConfigureAwait(false);
+
+        // After the row is written: a start of the next one locked this row first and saw it open, or sees it ended.
+        var next = await session.QueryFirstOrDefaultAsync<AgentTaskId>(
+                $"""
+                 SELECT id FROM elarion_agent_tasks
+                 WHERE service_account_id = {task.ServiceAccountId} AND task_key IS NOT DISTINCT FROM {task.TaskKey}::text
+                     AND state = {AgentTaskStates.Waiting}
+                 ORDER BY given_at, id LIMIT 1
+                 """, ct)
+            .ConfigureAwait(false);
+        if (next is not null) await messages.SendAsync(next.Id, time.GetUtcNow(), ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Ends what waits of an agent and asks what runs to stop, under the lock of the agent's row (FR-043, FR-044).
+    /// </summary>
+    public async ValueTask StopAllAsync(Guid serviceAccountId, CancellationToken ct) {
+        // An attempt that records a call holds the row until it did, so none is recorded after this.
+        await session.ExecuteAsync(
+                $"""
+                 UPDATE elarion_agent_tasks SET stop_asked = true
+                 WHERE service_account_id = {serviceAccountId} AND state = {AgentTaskStates.Running} AND NOT stop_asked
+                 """, ct)
+            .ConfigureAwait(false);
+        var waiting = await session.QueryAsync<AgentTaskRow>(
+                $"""
+                 SELECT {AgentTaskRow.Columns} FROM elarion_agent_tasks
+                 WHERE service_account_id = {serviceAccountId} AND state = {AgentTaskStates.Waiting}
+                 ORDER BY id FOR UPDATE
+                 """, ct)
+            .ConfigureAwait(false);
+        foreach (var task in waiting)
+            await EndAsync(task, new AgentTaskOutcome(AgentTaskStates.Cancelled, AgentTaskErrors.Cancelled("The agent was turned off.")),
+                SqlStatement.Empty, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Ends one task that waits, or asks it to stop when it runs, under the lock of its agent's row (FR-043).</summary>
+    public async ValueTask StopAsync(Guid taskId, CancellationToken ct) {
+        var task = await session.QueryFirstOrDefaultAsync<AgentTaskRow>(
+            $"SELECT {AgentTaskRow.Columns} FROM elarion_agent_tasks WHERE id = {taskId} FOR UPDATE", ct).ConfigureAwait(false);
+        if (task is not { IsOpen: true }) return;
+
+        if (task.State == AgentTaskStates.Running)
+            await session.ExecuteAsync($"UPDATE elarion_agent_tasks SET stop_asked = true WHERE id = {taskId}", ct).ConfigureAwait(false);
+        else
+            await EndAsync(task, new AgentTaskOutcome(AgentTaskStates.Cancelled, AgentTaskErrors.Cancelled("Somebody cancelled the task.")),
+                SqlStatement.Empty, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The end of a message that no start saw to its end: its worker was lost too often, or each start threw. The task ends with
+    /// it, so no key falls silent.
+    /// </summary>
+    public async ValueTask MessageEndedAsync(Abstractions.Queues.MessageEnd end, CancellationToken ct) {
+        if (end.Outcome is not (Abstractions.Queues.MessageOutcome.Dead or Abstractions.Queues.MessageOutcome.WorkerLost)) return;
+        if (await FindAsync(Guid.Parse(end.Key!), ct).ConfigureAwait(false) is not { IsOpen: true } task) return;
+
+        var begun = await HasBegunCommandAsync(task.Id, ct).ConfigureAwait(false);
+        await EndAsync(task, begun
+            ? new AgentTaskOutcome(AgentTaskStates.Interrupted, AgentTaskErrors.WasInterrupted)
+            : new AgentTaskOutcome(AgentTaskStates.Failed,
+                AppError.Internal(end.Error?.Message ?? "The task could not be started.", AgentTaskErrors.NotStarted)),
+            SqlStatement.Empty, ct).ConfigureAwait(false);
+    }
+}
+
+/// <summary>The kinds of a call as <c>elarion_agent_task_steps.kind</c> keeps them.</summary>
+internal static class AgentStepKinds {
+    public const string Query = "query";
+    public const string Preview = "preview";
+    public const string Command = "command";
+
+    public static string Of(AgentCallKind kind) {
+        return kind switch { AgentCallKind.Query => Query, AgentCallKind.Preview => Preview, _ => Command };
+    }
+}
+
+/// <summary>The errors a task ends with, and what the model reads of a call that did not run.</summary>
+internal static class AgentTaskErrors {
+    public const string NotStarted = "agents.task_not_started";
+    public const string TurnFailed = "agents.turn_failed";
+    public const string Interrupted = "agents.interrupted";
+    public const string NeedsPerson = "agents.needs_person";
+    public const string Stopped = "agents.stopped";
+
+    public static readonly AppError WasInterrupted = AppError.Internal(
+        "The process went away after the agent began a command, so nobody knows how far that came. Look at what the task did "
+        + "before you repeat it.", Interrupted);
+
+    public static AppError Cancelled(string reason) => AppError.Conflict(reason, Stopped);
+}

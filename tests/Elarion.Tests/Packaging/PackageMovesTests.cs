@@ -16,6 +16,7 @@ public sealed class PackageMovesTests {
     private static readonly string[] Streams = [
         "Elarion.Agents in elarion_agents_schema_history: 1 AgentSessionTablesMigration, 2 AgentSessionAccessModeMigration, "
         + "3 AgentSessionWithoutTenantMigration",
+        "Elarion.Agents.Tasks in elarion_agent_tasks_schema_history: 1 AgentTaskTablesMigration",
         "Elarion.AppPasswords in elarion_app_passwords_schema_history: 1 AppPasswordsTableMigration, 2 AppPasswordsExpiryMigration, "
         + "3 ServiceAccountsMigration, 4 AppPasswordHolderMigration, 5 ServiceAccountPermissionsMigration, 6 ServiceAccountVersionMigration",
         "Elarion.Auditing in elarion_audit_schema_history: 1 AuditLogTableMigration, 2 AuditLogTenantMigration, "

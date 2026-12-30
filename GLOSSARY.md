@@ -2043,19 +2043,19 @@ _Avoid_: bot, assistant (for the definition), copilot
 **Independent agent**:
 The other kind of agent, which acts as itself when nobody talks to it: a service account that refuses app passwords, to which
 an administrator gives instructions. Its calls are authorized as those of every caller, and its rights also decide which
-occasions it hears. An administrator can also give it a schedule. Decided in ADR-0328, not built yet.
+occasions it hears. An administrator can also give it a schedule (not built yet). ADR-0328.
 _Avoid_: autonomous agent, background agent (elsewhere one that works for a person), bot, teammate, worker, agent account
 
 **Occasion**:
 Something that can wake independent agents, such as a customer's mail that arrived: a name, a title and a permission the
 application declares. A handler announces it without knowing who listens. An agent hears it when it is on, its account holds
-the permission, and no administrator muted the occasion for it. Decided in ADR-0328, not built yet.
+the permission, and no administrator muted the occasion for it. ADR-0328.
 _Avoid_: trigger, agent event, topic, subscription, webhook event (one sent to a server outside)
 
 **Agent task**:
 One piece of work an independent agent gets, from an occasion (what happened, and the key of what it is about) or from its
-schedule (then without a key). It is a trace of its own, starts without a memory of earlier ones, and records each operation
-the agent called. Decided in ADR-0328, not built yet.
+schedule (then without a key; not built yet). It starts without a memory of earlier ones and records each operation the agent
+called. ADR-0328.
 _Avoid_: agent run (an AG-UI run on a session), assignment (a column and its value), job (it is none), ticket
 
 **Agent session**:

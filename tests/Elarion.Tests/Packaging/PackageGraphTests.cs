@@ -17,8 +17,8 @@ public sealed class PackageGraphTests {
     /// every host (<c>Microsoft.Extensions.*</c> for dependency injection, configuration, logging and hosting) are left out.
     /// </summary>
     private static readonly Dictionary<string, string[]> Brings = new(StringComparer.Ordinal) {
-        ["Elarion.Agents"] = ["AGUI.Abstractions", "Microsoft.Extensions.Validation"],
-        ["Elarion.Agents.Copilot"] = ["AGUI.Abstractions", "Microsoft.Copilot.SDK", "Microsoft.Extensions.Validation"],
+        ["Elarion.Agents"] = ["AGUI.Abstractions", "Microsoft.Extensions.Validation", "Npgsql"],
+        ["Elarion.Agents.Copilot"] = ["AGUI.Abstractions", "Microsoft.Copilot.SDK", "Microsoft.Extensions.Validation", "Npgsql"],
         ["Elarion.AppPasswords"] = ["Npgsql"],
         ["Elarion.AppPasswords.AspNetCore"] = [AspNetCore, "Npgsql"],
         ["Elarion.AspNetCore"] = [AspNetCore],

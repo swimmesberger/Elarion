@@ -18,7 +18,7 @@ public sealed class PostgreSqlAgentsPackageDefaults : IElarionPackageDefaults {
     public static void Register(IElarionBuilder elarion) {
         ArgumentNullException.ThrowIfNull(elarion);
         // A store the host registered itself stays; the files are what the agents bring without a database.
-        if (elarion.Uses(ElarionCapability.Agents)
+        if ((elarion.Uses(ElarionCapability.Agents) || elarion.Options<AgentsOptions>().Independent is not null)
             && elarion.Database is { Kind: ElarionDatabaseKind.PostgreSql }
             && elarion.Services.All(static descriptor => descriptor.IsKeyedService
                                                          || descriptor.ServiceType != typeof(IAgentSessionStore)

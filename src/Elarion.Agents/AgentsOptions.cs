@@ -52,6 +52,12 @@ public sealed class AgentsOptions {
     /// </summary>
     public string SessionDirectory { get; set; } = "agent-sessions";
 
+    /// <summary>
+    /// What the host offers to independent agents (ADR-0328), or <see langword="null"/> when it has none: then it gets no table,
+    /// queue or worker of them.
+    /// </summary>
+    public IndependentAgentsOptions? Independent { get; internal set; }
+
     internal Dictionary<string, AgentDefinition> Agents { get; } = new(StringComparer.Ordinal);
 }
 

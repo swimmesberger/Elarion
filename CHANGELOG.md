@@ -31,6 +31,14 @@ the upgrade. The second step comes before every other: put each context on the s
   database, and with a store per tenant the file of every tenant, into one tar archive while the application goes on; `backup restore <file>` puts them back, or
   one tenant with `--store acme`. `ISqliteBackup` writes the same archive from a job. See
   [Back up](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#8-back-up).
+- **Agents that act for themselves** (`Elarion.Agents`, `Elarion.Abstractions`, spec 0167, ADR-0328). An independent agent is a service
+  account that refuses app passwords, with instructions that an administrator writes and changes while the application runs. What it may do is
+  what the account may do. Turn them on with `UseAgents(agents => agents.IndependentAgents(independent => independent.Module("Inbox")
+  .Occasion("inbox.mailArrived", "A customer's mail arrived", "inbox.get")))`, and tell them from a handler with
+  `IAgentOccasions.AnnounceAsync("inbox.mailArrived", key, text)`, which commits with the handler: each agent whose account holds the
+  permission of the occasion gets a task. A task is never repeated once it began a command, records each operation it called, and ends with `AgentTaskEnded`.
+  `IndependentAgents` sets the instructions and turns an agent on and off, `ICurrentUser.GetAgentTaskId()` tells a handler that an agent calls,
+  and `Agents:IndependentAgents:Enabled=false` keeps all of them off. PostgreSQL only.
 - **Operations and a page to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AppPasswords` lists the service accounts, makes one,
   gives and takes rights, disables, enables and deletes. Name it with `[assembly: OptInModules("AppPasswords")]` and grant

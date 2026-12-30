@@ -92,6 +92,9 @@ public sealed class AgentToolInvoker(
     /// <summary>The audit detail that names the tool call, by its <see cref="AgentCall.Key"/>.</summary>
     public const string ToolCallKeyDetail = "agent.tool_call_key";
 
+    /// <summary>The audit detail that names the task of an independent agent (ADR-0328).</summary>
+    public const string TaskIdDetail = "agent.task_id";
+
     /// <summary>Runs the operation and answers what the model reads.</summary>
     /// <param name="tool">The tool.</param>
     /// <param name="arguments">The model's arguments, a JSON object.</param>
@@ -100,6 +103,17 @@ public sealed class AgentToolInvoker(
     /// <param name="ct">A cancellation token; cancelled when the turn is aborted.</param>
     public async Task<AgentToolReply> InvokeAsync(AgentTool tool, JsonElement arguments, ClaimsPrincipal user,
         AgentCall call, CancellationToken ct) {
+        return (await InvokeAsync(tool, arguments, user, call, null, services, ct).ConfigureAwait(false)).Reply;
+    }
+
+    /// <summary>Runs the operation for a turn nobody watches, in a scope of the store its task is in.</summary>
+    internal Task<(AgentToolReply Reply, ErrorKind? Error)> InvokeUnattendedAsync(AgentTool tool, JsonElement arguments,
+        UnattendedCall unattended, AgentCall call, CancellationToken ct) {
+        return InvokeAsync(tool, arguments, unattended.Principal, call, unattended.TaskId, unattended.Services, ct);
+    }
+
+    private async Task<(AgentToolReply Reply, ErrorKind? Error)> InvokeAsync(AgentTool tool, JsonElement arguments,
+        ClaimsPrincipal user, AgentCall call, Guid? taskId, IServiceProvider scopes, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(tool);
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(call);
@@ -107,16 +121,17 @@ public sealed class AgentToolInvoker(
         var context = new DispatchScopeContext();
         context.Set(user);
         context.Set(call);
+        if (taskId is { } task) context.Set(new AgentTaskOfCall(task));
         // The model asks once and builds on the answer; nobody reloads for it.
         context.Set(CacheFreshness.Current);
         var result = await RpcToolInvoker.InvokeAsync(dispatcher, OperationTransports.Agent, tool.Operation, arguments,
-            services, json.Options,
+            scopes, json.Options,
             new RpcToolCallOptions { Context = context, IdempotencyKey = call.Key, TelemetrySystem = "agent" },
             ct).ConfigureAwait(false);
 
         if (!result.IsError) {
             using var document = JsonDocument.Parse(result.Text);
-            return new AgentToolReply { Succeeded = true, Text = result.Text, Data = document.RootElement.Clone() };
+            return (new AgentToolReply { Succeeded = true, Text = result.Text, Data = document.RootElement.Clone() }, null);
         }
 
         var code = result.ErrorData?.Code ?? "error";
@@ -133,7 +148,7 @@ public sealed class AgentToolInvoker(
                 }.ToJsonString()
             };
 
-        return reply with { Data = data is null ? null : Element(data) };
+        return (reply with { Data = data is null ? null : Element(data) }, result.ErrorKind);
     }
 
     private static JsonElement Element(JsonNode node) {
@@ -141,6 +156,9 @@ public sealed class AgentToolInvoker(
         return document.RootElement.Clone();
     }
 }
+
+/// <summary>The task an independent agent makes a call in.</summary>
+internal sealed record AgentTaskOfCall(Guid TaskId);
 
 /// <summary>
 /// Seeds the scope of an agent's tool call (ADR-0207): the session and tool-call ids as audit call details, and the
@@ -157,6 +175,8 @@ internal sealed class AgentCallScopeInitializer : IDispatchScopeInitializer {
         if (callScope.GetService<AuditScope>() is { } audit) {
             audit.SetCallDetail(AgentToolInvoker.SessionIdDetail, call.SessionId);
             audit.SetCallDetail(AgentToolInvoker.ToolCallKeyDetail, call.Key);
+            if (context.TryGet<AgentTaskOfCall>(out var task) && task is not null)
+                audit.SetCallDetail(AgentToolInvoker.TaskIdDetail, task.TaskId.ToString());
         }
     }
 }
