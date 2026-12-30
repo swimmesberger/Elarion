@@ -1,26 +1,10 @@
 using System.Security.Claims;
 using Elarion.Abstractions.Authorization;
-using Elarion.Identity;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.AppPasswords.AspNetCore;
 
-/// <summary>The principal of a service account, and the claims both schemes add to every principal.</summary>
+/// <summary>The claims both schemes add to every principal.</summary>
 internal static class AppPasswordPrincipals {
-    /// <summary>
-    /// The principal of the enabled service account the match names: its id, its name and its roles, under the claim types
-    /// the host's current user reads. Null when the verifier returned no account, or a disabled one.
-    /// </summary>
-    public static ClaimsPrincipal? OfServiceAccount(AppPasswordPrincipalContext context) {
-        if (context.Match.ServiceAccount is not { DisabledAt: null } account) return null;
-        var types = context.Services.GetService<ClaimsCurrentUserOptions>() ?? new ClaimsCurrentUserOptions();
-        var identity = new ClaimsIdentity(context.Scheme.Name, ClaimTypes.Name, types.RoleClaimType);
-        identity.AddClaim(new Claim(types.UserIdClaimType, context.Match.UserId));
-        identity.AddClaim(new Claim(ClaimTypes.Name, account.Name));
-        foreach (var role in account.Roles) identity.AddClaim(new Claim(types.RoleClaimType, role));
-        return new ClaimsPrincipal(identity);
-    }
-
     /// <summary>
     /// Adds the app password's id, scope, kind of owner and holder, if it has one, and one <see cref="PermissionCeiling.ClaimType"/> claim per
     /// name of <paramref name="ceiling"/> (spec 0081, FR-012), to an authenticated identity of <paramref name="principal"/>.
@@ -40,14 +24,18 @@ internal static class AppPasswordPrincipals {
 
         Add(AppPasswordClaimTypes.Id, match.Id);
         Add(AppPasswordClaimTypes.Scope, match.Scope.Value);
-        Add(AppPasswordClaimTypes.PrincipalKind, match.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
+        var kind = match.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
             ? AppPasswordClaimTypes.ServiceAccountKind
-            : AppPasswordClaimTypes.UserKind);
-        // Whom the store judges while a connection or a stream is open (spec 0141, FR-012), and the roles an account can lose.
+            : AppPasswordClaimTypes.UserKind;
+        // IServiceAccountPrincipals has said it already, for a principal it made.
+        if (!principal.HasClaim(AppPasswordClaimTypes.PrincipalKind, kind)) Add(AppPasswordClaimTypes.PrincipalKind, kind);
+        // Whom the store judges while a connection or a stream is open (spec 0141, FR-012), and what an account can lose.
         if (match.IsStored) {
             Add(AppPasswordClaimTypes.Stored, "true");
-            if (match.ServiceAccount is { Roles.Count: > 0 } account)
-                Add(AppPasswordClaimTypes.ServiceAccountRoles, string.Join('\n', account.Roles));
+            if (match.ServiceAccount is { Roles.Count: > 0 } withRoles)
+                Add(AppPasswordClaimTypes.ServiceAccountRoles, string.Join('\n', withRoles.Roles));
+            if (match.ServiceAccount is { Permissions.Count: > 0 } withPermissions)
+                Add(AppPasswordClaimTypes.ServiceAccountPermissions, string.Join('\n', withPermissions.Permissions));
         }
 
         if (match.Holder is { } holder) {

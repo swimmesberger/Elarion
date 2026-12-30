@@ -16,9 +16,12 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
         ArgumentNullException.ThrowIfNull(record);
         lock (_gate) {
             var owner = record.GetOwner();
-            if (record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
-                && !_accounts.ContainsKey(Guid.Parse(record.UserId)))
-                return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
+            if (record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount) {
+                if (!_accounts.TryGetValue(Guid.Parse(record.UserId), out var account))
+                    return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
+                if (!account.AllowsAppPasswords) return ValueTask.FromResult(AppPasswordStoreOutcome.Refused);
+            }
+
             RemoveExpired(owner, record.CreatedAt);
             if (_records.Count(existing => CountsWith(existing, record) && existing.ReplacedAt is null) >= maxPerOwner)
                 return ValueTask.FromResult(AppPasswordStoreOutcome.LimitReached);
@@ -35,6 +38,8 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
             var owner = successor.GetOwner();
             var replaced = _records.Find(record => record.Id == id && record.GetOwner() == owner);
             if (replaced is null) return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
+            if (WithAccount(replaced).ServiceAccount is { AllowsAppPasswords: false })
+                return ValueTask.FromResult(AppPasswordStoreOutcome.Refused);
             if (replaced.ReplacedAt is not null) return ValueTask.FromResult(AppPasswordStoreOutcome.AlreadyReplaced);
             RemoveExpired(owner, successor.CreatedAt);
             if (validUntil is not { } until) {
@@ -173,6 +178,7 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
             if (IsNameTaken(details.Name, id)) return ValueTask.FromResult(ServiceAccountUpdateOutcome.NameTaken);
             _accounts[id] = account with {
                 Name = details.Name, Description = details.Description, Roles = details.Roles,
+                Permissions = details.Permissions, AllowsAppPasswords = details.AllowsAppPasswords,
             };
             return ValueTask.FromResult(ServiceAccountUpdateOutcome.Updated);
         }

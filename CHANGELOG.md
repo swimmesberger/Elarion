@@ -31,6 +31,13 @@ the upgrade. The second step comes before every other: put each context on the s
   database, and with a store per tenant the file of every tenant, into one tar archive while the application goes on; `backup restore <file>` puts them back, or
   one tenant with `--store acme`. `ISqliteBackup` writes the same archive from a job. See
   [Back up](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#8-back-up).
+- **A service account holds permissions of its own and can refuse app passwords** (`Elarion.AppPasswords`,
+  `Elarion.AppPasswords.AspNetCore`, spec 0167, ADR-0328). `ServiceAccountDetails.Permissions` gives one account what it may do, beside its
+  roles and without a role in code. `AllowsAppPasswords = false` makes an account that gets no app passwords
+  (`service_account.app_passwords_refused`); one it still owns is no longer accepted. A permission it loses ends what it has open, as a role
+  does. `IServiceAccountPrincipals` makes its principal for the schemes and for code that acts as an account, and an `IServiceAccountClaims`
+  adds claims of the application. Migration 5 of the stream `Elarion.AppPasswords` adds two columns; the accounts you have stay as they are.
+  See [Service accounts](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords#service-accounts).
 - **Search over an application's records** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Abstractions`, spec 0166, ADR-0319).
   `db.SearchPageAsync` finds records by parts of what a person typed: `mueller` finds "Müller Straßenbau GmbH", and so do `strassenb` and
   the end of its number. It runs the statement you write, with its joins, and its permission rule, over a stored text column of the
@@ -2211,6 +2218,12 @@ the upgrade. The second step comes before every other: put each context on the s
   FROM elarion_devices WHERE tenant_id IS NOT NULL`. A pairing that was open starts again.
 
   **SQLite.** The catalog names a tenant's file and no longer its path. All files have to be in the directory that `SqliteTenantStores.In` names.
+- **`IServiceAccounts.UpdateAsync` replaces the permissions and the refusal of app passwords as well** (`Elarion.AppPasswords`, spec
+  0167). It replaces all details, so once you give accounts permissions, code that names only `Name`, `Description` and `Roles` takes them
+  away and allows app passwords again. Read the account with `FindAsync` and pass on what you do not change. An
+  `OnCreateServiceAccountPrincipal` of yours that builds the principal from nothing has to call the delegate that was there first, or the
+  account's permissions are missing. An `IServiceAccountStore` of yours stores the new members of `ServiceAccount`, and an
+  `IAppPasswordStore` of yours answers `AppPasswordStoreOutcome.Refused` for an account with `AllowsAppPasswords = false`.
 - **A command waits for PostgreSQL once less** (`Elarion.Sql`). The lock timeout of a transaction goes to the server with the
   transaction's first statement instead of before it, and a transaction that sends nothing sends no timeout either. A `COPY`, a write of
   many rows and a scope whose EF Core context or own code holds the connection still set it first. **Breaking** for code that uses

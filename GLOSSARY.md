@@ -770,7 +770,8 @@ _Avoid_: global job, system job, host job
 
 **Schedule**:
 A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
-enqueues; what runs is a job (ADR-0221).
+enqueues; what runs is a job (ADR-0221). An independent agent can have one as well, set by an administrator while the
+application runs, which gives the agent a task (ADR-0328, not built yet).
 _Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
 
 **Planned time**:
@@ -1565,8 +1566,7 @@ _Avoid_: API key, personal access token (PAT), service token, bearer password
 
 **Service account**:
 A principal that is not a person, stored by Elarion for a machine that calls the application: a name, the roles it holds
-and whether it is disabled. It signs in only with an app password it owns, never as a user of the application
-(ADR-0256).
+and permissions of its own, and whether it is disabled. It is never a user of the application. It signs in only with an app password it owns, and an account can refuse those (ADR-0256, ADR-0328).
 _Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
 
 **App password holder**:
@@ -2036,8 +2036,27 @@ _Avoid_: shared constants, config values, enums (for the export)
 
 **Agent**:
 A conversation partner an application defines: instructions, the operations it may call (its tool selection), the
-remote MCP tools and skills it may use, and a model. It acts for the signed-in user, never as itself.
+remote MCP tools and skills it may use, and a model. It acts for the signed-in user. The kind that acts as
+itself is always called an independent agent.
 _Avoid_: bot, assistant (for the definition), copilot
+
+**Independent agent**:
+The other kind of agent, which acts as itself when nobody talks to it: a service account that refuses app passwords, to which
+an administrator gives instructions. Its calls are authorized as those of every caller, and its rights also decide which
+occasions it hears. An administrator can also give it a schedule. Decided in ADR-0328, not built yet.
+_Avoid_: autonomous agent, background agent (elsewhere one that works for a person), bot, teammate, worker, agent account
+
+**Occasion**:
+Something that can wake independent agents, such as a customer's mail that arrived: a name, a title and a permission the
+application declares. A handler announces it without knowing who listens. An agent hears it when it is on, its account holds
+the permission, and no administrator muted the occasion for it. Decided in ADR-0328, not built yet.
+_Avoid_: trigger, agent event, topic, subscription, webhook event (one sent to a server outside)
+
+**Agent task**:
+One piece of work an independent agent gets, from an occasion (what happened, and the key of what it is about) or from its
+schedule (then without a key). It is a trace of its own, starts without a memory of earlier ones, and records each operation
+the agent called. Decided in ADR-0328, not built yet.
+_Avoid_: agent run (an AG-UI run on a session), assignment (a column and its value), job (it is none), ticket
 
 **Agent session**:
 One conversation of one user with one agent, owned by that user (and tenant) and kept in the agent session store; it

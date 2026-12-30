@@ -159,3 +159,27 @@ internal sealed class AppPasswordHolderMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 5 of the app-password stream (spec 0167): what a service account may do beside its roles, and whether it signs in
+/// with app passwords. The defaults keep every stored account as it is: no permission of its own, app passwords allowed.
+/// </summary>
+internal sealed class ServiceAccountPermissionsMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Add the permissions of a service account and its refusal of app passwords";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion app-password store");
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_service_accounts ADD COLUMN IF NOT EXISTS permissions text[] NOT NULL DEFAULT '{}';
+            ALTER TABLE elarion_service_accounts ADD COLUMN IF NOT EXISTS allows_app_passwords boolean NOT NULL DEFAULT true;
+            """,
+            cancellationToken);
+    }
+}

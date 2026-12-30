@@ -22,8 +22,9 @@ public interface IAppPasswordStore {
     /// refuses sooner, never later.
     /// </summary>
     /// <returns>
-    /// <see cref="AppPasswordStoreOutcome.Stored"/>, <see cref="AppPasswordStoreOutcome.LimitReached"/>, or
-    /// <see cref="AppPasswordStoreOutcome.NotFound"/> when the owner is a service account that does not exist.
+    /// <see cref="AppPasswordStoreOutcome.Stored"/>, <see cref="AppPasswordStoreOutcome.LimitReached"/>,
+    /// <see cref="AppPasswordStoreOutcome.NotFound"/> when the owner is a service account that does not exist, or
+    /// <see cref="AppPasswordStoreOutcome.Refused"/> when it is one that refuses app passwords.
     /// </returns>
     ValueTask<AppPasswordStoreOutcome> AddAsync(AppPasswordRecord record, int maxPerOwner,
         CancellationToken cancellationToken = default);
@@ -49,8 +50,9 @@ public interface IAppPasswordStore {
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>
     /// <see cref="AppPasswordStoreOutcome.Stored"/>, <see cref="AppPasswordStoreOutcome.LimitReached"/>,
-    /// <see cref="AppPasswordStoreOutcome.AlreadyReplaced"/>, or <see cref="AppPasswordStoreOutcome.NotFound"/> when the
-    /// owner has no app password with that id.
+    /// <see cref="AppPasswordStoreOutcome.AlreadyReplaced"/>, <see cref="AppPasswordStoreOutcome.NotFound"/> when the
+    /// owner has no app password with that id, or <see cref="AppPasswordStoreOutcome.Refused"/> when the owner is a service
+    /// account that refuses app passwords.
     /// </returns>
     ValueTask<AppPasswordStoreOutcome> ReplaceAsync(Guid id, AppPasswordRecord successor, DateTimeOffset? validUntil,
         int maxReplaced, CancellationToken cancellationToken = default);
@@ -113,4 +115,7 @@ public enum AppPasswordStoreOutcome {
 
     /// <summary>The app password to replace was replaced already; nothing changed.</summary>
     AlreadyReplaced = 3,
+
+    /// <summary>The owner is a service account that refuses app passwords; nothing changed.</summary>
+    Refused = 4,
 }

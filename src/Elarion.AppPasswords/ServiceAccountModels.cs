@@ -17,6 +17,14 @@ public sealed record ServiceAccount {
     /// <summary>The roles it holds, which the host grants permissions to as it does for people.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
 
+    /// <summary>The permissions it holds beside those its roles give (ADR-0328).</summary>
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// Whether it signs in with app passwords. One that refuses them gets none, and none it still owns is accepted (ADR-0328).
+    /// </summary>
+    public bool AllowsAppPasswords { get; init; } = true;
+
     /// <summary>When it was created.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
@@ -27,9 +35,10 @@ public sealed record ServiceAccount {
     public DateTimeOffset? DisabledAt { get; init; }
 }
 
-/// <summary>What an administrator sets on a service account: its name, its description and its roles.</summary>
+/// <summary>What an administrator sets on a service account: its name, its description and what it may do.</summary>
 /// <remarks>
-/// Roles grant what the host grants them, so guard the handler that takes them like one that assigns roles to people.
+/// Roles and permissions let the account do something, so guard the handler that takes them like one that assigns roles to
+/// people. An update replaces every value here: start from the stored account to change one of them.
 /// </remarks>
 public sealed record ServiceAccountDetails {
     /// <summary>The longest name: 200 characters.</summary>
@@ -44,6 +53,12 @@ public sealed record ServiceAccountDetails {
     /// <summary>The most roles one service account holds: 100.</summary>
     public const int MaxRoles = 100;
 
+    /// <summary>The longest permission name: 200 characters.</summary>
+    public const int MaxPermissionLength = 200;
+
+    /// <summary>The most permissions one service account holds beside those of its roles: 500.</summary>
+    public const int MaxPermissions = 500;
+
     /// <summary>The name, unique among service accounts without regard to case, 1 to <see cref="MaxNameLength"/> characters.</summary>
     public required string Name { get; init; }
 
@@ -53,7 +68,23 @@ public sealed record ServiceAccountDetails {
     /// <summary>The roles it holds, duplicates dropped; none by default. An account without a role holds only what the host grants every signed-in caller.</summary>
     public IReadOnlyList<string> Roles { get; init; } = [];
 
-    /// <summary>These details with every value checked and the duplicate roles dropped.</summary>
+    /// <summary>
+    /// The permissions it holds beside those its roles give, duplicates dropped; none by default. A caller signed in as the
+    /// account holds them as if a role gave them, under the ceiling of the app password it used.
+    /// </summary>
+    /// <remarks>
+    /// Permissions and no permission sets. One that no enabled module declares is kept and gives nothing, because an account
+    /// outlives the version of the application that declared it.
+    /// </remarks>
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// Whether it signs in with app passwords; true by default. With false none can be created for it, none it still owns is
+    /// accepted, and what was opened with one ends.
+    /// </summary>
+    public bool AllowsAppPasswords { get; init; } = true;
+
+    /// <summary>These details with every value checked and the duplicate roles and permissions dropped.</summary>
     /// <param name="parameterName">The parameter the caller passed them as, for the exception.</param>
     /// <exception cref="ArgumentException">A value is empty where it may not be, or too long.</exception>
     internal ServiceAccountDetails Checked(string parameterName) {
@@ -68,7 +99,14 @@ public sealed record ServiceAccountDetails {
         if (Array.Exists(roles, static role => string.IsNullOrWhiteSpace(role) || role.Length > MaxRoleLength))
             throw new ArgumentException(
                 $"A role of a service account must be 1 to {MaxRoleLength} characters.", parameterName);
-        return this with { Roles = roles };
+        var permissions = (Permissions ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        if (permissions.Length > MaxPermissions)
+            throw new ArgumentException($"A service account holds at most {MaxPermissions} permissions.", parameterName);
+        if (Array.Exists(permissions,
+                static permission => string.IsNullOrWhiteSpace(permission) || permission.Length > MaxPermissionLength))
+            throw new ArgumentException(
+                $"A permission of a service account must be 1 to {MaxPermissionLength} characters.", parameterName);
+        return this with { Roles = roles, Permissions = permissions };
     }
 }
 
@@ -79,4 +117,10 @@ public static class ServiceAccountErrorCodes {
 
     /// <summary>Another service account has that name, ignoring case; a conflict.</summary>
     public const string NameTaken = "service_account.name_taken";
+
+    /// <summary>
+    /// The service account refuses app passwords (<see cref="ServiceAccountDetails.AllowsAppPasswords"/>), so none was created
+    /// or rotated for it; a business rule.
+    /// </summary>
+    public const string AppPasswordsRefused = "service_account.app_passwords_refused";
 }

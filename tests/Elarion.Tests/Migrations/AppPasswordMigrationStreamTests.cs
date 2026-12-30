@@ -54,13 +54,14 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
                 ("Elarion.AppPasswords", "1", MigrationOutcome.Applied),
                 ("Elarion.AppPasswords", "2", MigrationOutcome.Applied),
                 ("Elarion.AppPasswords", "3", MigrationOutcome.Applied),
-                ("Elarion.AppPasswords", "4", MigrationOutcome.Applied));
+                ("Elarion.AppPasswords", "4", MigrationOutcome.Applied),
+                ("Elarion.AppPasswords", "5", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'elarion_app_passwords'"))
             .Should().Be(1);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_app_passwords_schema_history"))
-            .Should().Be("1,2,3,4");
+            .Should().Be("1,2,3,4,5");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -98,7 +99,7 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
 
         await using var host = BuildHost(connectionString);
         (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Select(static result => result.Step.Version)
-            .Should().Equal("1", "2", "3", "4");
+            .Should().Equal("1", "2", "3", "4", "5");
 
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_app_passwords")).Should().Be(1);
         // No second copy of an index the EF Core model created, and the ones versions 3 and 4 add.

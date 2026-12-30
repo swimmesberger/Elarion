@@ -21,12 +21,15 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
     public async ValueTask<bool> TryAddAsync(ServiceAccount account, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(account);
         var roles = SqlArray.Of(account.Roles.ToArray());
+        var permissions = SqlArray.Of(account.Permissions.ToArray());
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         return await session.ExecuteAsync(
                 $"""
-                 INSERT INTO {ServiceAccountRow.Table} (id, name, description, roles, created_at, disabled_at)
-                 VALUES ({account.Id}, {account.Name}, {account.Description}, {roles}, {account.CreatedAt}, {account.DisabledAt})
+                 INSERT INTO {ServiceAccountRow.Table} (id, name, description, roles, permissions, allows_app_passwords,
+                     created_at, disabled_at)
+                 VALUES ({account.Id}, {account.Name}, {account.Description}, {roles}, {permissions},
+                     {account.AllowsAppPasswords}, {account.CreatedAt}, {account.DisabledAt})
                  ON CONFLICT (lower(name)) DO NOTHING
                  """,
                 cancellationToken)
@@ -38,13 +41,15 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(details);
         var roles = SqlArray.Of(details.Roles.ToArray());
+        var permissions = SqlArray.Of(details.Permissions.ToArray());
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         try {
             var updated = await session.ExecuteAsync(
                     $"""
                      UPDATE {ServiceAccountRow.Table}
-                     SET name = {details.Name}, description = {details.Description}, roles = {roles}
+                     SET name = {details.Name}, description = {details.Description}, roles = {roles}, permissions = {permissions},
+                         allows_app_passwords = {details.AllowsAppPasswords}
                      WHERE id = {id}
                      """,
                     cancellationToken)

@@ -40,6 +40,12 @@ public static class AppPasswordClaimTypes {
     /// </summary>
     public const string ServiceAccountRoles = "elarion:service_account_roles";
 
+    /// <summary>
+    /// The permissions the service account itself had at the sign-in, one to a line: <c>elarion:service_account_permissions</c>.
+    /// A permission of the principal that is not among them comes from a role or from the application, and no account can lose it.
+    /// </summary>
+    public const string ServiceAccountPermissions = "elarion:service_account_permissions";
+
     /// <summary>The <see cref="PrincipalKind"/> of a person: <c>user</c>.</summary>
     public const string UserKind = "user";
 

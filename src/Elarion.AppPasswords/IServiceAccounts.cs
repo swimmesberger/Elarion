@@ -28,17 +28,17 @@ public interface IServiceAccounts {
     /// Creates a service account, enabled and without an app password. Fails with
     /// <see cref="ServiceAccountErrorCodes.NameTaken"/> (a conflict) when another one has the name, ignoring case.
     /// </summary>
-    /// <param name="details">Its name, description and roles.</param>
+    /// <param name="details">Its name, its description and what it may do.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <exception cref="ArgumentException">A value of <paramref name="details"/> is empty where it may not be, or too long.</exception>
     ValueTask<Result<ServiceAccount>> CreateAsync(ServiceAccountDetails details, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Replaces the name, the description and the roles of a service account; its next request holds the new roles. Fails
-    /// with <see cref="ServiceAccountErrorCodes.NotFound"/> or <see cref="ServiceAccountErrorCodes.NameTaken"/>.
+    /// Replaces the details of a service account; its next request holds the new roles and permissions. Fails with
+    /// <see cref="ServiceAccountErrorCodes.NotFound"/> or <see cref="ServiceAccountErrorCodes.NameTaken"/>.
     /// </summary>
     /// <param name="id">The service account.</param>
-    /// <param name="details">The values that replace the stored ones.</param>
+    /// <param name="details">The values that replace the stored ones, all of them: one that is left out gets its default.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <exception cref="ArgumentException">A value of <paramref name="details"/> is empty where it may not be, or too long.</exception>
     ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, ServiceAccountDetails details,
@@ -78,8 +78,8 @@ public interface IServiceAccountStore {
     ValueTask<bool> TryAddAsync(ServiceAccount account, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Replaces the name, the description and the roles of the service account <paramref name="id"/>, and nothing else, so an
-    /// account that is disabled meanwhile stays disabled.
+    /// Replaces the name, the description, the roles, the permissions and whether app passwords are allowed of the service
+    /// account <paramref name="id"/>, and nothing else, so an account that is disabled meanwhile stays disabled.
     /// </summary>
     ValueTask<ServiceAccountUpdateOutcome> UpdateAsync(Guid id, ServiceAccountDetails details,
         CancellationToken cancellationToken = default);

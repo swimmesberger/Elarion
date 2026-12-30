@@ -107,16 +107,20 @@ public abstract class AppPasswordSignInScenarios {
         other!.Ended.IsCancellationRequested.Should().BeFalse();
     }
 
-    public enum AccountChange { Disable, Delete, LoseRole }
+    public enum AccountChange { Disable, Delete, LoseRole, LosePermission, RefuseAppPasswords }
 
     [Theory]
     [InlineData(AccountChange.Disable)]
     [InlineData(AccountChange.Delete)]
     [InlineData(AccountChange.LoseRole)]
-    public async Task Spec0141_FR007_FR013_AServiceAccount_EndsWhatItHasOpen_AndSignsInAgainWithoutTheLostRole(
+    [InlineData(AccountChange.LosePermission)]
+    [InlineData(AccountChange.RefuseAppPasswords)]
+    public async Task Spec0141_FR007_FR013_AServiceAccount_EndsWhatItHasOpen_AndSignsInAgainWithoutWhatItLost(
         AccountChange change) {
         await using var nodes = await StartAsync();
-        var account = await nodes.CreateAccountAsync("deployer", "reader");
+        var account = await nodes.CreateAccountAsync(new ServiceAccountDetails {
+            Name = "a" + NewId(), Roles = ["deployer", "reader"], Permissions = ["site.deploy", "site.read"],
+        });
         var token = await nodes.CreateAsync(AppPasswordOwner.ServiceAccount(account.Id));
         using var open = await nodes.OpenAsync(token);
         // FR-017: a person whose id has the same text.
@@ -125,32 +129,42 @@ public abstract class AppPasswordSignInScenarios {
         await nodes.ChangeAccountAsync(accounts => change switch {
             AccountChange.Disable => accounts.DisableAsync(account.Id, Ct),
             AccountChange.Delete => accounts.DeleteAsync(account.Id, Ct),
-            _ => Untyped(accounts.UpdateAsync(account.Id,
-                new ServiceAccountDetails { Name = account.Name, Roles = ["reader"] }, Ct)),
+            // Both leave the other kind of right as it is.
+            AccountChange.LoseRole => Untyped(accounts.UpdateAsync(account.Id, new ServiceAccountDetails {
+                Name = account.Name, Roles = ["reader"], Permissions = account.Permissions,
+            }, Ct)),
+            AccountChange.LosePermission => Untyped(accounts.UpdateAsync(account.Id, new ServiceAccountDetails {
+                Name = account.Name, Roles = account.Roles, Permissions = ["site.read"],
+            }, Ct)),
+            _ => Untyped(accounts.UpdateAsync(account.Id, new ServiceAccountDetails {
+                Name = account.Name, Roles = account.Roles, Permissions = account.Permissions, AllowsAppPasswords = false,
+            }, Ct)),
         });
 
         await SignInScript.Eventually(() => open!.Ended.IsCancellationRequested, TimeSpan.FromSeconds(1));
         person!.Ended.IsCancellationRequested.Should().BeFalse();
-        if (change != AccountChange.LoseRole) {
+        if (change is not (AccountChange.LoseRole or AccountChange.LosePermission)) {
             (await nodes.SignInAsync(token)).Should().BeNull();
             return;
         }
 
         var principal = await nodes.SignInAsync(token);
         principal!.IsInRole("reader").Should().BeTrue();
-        principal.IsInRole("deployer").Should().BeFalse();
+        principal.IsInRole("deployer").Should().Be(change != AccountChange.LoseRole);
+        principal.HasClaim("permission", "site.read").Should().BeTrue();
+        principal.HasClaim("permission", "site.deploy").Should().Be(change != AccountChange.LosePermission);
         using var again = await nodes.OpenAsync(token);
         again.Should().NotBeNull();
     }
 
     [Fact]
-    public async Task Spec0141_FR003_AServiceAccountThatGainsARoleOrAnotherName_KeepsWhatItHasOpen() {
+    public async Task Spec0141_FR003_AServiceAccountThatGainsARoleAPermissionOrAnotherName_KeepsWhatItHasOpen() {
         await using var nodes = await StartAsync();
         var account = await nodes.CreateAccountAsync("reader");
         using var open = await nodes.OpenAsync(await nodes.CreateAsync(AppPasswordOwner.ServiceAccount(account.Id)));
 
         await nodes.ChangeAccountAsync(accounts => Untyped(accounts.UpdateAsync(account.Id,
-            new ServiceAccountDetails { Name = account.Name + "-2", Roles = ["writer", "reader"] }, Ct)));
+            new ServiceAccountDetails { Name = account.Name + "-2", Roles = ["writer", "reader"], Permissions = ["site.read"] }, Ct)));
         nodes.Asking.Listening();
         await Task.Delay(300, Ct);
 
@@ -158,14 +172,16 @@ public abstract class AppPasswordSignInScenarios {
     }
 
     [Fact]
-    public async Task Spec0141_FR013_ARoleTheApplicationLeftOutOrAdded_IsNoneTheAccountCanLose() {
+    public async Task Spec0141_FR013_ARightTheApplicationLeftOutOrAdded_IsNoneTheAccountCanLose() {
         await using var nodes = await StartAsync(services => services.Configure<AppPasswordAuthenticationOptions>(
             AppPasswordAuthenticationDefaults.AuthenticationScheme, static options =>
                 options.Events.OnCreateServiceAccountPrincipal = static context => ValueTask.FromResult<ClaimsPrincipal?>(
                     new ClaimsPrincipal(new ClaimsIdentity([
                         new Claim("sub", context.Match.UserId), new Claim(ClaimTypes.Role, "robot"),
                     ], "app")))));
-        var account = await nodes.CreateAccountAsync("deployer");
+        var account = await nodes.CreateAccountAsync(new ServiceAccountDetails {
+            Name = "a" + NewId(), Roles = ["deployer"], Permissions = ["site.deploy"],
+        });
         using var open = await nodes.OpenAsync(await nodes.CreateAsync(AppPasswordOwner.ServiceAccount(account.Id)));
 
         await nodes.ChangeAccountAsync(accounts => Untyped(accounts.UpdateAsync(account.Id,
@@ -241,10 +257,13 @@ internal sealed class SignInNodes(IServiceProvider changing, IServiceProvider op
             .CreateAsync(owner, "test", AppPasswordScope.Dav, options ?? new AppPasswordCreateOptions(), Ct)).Value;
     }
 
-    public async Task<ServiceAccount> CreateAccountAsync(params string[] roles) {
+    public Task<ServiceAccount> CreateAccountAsync(params string[] roles) {
+        return CreateAccountAsync(new ServiceAccountDetails { Name = "a" + Guid.CreateVersion7().ToString("N"), Roles = roles });
+    }
+
+    public async Task<ServiceAccount> CreateAccountAsync(ServiceAccountDetails details) {
         await using var scope = changing.CreateAsyncScope();
-        return (await scope.ServiceProvider.GetRequiredService<IServiceAccounts>().CreateAsync(
-            new ServiceAccountDetails { Name = "a" + Guid.CreateVersion7().ToString("N"), Roles = roles }, Ct)).Value;
+        return (await scope.ServiceProvider.GetRequiredService<IServiceAccounts>().CreateAsync(details, Ct)).Value;
     }
 
     public async Task ChangeAccountAsync(Func<IServiceAccounts, ValueTask<Result>> change) {

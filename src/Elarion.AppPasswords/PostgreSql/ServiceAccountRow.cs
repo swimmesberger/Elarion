@@ -1,6 +1,6 @@
 using Elarion.Sql;
 
-// The roles are a text[] column, a type only PostgreSQL has.
+// The roles and the permissions are text[] columns, a type only PostgreSQL has.
 [assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]
 
 namespace Elarion.AppPasswords.PostgreSql;
@@ -24,6 +24,12 @@ internal sealed partial record ServiceAccountRow {
     /// <summary>The roles it holds.</summary>
     public required IReadOnlyList<string> Roles { get; init; }
 
+    /// <summary>The permissions it holds beside those of its roles (version 5 of the stream).</summary>
+    public required IReadOnlyList<string> Permissions { get; init; }
+
+    /// <summary>Whether it signs in with app passwords (version 5 of the stream).</summary>
+    public required bool AllowsAppPasswords { get; init; }
+
     /// <summary>When it was created.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
@@ -33,7 +39,8 @@ internal sealed partial record ServiceAccountRow {
     /// <summary>The account as the package's callers see it.</summary>
     public ServiceAccount ToAccount() {
         return new ServiceAccount {
-            Id = Id, Name = Name, Description = Description, Roles = Roles, CreatedAt = CreatedAt, DisabledAt = DisabledAt,
+            Id = Id, Name = Name, Description = Description, Roles = Roles, Permissions = Permissions,
+            AllowsAppPasswords = AllowsAppPasswords, CreatedAt = CreatedAt, DisabledAt = DisabledAt,
         };
     }
 }
