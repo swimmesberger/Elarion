@@ -20,7 +20,7 @@ public sealed record RowLockOptions {
 
     /// <summary>
     /// Look the row up past the entity's query filters, as <c>IgnoreQueryFilters()</c> does: an archived or soft-deleted
-    /// row a writer deliberately changes is then found and locked. Every filter is skipped, tenant scoping included, so
+    /// row a writer deliberately changes is then found and locked. Every filter is skipped, so
     /// use it only for an id the handler has already authorized.
     /// </summary>
     public bool IgnoreQueryFilters { get; init; }

@@ -32,13 +32,10 @@ public sealed partial class SqlRecordMapperGenerator {
         true);
 
     /// <summary>
-    /// The text of a row record's statement, or why the build cannot know it, with where the record is and whether its
-    /// statement suppresses the tenant check (ELSQL068).
+    /// The text of a row record's statement, or why the build cannot know it, with where the record is.
     /// </summary>
     private sealed record RowStatementModel(string TypeFqn, string? Text, string? Problem) {
         public LocationInfo Location { get; init; }
-
-        public bool AcrossTenants { get; init; }
     }
 
     /// <summary>
@@ -168,8 +165,7 @@ public sealed partial class SqlRecordMapperGenerator {
             rows.Add((problem is null
                 ? new RowStatementModel(model.TypeFqn, builder.ToString(), null)
                 : new RowStatementModel(model.TypeFqn, null, problem)) with {
-                Location = model.Location,
-                AcrossTenants = model.StatementAcrossTenants
+                Location = model.Location
             });
         }
 

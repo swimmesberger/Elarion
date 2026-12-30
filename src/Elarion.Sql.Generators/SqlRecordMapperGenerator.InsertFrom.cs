@@ -10,17 +10,14 @@ public sealed partial class SqlRecordMapperGenerator {
     // SqlInsertFromTexts.Suffix, which this must match byte for byte: a test holds both in step.
     private const string InsertFromSuffix = "\n) AS src WHERE true";
 
-    /// <summary>
-    /// The text before the query. The tenant column of a tenant-scoped record is not read from the query: its place holds
-    /// <paramref name="tenant"/>, the placeholder the current tenant is bound to.
-    /// </summary>
-    private static string InsertFromPrefix(SqlRecordModel model, string tenant = "@" + TenantParameter) {
+    /// <summary>The text before the query.</summary>
+    private static string InsertFromPrefix(SqlRecordModel model) {
         var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
         // PostgreSQL inserts rows of defaults only; an empty column list has no syntax.
         if (written.Count == 0) return $"INSERT INTO {model.TableName} SELECT FROM (\n";
 
         return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static column => column.SqlName))}) SELECT "
-               + string.Join(", ", written.Select(column => IsTenantColumn(model, column) ? tenant : "src." + column.SqlName))
+               + string.Join(", ", written.Select(static column => "src." + column.SqlName))
                + " FROM (\n";
     }
 

@@ -190,54 +190,6 @@ public sealed class DeviceCommandQueueTests(PostgreSqlDevicesFixture fixture) : 
             .Should().ContainSingle().Which.Tenant.Should().Be("acme");
     }
 
-    // ADR-0294. What the caller has not saved yet is the caller's work: it is written before the call enters the
-    // command's tenant, not stamped with that tenant or refused there.
-    [Fact]
-    public async Task Spec0142_FR024_ACommandCancelledInTheSystemScope_LeavesTheCallersUnsavedRowsInTheirTenant() {
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => {
-            services.AddElarionDbContext<TenantDbContext>(static (options, connection) => options.UseNpgsql(connection));
-            services.AddElarionTenantScopingEntityFrameworkCore<TenantDbContext>();
-        });
-        await using (var setup = host.CreateScope())
-            await setup.Session.ExecuteAsync($"CREATE TABLE notes (\"Id\" uuid PRIMARY KEY, tenant_id uuid NOT NULL, name text NOT NULL)", Ct);
-        await using var acme = new DeviceCaller(host.Services, "acme");
-        var device = await acme.ConfiguredAsync();
-        var command = await acme.SendAsync(device.Id, new OpenValve());
-        var globex = Guid.CreateVersion7();
-
-        await using var scope = host.CreateScope();
-        using (scope.Get<ITenantContext>().SystemScope()) {
-            await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
-            scope.Get<TenantDbContext>().Notes.Add(new Note { Name = "unsaved", TenantId = globex });
-            (await scope.Get<IDeviceCommands>().CancelAsync(command, Ct)).IsSuccess.Should().BeTrue();
-            await unitOfWork.CommitAsync(Ct);
-        }
-
-        (await host.ScalarAsync<Guid>("SELECT tenant_id FROM notes")).Should().Be(globex);
-    }
-
-    // The page says so: without a unit of work, save before the call. Another tenant's row is refused, and nothing is done.
-    [Fact]
-    public async Task Spec0142_FR024_ACommandCancelledInTheSystemScope_WithoutAUnitOfWork_RefusesTheUnsavedRowOfAnotherTenant() {
-        var owner = Guid.CreateVersion7().ToString();
-        await using var host = await fixture.CreateHostAsync(StoreHost.Sql, static services => {
-            services.AddElarionDbContext<TenantDbContext>(static (options, connection) => options.UseNpgsql(connection));
-            services.AddElarionTenantScopingEntityFrameworkCore<TenantDbContext>();
-        });
-        await using var acme = new DeviceCaller(host.Services, owner);
-        var device = await acme.ConfiguredAsync();
-        var command = await acme.SendAsync(device.Id, new OpenValve());
-
-        await using var scope = host.CreateScope();
-        using (scope.Get<ITenantContext>().SystemScope()) {
-            scope.Get<TenantDbContext>().Notes.Add(new Note { Name = "unsaved", TenantId = Guid.CreateVersion7() });
-            var cancel = async () => await scope.Get<IDeviceCommands>().CancelAsync(command, Ct);
-            await cancel.Should().ThrowAsync<TenantScopeViolationException>();
-        }
-
-        (await acme.StateAsync(command)).Should().Be(ClientCommandState.Waiting);
-    }
-
     [Fact]
     public async Task Spec0142_FR024_ACancel_AndASendThatReplacesTheSame_DoNotDeadlock() {
         await using var host = await fixture.CreateHostAsync(StoreHost.Sql);

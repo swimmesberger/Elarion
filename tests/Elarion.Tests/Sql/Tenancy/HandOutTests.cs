@@ -503,22 +503,6 @@ public abstract class HandOutTests : IAsyncDisposable {
         counted[1].Should().BeEquivalentTo(new Dictionary<string, int> { ["t0"] = repeated, ["t1"] = repeated });
     }
 
-    [Fact]
-    public async Task Spec0070_FR013_AnInstancePerTenant_OffersTheHandOut_AsItOffersTheLoop() {
-        SkipUnlessAvailable();
-        var catalog = await CatalogAsync();
-        var host = TenantHost.Create(services => {
-            AddStores(services, catalog, static options => options.Tenant = "t0");
-            services.AddLogging();
-            JobStoreRegistration.Add(services, StoreHost.Sql, Script);
-        });
-        _hosts.Add(host);
-
-        await using var scope = host.Services.CreateAsyncScope();
-        scope.ServiceProvider.GetService<ITenantLoop>().Should().NotBeNull();
-        scope.ServiceProvider.GetService<ITenantJobs>().Should().NotBeNull();
-    }
-
     public async ValueTask DisposeAsync() {
         Script.ReleaseAll();
         foreach (var host in _hosts) await host.DisposeAsync();

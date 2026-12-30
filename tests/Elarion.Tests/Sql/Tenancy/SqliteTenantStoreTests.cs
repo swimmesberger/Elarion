@@ -337,31 +337,6 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
     }
 
     [Fact]
-    public async Task AnInstanceForOneTenantRunsTheSameApplicationOnOneDatabase() {
-        await using var host = Host(configure: options => options.Tenant = "acme");
-
-        await host.MigrateAsync(Ct);
-
-        var tenant = (await host.Catalog.FindAsync("acme", Ct))!;
-        tenant.State.Should().Be(TenantState.Active);
-        tenant.Location.Should().BeNull();
-        (await TablesAsync(SqlitePath(_catalog))).Should().Contain("contacts").And.Contain("elarion_tenants");
-        Directory.Exists(_directory).Should().BeFalse();
-        // Every scope is inside the tenant, without entering it.
-        await host.AddContactAsync(null!, "wile", Ct);
-        (await host.ContactsAsync(null!, Ct)).Should().Equal("owner", "wile");
-        await using (var scope = host.Enter(null)) {
-            scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>()
-                .Should().BeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
-        }
-
-        var other = () => host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
-        await other.Should().ThrowAsync<InvalidOperationException>().WithMessage("*instance of tenant 'acme'*");
-        var erase = () => host.Stores.EraseAsync("acme", Ct);
-        await erase.Should().ThrowAsync<InvalidOperationException>();
-    }
-
-    [Fact]
     public async Task OnOneDatabaseTheWholePlanRunsOnTheCatalog() {
         var services = new ServiceCollection();
         services.AddElarionTenantStores(SqliteTenantStores.In(_catalog, _directory));

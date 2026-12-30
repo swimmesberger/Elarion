@@ -93,17 +93,3 @@ public sealed partial class FilteredNoteAccess;
 /// <summary>Scopes alone: every note of the tenant. Not the point check of the record.</summary>
 [ResourceFilter<FilteredNote>(TenantProperty = nameof(FilteredNote.TenantId), Register = false)]
 public sealed partial class FilteredNoteTenant;
-
-/// <summary>A tenant-scoped record, whose tenant the session knows and the filter does not name.</summary>
-[SqlRecord("filtered_documents")]
-[SqlTenantScoped]
-public sealed partial record FilteredDocument {
-    [SqlKey] public required Guid Id { get; init; }
-
-    public Guid TenantId { get; init; }
-
-    public required Guid OwnerId { get; init; }
-}
-
-[ResourceFilter<FilteredDocument>(OwnerProperty = nameof(FilteredDocument.OwnerId), BypassRole = "Admin")]
-public sealed partial class FilteredDocumentAccess;

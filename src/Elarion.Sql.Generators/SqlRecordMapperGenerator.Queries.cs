@@ -15,7 +15,7 @@ namespace Elarion.Sql.Generators;
 /// text with <c>$n</c> numbered by first appearance. Each value is converted as an interpolated statement converts it, and
 /// the rows are read by the record's mapping. A parameter is one
 /// value, or a collection bound as one array value (spec 0102). A declared query
-/// is a fixed-text statement for the descriptions and their checks (ADR-0159) and for the tenant check (ADR-0190).
+/// is a fixed-text statement for the descriptions and their checks (ADR-0159).
 /// <para>
 /// What it answers follows what its statement returns (ADR-0197, spec 0047): rows into a SQL record, a single value or a
 /// plain row type; the rows changed as <c>int</c>; or nothing.
@@ -195,8 +195,6 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public string ReaderNamespace { get; init; } = "";
 
-        public bool AcrossTenants { get; init; }
-
         // The method as diagnostics name it: its type and its name.
         public string Label { get; init; } = "";
 
@@ -215,7 +213,7 @@ public sealed partial class SqlRecordMapperGenerator {
         // A warning or a note (ELSQL072, ELSQL073) does not stop the generator writing the method.
         public bool Emit => !Diagnostics.Any(static d => d.Severity == DiagnosticSeverity.Error);
 
-        // The sites the descriptions and the tenant check see: the text in the form of every fixed-text statement, its
+        // The sites the descriptions see: the text in the form of every fixed-text statement, its
         // placeholders @p0, @p1 by first appearance, which the describer derives the parameters of and plans (an
         // interpolated statement of the same SQL shares its description), and the record the method answers; one per
         // query variant when the query has them.
@@ -229,7 +227,6 @@ public sealed partial class SqlRecordMapperGenerator {
                 ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, text, null, null, false)).ToEquatableArray(),
                 Answer.Shape == QueryAnswerShape.Record ? Answer.ElementFqn : null, "", "", Location) {
                 ReaderNamespace = ReaderNamespace,
-                AcrossTenants = AcrossTenants,
                 Declared = new DeclaredSiteModel(Label, Kind, Answer)
             };
         }
@@ -389,7 +386,6 @@ public sealed partial class SqlRecordMapperGenerator {
             diagnostics.ToImmutable().ToEquatableArray(),
             location) {
             ReaderNamespace = enclosing is { IsGlobalNamespace: false } ? enclosing.ToDisplayString() : "",
-            AcrossTenants = SuppressesTenantCheck(method),
             Label = label,
             Provider = rules.Provider,
             Guards = guards,

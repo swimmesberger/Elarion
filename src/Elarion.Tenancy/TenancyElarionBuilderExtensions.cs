@@ -25,8 +25,7 @@ public static class TenancyElarionBuilderExtensions {
     /// built without it (the schema export builds the host and never connects); such a host refuses to start.
     /// </param>
     /// <param name="configure">
-    /// Configures the stores: an instance's one tenant (<see cref="TenantStoreOptions.Tenant"/>), the migration concurrency,
-    /// the timings.
+    /// Configures the stores: the migration concurrency, the timings.
     /// </param>
     /// <returns>The composition, for chaining.</returns>
     /// <example>

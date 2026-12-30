@@ -102,25 +102,4 @@ public interface ISqlSessionEnlistment {
     /// join it; outside one each participant writes on its own.
     /// </summary>
     ValueTask FlushAsync(CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Brings the settings of <see cref="Connection"/> in line with the scope, as the session does before each of its own
-    /// statements: it sets <c>elarion.tenant</c> to the scope's tenant (ADR-0190) when the value differs from the one it
-    /// set last, and it sends the lock timeout of a transaction that has not sent anything yet. A library that runs a statement on
-    /// the connection itself (an EF Core context, through its command interceptor) calls it first, with the connection open.
-    /// Changes nothing unless the host enforces tenant rows (<c>SqlTenantRowsSetting</c>) or a timeout is still to be sent.
-    /// </summary>
-    ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-
-    /// <summary>The synchronous <see cref="PrepareStatementAsync"/>, for a library's synchronous statements.</summary>
-    void PrepareStatement() {
-    }
-
-    /// <summary>
-    /// The library is about to close <see cref="Connection"/>, which it opened itself outside a transaction: the session
-    /// clears the tenant setting it made on it (ADR-0190), so the connection goes back to the pool clean. Changes nothing
-    /// unless the host enforces tenant rows.
-    /// </summary>
-    void ReleaseConnection() {
-    }
 }

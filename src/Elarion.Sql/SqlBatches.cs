@@ -70,8 +70,7 @@ public static class SqlBatches {
     private static async Task<List<T>> FetchAsync<T>(
         ISqlStatementSession session, SqlStatement fetch, int capacity, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
-        // From the session each time: the loop body may have run in another tenant, and the session then sets this one's
-        // again before the fetch, which the row policy filters.
+        // From the session each time: it refuses the fetch when the loop body has moved the scope to another store.
         var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var command = fetch.CreateCommandToRun(connection);
         await using (command.ConfigureAwait(false)) {

@@ -23,8 +23,7 @@ namespace Elarion.Sql.Tenancy;
 /// <remarks>
 /// The call knows that it runs in a job across tenants from the job the scope runs: the scope's job context names the
 /// command, and the descriptor of that command's job says whether the build marked it as one of the application's own store
-/// (<see cref="JobDescriptor.OwnStore"/>). That holds under a store per tenant, where such a job runs on the catalog, and
-/// on an instance per tenant, where it runs inside the instance's one tenant.
+/// (<see cref="JobDescriptor.OwnStore"/>).
 /// </remarks>
 internal sealed class TenantJobs(
     IServiceProvider services,

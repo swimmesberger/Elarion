@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -12,11 +11,9 @@ namespace Elarion.Sql;
 /// on the <see cref="ISqlDatabase"/> handle.)
 /// </summary>
 internal sealed class ConnectionSqlSession(
-    DbConnection connection, DbTransaction? transaction, ITenantContext? tenant, ISqlBatchDriver? batchDriver)
+    DbConnection connection, DbTransaction? transaction, ISqlBatchDriver? batchDriver)
     : ISqlSession {
     public DbTransaction? CurrentTransaction => transaction;
-
-    public ITenantContext? TenantContext => tenant;
 
     public ISqlBatchDriver? BatchDriver => batchDriver;
 

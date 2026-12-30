@@ -95,40 +95,6 @@ internal static class ElarionGeneratorConventions {
     /// </summary>
     public const string CreatedResponseTypePrefix = "global::Elarion.Abstractions.ElarionCreated<";
 
-    // --- EF model-configuration seam naming ---------------------------------------------------------------
-
-    private const string GenerateElarionPrefix = "GenerateElarion";
-    private const string AttributeSuffix = "Attribute";
-
-    /// <summary>
-    /// Whether an attribute (by short name, e.g. <c>"GenerateElarionTenantScopingAttribute"</c>) opts a context
-    /// into a per-feature model-configuration seam. The EF DbContext generator emits one
-    /// <c>partial void OnEntitiesConfigured_{Feature}(ModelBuilder)</c> per such attribute; the owning feature
-    /// generator implements the seam derived from its own attribute by <see cref="ModelConfigurationSeamName"/>.
-    /// </summary>
-    public static bool IsModelConfigurationFeatureAttribute(string? attributeShortName) {
-        return attributeShortName is not null
-               && attributeShortName.StartsWith(GenerateElarionPrefix, StringComparison.Ordinal)
-               && attributeShortName.EndsWith(AttributeSuffix, StringComparison.Ordinal)
-               && attributeShortName.Length > AttributeSuffix.Length;
-    }
-
-    /// <summary>
-    /// The model-configuration seam method name for a <c>[GenerateElarion{Feature}]</c> attribute, e.g.
-    /// <c>GenerateElarionTenantScopingAttribute</c> → <c>OnEntitiesConfigured_GenerateElarionTenantScoping</c>.
-    /// The DbContext generator (declaring the seam) and the feature generator (implementing it) both call this,
-    /// so they cannot drift.
-    /// </summary>
-    public static string ModelConfigurationSeamName(string attributeShortName) {
-        return "OnEntitiesConfigured_" + StripAttributeSuffix(attributeShortName);
-    }
-
-    private static string StripAttributeSuffix(string name) {
-        return name.EndsWith(AttributeSuffix, StringComparison.Ordinal)
-            ? name.Substring(0, name.Length - AttributeSuffix.Length)
-            : name;
-    }
-
     // --- [ResourceFilter] emitted-member contract ---------------------------------------------------------
 
     /// <summary>The <c>IQueryAuthorizer</c> service type a generated filter spec is registered as (open generic FQN).</summary>

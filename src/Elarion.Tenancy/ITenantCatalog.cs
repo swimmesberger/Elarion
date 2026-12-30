@@ -54,7 +54,7 @@ public interface ITenantStores {
     /// <param name="cancellationToken">Cancels the operation; calling it again resumes.</param>
     /// <returns>The active tenant.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The tenant is suspended or erased, or the host is an instance for another tenant.
+    /// The tenant is suspended or erased.
     /// </exception>
     Task<TenantInfo> ProvisionAsync(string tenantId, string? displayName = null,
         CancellationToken cancellationToken = default);
@@ -97,7 +97,7 @@ public interface ITenantStores {
     /// what the catalog holds about it beyond its id and dates (its location, its name, the logins that may enter it).
     /// Calling it again after a failure completes it.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The tenant is unknown, or the host is an instance for one tenant.</exception>
+    /// <exception cref="InvalidOperationException">The tenant is unknown.</exception>
     Task EraseAsync(string tenantId, CancellationToken cancellationToken = default);
 }
 

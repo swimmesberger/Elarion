@@ -11,38 +11,29 @@ namespace Elarion.Sql.Tenancy;
 /// The lifecycle of the tenants' stores (ADR-0160): provisioning, the tenant's steps of the plan, suspend, export and
 /// erase, and the run of the plan on every tenant store after the catalog's. Each operation records its progress in the
 /// catalog before it acts on a store, so that it can be called again after a failure, and tells this node's
-/// <see cref="TenantDirectory"/> at once. On an instance for one tenant (<see cref="TenantStoreOptions.Tenant"/>) the
-/// configured database is that tenant's store and the only one.
+/// <see cref="TenantDirectory"/> at once.
 /// </summary>
 internal sealed class TenantStores(
     IServiceProvider services,
     MigrationRunnerFactory factory,
     ITenantStoreProvider provider,
     SqlTenantCatalog catalog,
-    TenantDirectory? directory,
-    TenantDataSources? dataSources,
+    TenantDirectory directory,
+    TenantDataSources dataSources,
     TenantStoreOptions options,
     ILogger<TenantStores>? logger) : ITenantStores, IStoreMigrator {
-    private string? SingleTenant => options.Tenant;
-
     // For the targets this opens.
     private IServiceProvider Root => services;
     private MigrationRunnerFactory Factory => factory;
     private ITenantStoreProvider Provider => provider;
-    private TenantDataSources? DataSources => dataSources;
+    private TenantDataSources DataSources => dataSources;
     private ILogger? Logger => logger;
 
     /// <inheritdoc />
     public async Task<TenantInfo> ProvisionAsync(string tenantId, string? displayName = null,
         CancellationToken cancellationToken = default) {
         TenantIds.Validate(tenantId);
-        if (SingleTenant is { } single && single != tenantId)
-            throw new InvalidOperationException(
-                $"This host is the instance of tenant '{single}'; it cannot provision tenant '{tenantId}'. A host keeps " +
-                "a store per tenant when TenantStoreOptions.Tenant is left unset.");
-
-        var location = SingleTenant is null ? provider.Locate(tenantId) : null;
-        var row = await catalog.AddProvisioningAsync(tenantId, location, displayName, cancellationToken)
+        var row = await catalog.AddProvisioningAsync(tenantId, provider.Locate(tenantId), displayName, cancellationToken)
             .ConfigureAwait(false);
         Remember(row);
         switch (row.State) {
@@ -54,8 +45,8 @@ internal sealed class TenantStores(
                     "provisioned again, and an erased tenant's id is never given out again.");
         }
 
-        if (row.Location is { } store) await provider.CreateAsync(store, cancellationToken).ConfigureAwait(false);
-        await MigrateStoreAsync(tenantId, row.Location, cancellationToken).ConfigureAwait(false);
+        await provider.CreateAsync(row.Location!, cancellationToken).ConfigureAwait(false);
+        await MigrateStoreAsync(tenantId, row.Location!, cancellationToken).ConfigureAwait(false);
         row = await catalog.ChangeStateAsync(tenantId, TenantState.Active, [TenantState.Provisioning], cancellationToken)
             .ConfigureAwait(false);
         Remember(row);
@@ -70,7 +61,7 @@ internal sealed class TenantStores(
         if (row.State == TenantState.Erased)
             throw new InvalidOperationException($"Tenant '{tenantId}' is erased; it has no store to migrate.");
 
-        return await MigrateStoreAsync(tenantId, row.Location, cancellationToken).ConfigureAwait(false);
+        return await MigrateStoreAsync(tenantId, row.Location!, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -81,16 +72,6 @@ internal sealed class TenantStores(
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<MigrationStepResult>> MigrateStoresAsync(CancellationToken cancellationToken) {
-        if (SingleTenant is { } single) {
-            // The instance's one tenant: its row is made on the first start, and its store is the configured database.
-            var row = await catalog.AddProvisioningAsync(single, null, null, cancellationToken).ConfigureAwait(false);
-            var applied = await MigrateStoreAsync(single, null, cancellationToken).ConfigureAwait(false);
-            if (row.State == TenantState.Provisioning)
-                await catalog.ChangeStateAsync(single, TenantState.Active, [TenantState.Provisioning], cancellationToken)
-                    .ConfigureAwait(false);
-            return applied;
-        }
-
         var (results, steps) = await MigrateActiveAsync(cancellationToken).ConfigureAwait(false);
         var failed = results.Where(result => !result.Succeeded).ToList();
         if (failed.Count == 0) return steps;
@@ -107,7 +88,7 @@ internal sealed class TenantStores(
         var row = await catalog.ChangeStateAsync(tenantId, TenantState.Suspended, [TenantState.Active], cancellationToken)
             .ConfigureAwait(false);
         Remember(row);
-        if (row.Location is { } store) dataSources?.Evict(store);
+        if (row.Location is { } store) dataSources.Evict(store);
         logger?.LogInformation("Suspended tenant {TenantId}.", tenantId);
     }
 
@@ -120,7 +101,7 @@ internal sealed class TenantStores(
                 $"Tenant '{tenantId}' is {row.State.ToString().ToLowerInvariant()}; only a suspended tenant is activated " +
                 "(a provisioning one is provisioned again).");
 
-        await MigrateStoreAsync(tenantId, row.Location, cancellationToken).ConfigureAwait(false);
+        await MigrateStoreAsync(tenantId, row.Location!, cancellationToken).ConfigureAwait(false);
         row = await catalog.ChangeStateAsync(tenantId, TenantState.Active, [TenantState.Suspended], cancellationToken)
             .ConfigureAwait(false);
         Remember(row);
@@ -134,16 +115,11 @@ internal sealed class TenantStores(
         if (row.State == TenantState.Erased)
             throw new InvalidOperationException($"Tenant '{tenantId}' is erased; it has no store to export.");
 
-        await provider.ExportAsync(row.Location, destination, cancellationToken).ConfigureAwait(false);
+        await provider.ExportAsync(row.Location!, destination, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task EraseAsync(string tenantId, CancellationToken cancellationToken = default) {
-        if (SingleTenant is { } single)
-            throw new InvalidOperationException(
-                $"This host is the instance of tenant '{single}': its store is the configured database, which the host " +
-                "does not drop. Erase the tenant by removing the instance.");
-
         var row = await catalog.GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
         if (row.State != TenantState.Erased) {
             // Erased first, so that no node serves the store while it goes; a failure below leaves an erased tenant
@@ -154,7 +130,7 @@ internal sealed class TenantStores(
         }
 
         if (row.Location is { } store) {
-            dataSources?.Evict(store);
+            dataSources.Evict(store);
             await provider.DropAsync(store, cancellationToken).ConfigureAwait(false);
         }
 
@@ -164,8 +140,6 @@ internal sealed class TenantStores(
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ListStoresAsync(CancellationToken cancellationToken) {
-        if (SingleTenant is { } single) return [single];
-
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
         return [.. tenants.Select(tenant => tenant.TenantId)];
     }
@@ -173,13 +147,6 @@ internal sealed class TenantStores(
     /// <inheritdoc />
     public async Task<StoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        if (SingleTenant is { } single) {
-            if (single != tenantId)
-                throw new InvalidOperationException(
-                    $"This host is the instance of tenant '{single}'; it has no store of tenant '{tenantId}'.");
-            return new Target(this, tenantId, null);
-        }
-
         var row = await catalog.GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
         if (row.State == TenantState.Erased || row.Location is null)
             throw new InvalidOperationException($"Tenant '{tenantId}' is erased; it has no store.");
@@ -189,13 +156,12 @@ internal sealed class TenantStores(
 
     /// <inheritdoc />
     public async Task DropStoresAsync(CancellationToken cancellationToken) {
-        if (SingleTenant is not null || !await CatalogRecordsTenantsAsync(cancellationToken).ConfigureAwait(false))
-            return;
+        if (!await CatalogRecordsTenantsAsync(cancellationToken).ConfigureAwait(false)) return;
 
         foreach (var row in await catalog.ReadAllAsync(cancellationToken).ConfigureAwait(false)) {
             if (row.Location is not { } store) continue;
 
-            dataSources?.Evict(store);
+            dataSources.Evict(store);
             await provider.DropAsync(store, cancellationToken).ConfigureAwait(false);
             logger?.LogInformation("Dropped the store of tenant {TenantId}.", row.TenantId);
         }
@@ -225,7 +191,7 @@ internal sealed class TenantStores(
         var results = await TenantLoop.RunAsync(tenants, static tenant => tenant.TenantId,
             Math.Max(1, options.MigrationConcurrency),
             async (tenant, token) => {
-                var applied = await MigrateStoreAsync(tenant.TenantId, tenant.Location, token).ConfigureAwait(false);
+                var applied = await MigrateStoreAsync(tenant.TenantId, tenant.Location!, token).ConfigureAwait(false);
                 lock (steps) steps.AddRange(applied);
             },
             (tenantId, ex) => logger?.LogError(ex, "The migration plan failed on the store of tenant {TenantId}.", tenantId),
@@ -234,40 +200,29 @@ internal sealed class TenantStores(
     }
 
     /// <summary>
-    /// Runs the tenant's steps on the store at <paramref name="location"/> (the configured database when
-    /// <see langword="null"/>), each step's scope inside the tenant, and records where the store now stands.
+    /// Runs the tenant's steps on the store at <paramref name="location"/>, each step's scope inside the tenant, and records
+    /// where the store now stands.
     /// </summary>
-    private async Task<IReadOnlyList<MigrationStepResult>> MigrateStoreAsync(string tenantId, string? location,
+    private async Task<IReadOnlyList<MigrationStepResult>> MigrateStoreAsync(string tenantId, string location,
         CancellationToken cancellationToken) {
-        DbDataSource? dataSource = null;
-        try {
-            IMigrationDatabase database;
-            if (location is null) {
-                database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(factory.Options, logger);
-            }
-            else {
-                dataSource = provider.CreateDirectDataSource(location);
-                database = provider.CreateMigrationDatabase(dataSource, factory.Options, logger);
-            }
-
+        var dataSource = provider.CreateDirectDataSource(location);
+        await using (dataSource.ConfigureAwait(false)) {
+            var database = provider.CreateMigrationDatabase(dataSource, factory.Options, logger);
             var runner = factory.Create(database, MigrationStore.Every,
                 new TenantScopedServices(services, tenantId, location));
             var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
             // A code step may have opened the connections that serve the tenant before a later step created a type they
             // need (ADR-0319): the next scope gets new ones.
-            if (location is not null) dataSources?.Evict(location);
+            dataSources.Evict(location);
             var row = await catalog.RecordPositionAsync(tenantId, MigrationPosition.Of(runner.DescribePlan()),
                 cancellationToken).ConfigureAwait(false);
             Remember(row);
             return applied;
         }
-        finally {
-            if (dataSource is not null) await dataSource.DisposeAsync().ConfigureAwait(false);
-        }
     }
 
     private void Remember(TenantRow row) {
-        directory?.Put(TenantEntry.Of(row));
+        directory.Put(TenantEntry.Of(row));
     }
 
     /// <summary>
@@ -276,12 +231,12 @@ internal sealed class TenantStores(
     /// </summary>
     private sealed class Target : StoreTarget {
         private readonly TenantStores _stores;
-        private readonly string? _location;
+        private readonly string _location;
         private DbDataSource? _dataSource;
         private IMigrationRunner _runner = null!;
         private IMigrationDatabaseTools _tools = null!;
 
-        public Target(TenantStores stores, string tenantId, string? location) : base(tenantId) {
+        public Target(TenantStores stores, string tenantId, string location) : base(tenantId) {
             _stores = stores;
             _location = location;
             Services = new TenantScopedServices(stores.Root, tenantId, location);
@@ -295,16 +250,11 @@ internal sealed class TenantStores(
         public override IMigrationDatabaseTools Tools => _tools;
 
         public override async Task ResetAsync(CancellationToken cancellationToken) {
-            if (_location is not { } store)
-                throw new InvalidOperationException(
-                    $"This host is the instance of tenant '{Key}': its store is the configured database; reset the " +
-                    "host's database instead.");
-
             // The store goes with every connection to it, this target's included, which is opened again on the new one.
             await CloseAsync().ConfigureAwait(false);
-            _stores.DataSources?.Evict(store);
-            await _stores.Provider.DropAsync(store, cancellationToken).ConfigureAwait(false);
-            await _stores.Provider.CreateAsync(store, cancellationToken).ConfigureAwait(false);
+            _stores.DataSources.Evict(_location);
+            await _stores.Provider.DropAsync(_location, cancellationToken).ConfigureAwait(false);
+            await _stores.Provider.CreateAsync(_location, cancellationToken).ConfigureAwait(false);
             Open();
         }
 
@@ -313,23 +263,12 @@ internal sealed class TenantStores(
         }
 
         private void Open() {
-            IMigrationDatabase database;
-            if (_location is null) {
-                database = _stores.Root.GetRequiredService<IMigrationDatabaseFactory>()
-                    .Create(_stores.Factory.Options, _stores.Logger);
-                _tools = _stores.Root.GetRequiredService<IMigrationDatabaseTools>();
-            }
-            else {
-                _dataSource = _stores.Provider.CreateDirectDataSource(_location);
-                database = _stores.Provider.CreateMigrationDatabase(_dataSource, _stores.Factory.Options, _stores.Logger);
-                _tools = _stores.Provider.CreateTools(_location, _dataSource);
-            }
-
+            _dataSource = _stores.Provider.CreateDirectDataSource(_location);
+            var database = _stores.Provider.CreateMigrationDatabase(_dataSource, _stores.Factory.Options, _stores.Logger);
+            _tools = _stores.Provider.CreateTools(_location, _dataSource);
             _runner = new RecordingRunner(
                 _stores.Factory.Create(database, MigrationStore.Every, Services),
-                token => _stores.SingleTenant is null
-                    ? _stores.MigrateStoreAsync(Key, _location, token)
-                    : _stores.MigrateStoresAsync(token));
+                token => _stores.MigrateStoreAsync(Key, _location, token));
         }
 
         private async ValueTask CloseAsync() {

@@ -17,22 +17,12 @@ public sealed partial class SqlRecordMapperGenerator {
         public KeyShape(SqlRecordModel model) {
             Keys = [.. model.Columns.Where(static column => column.IsKey)];
             Version = model.Columns.FirstOrDefault(static column => column.IsVersion);
-            // A whole-row write never moves a row to another tenant: the tenant column is never assigned (ADR-0190).
-            Assignable = [
-                .. model.Columns.Where(column => !column.IsKey && !column.IsGenerated && !column.IsVersion
-                                                 && !IsTenantColumn(model, column))
-            ];
-            Tenant = model.Columns.FirstOrDefault(column => !column.IsKey && IsTenantColumn(model, column));
-            // A tenant-scoped write reads its row back, so the row it answers carries the tenant it was stamped with.
-            HasGenerated = model.Columns.Any(static column => column.IsGenerated) || model.Tenant is not null;
-            TenantPredicate = TenantPredicate(model);
-            var keys = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter));
-            KeyPredicate = keys + TenantPredicate;
+            Assignable = [.. model.Columns.Where(static column => !column.IsKey && !column.IsGenerated && !column.IsVersion)];
+            HasGenerated = model.Columns.Any(static column => column.IsGenerated);
+            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter));
             if (Version is not null) {
                 VersionPredicate = Version.SqlName + " = @" + Version.Parameter;
-                // The tenant predicate ends the WHERE clause: the stamp binds its parameter last, so on PostgreSQL the
-                // command's parameters are already in the order of its placeholders (ADR-0193).
-                KeyAndVersionPredicate = keys + " AND " + VersionPredicate + TenantPredicate;
+                KeyAndVersionPredicate = KeyPredicate + " AND " + VersionPredicate;
             }
 
             if (Version is { IsGenerated: false })
@@ -47,12 +37,6 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public List<ColumnModel> Keys { get; }
 
-        // The tenant column of a tenant-scoped record when it is not part of the key, and the predicate that ends every
-        // statement by key of such a record, empty for any other (ADR-0190).
-        public ColumnModel? Tenant { get; }
-
-        public string TenantPredicate { get; }
-
         public ColumnModel? Version { get; }
 
         // Neither key, nor generated, nor the version: the SET list of a whole-row update and the columns of Set.
@@ -64,7 +48,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public string? VersionPredicate { get; }
 
-        // The key, the version, then the tenant predicate; null without a version.
+        // The key, then the version; null without a version.
         public string? KeyAndVersionPredicate { get; }
 
         // "version = version + 1" for a numeric version; null for none or one the database maintains.
@@ -98,7 +82,7 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>
     /// <paramref name="columns"/> in the order their parameters first appear in <paramref name="text"/>: an Npgsql command
     /// is sent with positional parameters in that order, so a binder that follows it needs no reordering (ADR-0193). A
-    /// column the text never names (the tenant column a row's stamp only checks) follows the others.
+    /// column the text never names follows the others.
     /// </summary>
     private static List<ColumnModel> InPlaceholderOrder(IEnumerable<ColumnModel> columns, string text) {
         return [
@@ -136,8 +120,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
     /// <summary>What an upsert does with a stored row of the same key: every column a whole-row write assigns.</summary>
     private static string UpsertAction(SqlRecordModel model, KeyShape shape) {
-        return model.Tenant is not null ? TenantUpsertAction(model, shape)
-            : shape.Assignable.Count == 0 ? "DO NOTHING"
+        return shape.Assignable.Count == 0 ? "DO NOTHING"
             : "DO UPDATE SET " + string.Join(", ",
                 shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
     }
@@ -160,8 +143,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
         Constant("The find by key (ADR-0137).", "FindByKey", $"{select} WHERE {shape.KeyPredicate}");
         var (arrayText, listPrefix, listSuffix) =
-            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.SqlName)),
-                shape.TenantPredicate);
+            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.SqlName)));
         Constant("The rows by keys on PostgreSQL: one array parameter per key column, in key order (ADR-0157).",
             "FindByKeys", arrayText);
         Constant("The rows by keys elsewhere, up to the expanded list of keys.", "FindByKeysListPrefix", listPrefix);
@@ -615,9 +597,8 @@ public sealed partial class SqlRecordMapperGenerator {
     /// the column; elsewhere the text before and after an expanded list of keys. Ordered by <paramref name="orderBy"/>.
     /// </summary>
     private static (string Array, string ListPrefix, string ListSuffix) KeysTexts(
-        string select, IReadOnlyList<ColumnModel> columns, string? orderBy, string tenant = "") {
-        // A tenant-scoped record's tenant predicate follows the keys (ADR-0190).
-        var order = tenant + (string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy);
+        string select, IReadOnlyList<ColumnModel> columns, string? orderBy) {
+        var order = string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy;
         if (columns.Count == 1) {
             var column = columns[0].SqlName;
             return ($"{select} WHERE {column} = ANY(@{columns[0].Parameter}){order}", $"{select} WHERE {column} IN (", ")" + order);

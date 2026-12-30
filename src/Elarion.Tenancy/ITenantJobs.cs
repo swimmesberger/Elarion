@@ -8,8 +8,8 @@ namespace Elarion.Sql.Tenancy;
 /// <summary>
 /// Hands a command out to every tenant (ADR-0224, spec 0070): a job across tenants enqueues it once in each active
 /// tenant, where it runs as an ordinary job of that tenant, in its transaction and with its own retries. Scoped, like
-/// <see cref="IJobs"/>; a host with a store per tenant or an instance per tenant offers it, as it offers
-/// <see cref="ITenantLoop"/>, and a host with one database offers neither.
+/// <see cref="IJobs"/>; a host with a store per tenant offers it, as it offers <see cref="ITenantLoop"/>,
+/// and a host with one database offers neither.
 /// </summary>
 /// <remarks>
 /// <para>

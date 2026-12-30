@@ -2,7 +2,6 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -95,8 +94,7 @@ public static class SqlServiceCollectionExtensions {
         services.AddSingleton<ISqlOwnStoreDatabase>(sp => new DataSourceOwnStoreDatabase(
             catalog(sp), sp.GetService<ISqlBatchDriver>()));
         services.AddScoped<ISqlOwnStoreSession>(
-            sp => new SqlSession(new OwnStoreAsDatabase(sp.GetRequiredService<ISqlOwnStoreDatabase>()),
-                sp.GetService<ITenantContext>()));
+            sp => new SqlSession(new OwnStoreAsDatabase(sp.GetRequiredService<ISqlOwnStoreDatabase>())));
         return services;
     }
 
@@ -110,10 +108,7 @@ public static class SqlServiceCollectionExtensions {
     private static IServiceCollection AddSession(this IServiceCollection services) {
         // Whether the database answers, for the host's health and its wait at the start (ADR-0272).
         services.TryAddSingleton<IDatabaseProbe, SqlDatabaseProbe>();
-        // The session scopes tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with
-        // SqlTenantRowsSetting (ADR-0190).
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ITenantContext>(),
-            sp.GetService<SqlTenantRowsSetting>(), sp.GetService<INodeHints>()));
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<INodeHints>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlOwnStoreSession>(sp => sp.GetRequiredService<SqlSession>());

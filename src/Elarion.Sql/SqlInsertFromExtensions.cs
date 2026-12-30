@@ -1,25 +1,18 @@
 using System.Data;
 using System.Data.Common;
-using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
 /// <summary>
 /// The insert from a query (ADR-0250), on any <see cref="ISqlStatementSession"/>: the rows of the caller's query are
 /// inserted into the record's table in one statement, without leaving the database. The query is the caller's SQL, its
-/// interpolated values bound as parameters; the tier writes the column lists, the conflict clause and the tenant around
-/// it.
+/// interpolated values bound as parameters; the tier writes the column lists and the conflict clause around it.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Columns match by name: every column an insert of one row writes takes the query's output column of the same name,
 /// whatever the order. An output column the record does not write is ignored; one the query lacks fails the statement
 /// with the database's error. A value is assigned as it is, without a conversion of the tier's.
-/// </para>
-/// <para>
-/// The rows of a <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see> record are written in the session's
-/// current tenant, whatever the query answers for the tenant column. The system scope has no current tenant and is
-/// refused.
 /// </para>
 /// </remarks>
 /// <example>
@@ -38,9 +31,6 @@ public static class SqlInsertFromExtensions {
     /// <param name="query">The query whose output columns are named like the record's columns.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
     /// <exception cref="ArgumentException">The query is empty; before anything is sent.</exception>
-    /// <exception cref="TenantScopeViolationException">
-    /// The record is tenant-scoped, and the session has no tenant or runs in the system scope; before anything is sent.
-    /// </exception>
     public static Task<long> InsertFromAsync<T>(
         this ISqlStatementSession session, SqlStatement query, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
@@ -78,8 +68,7 @@ public static class SqlInsertFromExtensions {
     /// <summary>
     /// Inserts the rows <paramref name="query"/> answers whose key is new, writes the columns <c>UpsertAsync</c> writes to
     /// the rows whose key exists, and answers how many rows it inserted or updated. A key the query answers more than once
-    /// fails the statement on PostgreSQL ("cannot affect row a second time"). A key another tenant's row holds is skipped
-    /// and not counted.
+    /// fails the statement on PostgreSQL ("cannot affect row a second time").
     /// </summary>
     /// <inheritdoc cref="InsertFromAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<long> UpsertFromAsync<T>(
@@ -162,16 +151,7 @@ public static class SqlInsertFromExtensions {
         if (string.IsNullOrWhiteSpace(query.Text))
             throw new ArgumentException("An insert from a query needs a query; this one is empty.", nameof(query));
 
-        return T.InsertFromTexts.Compose(query, CurrentTenant<T>(session), suffix);
-    }
-
-    private static object? CurrentTenant<T>(ISqlStatementSession session) where T : ISqlRecord<T> {
-        if (SqlTenantRows.For<T>(session) is not { } tenant) return null;
-
-        return tenant.Tenant ?? throw new TenantScopeViolationException(
-            $"An insert from a query into the tenant-scoped record '{typeof(T).Name}' ran in the system scope, which has no " +
-            "current tenant to write the rows in. Enter one tenant with ITenantContext.Scope(id) per tenant, or write the " +
-            "statement across tenants by hand (ADR-0250).");
+        return T.InsertFromTexts.Compose(query, suffix);
     }
 
     private static DbCommand CreateCommand(

@@ -115,18 +115,6 @@ public sealed class PostgreSqlTenantPoolerTests {
             .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"), "a host of all modules has no start-up role");
     }
 
-    // elarion.tenant is a setting of the session too: behind the pooler a statement would run without it.
-    [Fact]
-    public void APoolerBesideEnforcedTenantRows_StopsTheHost() {
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: true)
-            .Should().Contain(static gap => gap.Contains("PoolerConnectionString") && gap.Contains("EnforceTenantRows"));
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: false)
-            .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"));
-        StartGaps(static elarion => elarion.EnforceTenantRows(), pooler: true, tenant: "acme")
-            .Should().NotContain(static gap => gap.Contains("PoolerConnectionString"),
-                "an instance for one tenant serves from the catalog's connections, which go to the server");
-    }
-
     private static NpgsqlConnectionStringBuilder Settings(string connectionString) {
         return new NpgsqlConnectionStringBuilder(connectionString);
     }
@@ -137,13 +125,12 @@ public sealed class PostgreSqlTenantPoolerTests {
             .BuildServiceProvider();
     }
 
-    private static List<string> StartGaps(Action<IElarionBuilder> configure, bool pooler, string? tenant = null) {
+    private static List<string> StartGaps(Action<IElarionBuilder> configure, bool pooler) {
         var host = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         var elarion = new ElarionBuilder(host.Services, host.Configuration, host.Environment);
         elarion.UseTenantStores(
             PostgreSqlTenantStores.On(Catalog,
-                postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null),
-            stores => stores.Tenant = tenant);
+                postgres => postgres.PoolerConnectionString = pooler ? "Host=pgbouncer;Port=6432" : null));
         configure(elarion);
         using var services = host.Services.BuildServiceProvider();
         return [.. elarion.StartChecks.Select(check => check(services)).OfType<string>()];

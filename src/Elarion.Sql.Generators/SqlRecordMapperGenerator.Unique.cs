@@ -191,8 +191,6 @@ public sealed partial class SqlRecordMapperGenerator {
                         ? "; correct the name, or write the script that creates it and run 'db snapshot'"
                         : "; the snapshot records no constraint names yet, run 'db snapshot' to write them"));
         }
-
-        CheckUniqueTenant(model, table, diagnostics);
     }
 
     /// <summary><c>Result&lt;value, Error1, …&gt;</c> of a record's mapped errors.</summary>

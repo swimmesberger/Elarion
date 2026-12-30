@@ -138,17 +138,6 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         store.PurgedIn.Should().Equal("(none)");
     }
 
-    [Fact]
-    public async Task AnInstanceForOneTenantHasNoLoop() {
-        await using var host = Host(services => { });
-        await using var single = TenantHost.Create(services =>
-            services.AddElarionTenantStores(SqliteTenantStores.In(fixture.CreateConnectionString(), _directory),
-                options => options.Tenant = "acme"));
-
-        host.Services.GetService<IStoreLoop>().Should().NotBeNull();
-        single.Services.GetService<IStoreLoop>().Should().BeNull();
-    }
-
     private static async Task<List<string>> AuditIdsAsync(TenantHost host, string tenantId) {
         await using var scope = host.Enter(tenantId);
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();

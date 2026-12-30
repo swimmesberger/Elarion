@@ -28,7 +28,7 @@ internal static class SqlWriteExtensions {
     /// </summary>
     public static async Task<T> InsertAsync<T>(
         this DbConnection connection, T row, DbTransaction? transaction = null,
-        CancellationToken cancellationToken = default, SqlTenantStamp? tenant = null, ISqlStatementSession? session = null)
+        CancellationToken cancellationToken = default, ISqlStatementSession? session = null)
         where T : ISqlRecord<T> {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -39,7 +39,6 @@ internal static class SqlWriteExtensions {
                 if (transaction is not null) command.Transaction = transaction;
 
                 T.BindInsertParameters(command, row);
-                tenant?.Apply(command);
                 if (T.InsertReturningCommandText is not { } returning) {
                     command.CommandText = T.InsertCommandText;
                     SqlCommandListeners.Notify(command);
@@ -77,7 +76,7 @@ internal static class SqlWriteExtensions {
     /// </summary>
     public static async Task<int> InsertManyAsync<T>(
         this DbConnection connection, IEnumerable<T> rows, string? sqlSuffix = null,
-        DbTransaction? transaction = null, CancellationToken cancellationToken = default, SqlTenantStamp? tenant = null)
+        DbTransaction? transaction = null, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(rows);
         var wasClosed = connection.State == ConnectionState.Closed;
@@ -85,7 +84,7 @@ internal static class SqlWriteExtensions {
 
         try {
             using var chunks = new RowChunks<T>(rows);
-            return (int)await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken, tenant)
+            return (int)await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally {
@@ -95,21 +94,21 @@ internal static class SqlWriteExtensions {
 
     /// <summary>
     /// Inserts the rows of a stream that stands on its first row as
-    /// <see cref="InsertManyAsync{T}(DbConnection, IEnumerable{T}, string?, DbTransaction?, CancellationToken, SqlTenantStamp?)"/>
+    /// <see cref="InsertManyAsync{T}(DbConnection, IEnumerable{T}, string?, DbTransaction?, CancellationToken)"/>
     /// inserts a sequence's, reading the stream one statement's rows at a time; always in <paramref name="transaction"/> or
     /// in one of its own, since whether more rows follow is only known once the stream answers. The caller disposes the
     /// stream.
     /// </summary>
     public static async Task<long> InsertStreamAsync<T>(
         this DbConnection connection, IAsyncEnumerator<T> stream, string? sqlSuffix, DbTransaction? transaction,
-        SqlTenantStamp? tenant, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
             using var chunks = new RowChunks<T>(stream);
-            return await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken, tenant)
+            return await InsertAllAsync(connection, chunks, sqlSuffix, transaction, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally {
@@ -119,23 +118,23 @@ internal static class SqlWriteExtensions {
 
     private static Task<long> InsertAllAsync<T>(
         DbConnection connection, RowChunks<T> chunks, string? sqlSuffix, DbTransaction? transaction,
-        CancellationToken cancellationToken, SqlTenantStamp? tenant)
+        CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         if (T.InsertMany is { ArrayCommandText: { } arrayText } arrays
             && SuffixHoldsForManyRows(sqlSuffix)
             && SqlProviderDetection.IsNpgsql(connection)) {
             chunks.Size = ArrayChunkRows;
-            return InsertChunksAsync(connection, chunks, arrayText + sqlSuffix, arrays, transaction, cancellationToken, tenant);
+            return InsertChunksAsync(connection, chunks, arrayText + sqlSuffix, arrays, transaction, cancellationToken);
         }
 
         var commandText = T.InsertCommandText + sqlSuffix;
         if (connection.CanCreateBatch) {
             chunks.Size = BatchChunkRows;
-            return InsertChunksAsync(connection, chunks, commandText, null, transaction, cancellationToken, tenant);
+            return InsertChunksAsync(connection, chunks, commandText, null, transaction, cancellationToken);
         }
 
         chunks.Size = 1;
-        return InsertRowsAsync(connection, chunks, commandText, transaction, cancellationToken, tenant);
+        return InsertRowsAsync(connection, chunks, commandText, transaction, cancellationToken);
     }
 
     /// <summary>
@@ -155,7 +154,7 @@ internal static class SqlWriteExtensions {
     /// </summary>
     private static async Task<long> InsertChunksAsync<T>(
         DbConnection connection, RowChunks<T> chunks, string commandText, SqlManyRows<T>? arrays,
-        DbTransaction? transaction, CancellationToken cancellationToken, SqlTenantStamp? tenant)
+        DbTransaction? transaction, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         if (!await chunks.MoveNextAsync().ConfigureAwait(false)) return 0;
 
@@ -167,9 +166,9 @@ internal static class SqlWriteExtensions {
             var first = true;
             do {
                 written += arrays is null
-                    ? await SendBatchAsync(connection, transaction ?? own, commandText, chunks, first, tenant,
+                    ? await SendBatchAsync(connection, transaction ?? own, commandText, chunks, first,
                         cancellationToken).ConfigureAwait(false)
-                    : await SendArraysAsync(connection, transaction ?? own, commandText, arrays, chunks, first, tenant,
+                    : await SendArraysAsync(connection, transaction ?? own, commandText, arrays, chunks, first,
                         cancellationToken).ConfigureAwait(false);
                 first = false;
             } while (await chunks.MoveNextAsync().ConfigureAwait(false));
@@ -191,13 +190,12 @@ internal static class SqlWriteExtensions {
 
     private static async Task<int> SendArraysAsync<T>(
         DbConnection connection, DbTransaction? transaction, string commandText, SqlManyRows<T> arrays,
-        RowChunks<T> chunks, bool first, SqlTenantStamp? tenant, CancellationToken cancellationToken) {
+        RowChunks<T> chunks, bool first, CancellationToken cancellationToken) {
         var command = connection.CreateCommand();
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
             command.CommandText = commandText;
             arrays.BindArrays(command, chunks.Current);
-            tenant?.Apply(command);
             // The insert is one statement the caller chose to run per chunk: a listener counting repeated statements
             // hears it once, not once per chunk.
             if (first) SqlCommandListeners.Notify(command);
@@ -207,25 +205,23 @@ internal static class SqlWriteExtensions {
 
     private static async Task<int> SendBatchAsync<T>(
         DbConnection connection, DbTransaction? transaction, string commandText, RowChunks<T> chunks, bool first,
-        SqlTenantStamp? tenant, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var batch = connection.CreateBatch();
         await using (batch.ConfigureAwait(false)) {
             batch.Transaction = transaction;
-            Fill(batch, connection, commandText, chunks.Current, first, tenant);
+            Fill(batch, connection, commandText, chunks.Current, first);
             return await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         // The generated binder adds its parameters to a command: each row is bound on one scratch command, and its
         // parameters move to the row's command of the batch.
-        static void Fill(DbBatch batch, DbConnection connection, string commandText, ReadOnlySpan<T> rows, bool first,
-            SqlTenantStamp? tenant) {
+        static void Fill(DbBatch batch, DbConnection connection, string commandText, ReadOnlySpan<T> rows, bool first) {
             using var scratch = connection.CreateCommand();
             scratch.CommandText = commandText;
             var parameters = new List<DbParameter>();
             for (var i = 0; i < rows.Length; i++) {
                 T.BindInsertParameters(scratch, rows[i]);
-                tenant?.Apply(scratch.Parameters);
                 // The batch is one statement the caller chose to run per row: a listener counting repeated statements
                 // hears it once, not once per row.
                 if (first && i == 0) SqlCommandListeners.Notify(scratch);
@@ -247,7 +243,7 @@ internal static class SqlWriteExtensions {
     /// </summary>
     private static async Task<long> InsertRowsAsync<T>(
         DbConnection connection, RowChunks<T> rows, string commandText, DbTransaction? transaction,
-        CancellationToken cancellationToken, SqlTenantStamp? tenant)
+        CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var own = transaction is null
             ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
@@ -262,7 +258,6 @@ internal static class SqlWriteExtensions {
                 while (await rows.MoveNextAsync().ConfigureAwait(false)) {
                     command.Parameters.Clear();
                     T.BindInsertParameters(command, rows.Current[0]);
-                    tenant?.Apply(command);
                     if (first) SqlCommandListeners.Notify(command);
                     first = false;
                     written += await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);

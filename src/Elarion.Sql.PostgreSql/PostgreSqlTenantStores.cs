@@ -50,7 +50,6 @@ public sealed class PostgreSqlTenantStoreOptions {
     /// The catalog's connection string names the server itself. What needs a session of its own always goes there: the
     /// catalog, on which a node listens for the others, a tenant's migrations with their lock (at start, by <c>db
     /// migrate</c>, in <c>ITenantStores</c>), the database commands, and creating, exporting and dropping a store.
-    /// An instance for one tenant serves from the catalog's connections, so this has no effect there.
     /// <para>
     /// Give <c>Max Auto Prepare=64</c> to prepare the statements a connection runs often, as on the server itself, once the
     /// pooler keeps prepared statements (PgBouncer 1.21 or later with <c>max_prepared_statements</c> above 0). A pooler that
@@ -154,7 +153,7 @@ internal sealed class PostgreSqlTenantStoreProvider(
         }
     }
 
-    public async Task ExportAsync(string? location, Stream destination, CancellationToken cancellationToken) {
+    public async Task ExportAsync(string location, Stream destination, CancellationToken cancellationToken) {
         var tool = options.DumpTool is { Count: > 0 } configured ? configured : ["pg_dump"];
         var start = new ProcessStartInfo(tool[0]) {
             RedirectStandardOutput = true,
@@ -172,7 +171,7 @@ internal sealed class PostgreSqlTenantStoreProvider(
         start.Environment["PGPORT"] = connection.Port.ToString(CultureInfo.InvariantCulture);
         if (connection.Username is { } user) start.Environment["PGUSER"] = user;
         if (connection.Password is { } password) start.Environment["PGPASSWORD"] = password;
-        if ((location ?? connection.Database) is { } database) start.Environment["PGDATABASE"] = database;
+        start.Environment["PGDATABASE"] = location;
 
         Process process;
         try {
@@ -200,9 +199,8 @@ internal sealed class PostgreSqlTenantStoreProvider(
         // cluster, so the stores of one server share them.
         var moduleRoles = services.GetService<PostgreSqlModuleRoleOptions>();
         var modulesWithoutSchema = ModuleRolePlan.ModulesWithoutSchema(services);
-        var tenantRows = services.GetService<SqlTenantRowsSetting>();
         return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger,
-            moduleRoles, modulesWithoutSchema, tenantRows);
+            moduleRoles, modulesWithoutSchema);
     }
 
     public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {
@@ -239,8 +237,7 @@ public static class PostgreSqlTenantStores {
     /// A database per tenant: <paramref name="catalogConnectionString"/> is the tenant catalog's database (and, as for
     /// <c>AddElarionPostgreSql</c>, the one the migration plan connects to first); each tenant's store is a database of its own
     /// on the same server, named <c>{catalog}_{tenantId}</c>, made at provisioning, opened through a small pool on first use,
-    /// dropped at erasure. An instance for one tenant (<c>TenantStoreOptions.Tenant</c>) keeps that tenant in the catalog's
-    /// database.
+    /// dropped at erasure.
     /// </summary>
     /// <remarks>
     /// The login of the connection string needs the <c>CREATEDB</c> privilege to provision and erase. Each tenant a node
@@ -299,22 +296,12 @@ public static class PostgreSqlTenantStores {
         // A host whose tenants are served through a pooler and that also gives its sessions a setting, which a pooler in
         // transaction mode does not keep from one transaction to the next.
         public override string? StartGap(IServiceProvider services) {
-            // An instance for one tenant has no loop across stores; it serves from the catalog's connections, past the pooler.
-            if (!options.HasPooler
-                || services.GetService<IServiceProviderIsService>()?.IsService(typeof(IStoreLoop)) == false) return null;
+            if (!options.HasPooler || RunAsModuleRole.Module(services) is not { } module) return null;
 
-            const string pooler =
-                "The tenants are served through a pooler (PostgreSqlTenantStoreOptions.PoolerConnectionString), ";
-            if (RunAsModuleRole.Module(services) is { } module)
-                return pooler + $"and UseModuleRoles runs the host as module '{module}'. The module's role is a start-up " +
-                       "option of a session, which a pooler in transaction mode refuses or drops: serve the tenants without " +
-                       "the pooler, or do not run the host as a module.";
-
-            return services.GetService<SqlTenantRowsSetting>() is not null
-                ? pooler + "and EnforceTenantRows sets the tenant for a session, which a pooler in transaction mode does not " +
-                  "keep for the next transaction: leave out EnforceTenantRows, since each tenant has a database of its own, " +
-                  "or serve the tenants without the pooler."
-                : null;
+            return "The tenants are served through a pooler (PostgreSqlTenantStoreOptions.PoolerConnectionString), and " +
+                   $"UseModuleRoles runs the host as module '{module}'. The module's role is a start-up option of a session, " +
+                   "which a pooler in transaction mode refuses or drops: serve the tenants without the pooler, or do not run " +
+                   "the host as a module.";
         }
 
         private static InvalidOperationException MissingCatalog() {

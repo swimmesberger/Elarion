@@ -45,7 +45,6 @@ public sealed class PostgreSqlResourceFilterFixture : IAsyncLifetime {
             CREATE TABLE filtered_people (id uuid PRIMARY KEY, team uuid NOT NULL);
             CREATE TABLE filtered_people_roles (person_id uuid NOT NULL, role text NOT NULL);
             CREATE TABLE filtered_people_claims (person_id uuid NOT NULL, type text NOT NULL, value text NOT NULL);
-            CREATE TABLE filtered_documents (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, owner_id uuid NOT NULL);
             """);
         await command.ExecuteNonQueryAsync();
         await ResourceGrantSchema.CreateAsync(connectionString);
@@ -72,9 +71,9 @@ public sealed class PostgreSqlResourceFilterTests(PostgreSqlResourceFilterFixtur
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private SqlSession NewSession(ITenantContext? tenant = null) {
+    private SqlSession NewSession() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource), tenant: tenant);
+        return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
     }
 
     private FakeCurrentUser User(Guid id, string[]? roles = null, params string[] permissions) {
@@ -225,36 +224,5 @@ public sealed class PostgreSqlResourceFilterTests(PostgreSqlResourceFilterFixtur
         (await CheckAsync(session, admin, "x' OR true --")).Should().BeFalse();
         (await CheckAsync(session, admin, 5)).Should().BeFalse();
         (await CheckAsync(session, admin, null)).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ATenantScopedRecord_IsCheckedInTheSessionsTenant() {
-        var other = Guid.CreateVersion7();
-        var document = new FilteredDocument { Id = Guid.CreateVersion7(), OwnerId = Alice };
-        await using (var inTenant = NewSession(new FixedTenant(_tenant)))
-            document = await inTenant.InsertAsync(document, Ct);
-
-        await using var own = NewSession(new FixedTenant(_tenant));
-        await using var foreign = NewSession(new FixedTenant(other));
-        (await CheckAsync<FilteredDocument, FilteredDocumentAccess>(own, User(Alice), document.Id)).Should().BeTrue();
-        (await CheckAsync<FilteredDocument, FilteredDocumentAccess>(own, User(Bob), document.Id)).Should().BeFalse();
-        (await CheckAsync<FilteredDocument, FilteredDocumentAccess>(foreign, User(Alice), document.Id))
-            .Should().BeFalse();
-        (await CheckAsync<FilteredDocument, FilteredDocumentAccess>(foreign, User(Alice, ["Admin"]), document.Id))
-            .Should().BeFalse();
-    }
-
-    private sealed class FixedTenant(Guid tenant) : ITenantContext {
-        public string? TenantId => tenant.ToString();
-
-        public bool IsSystemScope => false;
-
-        public IDisposable SystemScope() {
-            throw new NotSupportedException();
-        }
-
-        public IDisposable Scope(string tenantId) {
-            throw new NotSupportedException();
-        }
     }
 }

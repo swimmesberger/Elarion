@@ -33,7 +33,7 @@ public sealed record TenantInfo {
 
     /// <summary>
     /// Where the tenant's store is, as the provider names it (a database name on PostgreSQL, a file path on SQLite);
-    /// <see langword="null"/> for the configured database of an instance for one tenant, and after erasure.
+    /// <see langword="null"/> after erasure.
     /// </summary>
     public string? Location { get; init; }
 

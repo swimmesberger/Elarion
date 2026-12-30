@@ -45,11 +45,11 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
         return Task.CompletedTask;
     }
 
-    public async Task ExportAsync(string? location, Stream destination, CancellationToken cancellationToken) {
+    public async Task ExportAsync(string location, Stream destination, CancellationToken cancellationToken) {
         var copy = Path.Combine(Path.GetTempPath(), "elarion-export-" + Guid.NewGuid().ToString("N") + ".db");
         try {
             var builder = new SqliteConnectionStringBuilder(
-                location is null ? catalogConnectionString : ConnectionString(location)) { Pooling = false };
+                ConnectionString(location)) { Pooling = false };
             await using (var connection = new SqliteConnection(builder.ConnectionString)) {
                 await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
                 await using var command = connection.CreateCommand();
@@ -86,8 +86,7 @@ public static class SqliteTenantStores {
     /// <summary>
     /// A file per tenant: <paramref name="catalogConnectionString"/> is the tenant catalog's file (and, as for
     /// <c>AddElarionSqlite</c>, the one the migration plan runs on first); each tenant's store is a file of its own,
-    /// <c>{directory}/{tenantId}.db</c>, made at provisioning and deleted at erasure. An instance for one tenant
-    /// (<c>TenantStoreOptions.Tenant</c>) keeps that tenant in the catalog's file.
+    /// <c>{directory}/{tenantId}.db</c>, made at provisioning and deleted at erasure.
     /// </summary>
     /// <param name="catalogConnectionString">
     /// The catalog's file. <see langword="null"/> or blank is for <c>UseTenantStores</c> only: the host is built without it and

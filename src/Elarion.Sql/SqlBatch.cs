@@ -13,7 +13,7 @@ namespace Elarion.Sql;
 /// <remarks>
 /// <para>
 /// The batch runs on the session: in its transaction when one is open, which it neither commits nor rolls back, and
-/// under its tenant. Without an open transaction it is one of its own at the database's default isolation level, so when
+/// in its store. Without an open transaction it is one of its own at the database's default isolation level, so when
 /// a statement fails in the database nothing any of them wrote stays. A batch runs once and is not safe for use by several
 /// threads.
 /// </para>
@@ -307,7 +307,7 @@ public sealed class SqlBatch {
     }
 
     private async Task RunOnSessionAsync(CancellationToken cancellationToken) {
-        // Always the session's connection: getting it opens the tenant's store and sets the tenant of its rows.
+        // Always the session's connection: getting it opens the store the scope is in.
         var connection = await _session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
         var opened = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {

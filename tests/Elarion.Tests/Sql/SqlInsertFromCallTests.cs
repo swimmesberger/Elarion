@@ -12,12 +12,10 @@ namespace Elarion.Tests.SqlMapping;
 /// an insert from a query runs, which <c>SqlDescribedStatementsGeneratorTests</c> holds the build to.
 /// </summary>
 public sealed class SqlInsertFromCallTests {
-    private static readonly string TenantId = Guid.CreateVersion7().ToString();
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static SqlSession Session(ITenantContext? tenant = null) {
-        return new SqlSession(new NoDatabase(), tenant: tenant);
+    private static SqlSession Session() {
+        return new SqlSession(new NoDatabase());
     }
 
     [Fact]
@@ -31,19 +29,6 @@ public sealed class SqlInsertFromCallTests {
                      () => session.InsertFromReturningAsync<StockLevel>(SqlStatement.Empty, Ct)
                  })
             await call.Should().ThrowAsync<ArgumentException>();
-    }
-
-    [Fact]
-    public async Task ATenantScopedRecord_WithoutACurrentTenant_IsRefused() {
-        await using var none = Session(new TenantContext(new NoTenantResolver()));
-        var system = new TenantContext(new NoTenantResolver());
-        using var entered = system.SystemScope();
-        await using var across = Session(system);
-
-        var unscoped = () => none.InsertFromAsync<TenantStockLevel>($"SELECT 1 AS sku", Ct);
-        await unscoped.Should().ThrowAsync<TenantScopeViolationException>();
-        var inSystem = () => across.UpsertFromAsync<TenantStockLevel>($"SELECT 1 AS sku", Ct);
-        (await inSystem.Should().ThrowAsync<TenantScopeViolationException>()).WithMessage("*ITenantContext.Scope(id)*");
     }
 
     [Fact]
@@ -87,17 +72,14 @@ public sealed class SqlInsertFromCallTests {
     }
 
     [Fact]
-    public void TheStatement_IsTheQueryBetweenTheTexts_WithTheTenantAsTheFirstParameter() {
+    public void TheStatement_IsTheQueryBetweenTheTexts() {
         var query = new SqlStatement($"SELECT sku FROM t WHERE a = {1} AND b = {"x"}");
 
-        TextsOf<StockLevel>().Compose(query, null, SqlInsertFromTexts.Suffix).Text.Should().Be(
+        TextsOf<StockLevel>().Compose(query, SqlInsertFromTexts.Suffix).Text.Should().Be(
             "INSERT INTO stock_levels (sku, quantity, price_cents) SELECT src.sku, src.quantity, src.price_cents FROM (\n"
             + "SELECT sku FROM t WHERE a = @p0 AND b = @p1\n) AS src WHERE true");
-        TextsOf<TenantStockLevel>().Compose(query, Guid.Parse(TenantId), TenantStockLevelSqlMapper.UpsertFromSuffix).Text
-            .Should().Be(
-                "INSERT INTO tenant_stock_levels (sku, tenant_id, quantity) SELECT src.sku, @p0, src.quantity FROM (\n"
-                + "SELECT sku FROM t WHERE a = @p1 AND b = @p2\n) AS src WHERE true ON CONFLICT (sku) DO UPDATE SET "
-                + "quantity = EXCLUDED.quantity WHERE tenant_stock_levels.tenant_id = EXCLUDED.tenant_id");
+        TextsOf<StockLevel>().Compose(query, StockLevelSqlMapper.UpsertFromSuffix).Text.Should().EndWith(
+            "WHERE true ON CONFLICT (sku) DO UPDATE SET quantity = EXCLUDED.quantity, price_cents = EXCLUDED.price_cents");
         StockCountSqlMapper.InsertFromSuffix.Should().Be(SqlInsertFromTexts.Suffix);
     }
 

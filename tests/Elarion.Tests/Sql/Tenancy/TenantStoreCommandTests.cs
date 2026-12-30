@@ -169,24 +169,6 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
         (await RunAsync(services, "db", "drop-stream", "legacy", "--store", "acme")).ExitCode.Should().Be(1);
     }
 
-    [Fact]
-    public async Task AnInstancePerTenantTakesItsOneTenantAndKeepsTheConfiguredDatabase() {
-        var instance = TenantHost.Register(
-            s => s.AddElarionTenantStores(SqliteTenantStores.In(_catalog, Directory), options => options.Tenant = "acme"));
-
-        (await RunAsync(instance, "db", "migrate", "--own-store")).ExitCode.Should().Be(0);
-        var migrated = await RunAsync(instance, "db", "migrate", "--store", "acme");
-        migrated.ExitCode.Should().Be(0, migrated.Output);
-        (await RunAsync(instance, "db", "status", "--all-stores")).Output.Should().Contain("Store 'acme':");
-
-        var other = await RunAsync(instance, "db", "migrate", "--store", "globex");
-        other.ExitCode.Should().Be(1);
-        other.Output.Should().Contain("instance of tenant 'acme'");
-        var reset = await RunAsync(instance, "db", "reset", "--store", "acme");
-        reset.ExitCode.Should().Be(1);
-        reset.Output.Should().Contain("configured database");
-    }
-
     public void Dispose() {
         SqliteConnection.ClearAllPools();
         try {

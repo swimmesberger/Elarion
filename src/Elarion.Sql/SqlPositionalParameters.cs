@@ -18,7 +18,7 @@ namespace Elarion.Sql;
 /// Every statement keeps its named form where it is written and read (<c>@customer_name</c>): in the generated
 /// constants, in <see cref="SqlStatement.Text"/>, in what <see cref="SqlCommandListeners"/> observe, and for any
 /// provider but Npgsql. Named parameters are what hand-written SQL binds, and what a statement composed at run time
-/// (a tenant filter, a row lock, a partial update) adds to; the rewrite sees the command as it is executed, whole.
+/// (a filter, a row lock, a partial update) adds to; the rewrite sees the command as it is executed, whole.
 /// </para>
 /// <para>
 /// A command is left as it is, and Npgsql binds its names, when it cannot be rewritten exactly: a parameter is already
@@ -101,8 +101,7 @@ internal static class SqlPositionalParameters {
         return true;
     }
 
-    // Whether the parameters the text names are bound in placeholder order, the others (a row's tenant column, which
-    // its stamp only checks) aside; those are dropped then, as Npgsql ignores an unused named parameter.
+    // Whether the parameters the text names are bound in placeholder order, the others aside; those are dropped then, as Npgsql ignores an unused named parameter.
     private static bool InOrderDroppingUnused(DbParameterCollection parameters, Form form) {
         var next = 0;
         for (var i = 0; i < parameters.Count; i++) {
@@ -122,7 +121,7 @@ internal static class SqlPositionalParameters {
     }
 
     // Puts the parameters in the order of their placeholders and drops those the text never names, as Npgsql ignores an
-    // unused named parameter (a row's tenant column, which its stamp only checks). False when a placeholder has no
+    // unused named parameter. False when a placeholder has no
     // parameter, two parameters share one, or a parameter is named where the form found no placeholder of that name: the
     // form was built for other parameters.
     private static bool Reorder(DbParameterCollection parameters, Form form) {

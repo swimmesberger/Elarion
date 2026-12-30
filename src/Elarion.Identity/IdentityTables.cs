@@ -147,11 +147,6 @@ internal sealed class IdentityTables {
     private static void Check<T>(SqlStatement table, string[] required, IdentityKeyKind key, string kind)
         where T : class, ISqlRecord<T> {
         var type = typeof(T).Name;
-        if (T.Tenant is not null)
-            throw new NotSupportedException(
-                $"{type} is [SqlTenantScoped]: the Identity stores do not keep accounts per tenant as rows of one table. "
-                + "Keep a store per tenant, or record which tenants an account may enter in a table of the application.");
-
         if (T.Table.Text != table.Text)
             throw new InvalidOperationException(
                 $"{type} maps the table {T.Table.Text}, and the Identity stores keep the {kind}s in {table.Text}. Write "

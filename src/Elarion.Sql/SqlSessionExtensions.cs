@@ -210,9 +210,8 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, T row, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
-        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.ConnectionToRunAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, tenant, session).ConfigureAwait(false);
+        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, session).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -233,8 +232,7 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken,
-                SqlTenantRows.For<T>(session))
+        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -261,8 +259,8 @@ public static class SqlSessionExtensions {
     /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
     /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior
     /// instead: one command per row in one transaction.
-    /// PostgreSQL refuses <c>COPY … FROM</c> on a table whose row-level security applies to the login (the forced
-    /// policy of tenant rows, ADR-0190): there the rows are copied into a temporary table and moved with one
+    /// PostgreSQL refuses <c>COPY … FROM</c> on a table whose row-level security applies to the login (a forced
+    /// policy of the application): there the rows are copied into a temporary table and moved with one
     /// <c>INSERT … SELECT</c>, which the policy checks row by row, inside the session's transaction or one of its own.
     /// </remarks>
     public static async Task<long> CopyInAsync<T>(
@@ -270,10 +268,9 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
-        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
-            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken, tenant)
+            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -281,13 +278,11 @@ public static class SqlSessionExtensions {
         try {
             if (copy.Staging is { } staging
                 && await staging.CopyIfRowSecurityAsync(connection,
-                    () => copy.CopyStagedAsync(connection, rows, tenant, cancellationToken), session.CurrentTransaction,
+                    () => copy.CopyStagedAsync(connection, rows, cancellationToken), session.CurrentTransaction,
                     cancellationToken).ConfigureAwait(false) is { } staged)
                 return staged;
 
-            return tenant is null
-                ? await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false)
-                : await copy.CopyAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
+            return await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -323,14 +318,13 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
-        var tenant = SqlTenantRows.For<T>(session);
         var stream = rows.GetAsyncEnumerator(cancellationToken);
         await using (stream.ConfigureAwait(false)) {
             if (!await stream.MoveNextAsync().ConfigureAwait(false)) return 0;
 
             var connection = await session.SettledConnectionAsync(cancellationToken).ConfigureAwait(false);
             if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
-                return await connection.InsertStreamAsync(stream, null, session.CurrentTransaction, tenant, cancellationToken)
+                return await connection.InsertStreamAsync(stream, null, session.CurrentTransaction, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -338,11 +332,11 @@ public static class SqlSessionExtensions {
             try {
                 if (copy.Staging is { } staging
                     && await staging.CopyIfRowSecurityAsync(connection,
-                        () => copy.CopyStreamAsync(connection, stream, tenant, true, cancellationToken),
+                        () => copy.CopyStreamAsync(connection, stream, true, cancellationToken),
                         session.CurrentTransaction, cancellationToken).ConfigureAwait(false) is { } staged)
                     return staged;
 
-                return await copy.CopyStreamAsync(connection, stream, tenant, false, cancellationToken)
+                return await copy.CopyStreamAsync(connection, stream, false, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally {
@@ -367,7 +361,6 @@ public static class SqlSessionExtensions {
     /// On PostgreSQL, for a record generated under the Npgsql provider: one <c>INSERT … SELECT … FROM unnest(…)</c>,
     /// whatever the number of rows, or for a record with an array column a staged <c>COPY</c>. SQLite has no set-based
     /// write of many rows with one text; there <c>InsertManyAsync(rows, suffix)</c> applies a clause to each row in turn.
-    /// For a tenant-scoped record a clause that updates must name the tenant column, in its target or its condition.
     /// </para>
     /// </remarks>
     /// <example>

@@ -2,14 +2,6 @@ namespace Elarion.Sql.Tenancy;
 
 /// <summary>How a host keeps its tenants' stores (ADR-0160).</summary>
 public sealed class TenantStoreOptions {
-    /// <summary>
-    /// The one tenant of an <b>instance per tenant</b>: when set, the configured database is both the catalog and this
-    /// tenant's store, every scope is inside this tenant, and no other tenant can be provisioned. The same application
-    /// then runs unchanged as a store per tenant once this is left unset: moving between the two is configuration.
-    /// <see langword="null"/>, the default, keeps a store per tenant.
-    /// </summary>
-    public string? Tenant { get; set; }
-
     /// <summary>How many tenant stores the migration plan runs on at a time. The default is four.</summary>
     public int MigrationConcurrency { get; set; } = 4;
 

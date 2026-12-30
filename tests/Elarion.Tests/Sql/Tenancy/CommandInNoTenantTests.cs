@@ -86,7 +86,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
             using var _ = tenant.Scope("north");
             var write = () => session.ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ('w', 'Wile')", Ct);
             (await write.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-                .Should().Contain("began in no tenant").And.Contain("a scope of its own");
+                .Should().Contain("began in a scope in no store").And.Contain("a scope of its own");
         });
 
         // After the command the scope works in the tenant as any other.

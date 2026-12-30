@@ -5,7 +5,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// The staged copy of a record's table (ADR-0174, amended 2026-12-21): PostgreSQL refuses <c>COPY … FROM</c> on a table
-/// whose row-level security applies to the login (a forced tenant policy, ADR-0190, or the application's own), so the
+/// whose row-level security applies to the login (a forced policy of the application), so the
 /// rows are copied into a temporary table and moved with one <c>INSERT … SELECT</c>, which the policy checks row by row.
 /// An upsert of many rows (ADR-0289) moves them with its conflict clause, which <c>COPY</c> cannot carry.
 /// Generated with the record's COPY writer; call <see cref="SqlSessionExtensions.CopyInAsync{T}(ISqlStatementSession, IEnumerable{T}, CancellationToken)"/> instead.
