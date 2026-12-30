@@ -9,7 +9,10 @@ namespace Elarion.Agents.Independent;
 
 /// <summary>What a turn leaves for the row of its task.</summary>
 internal sealed record AgentTaskOutcome(string State, AppError? Error = null, string? Report = null, string? Model = null,
-    long InputTokens = 0, long OutputTokens = 0);
+    long InputTokens = 0, long OutputTokens = 0, TimeSpan Ran = default, bool ConversationIsGone = false);
+
+/// <summary>A limit a task waits for (FR-036).</summary>
+internal sealed record AgentTaskWait(string Limit, DateTimeOffset Until);
 
 /// <summary>
 /// The statements that decide about a task (plan 0167). Every call runs in the open transaction of the scope's session. The
@@ -69,10 +72,66 @@ internal sealed class AgentTaskStore(
             $"""
              UPDATE elarion_agent_tasks
              SET state = {AgentTaskStates.Running}, attempt = attempt + 1, started_at = coalesce(started_at, {time.GetUtcNow()}),
-                 session_id = {sessionId}, instructions = {instructions}, texts = {AgentTaskTexts.Write(texts)}::jsonb
+                 waits_for = NULL, waits_until = NULL, session_id = {sessionId}, instructions = {instructions}, texts = {AgentTaskTexts.Write(texts)}::jsonb
              WHERE id = {task.Id} AND {hold.UntilCommit}
              RETURNING {AgentTaskRow.Columns}
              """, ct);
+    }
+
+    /// <summary>
+    /// The limit a task has to wait for, under the lock of its agent's row, so two starts never take one place (FR-035, FR-036).
+    /// </summary>
+    public async ValueTask<AgentTaskWait?> FindLimitAsync(AgentTaskRow task, IndependentAgentLimits limits, CancellationToken ct) {
+        var ofDay = await FindLimitAsync(task, AgentTaskLimits.PerDay, limits.TasksPerDay, SqlStatement.Empty, ct).ConfigureAwait(false);
+        var ofKey = task.TaskKey is { } key
+            ? await FindLimitAsync(task, AgentTaskLimits.PerKey, limits.TasksPerKeyAndDay, new SqlStatement($" AND task_key = {key}"), ct)
+                .ConfigureAwait(false)
+            : null;
+        return ofKey is null || ofDay?.Until > ofKey.Until ? ofDay : ofKey;
+    }
+
+    private async ValueTask<AgentTaskWait?> FindLimitAsync(AgentTaskRow task, string limit, int most, SqlStatement also,
+        CancellationToken ct) {
+        var window = TimeSpan.FromDays(1);
+        var starts = await session.QueryValuesAsync<DateTimeOffset>(
+                $"""
+                 SELECT started_at FROM elarion_agent_tasks
+                 WHERE service_account_id = {task.ServiceAccountId} AND started_at > {time.GetUtcNow() - window}{also}
+                 ORDER BY started_at DESC LIMIT {most}
+                 """, ct)
+            .ConfigureAwait(false);
+        if (starts.Count < most) return null;
+
+        // Its place in the line: each task ahead of it takes one place that comes free, the oldest first.
+        var ahead = await session.QueryValueAsync<long>(
+                $"""
+                 SELECT count(*) FROM elarion_agent_tasks
+                 WHERE service_account_id = {task.ServiceAccountId} AND state = {AgentTaskStates.Waiting} AND waits_for = {limit}
+                     AND (given_at, id) < ({task.GivenAt}, {task.Id}){also}
+                 """, ct)
+            .ConfigureAwait(false);
+        return new AgentTaskWait(limit, starts[(int)Math.Max(0, most - 1 - ahead)] + window);
+    }
+
+    /// <summary>Lets a task wait for a limit, or for its expiry when that is first, and says for which until when.</summary>
+    public async ValueTask WaitAsync(AgentTaskRow task, AgentTaskWait wait, DateTimeOffset expires, CancellationToken ct) {
+        await session.ExecuteAsync(
+            $"UPDATE elarion_agent_tasks SET waits_for = {wait.Limit}, waits_until = {wait.Until} WHERE id = {task.Id}", ct)
+            .ConfigureAwait(false);
+        await messages.SendAsync(task.Id, wait.Until < expires ? wait.Until : expires, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps what a failed attempt used of a task that is tried again.</summary>
+    public async ValueTask KeepUsageAsync(AgentTaskRow task, AgentTaskOutcome outcome, MessageHold hold, CancellationToken ct) {
+        await session.ExecuteAsync(
+                $"""
+                 UPDATE elarion_agent_tasks
+                 SET input_tokens = input_tokens + {outcome.InputTokens}, output_tokens = output_tokens + {outcome.OutputTokens},
+                     ran_ms = ran_ms + {(long)outcome.Ran.TotalMilliseconds},
+                     session_id = CASE WHEN {outcome.ConversationIsGone} THEN NULL ELSE session_id END
+                 WHERE id = {task.Id} AND attempt = {task.Attempt} AND {hold.UntilCommit}
+                 """, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Whether an attempt of the task began a command that was not refused, so it must not run again (FR-033).</summary>
@@ -99,13 +158,17 @@ internal sealed class AgentTaskStore(
                  UPDATE elarion_agent_tasks
                  SET state = {outcome.State}, ended_at = {time.GetUtcNow()}, report = {outcome.Report},
                      error_code = {outcome.Error?.Code}, error_message = {outcome.Error?.Message}, model = {outcome.Model},
-                     input_tokens = input_tokens + {outcome.InputTokens}, output_tokens = output_tokens + {outcome.OutputTokens}
+                     input_tokens = input_tokens + {outcome.InputTokens}, output_tokens = output_tokens + {outcome.OutputTokens},
+                     ran_ms = ran_ms + {(long)outcome.Ran.TotalMilliseconds}, waits_for = NULL, waits_until = NULL,
+                     session_id = CASE WHEN {outcome.ConversationIsGone} THEN NULL ELSE session_id END
                  WHERE id = {task.Id} AND ended_at IS NULL{also}
                  """, ct)
             .ConfigureAwait(false);
         if (ended == 0) return false;
 
-        if (services.GetService<IIntegrationEventBus>() is { } events)
+        if (services.GetService<IIntegrationEventBus>() is { } events) {
+            // What a consumer of the end does follows from the task, whichever way it ended.
+            using var trace = AgentTaskTelemetry.Enter(AgentTaskTelemetry.TraceOf(task.Id));
             await events.PublishAsync(new AgentTaskEnded {
                 ServiceAccountId = task.ServiceAccountId, TaskId = task.Id, State = AgentTaskStates.Of(outcome.State),
                 ErrorCode = outcome.Error?.Code,
@@ -115,6 +178,7 @@ internal sealed class AgentTaskStore(
                      WHERE service_account_id = {task.ServiceAccountId}
                      """, ct).ConfigureAwait(false) is { } agent ? agent.ResponsibleUserId : null
             }, ct).ConfigureAwait(false);
+        }
 
         // After the row is written: a start of the next one locked this row first and saw it open, or sees it ended.
         var next = await session.QueryFirstOrDefaultAsync<AgentTaskId>(
@@ -193,6 +257,12 @@ internal static class AgentStepKinds {
     }
 }
 
+/// <summary>The limits as <c>elarion_agent_tasks.waits_for</c> keeps them.</summary>
+internal static class AgentTaskLimits {
+    public const string PerDay = "tasks_per_day";
+    public const string PerKey = "tasks_per_key";
+}
+
 /// <summary>The errors a task ends with, and what the model reads of a call that did not run.</summary>
 internal static class AgentTaskErrors {
     public const string NotStarted = "agents.task_not_started";
@@ -200,6 +270,9 @@ internal static class AgentTaskErrors {
     public const string Interrupted = "agents.interrupted";
     public const string NeedsPerson = "agents.needs_person";
     public const string Stopped = "agents.stopped";
+    public const string Expired = "agents.expired";
+    public const string TokenLimit = "agents.token_limit";
+    public const string TimeLimit = "agents.time_limit";
 
     public static readonly AppError WasInterrupted = AppError.Internal(
         "The process went away after the agent began a command, so nobody knows how far that came. Look at what the task did "

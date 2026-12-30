@@ -199,10 +199,14 @@ internal sealed class EventDispatchPump : BackgroundService {
         // Parent the consume span on the trace context captured at publish time, so the after-commit
         // consumers stay in the publishing operation's trace despite running on the pump's thread.
         var eventName = envelope.EventType.Name;
-        using var activity = EventTelemetry.Source.HasListeners()
-            ? EventTelemetry.Source.StartActivity($"consume {eventName}", ActivityKind.Internal, envelope.TraceParent)
-            : null;
-        if (activity is not null) {
+        // Without a listener a bare activity still carries it, as in a call of a queue: what a consumer sends keeps the trace.
+        using var activity = (EventTelemetry.Source.HasListeners()
+                ? EventTelemetry.Source.StartActivity($"consume {eventName}", ActivityKind.Internal, envelope.TraceParent)
+                : null)
+            ?? (envelope.TraceParent is { TraceId: var trace } parent && trace != default
+                ? new Activity(EventTelemetry.ActivitySourceName).SetParentId(trace, parent.SpanId, parent.TraceFlags).Start()
+                : null);
+        if (activity?.Source == EventTelemetry.Source) {
             activity.SetTag("messaging.event.type", eventName);
             activity.SetTag("messaging.event.plane", "integration");
             activity.SetTag("messaging.correlation_id", envelope.Context.CorrelationId);

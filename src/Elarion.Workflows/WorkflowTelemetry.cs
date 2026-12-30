@@ -116,19 +116,19 @@ public static class WorkflowTelemetry {
     internal const string UndoKind = "undo";
 
     /// <summary>
-    /// Starts an advance's span in the trace of the run's start, linked to the current activity, the queue's call, or
-    /// <see langword="null"/> when nobody records this source.
+    /// Starts an advance's span in the trace of the run's start, linked to the current activity, the queue's call. When nobody
+    /// records this source it is a bare activity, so what the steps send is in that trace all the same, or
+    /// <see langword="null"/> when the call is in it already.
     /// </summary>
     internal static Activity? StartAdvance(string workflow, Guid runId, int advance, string? traceParent) {
-        if (!Source.HasListeners()) return null;
-
         // The first advance is in the start's trace already, under the queue's call.
         var call = Activity.Current;
-        var activity = ActivityContext.TryParse(traceParent, null, true, out var start) && call?.TraceId != start.TraceId
-            ? Source.StartActivity($"workflow {workflow}", ActivityKind.Internal, start,
+        var elsewhere = ActivityContext.TryParse(traceParent, null, true, out var start) && call?.TraceId != start.TraceId;
+        var activity = !Source.HasListeners() ? null
+            : elsewhere ? Source.StartActivity($"workflow {workflow}", ActivityKind.Internal, start,
                 links: call is null ? null : [new ActivityLink(call.Context)])
             : Source.StartActivity($"workflow {workflow}", ActivityKind.Internal);
-        if (activity is null) return null;
+        if (activity is null) return elsewhere ? new Activity(ActivitySourceName).SetParentId(traceParent!).Start() : null;
 
         activity.SetTag(NameTag, workflow);
         activity.SetTag(RunIdTag, runId);

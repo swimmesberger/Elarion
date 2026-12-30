@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+* **Update**: independent agents stop by themselves: no task from their own work, limits, an expiry and a clean-up. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says why the id of a task is its trace id, and [telemetry](capabilities/telemetry.mdx) names the new span
 * **Update**: the first part of independent agents is built: occasions, tasks, and the purpose with its switch. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says what was decided while building, and [packages](reference/packages.mdx) what `Elarion.Agents` brings along now
 * **Creation**: [ADR-0329](decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md) says what an agent is in a host with several stores, now that a tenant is a store: the account stays the application's and its purpose is in the store it works in. ADR-0328, specs 0167 and 0168 and their plans follow it.
 * **Update**: the audit trail names no tenant and a seal covers none: point 9 of [ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md) replaces points 1 and 3 of [ADR-0318](decisions/0318-the-audit-trail-names-the-tenant-and-has-a-reader.md), and [auditing](concepts/auditing.mdx) and [spec 0164](../specs/0164-reading-the-audit-trail.md) say so

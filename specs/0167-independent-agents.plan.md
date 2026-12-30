@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Slices 1 and 2 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. Slices 1 to 3 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -279,6 +279,17 @@ the tests with two stores and two nodes.
 - The conversation is deleted at the end of each attempt, not of the task: the next attempt starts without it (FR-031). The
   clean-up of slice 3 finds what a dead process left.
 - A failed attempt that is tried again waits 30 seconds, then two minutes.
+- **The id of a task is its trace id.** A version 7 UUID is a valid one, so point 6 needs no column and no index of its own, and the
+  announcement finds the task it follows from by the primary key. The trace is recorded when the one that gave the task is. A
+  sampler that asks no parent and looks at the first half of an id takes nearly every task, as that half is the time. Who
+  sends a request with the trace id of a task from outside keeps its agents from hearing what the request does; that holds for any
+  trace id, and it only takes a task away.
+- A handler of a queue or a journal that takes a batch of several messages has the trace of none of them, only links. What it
+  announces follows from no task. The limit per key ends such a loop.
+- The tokens and the time of a task count all its attempts, so the row keeps what the ended ones used. An attempt whose process
+  died is not in it: nobody was left to write it down.
+- A limit that a turn reaches decides over how the turn ended, also when its last answer completed it.
+- The upkeep sends a message for each task that has been open for an hour, without looking whether one waits: the queue keeps one.
 
 ## Answered by the reviews
 

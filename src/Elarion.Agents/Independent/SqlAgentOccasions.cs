@@ -55,24 +55,37 @@ internal sealed class SqlAgentOccasions(
                 hearing.Add(agent);
         if (hearing.Count == 0) return OccasionAnnouncement.Unheard;
 
+        // FR-024: no agent hears of what follows from a task of its own, also through tasks of others.
+        var cause = AgentTaskTelemetry.PossibleTask() is { } possible
+            ? await session.QueryFirstOrDefaultAsync<AgentTaskCause>(
+                $"SELECT {AgentTaskCause.Columns} FROM elarion_agent_tasks WHERE id = {possible}", ct).ConfigureAwait(false)
+            : null;
+        Guid[] causedBy = cause?.Chain ?? [];
+        var themselves = hearing.Select(static agent => agent.ServiceAccountId).Where(id => causedBy.Contains(id)).ToArray();
+        hearing.RemoveAll(agent => themselves.Contains(agent.ServiceAccountId));
+        if (hearing.Count == 0) return new OccasionAnnouncement { CausedByThemselves = themselves };
+
         var now = time.GetUtcNow();
         var added = AgentTaskTexts.Write([new AgentTaskText(occasion, text, now)]);
         var tasks = new List<AnnouncedAgentTask>(hearing.Count);
         await using var unit = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         foreach (var agent in hearing) {
             var id = Guid.CreateVersion7(now);
+            Guid[] chain = [agent.ServiceAccountId, .. causedBy];
             var written = await session.QueryFirstOrDefaultAsync<AgentTaskId>(
                     $"""
                      INSERT INTO elarion_agent_tasks AS t (id, service_account_id, woken_by, task_key, texts, texts_left_out,
-                         times_turned_off, state, attempt, stop_asked, given_at, input_tokens, output_tokens)
+                         follows_from, chain, times_turned_off, state, attempt, stop_asked, given_at, input_tokens, output_tokens, ran_ms)
                      VALUES ({id}, {agent.ServiceAccountId}, {AgentWokenBy.Occasion}, {key}, {added}::jsonb, 0,
-                         {agent.TimesTurnedOff}, {AgentTaskStates.Waiting}, 0, false, {now}, 0, 0)
+                         {cause?.Id}, {SqlArray.Of(chain)}, {agent.TimesTurnedOff}, {AgentTaskStates.Waiting}, 0, false, {now}, 0, 0, 0)
                      ON CONFLICT (service_account_id, woken_by, task_key) WHERE state = 'waiting' AND woken_by <> 'person'
                      DO UPDATE SET
                          texts = (SELECT jsonb_agg(kept.one ORDER BY kept.place) FROM (
                              SELECT one, place FROM jsonb_array_elements(t.texts || excluded.texts) WITH ORDINALITY AS e (one, place)
                              ORDER BY place DESC LIMIT {MaxTexts}) AS kept),
-                         texts_left_out = t.texts_left_out + greatest(jsonb_array_length(t.texts) + 1 - {MaxTexts}, 0)
+                         texts_left_out = t.texts_left_out + greatest(jsonb_array_length(t.texts) + 1 - {MaxTexts}, 0),
+                         follows_from = coalesce(t.follows_from, excluded.follows_from),
+                         chain = ARRAY(SELECT unnest(t.chain) INTERSECT SELECT unnest(excluded.chain))
                      RETURNING id
                      """, ct)
                 .ConfigureAwait(false);
@@ -82,7 +95,7 @@ internal sealed class SqlAgentOccasions(
         }
 
         await unit.CommitAsync(ct).ConfigureAwait(false);
-        return new OccasionAnnouncement { Tasks = tasks };
+        return new OccasionAnnouncement { Tasks = tasks, CausedByThemselves = themselves };
     }
 }
 

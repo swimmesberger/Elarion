@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,15 +9,29 @@ namespace Elarion.Agents.Independent;
 /// attempt, and nobody asked it to stop (FR-034, FR-043).
 /// </summary>
 /// <remarks>A runtime calls back on threads of its own and several calls at once, so each statement has a scope of its own.</remarks>
-internal sealed class AgentTaskCalls(AgentTaskRow task, IServiceScopeFactory store, IServiceProvider services,
+internal sealed class AgentTaskCalls(AgentTaskRow task, ActivityContext trace, IServiceScopeFactory store, IServiceProvider services,
     CancellationTokenSource stop) : IUnattendedCalls {
     private int _number;
+    private AgentTaskOutcome? _stopped;
 
-    /// <summary>Why no further call begins, once one was refused.</summary>
-    public string? Stopped { get; private set; }
+    /// <summary>How the task ends that was stopped; no further call begins then.</summary>
+    public AgentTaskOutcome? Stopped => Volatile.Read(ref _stopped);
+
+    /// <summary>Lets no further call begin and ends the turn. The first reason counts.</summary>
+    public void Stop(AgentTaskOutcome outcome) {
+        if (Interlocked.CompareExchange(ref _stopped, outcome, null) is not null) return;
+        try {
+            stop.Cancel();
+        }
+        catch (ObjectDisposedException) {
+            // The turn has ended, and a runtime called once more.
+        }
+    }
 
     /// <inheritdoc />
     public async ValueTask<UnattendedCall?> BeginAsync(AgentTool tool, AgentCallKind kind, CancellationToken ct) {
+        if (Stopped is not null) return null;
+
         var number = Interlocked.Increment(ref _number);
         await using var scope = store.CreateAsyncScope();
         var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
@@ -30,17 +45,17 @@ internal sealed class AgentTaskCalls(AgentTaskRow task, IServiceScopeFactory sto
                  FOR SHARE
                  """, ct)
             .ConfigureAwait(false);
-        if (recorded == 0) return Stop("Somebody stopped the task.");
+        if (recorded == 0) return Cancel("Somebody stopped the task.");
 
         var accounts = scope.ServiceProvider.GetRequiredService<AgentAccounts>();
         var principal = accounts.Enabled
             ? await accounts.SignInAsync(task.ServiceAccountId, task.Id, ct).ConfigureAwait(false)
             : null;
         if (principal is not null)
-            return new UnattendedCall(number, principal, task.Id, new StoreServices(services, store));
+            return new UnattendedCall(number, principal, task.Id, trace, new StoreServices(services, store));
 
         await EndAsync(number, AgentTaskErrors.Stopped, refused: true).ConfigureAwait(false);
-        return Stop(accounts.Enabled
+        return Cancel(accounts.Enabled
             ? "The agent's service account cannot act: it is gone, disabled or accepts app passwords."
             : $"The configuration keeps independent agents off ({IndependentAgentsOptions.EnabledKey}).");
     }
@@ -60,9 +75,8 @@ internal sealed class AgentTaskCalls(AgentTaskRow task, IServiceScopeFactory sto
             .ConfigureAwait(false);
     }
 
-    private UnattendedCall? Stop(string reason) {
-        Stopped ??= reason;
-        stop.Cancel();
+    private UnattendedCall? Cancel(string reason) {
+        Stop(new AgentTaskOutcome(AgentTaskStates.Cancelled, AgentTaskErrors.Cancelled(reason)));
         return null;
     }
 

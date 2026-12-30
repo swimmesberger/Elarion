@@ -2054,7 +2054,7 @@ _Avoid_: trigger, agent event, topic, subscription, webhook event (one sent to a
 
 **Agent task**:
 One piece of work an independent agent gets, from an occasion (what happened, and the key of what it is about) or from its
-schedule (then without a key; not built yet). It starts without a memory of earlier ones and records each operation the agent
+schedule (then without a key; not built yet). It is a trace of its own, starts without a memory of earlier ones and records each operation the agent
 called. ADR-0328.
 _Avoid_: agent run (an AG-UI run on a session), assignment (a column and its value), job (it is none), ticket
 

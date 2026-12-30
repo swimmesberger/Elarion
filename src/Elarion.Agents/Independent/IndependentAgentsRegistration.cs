@@ -9,6 +9,7 @@ using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace Elarion.Agents.Independent;
 
@@ -25,7 +26,10 @@ internal static class IndependentAgentsRegistration {
         services.AddScoped<AgentAccounts>();
         services.AddScoped<AgentTaskMessages>();
         services.AddScoped<AgentTaskStore>();
+        services.AddScoped<AgentTaskConversations>();
         services.AddScoped<AgentTaskRunner>();
+        services.AddSingleton<AgentTaskUpkeep>();
+        services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<AgentTaskUpkeep>());
         services.TryAddScoped<IAgentOccasions, SqlAgentOccasions>();
         services.AddScoped(static sp => new IndependentAgents(sp.GetRequiredService<ISqlSession>(),
             sp.GetRequiredService<IUnitOfWork>(), sp.GetRequiredService<AgentTaskStore>(), sp.GetRequiredService<IServiceAccounts>(),

@@ -85,10 +85,10 @@ internal sealed class WorkflowAdvance(
         // Ended by the advance before, by a cancel, or purged, or the message is another worker's: there is nothing to do.
         if (run is null) return null;
 
-        if (!WorkflowTelemetry.Source.HasListeners() && !WorkflowTelemetry.Advances.Enabled)
+        using var activity = WorkflowTelemetry.StartAdvance(workflow.Name, runId, run.Advances, run.TraceParent);
+        if (activity?.Source != WorkflowTelemetry.Source && !WorkflowTelemetry.Advances.Enabled)
             return await RunFencedAsync(workflow, run, records, ct).ConfigureAwait(false);
 
-        using var activity = WorkflowTelemetry.StartAdvance(workflow.Name, runId, run.Advances, run.TraceParent);
         try {
             var error = await RunFencedAsync(workflow, run, records, ct).ConfigureAwait(false);
             WorkflowTelemetry.EndAdvance(activity, workflow.Name, _outcome, (error ?? _error)?.Message);

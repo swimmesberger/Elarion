@@ -21,6 +21,7 @@ using Elarion.Queues;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Agents;
@@ -65,6 +66,15 @@ public sealed class InboxState {
     /// <summary>The audit records of the drafts that were written.</summary>
     public ConcurrentQueue<AuditRecord> Records { get; } = new();
 
+    /// <summary>Whether writing a draft announces it: not at all, in the operation, or in the handler of a message it sends.</summary>
+    public string? Announces { get; set; }
+
+    /// <summary>What the last announcement of a draft answered.</summary>
+    public OccasionAnnouncement? Announced { get; set; }
+
+    /// <summary>The trace each draft was written in.</summary>
+    public ConcurrentQueue<string?> Traces { get; } = new();
+
     /// <summary>Whether the application's hook on the claims of an account fails.</summary>
     public bool ClaimsFail { get; set; }
 }
@@ -77,11 +87,42 @@ internal sealed class SalesClaims(InboxState state) : IServiceAccountClaims {
     }
 }
 
+/// <summary>Tells of a draft: at once, or from the handler of a message, as a job or a durable event would.</summary>
+internal sealed class DraftNews : IQueueHandlerSource {
+    private const string Name = "tests.draft_written";
+
+    public IReadOnlyList<QueueHandlerDescriptor> Handlers { get; } = [
+        new QueueHandlerDescriptor {
+            Name = Name, Queues = ["tests"], KeepDead = false,
+            OpenAsync = static (_, messages, _) => new ValueTask<object>(messages[0].Key!),
+            DispatchAsync = static async (services, key, ct) => {
+                await AnnounceAsync(services, (string)key, ct);
+                return null;
+            }
+        }
+    ];
+
+    public static async ValueTask TellAsync(IServiceProvider services, string draft, CancellationToken ct) {
+        var state = services.GetRequiredService<InboxState>();
+        if (state.Announces == "here") await AnnounceAsync(services, draft, ct);
+        else if (state.Announces == "later")
+            await services.GetRequiredService<IQueueStore>().EnqueueAsync(new StoredMessage {
+                Id = Guid.CreateVersion7(), Name = Name, Key = draft, Body = "{}",
+                DueAt = services.GetRequiredService<TimeProvider>().GetUtcNow()
+            }, ct);
+    }
+
+    private static async ValueTask AnnounceAsync(IServiceProvider services, string draft, CancellationToken ct) {
+        services.GetRequiredService<InboxState>().Announced = await services.GetRequiredService<IAgentOccasions>()
+            .AnnounceAsync(IndependentAgentFixture.DraftWritten, draft, $"The draft {draft} was written.", ct);
+    }
+}
+
 /// <summary>Runs an operation behind a rule, and answers the same at its gate, as a generated pipeline does.</summary>
 internal sealed class GuardedHandler<TRequest, TValue>(Func<IServiceProvider, bool> rule, IServiceProvider services,
-    Func<TRequest, Result<TValue>> run) : IHandler<TRequest, Result<TValue>>, IOperationGate where TRequest : notnull {
+    Func<TRequest, CancellationToken, ValueTask<Result<TValue>>> run) : IHandler<TRequest, Result<TValue>>, IOperationGate where TRequest : notnull {
     public ValueTask<Result<TValue>> HandleAsync(TRequest request, CancellationToken ct) {
-        return ValueTask.FromResult(rule(services) ? run(request) : Denied());
+        return rule(services) ? run(request, ct) : ValueTask.FromResult<Result<TValue>>(Denied());
     }
 
     public ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, CancellationToken ct) {
@@ -170,14 +211,18 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
         services.AddScoped<IIntegrationEventBus, RecordingEvents>();
         services.AddElarionQueues(static queues => queues.RunWorker = false);
 
+        services.AddSingleton<IQueueHandlerSource, DraftNews>();
+
         Add<GetMail, MailText>(services, ReadMail, static _ => static request => new MailText($"The mail {request.Id}"));
-        Add<CreateDraft, DraftCreated>(services, Write, static sp => request => {
+        Add<CreateDraft, DraftCreated>(services, Write, static sp => async (request, ct) => {
             var state = sp.GetRequiredService<InboxState>();
             var user = sp.GetRequiredService<ICurrentUser>();
             if (!request.Preview) state.Drafts.Enqueue(new StoredDraft(request.Text, user.UserId, user.GetAgentTaskId()));
             var audit = sp.GetRequiredService<AuditScope>();
             audit.Begin("drafts.create", "Mail", user.UserId, null);
             state.Records.Enqueue(audit.BuildRecord(AuditOutcome.Succeeded, null));
+            state.Traces.Enqueue(System.Diagnostics.Activity.Current?.TraceId.ToHexString());
+            if (!request.Preview) await DraftNews.TellAsync(sp, request.Text, ct);
             return new DraftCreated(request.Text);
         });
         Add<SendDraft, Unit>(services, Send, static sp => request => {
@@ -199,16 +244,24 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
 
     private static void Ask<TRequest>(IServiceCollection services, Func<ICurrentUser, bool> rule) where TRequest : notnull {
         AddRule<TRequest, MailText>(services, sp => rule(sp.GetRequiredService<ICurrentUser>()),
-            static sp => _ => new MailText("Yes"));
+            static _ => static (_, _) => ValueTask.FromResult<Result<MailText>>(new MailText("Yes")));
     }
 
     private static void Add<TRequest, TValue>(IServiceCollection services, string permission,
         Func<IServiceProvider, Func<TRequest, Result<TValue>>> run) where TRequest : notnull {
+        Add<TRequest, TValue>(services, permission, sp => {
+            var ready = run(sp);
+            return (request, _) => ValueTask.FromResult(ready(request));
+        });
+    }
+
+    private static void Add<TRequest, TValue>(IServiceCollection services, string permission,
+        Func<IServiceProvider, Func<TRequest, CancellationToken, ValueTask<Result<TValue>>>> run) where TRequest : notnull {
         AddRule(services, sp => sp.GetRequiredService<IPermissionChecker>().Holds(permission), run);
     }
 
     private static void AddRule<TRequest, TValue>(IServiceCollection services, Func<IServiceProvider, bool> rule,
-        Func<IServiceProvider, Func<TRequest, Result<TValue>>> run) where TRequest : notnull {
+        Func<IServiceProvider, Func<TRequest, CancellationToken, ValueTask<Result<TValue>>>> run) where TRequest : notnull {
         services.AddScoped(sp => new GuardedHandler<TRequest, TValue>(rule, sp, run(sp)));
         services.AddScoped<IHandler<TRequest, Result<TValue>>>(static sp => sp.GetRequiredService<GuardedHandler<TRequest, TValue>>());
         services.AddKeyedScoped<IOperationGate>(typeof(TRequest), static (sp, _) => sp.GetRequiredService<GuardedHandler<TRequest, TValue>>());
@@ -217,10 +270,16 @@ public sealed class IndependentAgentFixture : PostgreSqlStoreFixture {
 }
 
 /// <summary>One host of the test application, and what the tests do with it.</summary>
-public sealed class IndependentAgentApp(StoreTestHost host) : IAsyncDisposable {
+public sealed class IndependentAgentApp(StoreTestHost host, FakeTimeProvider? clock = null) : IAsyncDisposable {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public StoreTestHost Host => host;
+
+    public FakeTimeProvider Clock => clock!;
+
+    public IndependentAgentLimits Limits {
+        set => host.Services.GetRequiredService<AgentsOptions>().Independent!.Limits = value;
+    }
 
     public InboxState State => host.Services.GetRequiredService<InboxState>();
 
@@ -261,6 +320,12 @@ public sealed class IndependentAgentApp(StoreTestHost host) : IAsyncDisposable {
             await services.GetRequiredService<IAgentOccasions>().AnnounceAsync(occasion, key, text, Ct));
     }
 
+    /// <summary>Announces as a request of somebody else would, also when it is called while a task runs.</summary>
+    public async Task<OccasionAnnouncement> AnnounceFromOutsideAsync(string key, string text) {
+        System.Diagnostics.Activity.Current = null;
+        return await AnnounceAsync(key, text);
+    }
+
     public Task ChangeAccountAsync(Guid id, params string[] permissions) {
         return InAsync(async services => {
             var accounts = services.GetRequiredService<IServiceAccounts>();
@@ -278,9 +343,9 @@ public sealed class IndependentAgentApp(StoreTestHost host) : IAsyncDisposable {
         var task = Guid.CreateVersion7();
         await host.ScalarAsync<Guid>(
             """
-            INSERT INTO elarion_agent_tasks (id, service_account_id, woken_by, texts, texts_left_out, times_turned_off, state, attempt,
-                stop_asked, given_at, input_tokens, output_tokens)
-            VALUES ($1, $2, 'person', '[]', 0, 0, 'waiting', 0, false, now(), 0, 0) RETURNING id
+            INSERT INTO elarion_agent_tasks (id, service_account_id, woken_by, texts, texts_left_out, chain, times_turned_off, state,
+                attempt, stop_asked, given_at, input_tokens, output_tokens, ran_ms)
+            VALUES ($1, $2, 'person', '[]', 0, ARRAY[$2], 0, 'waiting', 0, false, now(), 0, 0, 0) RETURNING id
             """, task, agent);
         return await InAsync(async services => {
             await services.GetRequiredService<AgentTaskMessages>()

@@ -51,4 +51,9 @@
                       PrivateAssets="all"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+  </ItemGroup>
+
 </Project>

@@ -107,9 +107,11 @@ public sealed class AgentToolInvoker(
     }
 
     /// <summary>Runs the operation for a turn nobody watches, in a scope of the store its task is in.</summary>
-    internal Task<(AgentToolReply Reply, ErrorKind? Error)> InvokeUnattendedAsync(AgentTool tool, JsonElement arguments,
+    internal async Task<(AgentToolReply Reply, ErrorKind? Error)> InvokeUnattendedAsync(AgentTool tool, JsonElement arguments,
         UnattendedCall unattended, AgentCall call, CancellationToken ct) {
-        return InvokeAsync(tool, arguments, unattended.Principal, call, unattended.TaskId, unattended.Services, ct);
+        // What the operation leads to is recognised by the trace of the task, whichever thread the runtime calls on.
+        using var trace = AgentTaskTelemetry.Enter(unattended.Trace);
+        return await InvokeAsync(tool, arguments, unattended.Principal, call, unattended.TaskId, unattended.Services, ct).ConfigureAwait(false);
     }
 
     private async Task<(AgentToolReply Reply, ErrorKind? Error)> InvokeAsync(AgentTool tool, JsonElement arguments,

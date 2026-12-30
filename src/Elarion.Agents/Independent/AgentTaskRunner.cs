@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.Channels;
@@ -36,6 +37,7 @@ internal sealed class AgentTaskRunner(
     AgentModelCatalog models,
     AgentsOptions options,
     IAgentSessionStore sessions,
+    AgentTaskConversations conversations,
     IMessageContext message,
     MessageHold hold,
     TimeProvider time,
@@ -53,8 +55,12 @@ internal sealed class AgentTaskRunner(
     public async ValueTask<AppError?> RunAsync(Guid taskId, CancellationToken ct) {
         if (await StartAsync(taskId, ct).ConfigureAwait(false) is not { } started) return null;
 
-        var outcome = await RunTurnAsync(started, ct).ConfigureAwait(false);
-        await FinishAsync(started.Task, outcome).ConfigureAwait(false);
+        // The trace of the task, not of what gave it: by it an announcement knows what follows from this task (FR-024).
+        using var activity = AgentTaskTelemetry.StartAttempt(taskId, started.Task.ServiceAccountId, started.Task.Attempt);
+        var began = time.GetTimestamp();
+        var outcome = await RunTurnAsync(started, activity.Context, ct).ConfigureAwait(false);
+        await FinishAsync(started.Task, outcome with { Ran = time.GetElapsedTime(began) }).ConfigureAwait(false);
+        AgentTaskTelemetry.EndAttempt(activity, outcome.State, outcome.Error?.Message);
         return null;
     }
 
@@ -99,6 +105,21 @@ internal sealed class AgentTaskRunner(
                     AgentTaskErrors.Cancelled("The agent does not hear any more what the task was given for."));
         }
 
+        // Only a task that never started expires or waits for a limit: one that is tried again has its place.
+        var limits = options.Independent!.Limits;
+        var expires = task.GivenAt + limits.ExpireAfter;
+        if (end is null && task.State == AgentTaskStates.Waiting) {
+            if (expires <= time.GetUtcNow()) {
+                end = new AgentTaskOutcome(AgentTaskStates.Expired,
+                    AppError.Conflict("The task did not start in time.", AgentTaskErrors.Expired));
+            }
+            else if (await tasks.FindLimitAsync(task, limits, ct).ConfigureAwait(false) is { } wait) {
+                await tasks.WaitAsync(task, wait, expires, ct).ConfigureAwait(false);
+                await CommitAsync(unit).ConfigureAwait(false);
+                return null;
+            }
+        }
+
         if (end is null && await tasks.HasBegunCommandAsync(taskId, ct).ConfigureAwait(false))
             end = new AgentTaskOutcome(AgentTaskStates.Interrupted, AgentTaskErrors.WasInterrupted);
         if (end is null && task.Attempt >= MaxAttempts)
@@ -110,7 +131,7 @@ internal sealed class AgentTaskRunner(
             return null;
         }
 
-        var sessionId = $"{taskId:N}-{task.Attempt + 1}";
+        var sessionId = AgentTaskConversations.IdOf(taskId, task.Attempt + 1);
         var begun = await tasks.BeginAttemptAsync(task, sessionId, agent!.Instructions, texts, hold, ct).ConfigureAwait(false);
         if (begun is null) return null;
 
@@ -146,17 +167,25 @@ internal sealed class AgentTaskRunner(
         return texts.Where(text => text.Occasion is null || heard.Contains(text.Occasion)).ToArray();
     }
 
-    private async ValueTask<AgentTaskOutcome?> RunTurnAsync(Started started, CancellationToken ct) {
+    private async ValueTask<AgentTaskOutcome> RunTurnAsync(Started started, ActivityContext trace, CancellationToken ct) {
         var independent = options.Independent!;
+        var limits = independent.Limits;
         var definition = new AgentDefinition {
             Name = DefinitionName, Tools = independent.Tools, Skills = independent.Skills, Model = independent.Model,
             AsksQuestions = false, MaxAccessMode = AgentAccessMode.ReadWrite, InitialAccessMode = AgentAccessMode.ReadWrite
         };
         var store = sessions.Of(started.Session);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var calls = new AgentTaskCalls(started.Task, StoreScope.In(services).ScopesOf(services), services, stop);
+        var calls = new AgentTaskCalls(started.Task, trace, StoreScope.In(services).ScopesOf(services), services, stop);
         var usage = (Input: 0L, Output: 0L, Model: (string?)null);
+        var before = started.Task.InputTokens + started.Task.OutputTokens;
         AgentTaskOutcome? outcome = null;
+        var gone = false;
+        using var clock = new CancellationTokenSource(
+            TimeSpan.FromMilliseconds(Math.Max(0, limits.TimePerTask.TotalMilliseconds - started.Task.RanMs)), time);
+        await using var overtime = clock.Token.Register(() => calls.Stop(new AgentTaskOutcome(AgentTaskStates.Failed,
+            AppError.BusinessRule("The task ran longer than a task of this application may.", AgentTaskErrors.TimeLimit))))
+            .ConfigureAwait(false);
         try {
             await store.CreateAsync(started.Session, ct).ConfigureAwait(false);
             var offered = await accounts.OfferedAsync(started.Principal, catalog.For(definition), ct).ConfigureAwait(false);
@@ -172,6 +201,9 @@ internal sealed class AgentTaskRunner(
                 switch (item) {
                     case AgentUsage used:
                         usage = (usage.Input + used.InputTokens, usage.Output + used.OutputTokens, used.Model);
+                        if (before + usage.Input + usage.Output >= limits.TokensPerTask)
+                            calls.Stop(new AgentTaskOutcome(AgentTaskStates.Failed, AppError.BusinessRule(
+                                "The task used all the tokens a task of this application may use.", AgentTaskErrors.TokenLimit)));
                         break;
                     case AgentTurnEnded ended:
                         outcome = new AgentTaskOutcome(AgentTaskStates.Completed, Report: ended.Text);
@@ -187,20 +219,22 @@ internal sealed class AgentTaskRunner(
             outcome = new AgentTaskOutcome(AgentTaskStates.Failed,
                 AppError.Internal("The agent could not finish the task.", AgentTaskErrors.TurnFailed));
         }
-        catch (OperationCanceledException) when (calls.Stopped is not null && !ct.IsCancellationRequested) {
-            // Stopped before a call; the outcome below says why.
+        catch (Exception) when (calls.Stopped is not null && !ct.IsCancellationRequested) {
+            // However the runtime took the stop: the outcome below says why it was stopped.
         }
         finally {
-            await ForgetAsync(store, started.Session.Id).ConfigureAwait(false);
+            // Before the clean-up, which the clock of the task does not count.
+            outcome = calls.Stopped ?? outcome;
+            gone = await conversations.ForgetAsync(started.Task.Id, started.Task.Attempt, started.Session.Store).ConfigureAwait(false);
         }
 
         // The host stops: the message goes to another node, whose start decides by what was recorded.
         ct.ThrowIfCancellationRequested();
-        if (calls.Stopped is { } reason)
-            outcome = new AgentTaskOutcome(AgentTaskStates.Cancelled, AgentTaskErrors.Cancelled(reason));
         outcome ??= new AgentTaskOutcome(AgentTaskStates.Failed,
             AppError.Internal("The agent runtime ended without an answer.", AgentTaskErrors.TurnFailed));
-        return outcome with { Model = usage.Model, InputTokens = usage.Input, OutputTokens = usage.Output };
+        return outcome with {
+            Model = usage.Model, InputTokens = usage.Input, OutputTokens = usage.Output, ConversationIsGone = gone
+        };
     }
 
     // The channel ends with the turn, also when the runtime throws, so the reader never waits for items that do not come.
@@ -213,22 +247,14 @@ internal sealed class AgentTaskRunner(
         }
     }
 
-    // FR-031, FR-058: nothing of a conversation outlives its attempt.
-    private async ValueTask ForgetAsync(IAgentSessionStore store, string sessionId) {
-        try {
-            await host.Runtime.ForgetSessionAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
-            await store.DeleteAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) {
-            logger.LogWarning(ex, "The conversation {SessionId} of an agent task could not be deleted.", sessionId);
-        }
-    }
-
-    private async ValueTask FinishAsync(AgentTaskRow task, AgentTaskOutcome? outcome) {
+    private async ValueTask FinishAsync(AgentTaskRow task, AgentTaskOutcome outcome) {
         await using var unit = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None).ConfigureAwait(false);
-        if (outcome!.State == AgentTaskStates.Failed && task.Attempt < MaxAttempts
+        // The same task would reach the same limit again.
+        var overLimit = outcome.Error?.Code is AgentTaskErrors.TokenLimit or AgentTaskErrors.TimeLimit;
+        if (outcome.State == AgentTaskStates.Failed && !overLimit && task.Attempt < MaxAttempts
             && !await tasks.HasBegunCommandAsync(task.Id, CancellationToken.None).ConfigureAwait(false)) {
             // It stays started, so it keeps its key, and a new text for the key makes a new task.
+            await tasks.KeepUsageAsync(task, outcome, hold, CancellationToken.None).ConfigureAwait(false);
             await messages.SendAsync(task.Id, time.GetUtcNow() + TimeSpan.FromSeconds(30 * Math.Pow(4, task.Attempt - 1)),
                 CancellationToken.None).ConfigureAwait(false);
         }
