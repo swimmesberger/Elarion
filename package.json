@@ -10,6 +10,7 @@
     "src/elarion-ui-headless",
     "src/elarion-ui",
     "src/Elarion.AppPasswords/web",
+    "src/Elarion.Agents/web",
     "src/Elarion.Jobs/web",
     "src/Elarion.Devices/web",
     "src/Elarion.Devices.Updates/web",
@@ -22,7 +23,8 @@
     "samples/Billing/Billing.Application/Modules/Clients/web",
     "samples/Billing/Billing.Application/Modules/Invoicing/web",
     "samples/Billing/Billing.Web",
-    "samples/Notebook/Notebook.Web"
+    "samples/Notebook/Notebook.Web",
+    "samples/Inbox/Inbox.Web"
   ],
   "scripts": {
     "build": "npm run build --workspaces",

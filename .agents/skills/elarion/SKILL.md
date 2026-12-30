@@ -988,6 +988,15 @@ the Vite dev server and proxy the operations to the host.
   `IWebhookScheme` (`Scheme = typeof(…)`) that compares with `WebhookSignature.Of(key, content).MatchesHex(…)`, made once per secret; several accounts need an `IWebhookSources`. It needs
   PostgreSQL. In tests `host.SendWebhookAsync<PaymentWebhook>(json)` sends a signed one. See
   <https://elarion.wimmesberger.dev/docs/capabilities/receiving-webhooks>.
+- **An agent that acts when nobody talks to it is an independent agent of `Elarion.Agents`, never a job that calls a model.** It is a service
+  account without app passwords, and an administrator gives it permissions and instructions while the application runs: name no agent in code
+  and write no prompt there. The host offers operations and declares what can wake one: `UseAgents(agents => agents.IndependentAgents(i =>
+  i.Module("Mails").Occasion("mails.arrived", "A mail arrived", "mails.get")))` with `[assembly: OptInModules("AppPasswords",
+  "IndependentAgents")]` for the pages. Announce from an `[ConsumeEvent]` handler: `await occasions.AnnounceAsync("mails.arrived", $"mail {id}",
+  $"The mail {id} arrived.", ct)` (`IAgentOccasions`). The text holds ids, never what somebody else wrote, and the key names the kind of thing.
+  Rights are the account's permissions: when they are too coarse for an agent, split the permission. What no agent may ever do has
+  `Transports = OperationTransports.All & ~OperationTransports.Agent`. It needs PostgreSQL. See
+  <https://elarion.wimmesberger.dev/docs/capabilities/independent-agents>.
 - **Work for a program outside the application (a print server, an edge agent, a build machine) is a queue too.**
   `[ConsumedOutside]` beside `[Queue]` replaces the handler; the operations the program calls use `IOutsideConsumer<T>`:
   `TakeAsync(takenBy, new TakeOptions { Key = …, For = … }, ct)`, `ExtendAsync`, `CompleteAsync` and `FailAsync` in their own transaction.

@@ -1,0 +1,1385 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "IndependentAgents",
+  "methods": {
+    "independentAgents.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "serviceAccountId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isOn": {
+                  "type": "boolean"
+                },
+                "hindrance": {
+                  "enum": [
+                    "Configuration",
+                    "AccountDisabled",
+                    "NoInstructions",
+                    null
+                  ]
+                },
+                "responsibleUserId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "onSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "instructions": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "cron": {
+                      "type": "string"
+                    },
+                    "timeZone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "cron",
+                    "timeZone"
+                  ]
+                },
+                "nextRunAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "mutedOccasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "occasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "permission": {
+                        "type": "string"
+                      },
+                      "holdsPermission": {
+                        "type": "boolean"
+                      },
+                      "isMuted": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "title",
+                      "permission",
+                      "holdsPermission",
+                      "isMuted"
+                    ]
+                  }
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tasksStartedInDay": {
+                  "type": "integer"
+                },
+                "waitingTasks": {
+                  "type": "integer"
+                },
+                "runningTasks": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "serviceAccountId",
+                "name",
+                "isOn",
+                "version",
+                "instructions",
+                "mutedOccasions",
+                "occasions",
+                "operations",
+                "tasksStartedInDay",
+                "waitingTasks",
+                "runningTasks"
+              ]
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "tasksPerDay": {
+                "type": "integer"
+              },
+              "tasksPerKeyAndDay": {
+                "type": "integer"
+              },
+              "tokensPerTask": {
+                "type": "integer"
+              },
+              "minutesPerTask": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "tasksPerDay",
+              "tasksPerKeyAndDay",
+              "tokensPerTask",
+              "minutesPerTask"
+            ]
+          }
+        },
+        "required": [
+          "agents",
+          "limits"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.occasions.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "occasions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "permission": {
+                  "type": "string"
+                },
+                "hearing": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "title",
+                "permission",
+                "hearing"
+              ]
+            }
+          }
+        },
+        "required": [
+          "occasions"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.occasions.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.runNow": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.caused_by_itself": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.off": {
+          "kind": "business_rule"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.runNow"
+        ]
+      }
+    },
+    "independentAgents.tasks.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.cancel"
+        ]
+      }
+    },
+    "independentAgents.tasks.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "serviceAccountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "agentName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wokenBy": {
+                "enum": [
+                  "Occasion",
+                  "Schedule",
+                  "Person"
+                ]
+              },
+              "occasions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Completed",
+                  "Failed",
+                  "Interrupted",
+                  "Expired",
+                  "Cancelled"
+                ]
+              },
+              "changedSomething": {
+                "type": "boolean"
+              },
+              "givenAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "waitsFor": {
+                "enum": [
+                  "TasksPerDay",
+                  "TasksPerKeyAndDay",
+                  null
+                ]
+              },
+              "waitsUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "errorCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tokens": {
+                "type": "integer"
+              },
+              "hasReport": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "serviceAccountId",
+              "wokenBy",
+              "occasions",
+              "state",
+              "changedSomething",
+              "givenAt",
+              "tokens",
+              "hasReport"
+            ]
+          },
+          "texts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "occasion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "text",
+                "at"
+              ]
+            }
+          },
+          "textsLeftOut": {
+            "type": "integer"
+          },
+          "ranBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "followsFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-elarion-visible-with": "independentAgents.tasks.readReport"
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "ranSeconds": {
+            "type": "number"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "Query",
+                    "Preview",
+                    "Command"
+                  ]
+                },
+                "attempt": {
+                  "type": "integer"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "errorCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wasRefused": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "operation",
+                "kind",
+                "attempt",
+                "startedAt",
+                "wasRefused"
+              ]
+            }
+          }
+        },
+        "required": [
+          "task",
+          "texts",
+          "textsLeftOut",
+          "attempts",
+          "inputTokens",
+          "outputTokens",
+          "ranSeconds",
+          "calls"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.tasks.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The tasks of one agent, by the id of its service account."
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Running",
+              "Completed",
+              "Failed",
+              "Interrupted",
+              "Expired",
+              "Cancelled",
+              null
+            ],
+            "description": "The tasks in one state: Waiting, Running, Completed, Failed, Interrupted, Expired or Cancelled."
+          },
+          "effect": {
+            "enum": [
+              "Changed",
+              "ChangedNothing",
+              "EndedBadly",
+              null
+            ],
+            "description": "Changed: a command of the task succeeded. ChangedNothing: it ended without one. EndedBadly: it failed, was interrupted or expired."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tasks about one thing, by the key the application announced it with."
+          },
+          "givenFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The tasks given from this time on."
+          },
+          "givenBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The tasks given before this time."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many tasks a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "serviceAccountId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "agentName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wokenBy": {
+                  "enum": [
+                    "Occasion",
+                    "Schedule",
+                    "Person"
+                  ]
+                },
+                "occasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Running",
+                    "Completed",
+                    "Failed",
+                    "Interrupted",
+                    "Expired",
+                    "Cancelled"
+                  ]
+                },
+                "changedSomething": {
+                  "type": "boolean"
+                },
+                "givenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "waitsFor": {
+                  "enum": [
+                    "TasksPerDay",
+                    "TasksPerKeyAndDay",
+                    null
+                  ]
+                },
+                "waitsUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "errorCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tokens": {
+                  "type": "integer"
+                },
+                "hasReport": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "serviceAccountId",
+                "wokenBy",
+                "occasions",
+                "state",
+                "changedSomething",
+                "givenAt",
+                "tokens",
+                "hasReport"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.malformed_cursor": {
+          "kind": "validation"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.tasks.repeat": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the task to repeat, which has ended."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.caused_by_itself": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.off": {
+          "kind": "business_rule"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_ended": {
+          "kind": "business_rule"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.repeat"
+        ]
+      }
+    },
+    "independentAgents.turnOff": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isOn": {
+            "type": "boolean"
+          },
+          "responsibleUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "isOn"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.turnOff"
+        ]
+      }
+    },
+    "independentAgents.turnOn": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isOn": {
+            "type": "boolean"
+          },
+          "responsibleUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "isOn"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.no_instructions": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.turnOn"
+        ]
+      }
+    },
+    "independentAgents.update": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version the change is based on, 0 for the first purpose. The call is refused when somebody changed the agent since."
+          },
+          "instructions": {
+            "type": "string",
+            "description": "What the agent is to do, in up to 20,000 characters."
+          },
+          "mutedOccasions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All occasions the agent does not hear from now on although its account may, by name."
+          },
+          "schedule": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "cron": {
+                "type": "string"
+              },
+              "timeZone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cron",
+              "timeZone"
+            ],
+            "description": "When it wakes by the clock: a cron expression of five fields and a time zone. Leaving it out removes the schedule."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Whether only to check the change and to answer the next times of its schedule. Nothing is written then."
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previewFingerprint of the preview this change was decided on."
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "version",
+          "instructions",
+          "mutedOccasions"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "nextTimes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "timesPerDay": {
+            "type": "integer"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "version",
+          "nextTimes",
+          "timesPerDay"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.changed": {
+          "kind": "conflict"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "preview.changed": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "serviceAccountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "nextTimes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "timesPerDay": {
+                "type": "integer"
+              },
+              "previewFingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "serviceAccountId",
+              "version",
+              "nextTimes",
+              "timesPerDay"
+            ]
+          }
+        },
+        "preview.unsupported": {
+          "kind": "internal"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.update"
+        ]
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "IndependentAgents": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "independentAgents.list",
+        "resource": "independentAgents",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.occasions.list",
+        "resource": "independentAgents.occasions",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.runNow",
+        "resource": "independentAgents",
+        "verb": "runNow"
+      },
+      {
+        "permission": "independentAgents.tasks.cancel",
+        "resource": "independentAgents.tasks",
+        "verb": "cancel"
+      },
+      {
+        "permission": "independentAgents.tasks.get",
+        "resource": "independentAgents.tasks",
+        "verb": "get"
+      },
+      {
+        "permission": "independentAgents.tasks.list",
+        "resource": "independentAgents.tasks",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.tasks.readReport",
+        "resource": "independentAgents.tasks",
+        "verb": "readReport"
+      },
+      {
+        "permission": "independentAgents.tasks.repeat",
+        "resource": "independentAgents.tasks",
+        "verb": "repeat"
+      },
+      {
+        "permission": "independentAgents.turnOff",
+        "resource": "independentAgents",
+        "verb": "turnOff"
+      },
+      {
+        "permission": "independentAgents.turnOn",
+        "resource": "independentAgents",
+        "verb": "turnOn"
+      },
+      {
+        "permission": "independentAgents.update",
+        "resource": "independentAgents",
+        "verb": "update"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "independentAgents:operate",
+        "module": "IndependentAgents",
+        "name": "operate",
+        "label": "Operate independent agents",
+        "description": "Write the instructions of the agents, turn them on and off, run them, and cancel and repeat their tasks. Whoever writes the instructions uses the rights of the agent\u0027s service account, and can have it report whatever it may read.",
+        "permissions": [
+          "independentAgents.list",
+          "independentAgents.occasions.list",
+          "independentAgents.runNow",
+          "independentAgents.tasks.cancel",
+          "independentAgents.tasks.get",
+          "independentAgents.tasks.list",
+          "independentAgents.tasks.readReport",
+          "independentAgents.tasks.repeat",
+          "independentAgents.turnOff",
+          "independentAgents.turnOn",
+          "independentAgents.update"
+        ]
+      },
+      {
+        "id": "independentAgents:read",
+        "module": "IndependentAgents",
+        "name": "read",
+        "label": "Look at independent agents",
+        "description": "List the agents that act for themselves with their instructions, and see what woke them and what they called. Without their reports. Changes nothing.",
+        "permissions": [
+          "independentAgents.list",
+          "independentAgents.occasions.list",
+          "independentAgents.tasks.get",
+          "independentAgents.tasks.list"
+        ]
+      }
+    ]
+  }
+}

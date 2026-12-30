@@ -78,8 +78,25 @@ describe("one account", () => {
 
   it("is what an audit entry about it leads to", async () => {
     open("/", {fetch: fakeServer([account("importer")]).fetch})
-    await userEvent.click(await screen.findByRole("link"))
+    await click(idOf("importer"), "link")
     expect(await screen.findByRole("heading", {name: "importer"})).toBeTruthy()
+  })
+
+  it("leads to the agent that acts as the account, where the application has that page", async () => {
+    const {fetch} = fakeServer([account("clerk", {allowsAppPasswords: false}), account("importer")])
+    const first = open(`${HOME}/${idOf("clerk")}`, {fetch, hasAgents: true})
+    expect((await screen.findByRole("link", {name: "What it does as an agent"})).getAttribute("href")).toBe(`/agents/${idOf("clerk")}`)
+    first.unmount()
+
+    // An account that signs in with app passwords is no agent.
+    const second = open(`${HOME}/${idOf("importer")}`, {fetch, hasAgents: true})
+    await screen.findByText("Allowed, it owns 0")
+    expect(screen.queryByText("What it does as an agent")).toBeNull()
+    second.unmount()
+
+    open(`${HOME}/${idOf("clerk")}`, {fetch})
+    await screen.findByText("Refused")
+    expect(screen.queryByText("What it does as an agent")).toBeNull()
   })
 
   it("offers nothing to change to a caller who may only look", async () => {
@@ -108,6 +125,12 @@ describe("the form", () => {
 
   it("starts with app passwords off when the address says so", async () => {
     open(`${HOME}/new?appPasswords=false`, {fetch: fakeServer([]).fetch})
+    expect((await box("Signs in with app passwords")).getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("starts with app passwords off when the page of the agents leads to it", async () => {
+    open("/", {fetch: fakeServer([]).fetch})
+    await click("New agent", "link")
     expect((await box("Signs in with app passwords")).getAttribute("aria-checked")).toBe("false")
   })
 

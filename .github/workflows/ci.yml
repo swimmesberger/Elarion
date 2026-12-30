@@ -67,7 +67,7 @@ jobs:
             --workspace src/Elarion.Devices/web --workspace src/Elarion.Devices.Updates/web \
             --workspace src/Elarion.Auditing/web --workspace src/Elarion.Settings/web \
             --workspace src/Elarion.Tenancy/web --workspace src/Elarion.Workflows/web \
-            --workspace src/Elarion.AppPasswords/web
+            --workspace src/Elarion.AppPasswords/web --workspace src/Elarion.Agents/web
 
       - name: Restore
         run: dotnet restore Elarion.slnx

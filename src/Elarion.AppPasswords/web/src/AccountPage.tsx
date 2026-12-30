@@ -5,7 +5,8 @@ import {
   Button, ConfirmDialog, CopyButton, ErrorState, Fact, Facts, PageHeader, QueryState, RefreshButton, RelatedLinks, RelativeTime,
 } from "@swimmesberger/elarion-ui"
 import type {ErrorView} from "@swimmesberger/elarion-ui-headless"
-import {ShellLink, useCanCall, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
+import {useOptionalContributions} from "@swimmesberger/elarion-contributions/react"
+import {RecordLink, ShellLink, shellRecordPages, useCanCall, useCommand, useLabels, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {ChangeForm} from "./AccountForm.js"
 import {StateBadge} from "./AccountsPage.js"
 import {useAppPasswordsClient} from "./generated/module-client.js"
@@ -54,6 +55,8 @@ export function AccountPage({id}: { readonly id: string }) {
 function Details({view: {account, appPasswords, rights}}: { readonly view: AccountView }) {
   const labels = useLabels()
   const {id, allowsAppPasswords, createdAt, disabledAt} = account
+  // The page of the agents, when the application has it (spec 0168, FR-015). An account with app passwords is no agent.
+  const hasAgentPage = useOptionalContributions(shellRecordPages).some(({resource}) => resource === "independentAgents")
   return (
     <div className="flex flex-col gap-6">
       <Facts>
@@ -62,6 +65,11 @@ function Details({view: {account, appPasswords, rights}}: { readonly view: Accou
             ? labels.t("serviceAccounts.appPasswords.owned", {count: labels.formatNumber(appPasswords)})
             : labels.t("serviceAccounts.appPasswords.refused")}
         </Fact>
+        {hasAgentPage && !allowsAppPasswords && (
+          <Fact label="serviceAccounts.agent">
+            <RecordLink resource="independentAgents" id={id} className="underline-offset-4 hover:underline">{labels.t("serviceAccounts.agent.open")}</RecordLink>
+          </Fact>
+        )}
         <Fact label="serviceAccounts.column.createdAt"><RelativeTime value={createdAt}/></Fact>
         {(disabledAt ?? null) !== null && <Fact label="serviceAccounts.disabledAt"><RelativeTime value={disabledAt!}/></Fact>}
         <Fact label="serviceAccounts.id" action={<CopyButton text={id} what="serviceAccounts.copy.id"/>}><span className="font-mono text-xs">{id}</span></Fact>

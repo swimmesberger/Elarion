@@ -3,11 +3,11 @@
 import {render} from "@testing-library/react"
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {Outlet, RouterProvider, createMemoryHistory, createRootRouteWithContext, createRoute, createRouter} from "@tanstack/react-router"
-import {createContributionRegistry, type CapabilityReader} from "@swimmesberger/elarion-contributions"
+import {createContributionKit, createContributionRegistry, type CapabilityReader} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
 import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
 import {createLabels} from "@swimmesberger/elarion-ui-headless"
-import {createShell, RecordLink, ShellProvider} from "@swimmesberger/elarion-ui-headless/react"
+import {createShell, RecordLink, ShellLink, shellRecordPages, ShellProvider} from "@swimmesberger/elarion-ui-headless/react"
 import {createRouterNavigation} from "@swimmesberger/elarion-ui-headless/tanstack-router"
 import {labels, manifest, routes} from "../src/index.js"
 import {effective} from "../src/rights.js"
@@ -126,8 +126,17 @@ export function problem(status: number, code: string, detail: string): Response 
   return new Response(JSON.stringify({status, code, detail, title: detail}), {status, headers: {"content-type": "application/problem+json"}})
 }
 
-/** Opens the application at `path`; the module is mounted at /admin/service-accounts, and the start page links to an account's record. */
-export function open(path: string, options: { readonly fetch: typeof globalThis.fetch; readonly permissions?: readonly string[] }) {
+// What the page of the independent agents contributes, which lives in another package.
+const {defineModule, contribute} = createContributionKit()
+const agents = defineModule({
+  name: "IndependentAgents", contributes: [contribute(shellRecordPages, [{id: "agent", resource: "independentAgents", to: "/agents/$id"}])],
+})
+
+/**
+ * Opens the application at `path`; the module is mounted at /admin/service-accounts. The start page links to an account's record and,
+ * as the page of the agents does, to the form for an account without app passwords.
+ */
+export function open(path: string, options: { readonly fetch: typeof globalThis.fetch; readonly permissions?: readonly string[]; readonly hasAgents?: boolean }) {
   const permissions: readonly string[] = options.permissions ?? OPERATE
   const capabilities = {
     user: {isAuthenticated: true},
@@ -137,14 +146,19 @@ export function open(path: string, options: { readonly fetch: typeof globalThis.
     isFlagEnabled: () => true,
   }
   const root = createRootRouteWithContext<{ caps: CapabilityReader }>()({component: Outlet})
-  const home = createRoute({getParentRoute: () => root, path: "/", component: () => <p>Start <RecordLink resource="serviceAccounts" id={idOf("importer")}/></p>})
+  const home = createRoute({getParentRoute: () => root, path: "/", component: () => (
+    <p>
+      Start <RecordLink resource="serviceAccounts" id={idOf("importer")}/>
+      <ShellLink module="AppPasswords" to="~/new?appPasswords=false">New agent</ShellLink>
+    </p>
+  )})
   const admin = createRoute({getParentRoute: () => root, path: "admin"})
   const router = createRouter({
     routeTree: root.addChildren([home, admin.addChildren([...routes(admin)])]),
     history: createMemoryHistory({initialEntries: [path]}),
     context: {caps: capabilities},
   })
-  const registry = createContributionRegistry([manifest], capabilities, {mounts: moduleMounts(router)})
+  const registry = createContributionRegistry(options.hasAgents === true ? [manifest, agents] : [manifest], capabilities, {mounts: moduleMounts(router)})
   const shell = createShell({
     capabilities,
     transport: {rpcUrl: "https://api.test/rpc", fetch: options.fetch},

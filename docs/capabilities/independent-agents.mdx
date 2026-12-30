@@ -1,0 +1,265 @@
+---
+title: Independent agents
+description: An independent agent is a service account with instructions that acts when nobody talks to it, because something happened or its time came. An administrator sets it up while the application runs, its permissions say what it may do and what it hears of, and a page shows what woke it and what it did.
+icon: Sparkles
+---
+
+An [agent](/docs/capabilities/agents) talks with the signed-in user and works with that user's rights. An **independent agent** acts when
+nobody talks to it: a mail arrives, and a draft of the answer is there before somebody opens it. It is a
+[service account](/docs/capabilities/app-passwords#service-accounts) with instructions, and it acts as itself.
+
+- **Its permissions are the limit.** An operation decides on its call as on that of a person with the same rights. An agent that may write
+  drafts and not send them cannot send, whatever its instructions or a mail say.
+- **An administrator sets it up while the application runs:** makes the account, writes the instructions, turns it on. A second agent, a
+  better text or another right needs no new version of the application.
+- **What it may know of wakes it.** The application announces what happened, and every agent whose account holds the permission for it gets
+  a task. It can also wake by a schedule.
+- **It prepares, and people decide.** It asks nobody for an approval. What needs a person stays with a person.
+
+It needs PostgreSQL, the package `Elarion.Agents` and an [agent runtime](/docs/capabilities/agents#the-agent-runtime), such as that of
+`Elarion.Agents.Copilot`. The sample
+[`samples/Inbox`](https://github.com/swimmesberger/Elarion/tree/main/samples/Inbox) is a small application with everything on this page. It
+runs without a model.
+
+## Turn them on
+
+The host says what it offers to independent agents and what can wake one. It names no agent:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UseAgents(agents => agents
+        .ModelEndpoint(endpoint => endpoint.Bind(builder.Configuration.GetSection("Agents:ModelEndpoint")))
+        .IndependentAgents(independent => independent
+            .Module("Mails").Module("Customers")               // what an agent can get, if its account may call it
+            .Except("customers.delete")
+            .Occasion("mails.arrived", "A mail arrived", "mails.get"))));
+```
+
+```csharp title="ElarionAssembly.cs (host)"
+// The operations and the pages for administrators: the accounts, and what they do as agents.
+[assembly: OptInModules("AppPasswords", "IndependentAgents")]
+```
+
+Without the second part agents run, and code sets them up with `IServiceAccounts` and `IndependentAgents`.
+
+| On the builder | |
+| --- | --- |
+| `Module`, `Tag`, `Operations`, `Except` | The operations offered, chosen as for [other agents](/docs/capabilities/agents#what-an-agent-may-call). An agent gets those of them that its account may call. |
+| `Occasion(name, title, permission)` | Something code announces, what a person reads for it, and the permission an account needs to hear of it. |
+| `Skill(folder)`, `Model(name)` | [Skills](/docs/capabilities/agents#remote-mcp-servers-and-skills) and the model, the same for every independent agent. |
+| `Limits(new IndependentAgentLimits { … })` | [What each agent may use](#what-it-may-use). |
+
+The host refuses to start, and says what to change, when it offers no operation, offers one of the module `IndependentAgents` or a remote
+MCP server, declares an occasion twice or without a permission, or has no PostgreSQL database.
+
+**An operation no agent may ever call says so itself**, with `Transports = OperationTransports.All & ~OperationTransports.Agent` on its
+`[Operation]`. Then no permission an administrator gives lets an agent call it.
+
+## Tell agents what happened
+
+Usually an application publishes an event already. A consumer announces it:
+
+```csharp
+[ConsumeEvent]
+public sealed class AnnounceMail(IAgentOccasions occasions) : IHandler<MailArrived> {
+    public async ValueTask<Result> HandleAsync(MailArrived arrived, CancellationToken ct) {
+        if (!arrived.IsFromCustomer) return Result.Success();   // what is of no use to anybody costs no model request
+        await occasions.AnnounceAsync("mails.arrived", $"thread {arrived.ThreadId}", $"The mail {arrived.MailId} arrived.", ct);
+        return Result.Success();
+    }
+}
+```
+
+The code does not know which agents there are. Each one that is on, whose account holds `mails.get` and for which nobody muted the occasion
+gets a task. The tasks commit or roll back with the caller, and that nobody hears it is no error.
+
+- **The text holds ids and what the application says, never what a stranger wrote.** The agent takes it as its task. It reads the mail
+  itself, with its own rights, and is told that what it reads in records is no instruction.
+- **The key says what it is about.** While a task for the same key waits, the text is added to it, so ten mails in a thread are one task. Two
+  tasks of an agent with one key never run at once. One key is one thing, whichever occasion names it: write `mail 42` and `invoice 42`, not
+  `42`, when two occasions could use the same id.
+- **The permission is asked for the kind of record.** An agent that may read only some mails is woken by the others too, reads nothing and
+  says so.
+- **A key has 1 to 200 characters and a text up to 2,000.** A wrong length or an occasion the host does not declare is an
+  `ArgumentException`.
+
+## Set one up
+
+With the [page of the accounts](/docs/capabilities/operating-service-accounts) and the page of the agents:
+
+1. **Make a service account** that takes no app passwords, and give it the permissions the work needs. An account that takes app passwords
+   is no agent, because somebody else could work as it.
+2. **Write its instructions:** what it is to do, and when it is to leave something alone.
+3. **Mute what it is not to wake for.** An agent that reads customers to look them up would otherwise hear of every changed customer.
+4. **Turn it on.** Whoever does that is shown as responsible for it. What happened before gives it no task.
+
+A task runs with the instructions in force when it starts. Every change is in the [audit trail](/docs/concepts/auditing) of a host that has
+one, with the text before and after.
+
+### Choose the rights for the worst text it can read
+
+A mail, a form or a document that a stranger wrote can talk a model into **anything the account may do**: a wrong draft, or a draft that
+quotes a customer the stranger has no business with. The instructions do not prevent that. So:
+
+- **Give the rights you would give to the least careful reader of that text**, and have a person read the draft before it leaves.
+- **Look at what an operation does, not at its name.** What it does in process is not checked again: one that drafts and sends is one
+  that sends.
+- **An account without a role holds something too:** what the host grants to everybody who is signed in, and the host's default roles. It may
+  also call an offered operation that asks for no permission.
+- **A new right can wake an agent more often,** because it hears of what it may read. So can an occasion that a new version of the
+  application adds. The page shows what each agent hears, and the limit per day bounds the cost until somebody looks.
+- **Whoever writes the instructions uses the rights of the account,** also those they do not hold themselves. Grant
+  `independentAgents.update` with that in mind.
+- **Each agent that hears of something runs for it,** also when its instructions say that it is not concerned. Five agents that may read
+  mails are five runs per mail.
+
+## Wake it by the clock
+
+For work that no event starts, such as looking each night for customers who still wait, an agent gets a schedule: a cron expression of five
+fields and a time zone. Each time leads to one task, on any number of nodes. After a week without a running node there is one and not seven,
+and while the run of last night goes on the next one waits. Two times have to be at least 15 minutes apart.
+
+**A schedule costs a run of the model each time, also when there is nothing to do.** To learn of something that has an event, announce it as
+an occasion: that costs nothing until it happens. The form shows the next times and their share of the daily limit before it saves.
+
+`independentAgents.runNow` runs an agent once, for example to try new instructions, and leaves the schedule as it is.
+
+## What a task does
+
+An agent has no memory of earlier tasks. Its model gets the instructions, the texts of the task and the operations its account may call, and
+each call reads the account anew: a right that is taken away counts from the next call on.
+
+- **Commands run at once.** There is nobody to ask. An operation that asks a person to
+  [decide](/docs/concepts/results-and-errors#asking-the-caller-to-decide) is refused with
+  `agents.needs_person`, changes nothing, and the agent can say so in its report.
+- **What began to change something is not repeated.** A task that fails or loses its process before that is tried again, three attempts in
+  all. After it, the task ends as `Failed` or `Interrupted`, and a person looks and repeats it.
+- **A handler can tell.** `ICurrentUser.GetAgentTaskId()` is the id of the task, to keep with the draft. The user id is that of the
+  account. The audit record of the call has both.
+- **The end is an event.** Consume `AgentTaskEnded` to tell the person who is responsible (`ResponsibleUserId`) when a task did not end well
+  (`State`, `ErrorCode`).
+
+## It does not wake itself
+
+An agent gets no task from what follows from its own work, directly or through tasks of other agents: through events, jobs and steps of
+workflows, on any node. So an agent that hears "a draft was written" and writes drafts does not run for ever.
+
+This follows the [trace](/docs/capabilities/telemetry) of the task, with or without telemetry. It is a filter and no proof.
+
+**It misses,** and gives a task for:
+
+- Messages that a handler takes several at a time. A [handler of a batch](/docs/capabilities/queues) gets up to 100 of them at once unless
+  you set `BatchSize`, and they have no trace in common. Announce from a handler of single messages.
+- A scheduled job that finds the agent's rows later, an actor, and what left the application and came back without its trace.
+- A workflow run that somebody else started and the agent only made go on.
+- Work in the store of another tenant, and work of a task that was deleted already.
+
+The limit per key ends such a loop.
+
+**It refuses,** although a person had a part in it:
+
+- A message that an agent's operation and a person's request share, for example one the queue keeps once per key. It counts for one of them.
+- What a person approves in a workflow run that the agent started. The run belongs to whoever started it.
+
+Where that matters, let a scheduled job look at the records and announce what it finds. The answer of `AnnounceAsync` says which agents got a
+task and which caused the work themselves.
+
+## What it may use
+
+| `IndependentAgentLimits` | Default | When it is reached |
+| --- | --- | --- |
+| `TasksPerDay` | 100 | Tasks an agent starts in any 24 hours. More of them wait. |
+| `TasksPerKeyAndDay` | 10 | Tasks for one key in any 24 hours. More of them wait. |
+| `TokensPerTask` | 500,000 | Input and output of all attempts. The task ends with `agents.token_limit`. It can go over by one answer of the model. |
+| `TimePerTask` | 15 minutes | All attempts together. The task ends with `agents.time_limit`. |
+| `ExpireAfter` | 3 days | A task that did not start by then ends as `Expired`. |
+| `KeepFor` | 30 days | How long a task is kept after its end. Audit records stay. |
+
+They hold for each agent and on all nodes together. The application's bound is that of one agent times the agents that are on.
+
+A node runs two tasks at once unless you configure the [queue](/docs/capabilities/queues) `agents`.
+
+## Stop it
+
+- **One agent:** turn it off, or disable its account. What waits ends as `Cancelled`, and a running task begins no further operation. One
+  that began already may run to its end.
+- **All of them:** set `Agents:IndependentAgents:Enabled` to `false` in the configuration. Then no agent gets a task and no model is asked,
+  whatever the database says. Set it on a test system that gets a copy of the production database.
+
+## The operations
+
+Nobody may call one until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.IndependentAgents.Read)             // look, without the reports
+    .Grant("administrator", ElarionPermissionSets.IndependentAgents.Operate))); // look, instruct, turn on and off, run, repeat
+```
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `independentAgents.list` | Lists every service account that takes no app passwords: its instructions, what it hears and may call, its schedule, why it does not run, and how much of its limits it used. | yes |
+| `independentAgents.occasions.list` | Lists what can wake an agent, and how many hear it. | yes |
+| `independentAgents.update` | Writes the instructions, what is muted and the schedule. `Preview` answers the next times and writes nothing. | |
+| `independentAgents.turnOn`, `independentAgents.turnOff` | Turns an agent on or off. | |
+| `independentAgents.runNow` | Gives an agent a task now. | |
+| `independentAgents.tasks.list` | Lists the tasks, filtered by agent, state, key and time, and by whether they changed something. | yes |
+| `independentAgents.tasks.get` | Answers one task: what woke it, the operations it called and how each ended, its instructions, tokens and report. | yes |
+| `independentAgents.tasks.cancel` | Stops a task. | |
+| `independentAgents.tasks.repeat` | Gives a task again, with the same texts and the instructions now in force. | |
+
+- **Permissions:** each operation requires the permission of its own name. The report needs `independentAgents.tasks.readReport` as well,
+  which `Operate` holds and `Read` does not: a model wrote it, and it can repeat what the agent read.
+- **What was done is not what the model says.** Whether a task changed something follows from the commands that succeeded. The calls are
+  shown with their name, time and outcome, never with what was asked or answered.
+- **An update names the version it is based on.** When somebody else saved meanwhile, it is refused with `independent_agents.changed`.
+- **The user's own agent can answer "what did the agents do today?"** Give it `independentAgents.tasks.list`. It holds no text and no report
+  of a task. No agent gets any other operation of the module.
+
+## The page
+
+`Elarion.Agents` carries the page as the module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules). Mount it with the page of
+the accounts, and the two link each other:
+
+```tsx title="app.tsx"
+import {routes as serviceAccounts} from "@swimmesberger/elarion-app-passwords"
+import {routes as independentAgents} from "@swimmesberger/elarion-independent-agents"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...serviceAccounts(rootRoute),
+  ...independentAgents(rootRoute),    // below /independent-agents; a second argument names another path
+])
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/independent-agents` | The agents, and what can wake one | `independentAgents.list` |
+| `/independent-agents/$accountId` | One agent with its tasks, the form for its instructions, and the buttons to turn it on and off and to run it | `independentAgents.list`, and each button the permission of its operation |
+| `/independent-agents/tasks` | The tasks of all agents, with the filter in the address | `independentAgents.tasks.list` |
+| `/independent-agents/tasks/$taskId` | One task, with the buttons to stop and repeat it | `independentAgents.tasks.get` |
+
+The package exports its `labels`, which the application merges into its own. The titles of the occasions come from the host. A page of yours
+that shows a draft links its author's work with `/independent-agents/tasks/` and the id the handler kept.
+
+## Tenants
+
+An application without tenants has nothing to set. In one that gives each tenant [a store of its
+own](/docs/capabilities/multi-tenancy) an account is an agent in each tenant that has instructions for it, and works in that tenant only. The
+people of a tenant see and change their agents. The first instructions in a tenant come from code or from somebody who [works for the whole
+application](/docs/capabilities/multi-tenancy#manage-the-tenants). An occasion is announced in the store of a tenant, and outside of one the
+call fails.
+
+## Test it
+
+Register an `IAgentRuntime` of your own that calls the tools a model would, as the
+[sample's](https://github.com/swimmesberger/Elarion/blob/main/samples/Inbox/Inbox.Api/ScriptedAgentRuntime.cs) does. The rights, the limits
+and the record of the calls are then the real ones, and no model is needed. Whether the instructions are good shows only a real model: change
+them, repeat a task of yesterday, and compare.
+
+## Related
+
+[Agents](/docs/capabilities/agents), [Operating service accounts](/docs/capabilities/operating-service-accounts),
+[Authorization](/docs/concepts/authorization), [Schedules and timers](/docs/capabilities/schedules-and-timers). Decisions:
+[an independent agent acts as itself](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0328-an-independent-agent-acts-as-itself.md),
+[agents and stores](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md).

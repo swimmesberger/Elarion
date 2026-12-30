@@ -1,0 +1,60 @@
+{
+  "name": "@swimmesberger/elarion-independent-agents",
+  "version": "0.1.0",
+  "description": "The UI package of Elarion's IndependentAgents module: the pages on which administrators give a service account its instructions, choose what it hears and when it wakes, turn it on and off, and see what woke it and what it did, their route factory, their manifest and their labels, on Elarion's UI packages. It travels in the Elarion.Agents NuGet package.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "elarion": {
+    "module": "IndependentAgents"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "npm run gen:rpc && tsc -p tsconfig.build.json",
+    "typecheck": "npm run gen:rpc && tsc --noEmit -p tsconfig.test.json",
+    "test": "npm run typecheck && vitest run",
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --framework elarion-ui --source-label \"IndependentAgents module (rpc-schema.json)\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swimmesberger/Elarion.git",
+    "directory": "src/Elarion.Agents/web"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": ">=0.1.0",
+    "@swimmesberger/elarion-ui": ">=0.1.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.1.0",
+    "@tanstack/react-query": ">=5",
+    "@tanstack/react-router": ">=1",
+    "lucide-react": ">=1",
+    "react": ">=19",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "file:../../elarion-client-generator",
+    "@swimmesberger/elarion-contributions": "file:../../elarion-contributions",
+    "@swimmesberger/elarion-ui": "file:../../elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../elarion-ui-headless",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^29.1.1",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}

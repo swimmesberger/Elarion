@@ -10,7 +10,7 @@ status: stable
 Builds [spec 0168](0168-operating-service-accounts.md) as
 [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md) and
 [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md) decide it. Both slices are
-built but for the links with the page of the agents (FR-015), which come with that page.
+built.
 
 It starts after slice 1 of [plan 0167](0167-independent-agents.plan.md), which gives an account permissions and the
 refusal of app passwords.
@@ -60,7 +60,7 @@ Each is a pull request that is green by itself.
 | 1 | The module with its operations, the version, the rule on added rights, stores | FR-001 to FR-012, FR-016 to FR-018 |
 | 2 | The page, the published page, the links with the page of the agents | FR-013 to FR-015, FR-019 |
 
-The links of FR-015 need the page of the agents, slice 7 of plan 0167. Whichever of the two pages comes second adds them.
+The links of FR-015 came with the page of the agents, slice 7 of plan 0167.
 
 ## Tests
 
