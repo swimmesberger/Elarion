@@ -44,6 +44,13 @@ the upgrade. The second step comes before every other: put each context on the s
   (10), and what a task may use (500,000 tokens, 15 minutes); a task expires after three days without a start and is deleted 30 days after its
   end. With a store per tenant an account is an agent of each store that has instructions for it, and only code and people who work for the
   whole application give it the first ones there (ADR-0329). PostgreSQL only.
+- **Operations to set up agents that act for themselves and to see what they do** (`Elarion.Agents`, spec 0167). The
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `IndependentAgents` lists the agents with what they
+  hear and may do, writes their instructions (`Preview` answers the next times of a schedule and writes nothing), turns them on and off, runs
+  them once, and lists, shows, cancels and repeats their tasks. Name it with `[assembly: OptInModules("IndependentAgents")]` and grant
+  `ElarionPermissionSets.IndependentAgents.Read` or `Operate`. What an agent reports needs `independentAgents.tasks.readReport`, which only
+  `Operate` holds, because a report can repeat what the agent read. An agent of the signed-in user can have `independentAgents.tasks.list` as
+  a tool; no agent gets the others. `IndependentAgents.RepeatTaskAsync` does the same from code.
 - **`IScopeStore.CallerWorksForAllStores`** (`Elarion.Abstractions`, `Elarion.Tenancy`, ADR-0329) says whether a caller works for the whole
   application, also in a tenant they named with the request, where they have the tenant's claim like its own people. It is for a decision
   about something all stores share. An `IScopeStore` of your own answers `false` until it implements it.
@@ -3872,6 +3879,9 @@ the upgrade. The second step comes before every other: put each context on the s
 - **Work keeps its trace without a trace listener** (`Elarion`, `Elarion.Workflows`, spec 0167). A consumer of the in-memory event bus and an
   advance of a workflow after a wait ran outside the trace of the publisher, or of the run's start, on a host that records no telemetry, so
   a `traceparent` they passed on was a new one. Both restore it now, as queues and journals do.
+
+- **A host with agents and no agent runtime is told so at start** (`Elarion.Agents`). It failed with the container's "Unable to resolve
+  service for type 'IAgentRuntime'" instead of the sentence that names `Elarion.Agents.Copilot`.
 
 - **`Checkbox` shows "some" apart from "all"** (`@swimmesberger/elarion-ui`). The box for all rows of a `DataTable` had the same tick
   when only some rows were selected. It shows a line now.

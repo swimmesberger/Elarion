@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Slices 1 to 5 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. Slices 1 to 6 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -301,6 +301,14 @@ the SDK on, so it has to be measured. The limit has to mean the same for each ru
   would tell the people of a store that an account exists.
 - The upkeep reaches each store as the other workers do, with the loop over the stores a node serves.
 - The upkeep sends a message for each task that has been open for an hour, without looking whether one waits: the queue keeps one.
+- **A repeated task leaves out what its agent does not hear any more**, as one of an occasion does, and ends as cancelled when nothing is
+  left. Its texts were the agent's to read when they came, and the right may have been taken away since.
+- Running an agent and repeating a task are refused with `independent_agents.off` while the configuration keeps all agents off, instead of
+  answering with a task that ends as cancelled.
+- Whether a task changed something, and whether it has a report, is asked for the tasks of a page, so the table keeps no second truth.
+- `independentAgents.update` is a previewable command, and its outcome has the next times of the schedule. So the form shows them from the
+  same check that saves them, and the module has no operation for it.
+- A host that names the module and does not turn independent agents on is refused at start.
 
 ## Answered by the reviews
 

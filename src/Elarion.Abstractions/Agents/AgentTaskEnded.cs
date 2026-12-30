@@ -1,8 +1,10 @@
+using System.Text.Json.Serialization;
 using Elarion.Abstractions.Messaging;
 
 namespace Elarion.Abstractions.Agents;
 
 /// <summary>Where a task of an independent agent stands (ADR-0328).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AgentTaskState>))]
 public enum AgentTaskState {
     /// <summary>It has not started, or not again after an attempt that failed.</summary>
     Waiting = 0,

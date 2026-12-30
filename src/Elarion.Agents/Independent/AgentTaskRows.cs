@@ -87,6 +87,19 @@ internal static class AgentTaskStates {
     public const string Expired = "expired";
     public const string Cancelled = "cancelled";
 
+    /// <summary>The state as the column keeps it.</summary>
+    public static string Of(AgentTaskState state) {
+        return state switch {
+            AgentTaskState.Waiting => Waiting,
+            AgentTaskState.Running => Running,
+            AgentTaskState.Completed => Completed,
+            AgentTaskState.Failed => Failed,
+            AgentTaskState.Interrupted => Interrupted,
+            AgentTaskState.Expired => Expired,
+            _ => Cancelled
+        };
+    }
+
     /// <summary>The state callers see.</summary>
     public static AgentTaskState Of(string state) {
         return state switch {

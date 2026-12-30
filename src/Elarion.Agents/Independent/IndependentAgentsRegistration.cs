@@ -28,6 +28,8 @@ internal static class IndependentAgentsRegistration {
         services.AddScoped<AgentTaskStore>();
         services.AddScoped<AgentTaskConversations>();
         services.AddScoped<AgentTaskRunner>();
+        services.AddScoped<IndependentAgentBrowser>();
+        services.AddScoped<AgentTaskBrowser>();
         services.AddScoped<AgentScheduleRunner>();
         services.AddSingleton<AgentTaskUpkeep>();
         services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<AgentTaskUpkeep>());
