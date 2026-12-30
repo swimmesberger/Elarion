@@ -8,6 +8,8 @@ application's own operations. The agent calls an operation the way any transport
 pipeline, as the user who sent the turn, so authorization, validation, tenancy, idempotency and audit apply unchanged.
 The agent can do exactly what the user may do, and nothing an operation refuses (ADR-0207).
 
+An agent that acts when nobody talks to it, with rights of its own, is an [independent agent](/docs/capabilities/independent-agents).
+
 Elarion keeps what belongs to the application: which operations an agent may call, when the user must approve a call,
 who owns a session, and where its state is stored. An **agent runtime** runs the model loop: it sends the conversation
 to the model endpoint, receives tool calls, and calls back into Elarion for each one.

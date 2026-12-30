@@ -3,6 +3,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Serialization;
 using Elarion.Agents.Independent.Migrations;
 using Elarion.AppPasswords;
 using Elarion.Sql;
@@ -18,6 +19,7 @@ internal static class IndependentAgentsRegistration {
     public static void Add(IServiceCollection services) {
         if (services.Any(static d => d.ServiceType == typeof(AgentTaskQueue))) return;
 
+        services.ConfigureElarionJson(static json => json.TypeInfoResolvers.Add(IndependentAgentsJsonContext.Default));
         services.AddElarionQueues();
         services.AddElarionAppPasswords();
         services.AddElarionPostgreSqlAppPasswords();

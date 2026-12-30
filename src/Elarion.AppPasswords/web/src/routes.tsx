@@ -33,9 +33,10 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "s
     getParentRoute: () => accounts,
     path: "new",
     beforeLoad: redirectUnless({permission: Permissions.serviceAccounts.create}, "/"),
-    // The page of the agents leads here with app passwords off; the router reads the text as a boolean.
+    // The page of the agents leads here with app passwords off. The router reads the text of an address as a boolean, and a link
+    // inside the application hands it on as the text.
     validateSearch: ({appPasswords}: Record<string, unknown>): { readonly appPasswords?: boolean } =>
-      appPasswords === false ? {appPasswords: false} : {},
+      appPasswords === false || appPasswords === "false" ? {appPasswords: false} : {},
     component: function NewAccountRoute() {
       const {appPasswords} = create.useSearch()
       return <NewAccountPage allowsAppPasswords={appPasswords !== false}/>

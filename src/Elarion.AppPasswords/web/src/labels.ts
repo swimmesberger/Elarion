@@ -26,6 +26,8 @@ export const labels = {
   "serviceAccounts.appPasswords.allowed": "Allowed",
   "serviceAccounts.appPasswords.refused": "Refused",
   "serviceAccounts.appPasswords.owned": "Allowed, it owns {count}",
+  "serviceAccounts.agent": "Agent",
+  "serviceAccounts.agent.open": "What it does as an agent",
   "serviceAccounts.id": "Id",
   "serviceAccounts.copy.id": "id",
 

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>Inbox sample — a shared inbox in which an independent agent drafts the answers: a service account that acts for itself when a mail arrives, set up by an administrator on the pages that come with the packages.</Description>
+    <!-- The web UI travels inside the host (ADR-0259). It is built first, by `npm run build` in Inbox.Web; without it the build
+         goes on and says so. -->
+    <ElarionWebUiDirectory>../Inbox.Web/dist</ElarionWebUiDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.WebUi\Elarion.AspNetCore.WebUi.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
+    <!-- The independent agents (ADR-0328) and the service accounts they act as, each with the page of its operator module. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Agents\Elarion.Agents.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AppPasswords\Elarion.AppPasswords.csproj"/>
+    <!-- The trail of who gave an agent which instructions, and of what the agent changed. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Auditing\Elarion.Auditing.csproj"/>
+    <!-- The durable bus of the integration event MailArrived. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Journals\Elarion.Messaging.Journals.csproj"/>
+  </ItemGroup>
+
+  <!-- The generators as analyzers (building from source; from NuGet they ship inside the packages). -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+</Project>

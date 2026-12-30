@@ -1,0 +1,4324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "methods": {
+    "agents.models.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "contextTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "maxOutputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "defaultModel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "models",
+          "defaultModel"
+        ]
+      },
+      "module": "Agents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true
+      },
+      "readOnly": true
+    },
+    "agents.sessions.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "agent"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accessMode": {
+            "type": "integer"
+          },
+          "maxAccessMode": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "createdAt",
+          "accessMode",
+          "maxAccessMode"
+        ]
+      },
+      "module": "Agents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true
+      }
+    },
+    "agents.sessions.delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$"
+          }
+        },
+        "required": [
+          "sessionId"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "Agents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true
+      }
+    },
+    "agents.sessions.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$"
+          }
+        },
+        "required": [
+          "sessionId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "accessMode": {
+                "type": "integer"
+              },
+              "maxAccessMode": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "createdAt",
+              "accessMode",
+              "maxAccessMode"
+            ]
+          },
+          "messages": {
+            "type": "array"
+          },
+          "interrupts": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "session",
+          "messages",
+          "interrupts"
+        ]
+      },
+      "module": "Agents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true
+      },
+      "readOnly": true
+    },
+    "agents.sessions.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "accessMode": {
+                  "type": "integer"
+                },
+                "maxAccessMode": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "agent",
+                "createdAt",
+                "accessMode",
+                "maxAccessMode"
+              ]
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sessions",
+          "agents"
+        ]
+      },
+      "module": "Agents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true
+      },
+      "readOnly": true
+    },
+    "agents.sessions.setAccessMode": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$"
+          },
+          "accessMode": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessionId",
+          "accessMode"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accessMode": {
+            "type": "integer"
+          },
+          "maxAccessMode": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "createdAt",
+          "accessMode",
+          "maxAccessMode"
+        ]
+      },
+      "module": "Agents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true
+      }
+    },
+    "auditTrail.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The entry\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "occurredAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "action": {
+                "type": "string"
+              },
+              "module": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "userName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parentResourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied"
+                ]
+              },
+              "errorKind": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "changeCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "occurredAt",
+              "action",
+              "outcome",
+              "changeCount"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entityId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "property": {
+                  "type": "string"
+                },
+                "oldValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "newValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "enum": [
+                    "Added",
+                    "Modified",
+                    "Deleted"
+                  ]
+                }
+              },
+              "required": [
+                "entity",
+                "property",
+                "kind"
+              ]
+            }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "unreadable": {
+            "type": "boolean"
+          },
+          "seal": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "enum": [
+                  "NotSealed",
+                  "Waiting",
+                  "Holds",
+                  "Broken"
+                ]
+              },
+              "number": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "sealedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "changes",
+          "details",
+          "unreadable",
+          "seal"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.not_found": {
+          "kind": "not_found"
+        },
+        "audit_trail.store_required": {
+          "kind": "forbidden"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one resource type, such as invoices. With resourceId also the entries that name the record as their parent."
+              },
+              "resourceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of one record of the resource; needs resource."
+              },
+              "userId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one person, by their id."
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries from this time on."
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The entries before this time."
+              },
+              "action": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one operation, such as invoices.send, or with a trailing dot of every operation that begins with it, such as invoices."
+              },
+              "outcome": {
+                "enum": [
+                  "Succeeded",
+                  "Failed",
+                  "Denied",
+                  null
+                ],
+                "description": "The entries with one outcome: Succeeded, Failed or Denied."
+              },
+              "traceId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The entries of one trace, by the trace id an error message names."
+              },
+              "includeReads": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether the list also holds the entries that reading the audit trail made; it leaves them out otherwise."
+              }
+            },
+            "description": "Which entries; leave it out for the last thirty days."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many entries a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "occurredAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "userName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parentResourceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Denied"
+                  ]
+                },
+                "errorKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "traceId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changeCount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "occurredAt",
+                "action",
+                "outcome",
+                "changeCount"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "readsLeftOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious",
+          "readsLeftOut"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.malformed_cursor": {
+          "kind": "validation"
+        },
+        "audit_trail.store_required": {
+          "kind": "forbidden"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "auditTrail.status": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "sealed": {
+            "type": "boolean"
+          },
+          "retainFor": {
+            "$comment": "Represents a System.TimeSpan value.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+          },
+          "extent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "oldestAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "newestSeal": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "newestSealAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "waiting": {
+                "type": "integer"
+              },
+              "oldestWaitingAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "waiting"
+            ]
+          }
+        },
+        "required": [
+          "sealed"
+        ]
+      },
+      "module": "AuditTrail",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.status"
+        ]
+      },
+      "readOnly": true
+    },
+    "drafts.send": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "mailId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "mailId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sentAt"
+        ]
+      },
+      "module": "Mails",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "drafts.sent": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "mailId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "mailId"
+            ]
+          }
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mails.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "drafts.send"
+        ]
+      }
+    },
+    "drafts.write": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "mailId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mail to answer."
+          },
+          "text": {
+            "type": "string",
+            "description": "The whole answer, as it is to be sent.",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "mailId",
+          "text"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "mailId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "mailId"
+        ]
+      },
+      "module": "Mails",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "drafts.sent": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "mailId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "mailId"
+            ]
+          }
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mails.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "drafts.write"
+        ]
+      }
+    },
+    "elarion.session": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isAuthenticated": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "isAuthenticated",
+              "roles",
+              "permissions"
+            ]
+          },
+          "modules": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "variants": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "modules",
+          "flags",
+          "variants"
+        ]
+      }
+    },
+    "independentAgents.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "serviceAccountId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isOn": {
+                  "type": "boolean"
+                },
+                "hindrance": {
+                  "enum": [
+                    "Configuration",
+                    "AccountDisabled",
+                    "NoInstructions",
+                    null
+                  ]
+                },
+                "responsibleUserId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "onSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "instructions": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "cron": {
+                      "type": "string"
+                    },
+                    "timeZone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "cron",
+                    "timeZone"
+                  ]
+                },
+                "nextRunAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "mutedOccasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "occasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "permission": {
+                        "type": "string"
+                      },
+                      "holdsPermission": {
+                        "type": "boolean"
+                      },
+                      "isMuted": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "title",
+                      "permission",
+                      "holdsPermission",
+                      "isMuted"
+                    ]
+                  }
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tasksStartedInDay": {
+                  "type": "integer"
+                },
+                "waitingTasks": {
+                  "type": "integer"
+                },
+                "runningTasks": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "serviceAccountId",
+                "name",
+                "isOn",
+                "version",
+                "instructions",
+                "mutedOccasions",
+                "occasions",
+                "operations",
+                "tasksStartedInDay",
+                "waitingTasks",
+                "runningTasks"
+              ]
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "tasksPerDay": {
+                "type": "integer"
+              },
+              "tasksPerKeyAndDay": {
+                "type": "integer"
+              },
+              "tokensPerTask": {
+                "type": "integer"
+              },
+              "minutesPerTask": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "tasksPerDay",
+              "tasksPerKeyAndDay",
+              "tokensPerTask",
+              "minutesPerTask"
+            ]
+          }
+        },
+        "required": [
+          "agents",
+          "limits"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.occasions.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "occasions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "permission": {
+                  "type": "string"
+                },
+                "hearing": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "title",
+                "permission",
+                "hearing"
+              ]
+            }
+          }
+        },
+        "required": [
+          "occasions"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.occasions.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.runNow": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.caused_by_itself": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.off": {
+          "kind": "business_rule"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.runNow"
+        ]
+      }
+    },
+    "independentAgents.tasks.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.cancel"
+        ]
+      }
+    },
+    "independentAgents.tasks.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "serviceAccountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "agentName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wokenBy": {
+                "enum": [
+                  "Occasion",
+                  "Schedule",
+                  "Person"
+                ]
+              },
+              "occasions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Completed",
+                  "Failed",
+                  "Interrupted",
+                  "Expired",
+                  "Cancelled"
+                ]
+              },
+              "changedSomething": {
+                "type": "boolean"
+              },
+              "givenAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "waitsFor": {
+                "enum": [
+                  "TasksPerDay",
+                  "TasksPerKeyAndDay",
+                  null
+                ]
+              },
+              "waitsUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "errorCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tokens": {
+                "type": "integer"
+              },
+              "hasReport": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "serviceAccountId",
+              "wokenBy",
+              "occasions",
+              "state",
+              "changedSomething",
+              "givenAt",
+              "tokens",
+              "hasReport"
+            ]
+          },
+          "texts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "occasion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "text",
+                "at"
+              ]
+            }
+          },
+          "textsLeftOut": {
+            "type": "integer"
+          },
+          "ranBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "followsFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-elarion-visible-with": "independentAgents.tasks.readReport"
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "ranSeconds": {
+            "type": "number"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "Query",
+                    "Preview",
+                    "Command"
+                  ]
+                },
+                "attempt": {
+                  "type": "integer"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "errorCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wasRefused": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "operation",
+                "kind",
+                "attempt",
+                "startedAt",
+                "wasRefused"
+              ]
+            }
+          }
+        },
+        "required": [
+          "task",
+          "texts",
+          "textsLeftOut",
+          "attempts",
+          "inputTokens",
+          "outputTokens",
+          "ranSeconds",
+          "calls"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.tasks.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The tasks of one agent, by the id of its service account."
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Running",
+              "Completed",
+              "Failed",
+              "Interrupted",
+              "Expired",
+              "Cancelled",
+              null
+            ],
+            "description": "The tasks in one state: Waiting, Running, Completed, Failed, Interrupted, Expired or Cancelled."
+          },
+          "effect": {
+            "enum": [
+              "Changed",
+              "ChangedNothing",
+              "EndedBadly",
+              null
+            ],
+            "description": "Changed: a command of the task succeeded. ChangedNothing: it ended without one. EndedBadly: it failed, was interrupted or expired."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tasks about one thing, by the key the application announced it with."
+          },
+          "givenFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The tasks given from this time on."
+          },
+          "givenBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The tasks given before this time."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many tasks a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "serviceAccountId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "agentName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wokenBy": {
+                  "enum": [
+                    "Occasion",
+                    "Schedule",
+                    "Person"
+                  ]
+                },
+                "occasions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Running",
+                    "Completed",
+                    "Failed",
+                    "Interrupted",
+                    "Expired",
+                    "Cancelled"
+                  ]
+                },
+                "changedSomething": {
+                  "type": "boolean"
+                },
+                "givenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "waitsFor": {
+                  "enum": [
+                    "TasksPerDay",
+                    "TasksPerKeyAndDay",
+                    null
+                  ]
+                },
+                "waitsUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "errorCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tokens": {
+                  "type": "integer"
+                },
+                "hasReport": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "serviceAccountId",
+                "wokenBy",
+                "occasions",
+                "state",
+                "changedSomething",
+                "givenAt",
+                "tokens",
+                "hasReport"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.malformed_cursor": {
+          "kind": "validation"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "independentAgents.tasks.repeat": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the task to repeat, which has ended."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.caused_by_itself": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.off": {
+          "kind": "business_rule"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "independent_agents.task_not_ended": {
+          "kind": "business_rule"
+        },
+        "independent_agents.task_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.tasks.repeat"
+        ]
+      }
+    },
+    "independentAgents.turnOff": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isOn": {
+            "type": "boolean"
+          },
+          "responsibleUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "isOn"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.turnOff"
+        ]
+      }
+    },
+    "independentAgents.turnOn": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          }
+        },
+        "required": [
+          "serviceAccountId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isOn": {
+            "type": "boolean"
+          },
+          "responsibleUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "isOn"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.no_instructions": {
+          "kind": "business_rule"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.turnOn"
+        ]
+      }
+    },
+    "independentAgents.update": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of the agent\u0027s service account."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version the change is based on, 0 for the first purpose. The call is refused when somebody changed the agent since."
+          },
+          "instructions": {
+            "type": "string",
+            "description": "What the agent is to do, in up to 20,000 characters."
+          },
+          "mutedOccasions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All occasions the agent does not hear from now on although its account may, by name."
+          },
+          "schedule": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "cron": {
+                "type": "string"
+              },
+              "timeZone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cron",
+              "timeZone"
+            ],
+            "description": "When it wakes by the clock: a cron expression of five fields and a time zone. Leaving it out removes the schedule."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Whether only to check the change and to answer the next times of its schedule. Nothing is written then."
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previewFingerprint of the preview this change was decided on."
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "version",
+          "instructions",
+          "mutedOccasions"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "serviceAccountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "nextTimes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "timesPerDay": {
+            "type": "integer"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "version",
+          "nextTimes",
+          "timesPerDay"
+        ]
+      },
+      "module": "IndependentAgents",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "independent_agents.changed": {
+          "kind": "conflict"
+        },
+        "independent_agents.not_found": {
+          "kind": "not_found"
+        },
+        "independent_agents.store_required": {
+          "kind": "forbidden"
+        },
+        "preview.changed": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "serviceAccountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "nextTimes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "timesPerDay": {
+                "type": "integer"
+              },
+              "previewFingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "serviceAccountId",
+              "version",
+              "nextTimes",
+              "timesPerDay"
+            ]
+          }
+        },
+        "preview.unsupported": {
+          "kind": "internal"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "independentAgents.update"
+        ]
+      }
+    },
+    "mails.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "writtenBy": {
+                "type": "string"
+              },
+              "writtenAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sentAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "text",
+              "writtenBy",
+              "writtenAt"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sender",
+          "subject",
+          "body",
+          "receivedAt"
+        ]
+      },
+      "module": "Mails",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "mails.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mails.get"
+        ]
+      },
+      "readOnly": true,
+      "resources": [
+        "drafts",
+        "mails"
+      ]
+    },
+    "mails.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "mails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sender": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "receivedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "hasDraft": {
+                  "type": "boolean"
+                },
+                "sentAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "sender",
+                "subject",
+                "receivedAt",
+                "hasDraft"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mails"
+        ]
+      },
+      "module": "Mails",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mails.list"
+        ]
+      },
+      "readOnly": true,
+      "resources": [
+        "drafts",
+        "mails"
+      ]
+    },
+    "mails.receive": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sender": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "sender",
+          "subject",
+          "body"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "module": "Mails",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "mails.receive"
+        ]
+      }
+    },
+    "serviceAccounts.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name, at most 200 characters, which no other service account has."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for and who runs it, at most 1000 characters."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The permissions it gets, each one that you hold yourself. Permissions, not permission sets."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The roles it gets, each one that you have yourself."
+          },
+          "allowsAppPasswords": {
+            "type": "boolean",
+            "description": "Whether it signs in with app passwords. An account for an agent refuses them."
+          }
+        },
+        "required": [
+          "name",
+          "allowsAppPasswords"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.invalid_request": {
+          "kind": "validation"
+        },
+        "service_account.name_taken": {
+          "kind": "conflict"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "service_account.right_not_held": {
+          "kind": "forbidden"
+        },
+        "service_account.unknown_permission": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.create"
+        ]
+      }
+    },
+    "serviceAccounts.delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object"
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.delete"
+        ]
+      }
+    },
+    "serviceAccounts.disable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.disable"
+        ]
+      }
+    },
+    "serviceAccounts.enable": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.enable"
+        ]
+      }
+    },
+    "serviceAccounts.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A part of the name, without regard to case."
+          },
+          "isDisabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true for the disabled ones, false for the enabled ones."
+          },
+          "allowsAppPasswords": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true for those that sign in with app passwords, false for those that refuse them."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "allowsAppPasswords": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "disabledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "allowsAppPasswords",
+                "createdAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "accounts"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.permissions.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string"
+                },
+                "sets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "canGive": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "permissions",
+                      "canGive"
+                    ]
+                  }
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "permission": {
+                        "type": "string"
+                      },
+                      "canGive": {
+                        "type": "boolean"
+                      },
+                      "roles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "isOfEverybody": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "permission",
+                      "canGive",
+                      "roles",
+                      "isOfEverybody"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "module",
+                "sets",
+                "permissions"
+              ]
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "canGive": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "role",
+                "canGive"
+              ]
+            }
+          }
+        },
+        "required": [
+          "modules",
+          "roles"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.permissions.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "serviceAccounts.update": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The service account\u0027s id."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version of the account the change is based on. The call is refused when somebody changed the account since."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, at most 200 characters."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for and who runs it. Leaving it out removes it."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All permissions it has from now on. One that it has not yet must be one that you hold yourself."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All roles it has from now on. One that it has not yet must be one that you have yourself."
+          },
+          "allowsAppPasswords": {
+            "type": "boolean",
+            "description": "Whether it signs in with app passwords."
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "permissions",
+          "roles",
+          "allowsAppPasswords"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allowsAppPasswords": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "allowsAppPasswords",
+              "createdAt"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appPasswords": {
+            "type": "integer"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "type": "string"
+                },
+                "isGiven": {
+                  "type": "boolean"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isOfEverybody": {
+                  "type": "boolean"
+                },
+                "isDeclared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "permission",
+                "isGiven",
+                "roles",
+                "isOfEverybody",
+                "isDeclared"
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "version",
+          "permissions",
+          "roles",
+          "appPasswords",
+          "rights"
+        ]
+      },
+      "module": "AppPasswords",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "service_account.changed": {
+          "kind": "conflict"
+        },
+        "service_account.invalid_request": {
+          "kind": "validation"
+        },
+        "service_account.name_taken": {
+          "kind": "conflict"
+        },
+        "service_account.not_found": {
+          "kind": "not_found"
+        },
+        "service_account.own_store_required": {
+          "kind": "forbidden"
+        },
+        "service_account.right_not_held": {
+          "kind": "forbidden"
+        },
+        "service_account.unknown_permission": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "serviceAccounts.update"
+        ]
+      }
+    }
+  },
+  "endpoints": {
+    "auditTrail.export": {
+      "verb": "GET",
+      "route": "/audit-trail/export",
+      "params": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries from this time on; required."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The entries before this time, at most 366 days after from; required."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one resource type, such as invoices."
+          },
+          "resourceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of one record of the resource; needs resource."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one person, by their id."
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one operation, or with a trailing dot of every operation that begins with it."
+          },
+          "outcome": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Denied",
+              null
+            ],
+            "description": "The entries with one outcome: Succeeded, Failed or Denied."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entries of one trace, by its id."
+          }
+        }
+      },
+      "bindings": {
+        "from": {
+          "in": "query",
+          "name": "From"
+        },
+        "before": {
+          "in": "query",
+          "name": "Before"
+        },
+        "resource": {
+          "in": "query",
+          "name": "Resource"
+        },
+        "resourceId": {
+          "in": "query",
+          "name": "ResourceId"
+        },
+        "userId": {
+          "in": "query",
+          "name": "UserId"
+        },
+        "action": {
+          "in": "query",
+          "name": "Action"
+        },
+        "outcome": {
+          "in": "query",
+          "name": "Outcome"
+        },
+        "traceId": {
+          "in": "query",
+          "name": "TraceId"
+        }
+      },
+      "file": true,
+      "module": "AuditTrail",
+      "errors": {
+        "audit_trail.invalid_filter": {
+          "kind": "validation"
+        },
+        "audit_trail.invalid_range": {
+          "kind": "validation"
+        },
+        "audit_trail.store_required": {
+          "kind": "forbidden"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "auditTrail.export"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Agents": {
+        "features": []
+      },
+      "AppPasswords": {
+        "features": []
+      },
+      "AuditTrail": {
+        "features": []
+      },
+      "IndependentAgents": {
+        "features": []
+      },
+      "Mails": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "auditTrail.export",
+        "resource": "auditTrail",
+        "verb": "export"
+      },
+      {
+        "permission": "auditTrail.get",
+        "resource": "auditTrail",
+        "verb": "get"
+      },
+      {
+        "permission": "auditTrail.list",
+        "resource": "auditTrail",
+        "verb": "list"
+      },
+      {
+        "permission": "auditTrail.status",
+        "resource": "auditTrail",
+        "verb": "status"
+      },
+      {
+        "permission": "drafts.send",
+        "resource": "drafts",
+        "verb": "send"
+      },
+      {
+        "permission": "drafts.write",
+        "resource": "drafts",
+        "verb": "write"
+      },
+      {
+        "permission": "independentAgents.list",
+        "resource": "independentAgents",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.occasions.list",
+        "resource": "independentAgents.occasions",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.runNow",
+        "resource": "independentAgents",
+        "verb": "runNow"
+      },
+      {
+        "permission": "independentAgents.tasks.cancel",
+        "resource": "independentAgents.tasks",
+        "verb": "cancel"
+      },
+      {
+        "permission": "independentAgents.tasks.get",
+        "resource": "independentAgents.tasks",
+        "verb": "get"
+      },
+      {
+        "permission": "independentAgents.tasks.list",
+        "resource": "independentAgents.tasks",
+        "verb": "list"
+      },
+      {
+        "permission": "independentAgents.tasks.readReport",
+        "resource": "independentAgents.tasks",
+        "verb": "readReport"
+      },
+      {
+        "permission": "independentAgents.tasks.repeat",
+        "resource": "independentAgents.tasks",
+        "verb": "repeat"
+      },
+      {
+        "permission": "independentAgents.turnOff",
+        "resource": "independentAgents",
+        "verb": "turnOff"
+      },
+      {
+        "permission": "independentAgents.turnOn",
+        "resource": "independentAgents",
+        "verb": "turnOn"
+      },
+      {
+        "permission": "independentAgents.update",
+        "resource": "independentAgents",
+        "verb": "update"
+      },
+      {
+        "permission": "mails.get",
+        "resource": "mails",
+        "verb": "get"
+      },
+      {
+        "permission": "mails.list",
+        "resource": "mails",
+        "verb": "list"
+      },
+      {
+        "permission": "mails.receive",
+        "resource": "mails",
+        "verb": "receive"
+      },
+      {
+        "permission": "serviceAccounts.create",
+        "resource": "serviceAccounts",
+        "verb": "create"
+      },
+      {
+        "permission": "serviceAccounts.delete",
+        "resource": "serviceAccounts",
+        "verb": "delete"
+      },
+      {
+        "permission": "serviceAccounts.disable",
+        "resource": "serviceAccounts",
+        "verb": "disable"
+      },
+      {
+        "permission": "serviceAccounts.enable",
+        "resource": "serviceAccounts",
+        "verb": "enable"
+      },
+      {
+        "permission": "serviceAccounts.get",
+        "resource": "serviceAccounts",
+        "verb": "get"
+      },
+      {
+        "permission": "serviceAccounts.list",
+        "resource": "serviceAccounts",
+        "verb": "list"
+      },
+      {
+        "permission": "serviceAccounts.permissions.list",
+        "resource": "serviceAccounts.permissions",
+        "verb": "list"
+      },
+      {
+        "permission": "serviceAccounts.update",
+        "resource": "serviceAccounts",
+        "verb": "update"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "appPasswords:operate",
+        "module": "AppPasswords",
+        "name": "operate",
+        "label": "Manage service accounts",
+        "description": "Make service accounts, give them rights that you hold yourself, take rights away, disable, enable and delete them. Each change is recorded.",
+        "permissions": [
+          "serviceAccounts.create",
+          "serviceAccounts.delete",
+          "serviceAccounts.disable",
+          "serviceAccounts.enable",
+          "serviceAccounts.get",
+          "serviceAccounts.list",
+          "serviceAccounts.permissions.list",
+          "serviceAccounts.update"
+        ]
+      },
+      {
+        "id": "appPasswords:read",
+        "module": "AppPasswords",
+        "name": "read",
+        "label": "Look at service accounts",
+        "description": "List the service accounts and see what each may do and why. Changes nothing.",
+        "permissions": [
+          "serviceAccounts.get",
+          "serviceAccounts.list",
+          "serviceAccounts.permissions.list"
+        ]
+      },
+      {
+        "id": "auditTrail:operate",
+        "module": "AuditTrail",
+        "name": "operate",
+        "label": "Look at and export the audit trail",
+        "description": "Search the audit trail, read an entry, and take a range of entries away as a file. Each is recorded.",
+        "permissions": [
+          "auditTrail.export",
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      },
+      {
+        "id": "auditTrail:read",
+        "module": "AuditTrail",
+        "name": "read",
+        "label": "Look at the audit trail",
+        "description": "Search the audit trail, and read an entry with the values that were changed. Changes nothing; each look is recorded.",
+        "permissions": [
+          "auditTrail.get",
+          "auditTrail.list",
+          "auditTrail.status"
+        ]
+      },
+      {
+        "id": "independentAgents:operate",
+        "module": "IndependentAgents",
+        "name": "operate",
+        "label": "Operate independent agents",
+        "description": "Write the instructions of the agents, turn them on and off, run them, and cancel and repeat their tasks. Whoever writes the instructions uses the rights of the agent\u0027s service account, and can have it report whatever it may read.",
+        "permissions": [
+          "independentAgents.list",
+          "independentAgents.occasions.list",
+          "independentAgents.runNow",
+          "independentAgents.tasks.cancel",
+          "independentAgents.tasks.get",
+          "independentAgents.tasks.list",
+          "independentAgents.tasks.readReport",
+          "independentAgents.tasks.repeat",
+          "independentAgents.turnOff",
+          "independentAgents.turnOn",
+          "independentAgents.update"
+        ]
+      },
+      {
+        "id": "independentAgents:read",
+        "module": "IndependentAgents",
+        "name": "read",
+        "label": "Look at independent agents",
+        "description": "List the agents that act for themselves with their instructions, and see what woke them and what they called. Without their reports. Changes nothing.",
+        "permissions": [
+          "independentAgents.list",
+          "independentAgents.occasions.list",
+          "independentAgents.tasks.get",
+          "independentAgents.tasks.list"
+        ]
+      }
+    ]
+  }
+}

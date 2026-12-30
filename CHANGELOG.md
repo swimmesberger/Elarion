@@ -51,6 +51,10 @@ the upgrade. The second step comes before every other: put each context on the s
   `ElarionPermissionSets.IndependentAgents.Read` or `Operate`. What an agent reports needs `independentAgents.tasks.readReport`, which only
   `Operate` holds, because a report can repeat what the agent read. An agent of the signed-in user can have `independentAgents.tasks.list` as
   a tool; no agent gets the others. `IndependentAgents.RepeatTaskAsync` does the same from code.
+- **A page for the agents that act for themselves** (`Elarion.Agents`, spec 0167). The UI package `@swimmesberger/elarion-independent-agents`
+  shows the agents with their instructions, what wakes them, and each task with what it called and changed. Mount it with
+  `...independentAgents(rootRoute)` beside the page of the service accounts; the two link each other. See
+  [Independent agents](https://elarion.wimmesberger.dev/docs/capabilities/independent-agents) and the sample `samples/Inbox`.
 - **`IScopeStore.CallerWorksForAllStores`** (`Elarion.Abstractions`, `Elarion.Tenancy`, ADR-0329) says whether a caller works for the whole
   application, also in a tenant they named with the request, where they have the tenant's claim like its own people. It is for a decision
   about something all stores share. An `IScopeStore` of your own answers `false` until it implements it.

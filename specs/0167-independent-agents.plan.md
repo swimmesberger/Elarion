@@ -8,7 +8,7 @@ status: stable
 # Plan 0167: independent agents
 
 Builds [spec 0167](0167-independent-agents.md) as [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md)
-decides it. Slices 1 to 6 are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
+decides it. All seven slices are built; nothing is measured. How a task runs, waits, stops and is recognised was reviewed twice
 against the code, and the service account, the occasions and the schedule once. What that last review changed was not
 reviewed again. What is still open is under [To check first](#to-check-first).
 
@@ -309,6 +309,12 @@ the SDK on, so it has to be measured. The limit has to mean the same for each ru
 - `independentAgents.update` is a previewable command, and its outcome has the next times of the schedule. So the form shows them from the
   same check that saves them, and the module has no operation for it.
 - A host that names the module and does not turn independent agents on is refused at start.
+- **The package brings the JSON contract of `AgentTaskEnded`.** A durable bus writes the event in the transaction that ends a task, and a
+  module's generated metadata has only the module's own events. The tests recorded the event without writing it, so only the sample showed
+  that no task of a host with such a bus ended.
+- The sample is an application of its own, `samples/Inbox`. In Billing each row belongs to the user who made it, and an agent is a user of
+  its own, so it would see nothing.
+- The form for a new account is that of plan 0168, opened with app passwords off. The page of the agents links it only where it is mounted.
 
 ## Answered by the reviews
 

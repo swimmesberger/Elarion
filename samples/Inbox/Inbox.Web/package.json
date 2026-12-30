@@ -1,0 +1,36 @@
+{
+  "name": "inbox-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run gen:rpc && vite",
+    "build": "npm run gen:rpc && tsc -p tsconfig.json && vite build",
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Inbox sample (rpc-schema.json)\""
+  },
+  "dependencies": {
+    "@swimmesberger/elarion-app-passwords": "file:../../../src/Elarion.AppPasswords/web",
+    "@swimmesberger/elarion-audit-trail": "file:../../../src/Elarion.Auditing/web",
+    "@swimmesberger/elarion-contributions": "file:../../../src/elarion-contributions",
+    "@swimmesberger/elarion-independent-agents": "file:../../../src/Elarion.Agents/web",
+    "@swimmesberger/elarion-ui": "file:../../../src/elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../../src/elarion-ui-headless",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "file:../../../src/elarion-client-generator",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^25.9.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.1"
+  }
+}
