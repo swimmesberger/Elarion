@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Threading.Channels;
 using Elarion.Abstractions.Agents;
@@ -82,5 +83,8 @@ internal interface IUnattendedCalls {
     ValueTask EndAsync(UnattendedCall call, string? errorCode, bool refused);
 }
 
-/// <summary>A recorded call: its number in the attempt, who it runs as, the task, and the services its scope is made from.</summary>
-internal sealed record UnattendedCall(int Number, ClaimsPrincipal Principal, Guid TaskId, IServiceProvider Services);
+/// <summary>
+/// A recorded call: its number in the attempt, who it runs as, the task and its trace, and the services its scope is made from.
+/// </summary>
+internal sealed record UnattendedCall(int Number, ClaimsPrincipal Principal, Guid TaskId, ActivityContext Trace,
+    IServiceProvider Services);

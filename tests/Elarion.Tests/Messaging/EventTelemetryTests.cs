@@ -96,6 +96,28 @@ public sealed class EventTelemetryTests {
         consume.GetTag("messaging.correlation_id").Should().NotBeNull();
     }
 
+    [Fact]
+    public async Task IntegrationConsumer_RunsInThePublishersTrace_AlsoWithoutAListener() {
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        var trace = new TaskCompletionSource<ActivityTraceId?>();
+        await using var provider = BuildProvider(Subscriber<TelemetryIntegrationEvent>(EventPlane.Integration) with {
+            InvokeAsync = (_, _, _, _) => {
+                trace.TrySetResult(Activity.Current?.TraceId);
+                return ValueTask.CompletedTask;
+            }
+        });
+        var pump = provider.GetServices<IHostedService>().Single();
+        await pump.StartAsync(cts.Token);
+
+        using var publisher = new Activity("command").Start();
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>()
+                .PublishAsync(new TelemetryIntegrationEvent("y"), cts.Token);
+
+        (await trace.Task.WaitAsync(cts.Token)).Should().Be(publisher.TraceId);
+        await pump.StopAsync(cts.Token);
+    }
+
     private static ServiceProvider BuildProvider(params EventSubscriptionDescriptor[] descriptors) {
         var services = new ServiceCollection();
         services.AddLogging();

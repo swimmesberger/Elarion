@@ -38,7 +38,10 @@ the upgrade. The second step comes before every other: put each context on the s
   `IAgentOccasions.AnnounceAsync("inbox.mailArrived", key, text)`, which commits with the handler: each agent whose account holds the
   permission of the occasion gets a task. A task is never repeated once it began a command, records each operation it called, and ends with `AgentTaskEnded`.
   `IndependentAgents` sets the instructions and turns an agent on and off, `ICurrentUser.GetAgentTaskId()` tells a handler that an agent calls,
-  and `Agents:IndependentAgents:Enabled=false` keeps all of them off. PostgreSQL only.
+  and `Agents:IndependentAgents:Enabled=false` keeps all of them off. An agent never gets a task from what follows from its own work, also
+  through events, jobs and workflows. `Limits(new IndependentAgentLimits { … })` changes how many tasks it starts a day (100) and for one key
+  (10), and what a task may use (500,000 tokens, 15 minutes); a task expires after three days without a start and is deleted 30 days after its
+  end. PostgreSQL only.
 - **Operations and a page to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
   [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AppPasswords` lists the service accounts, makes one,
   gives and takes rights, disables, enables and deletes. Name it with `[assembly: OptInModules("AppPasswords")]` and grant
@@ -3861,6 +3864,9 @@ the upgrade. The second step comes before every other: put each context on the s
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Work keeps its trace without a trace listener** (`Elarion`, `Elarion.Workflows`, spec 0167). A consumer of the in-memory event bus and an
+  advance of a workflow after a wait ran outside the trace of the publisher, or of the run's start, on a host that records no telemetry, so
+  a `traceparent` they passed on was a new one. Both restore it now, as queues and journals do.
 
 - **`Checkbox` shows "some" apart from "all"** (`@swimmesberger/elarion-ui`). The box for all rows of a `DataTable` had the same tick
   when only some rows were selected. It shows a line now.

@@ -51,10 +51,14 @@ internal sealed class AgentTaskTablesMigration : ICodeMigration {
                 task_key character varying(200),
                 texts jsonb NOT NULL,
                 texts_left_out integer NOT NULL,
+                follows_from uuid,
+                chain uuid[] NOT NULL,
                 times_turned_off bigint NOT NULL,
                 state text NOT NULL,
                 attempt integer NOT NULL,
                 stop_asked boolean NOT NULL,
+                waits_for text,
+                waits_until timestamp with time zone,
                 given_at timestamp with time zone NOT NULL,
                 started_at timestamp with time zone,
                 ended_at timestamp with time zone,
@@ -65,6 +69,7 @@ internal sealed class AgentTaskTablesMigration : ICodeMigration {
                 model text,
                 input_tokens bigint NOT NULL,
                 output_tokens bigint NOT NULL,
+                ran_ms bigint NOT NULL,
                 instructions text,
                 CONSTRAINT pk_elarion_agent_tasks PRIMARY KEY (id)
             );
@@ -73,6 +78,8 @@ internal sealed class AgentTaskTablesMigration : ICodeMigration {
                 WHERE state = 'waiting' AND woken_by <> 'person';
             CREATE INDEX ix_elarion_agent_tasks_open
                 ON elarion_agent_tasks (service_account_id, task_key) WHERE ended_at IS NULL;
+            CREATE INDEX ix_elarion_agent_tasks_started ON elarion_agent_tasks (service_account_id, started_at);
+            CREATE INDEX ix_elarion_agent_tasks_ended ON elarion_agent_tasks (ended_at);
             CREATE INDEX ix_elarion_agent_tasks_given ON elarion_agent_tasks (service_account_id, given_at);
             CREATE TABLE elarion_agent_task_steps (
                 task_id uuid NOT NULL,

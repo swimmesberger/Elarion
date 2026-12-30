@@ -192,7 +192,7 @@ public sealed class IndependentAgentTests(IndependentAgentFixture fixture) : ICl
         var waiting = Guid.Empty;
         app.Runtime.Do = async (turn, ct) => {
             await TaskRuntime.CallAsync(turn, "drafts_create", """{"text":"One"}""", ct);
-            waiting = (await app.AnnounceAsync("k2", "Another.")).Tasks[0].TaskId;
+            waiting = (await app.AnnounceFromOutsideAsync("k2", "Another.")).Tasks[0].TaskId;
             (await app.AgentsAsync(agents => agents.TurnOffAsync(agent, Ct))).Value!.IsOn.Should().BeFalse();
             await TaskRuntime.CallAsync(turn, "drafts_create", """{"text":"Two"}""", CancellationToken.None);
             return "Done.";
@@ -474,7 +474,7 @@ public sealed class IndependentAgentTests(IndependentAgentFixture fixture) : ICl
         app.Runtime.Do = async (turn, _) => {
             most = Math.Max(most, Interlocked.Increment(ref open));
             if (turn.Message.Contains("First")) {
-                var heard = (await app.AnnounceAsync("k", "Second.")).Tasks[0];
+                var heard = (await app.AnnounceFromOutsideAsync("k", "Second.")).Tasks[0];
                 heard.IsNew.Should().BeTrue("a task that runs takes no text any more");
                 second = heard.TaskId;
                 await app.DrainAsync();

@@ -120,9 +120,38 @@ internal sealed partial record AgentTaskRow {
     /// <summary>Whether somebody asked it to stop.</summary>
     public required bool StopAsked { get; init; }
 
+    /// <summary>When its first text came.</summary>
+    public required DateTimeOffset GivenAt { get; init; }
+
+    /// <summary>The conversation of its last attempt, until that is deleted.</summary>
+    public string? SessionId { get; init; }
+
+    /// <summary>The input tokens of the attempts that ended.</summary>
+    public required long InputTokens { get; init; }
+
+    /// <summary>The output tokens of the attempts that ended.</summary>
+    public required long OutputTokens { get; init; }
+
+    /// <summary>How long the attempts that ended ran, in milliseconds.</summary>
+    public required long RanMs { get; init; }
+
     /// <summary>Whether it has not ended.</summary>
     public bool IsOpen => State is AgentTaskStates.Waiting or AgentTaskStates.Running;
 
     /// <summary>The columns, for a <c>SELECT</c> or a <c>RETURNING</c>.</summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(AgentTaskRowSqlMapper.Columns.All);
+}
+
+/// <summary>The task the current work follows from, as an announcement reads it.</summary>
+[SqlRecord("elarion_agent_tasks")]
+internal sealed partial record AgentTaskCause {
+    /// <summary>Its id.</summary>
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The agents that do not hear what follows from it: its own, and those whose tasks it follows from.</summary>
+    public required Guid[] Chain { get; init; }
+
+    /// <summary>The columns, for a <c>SELECT</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(AgentTaskCauseSqlMapper.Columns.All);
 }

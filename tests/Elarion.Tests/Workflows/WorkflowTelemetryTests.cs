@@ -105,6 +105,14 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
     }
 
     [Fact]
+    public void AnAdvance_IsInTheTraceOfTheStart_AlsoWithoutAListener() {
+        using var message = new System.Diagnostics.Activity("message").Start();
+        using (var advance = WorkflowTelemetry.StartAdvance("test", Guid.NewGuid(), 2, "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"))
+            System.Diagnostics.Activity.Current!.TraceId.ToHexString().Should().Be("0af7651916cd43dd8448eb211c80319c");
+        System.Diagnostics.Activity.Current.Should().BeSameAs(message);
+    }
+
+    [Fact]
     public async Task Spec0083_FR048_AStepThatRunsAsAJob_IsASpanForItsEnqueueAndOneForItsAnswer_AndItsJobJoinsTheTrace() {
         using var spans = new ActivityCollector(WorkflowTelemetry.ActivitySourceName, QueueTelemetry.ActivitySourceName);
         var host = await DrainedHostAsync();

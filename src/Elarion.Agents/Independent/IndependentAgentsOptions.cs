@@ -8,6 +8,30 @@ namespace Elarion.Agents;
 /// <param name="Permission">The permission an agent's account needs to hear it.</param>
 public sealed record AgentOccasion(string Name, string Title, string Permission);
 
+/// <summary>The limits of each independent agent, the same for all of a host (ADR-0328).</summary>
+public sealed record IndependentAgentLimits {
+    /// <summary>The tasks an agent starts in any 24 hours; more of them wait.</summary>
+    public int TasksPerDay { get; init; } = 100;
+
+    /// <summary>The tasks an agent starts for one key in any 24 hours; more of them wait. A task without a key has no such limit.</summary>
+    public int TasksPerKeyAndDay { get; init; } = 10;
+
+    /// <summary>The tokens a task uses, input and output of all its attempts together; it can go over by one answer of the model.</summary>
+    public long TokensPerTask { get; init; } = 500_000;
+
+    /// <summary>How long the attempts of a task run together.</summary>
+    public TimeSpan TimePerTask { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long after its first text a task may still start; after that it expires.</summary>
+    public TimeSpan ExpireAfter { get; init; } = TimeSpan.FromDays(3);
+
+    /// <summary>How long a task is kept after its end.</summary>
+    public TimeSpan KeepFor { get; init; } = TimeSpan.FromDays(30);
+
+    internal bool AreValid => TasksPerDay > 0 && TasksPerKeyAndDay > 0 && TokensPerTask > 0 && TimePerTask > TimeSpan.Zero
+                              && ExpireAfter > TimeSpan.Zero && KeepFor > TimeSpan.Zero;
+}
+
 /// <summary>What a host offers to independent agents, and what can wake them (ADR-0328); no agent is named here.</summary>
 public sealed class IndependentAgentsOptions {
     /// <summary>The configuration key that keeps every independent agent off when it is <c>false</c>.</summary>
@@ -24,6 +48,9 @@ public sealed class IndependentAgentsOptions {
 
     /// <summary>The model, or <see langword="null"/> for <see cref="AgentsOptions.DefaultModel"/>.</summary>
     public string? Model { get; internal set; }
+
+    /// <summary>The limits of each agent.</summary>
+    public IndependentAgentLimits Limits { get; internal set; } = new();
 
     // What the declaration got wrong, for the check at the start of the host, which says all of it at once.
     internal IReadOnlyList<string> Mistakes { get; set; } = [];
@@ -45,6 +72,7 @@ public sealed class IndependentAgentsBuilder {
     private readonly List<AgentOccasion> _occasions = [];
     private readonly List<string> _mistakes = [];
     private string? _model;
+    private IndependentAgentLimits _limits = new();
 
     internal IndependentAgentsBuilder() { }
 
@@ -116,12 +144,22 @@ public sealed class IndependentAgentsBuilder {
         return this;
     }
 
+    /// <summary>Sets the limits of each agent.</summary>
+    /// <param name="limits">The limits; what it does not name has the value of <see cref="IndependentAgentLimits"/>.</param>
+    /// <returns>The builder.</returns>
+    public IndependentAgentsBuilder Limits(IndependentAgentLimits limits) {
+        ArgumentNullException.ThrowIfNull(limits);
+        if (!limits.AreValid) _mistakes.Add("Each limit of the independent agents has to be more than zero.");
+        _limits = limits;
+        return this;
+    }
+
     internal IndependentAgentsOptions Build() {
         return new IndependentAgentsOptions {
             Tools = new ToolSelection {
                 Modules = [.. _modules], Tags = [.. _tags], Operations = [.. _operations], Excluded = [.. _excluded]
             },
-            Occasions = [.. _occasions], Skills = [.. _skills], Model = _model, Mistakes = [.. _mistakes]
+            Occasions = [.. _occasions], Skills = [.. _skills], Model = _model, Limits = _limits, Mistakes = [.. _mistakes]
         };
     }
 }
