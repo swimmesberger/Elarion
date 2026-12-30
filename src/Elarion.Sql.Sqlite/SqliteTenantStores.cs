@@ -16,7 +16,7 @@ namespace Elarion.Sql.Sqlite;
 internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, string directory) : ITenantStoreProvider {
     public string Locate(string tenantId) {
         TenantIds.Validate(tenantId);
-        return Path.Combine(Path.GetFullPath(directory), tenantId + ".db");
+        return tenantId + ".db";
     }
 
     public DbDataSource CreateDataSource(string location) {
@@ -28,7 +28,7 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
     }
 
     public async Task CreateAsync(string location, CancellationToken cancellationToken) {
-        Directory.CreateDirectory(Path.GetDirectoryName(location)!);
+        Directory.CreateDirectory(directory);
         var builder = new SqliteConnectionStringBuilder(ConnectionString(location)) {
             Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
         };
@@ -39,7 +39,8 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
     public Task DropAsync(string location, CancellationToken cancellationToken) {
         // A pooled connection keeps the file open; the pool of this file is cleared before it is deleted.
         using (var connection = new SqliteConnection(ConnectionString(location))) SqliteConnection.ClearPool(connection);
-        foreach (var file in new[] { location, location + "-wal", location + "-shm", location + "-journal" })
+        var path = PathOf(location);
+        foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
             if (File.Exists(file))
                 File.Delete(file);
         return Task.CompletedTask;
@@ -77,7 +78,13 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
 
     // The catalog's settings (a password, a cache mode) with the tenant's file.
     private string ConnectionString(string location) {
-        return new SqliteConnectionStringBuilder(catalogConnectionString) { DataSource = location }.ConnectionString;
+        return new SqliteConnectionStringBuilder(catalogConnectionString) { DataSource = PathOf(location) }.ConnectionString;
+    }
+
+    // The catalog keeps the file's name, so the directory can move, with a restore or by hand. A catalog from before has a whole
+    // path, of which the name counts.
+    private string PathOf(string location) {
+        return Path.Combine(Path.GetFullPath(directory), Path.GetFileName(location));
     }
 }
 
@@ -119,6 +126,8 @@ public static class SqliteTenantStores {
                 return;
             }
 
+            services.TryAddSqliteBackup(new SqliteBackup(catalogConnectionString,
+                () => directory ?? throw new InvalidOperationException(MissingDirectory)));
             services.AddElarionSqlite(catalogConnectionString);
         }
 

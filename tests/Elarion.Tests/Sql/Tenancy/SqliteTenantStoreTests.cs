@@ -38,7 +38,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         var tenant = await host.Stores.ProvisionAsync("acme", "Acme Ltd", Ct);
 
         tenant.State.Should().Be(TenantState.Active);
-        tenant.Location.Should().Be(FileOf("acme"));
+        tenant.Location.Should().Be("acme.db");
         tenant.DisplayName.Should().Be("Acme Ltd");
         tenant.Position.Streams.Should().ContainKey("Contacts").WhoseValue.Should().Be("2");
         File.Exists(FileOf("acme")).Should().BeTrue();

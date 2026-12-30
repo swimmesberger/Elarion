@@ -10,7 +10,7 @@ namespace Elarion.Sql.Tenancy;
 /// file per tenant in a directory.
 /// </summary>
 public interface ITenantStoreProvider {
-    /// <summary>Where a new tenant's store goes: a database name, a file path.</summary>
+    /// <summary>Where a new tenant's store goes: a database name, a file name.</summary>
     /// <exception cref="ArgumentException">The provider cannot place a store for this id (a name too long).</exception>
     string Locate(string tenantId);
 

@@ -34,7 +34,7 @@ public sealed record TenantInfo {
     public required TenantState State { get; init; }
 
     /// <summary>
-    /// Where the tenant's store is, as the provider names it (a database name on PostgreSQL, a file path on SQLite);
+    /// Where the tenant's store is, as the provider names it (a database name on PostgreSQL, on SQLite the name of the file in the directory);
     /// <see langword="null"/> after erasure.
     /// </summary>
     public string? Location { get; init; }
