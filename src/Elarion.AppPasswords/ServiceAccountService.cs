@@ -27,12 +27,24 @@ internal sealed class ServiceAccountService(
         return await store.TryAddAsync(account, cancellationToken).ConfigureAwait(false) ? account : NameTaken(details);
     }
 
-    public async ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, ServiceAccountDetails details,
+    public ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, ServiceAccountDetails details,
         CancellationToken cancellationToken = default) {
+        return UpdateAsync(id, details, null, cancellationToken);
+    }
+
+    public ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, long version, ServiceAccountDetails details,
+        CancellationToken cancellationToken = default) {
+        return UpdateAsync(id, details, version, cancellationToken);
+    }
+
+    private async ValueTask<Result<ServiceAccount>> UpdateAsync(Guid id, ServiceAccountDetails details, long? version,
+        CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(details);
         details = details.Checked(nameof(details));
-        var outcome = await store.UpdateAsync(id, details, cancellationToken).ConfigureAwait(false);
+        var outcome = await store.UpdateAsync(id, details, version, cancellationToken).ConfigureAwait(false);
         if (outcome == ServiceAccountUpdateOutcome.NameTaken) return NameTaken(details);
+        if (outcome == ServiceAccountUpdateOutcome.Changed)
+            return AppError.Conflict("Somebody changed the service account since it was read.", ServiceAccountErrorCodes.Changed);
         // It may have lost a role or a permission, or refuse app passwords now.
         if (outcome == ServiceAccountUpdateOutcome.Updated) signIns?.AskAgain(id.ToString());
         // Read back for the times this call does not set; deleted in between is not found, as before the call.

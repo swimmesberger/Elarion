@@ -183,3 +183,23 @@ internal sealed class ServiceAccountPermissionsMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 6 of the app-password stream (spec 0168): the version of a service account, by which an update notices that somebody
+/// changed the account since it was read.
+/// </summary>
+internal sealed class ServiceAccountVersionMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "6";
+
+    /// <inheritdoc />
+    public string Description => "Add the version of a service account";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion app-password store");
+        return context.ExecuteSqlAsync(
+            "ALTER TABLE elarion_service_accounts ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1;", cancellationToken);
+    }
+}

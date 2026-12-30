@@ -31,6 +31,13 @@ the upgrade. The second step comes before every other: put each context on the s
   database, and with a store per tenant the file of every tenant, into one tar archive while the application goes on; `backup restore <file>` puts them back, or
   one tenant with `--store acme`. `ISqliteBackup` writes the same archive from a job. See
   [Back up](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#8-back-up).
+- **Operations to manage service accounts** (`Elarion.AppPasswords`, spec 0168, ADR-0329). The
+  [opt-in module](https://elarion.wimmesberger.dev/docs/concepts/modules#opt-in-modules) `AppPasswords` lists the service accounts, makes one,
+  gives and takes rights, disables, enables and deletes. Name it with `[assembly: OptInModules("AppPasswords")]` and grant
+  `ElarionPermissionSets.AppPasswords.Read` or `Operate`. Nobody gives an account a permission or a role that they do not hold themselves, and
+  `serviceAccounts.get` says what an account may do and why. `ServiceAccount.Version` and an overload of `IServiceAccounts.UpdateAsync` refuse a
+  change that is based on an older account (`service_account.changed`); migration 6 of the stream `Elarion.AppPasswords` adds the column. See
+  [Operating service accounts](https://elarion.wimmesberger.dev/docs/capabilities/operating-service-accounts).
 - **A service account holds permissions of its own and can refuse app passwords** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.AspNetCore`, spec 0167, ADR-0328). `ServiceAccountDetails.Permissions` gives one account what it may do, beside its
   roles and without a role in code. `AllowsAppPasswords = false` makes an account that gets no app passwords
@@ -2218,6 +2225,10 @@ the upgrade. The second step comes before every other: put each context on the s
   FROM elarion_devices WHERE tenant_id IS NOT NULL`. A pairing that was open starts again.
 
   **SQLite.** The catalog names a tenant's file and no longer its path. All files have to be in the directory that `SqliteTenantStores.In` names.
+- **`IServiceAccountStore.UpdateAsync` takes the version the account must have** (`Elarion.AppPasswords`, spec 0168) **[BREAKING]** for an
+  application with a store of its own: `UpdateAsync(id, details, version, ct)`. Compare it in the step that writes unless it is null, answer
+  `ServiceAccountUpdateOutcome.Changed` when it differs, and add one to `ServiceAccount.Version` with each update and each change of
+  `DisabledAt`.
 - **`IServiceAccounts.UpdateAsync` replaces the permissions and the refusal of app passwords as well** (`Elarion.AppPasswords`, spec
   0167). It replaces all details, so once you give accounts permissions, code that names only `Name`, `Description` and `Roles` takes them
   away and allows app passwords again. Read the account with `FindAsync` and pass on what you do not change. An

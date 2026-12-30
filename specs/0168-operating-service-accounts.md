@@ -74,14 +74,11 @@ elarion.UseAuthorization(grants => grants
 
 ### An application with tenants (P2)
 
-- **Given** an administrator of a tenant, **when** they open the page, **then** they see the accounts of their tenant only,
-  and an account they make belongs to it.
-- **Given** two tenants, **when** both name an account "Complaints agent", **then** both get it, and neither learns of the
-  other's.
-- **Given** a person who works for the whole application and holds the permission for all tenants, **when** they make an
-  account, **then** they say which tenant it belongs to, or that it belongs to none.
-- **Given** a person whose sign-in names no tenant and who lacks that permission, **when** they open the page, **then** they
-  are refused.
+- **Given** an administrator of a tenant, **when** they open the page, **then** they are refused: the accounts are the application's.
+- **Given** a person who runs the whole application, in no tenant, **when** they open the page, **then** they see every account and
+  can make one.
+- **Given** a person whose sign-in lost its tenant and who holds every permission, **when** they open the page, **then** they are
+  refused.
 
 ## Requirements
 
@@ -104,7 +101,8 @@ elarion.UseAuthorization(grants => grants
   version, how many app passwords it owns, and every permission it holds in effect with where it comes from: given to it, by
   a role, or because everybody signed in holds it. A permission the application does not declare MUST be marked as unknown.
 - **FR-007**: `serviceAccounts.permissions.list` MUST answer the permission sets and the permissions the application
-  declares, by module, and for each whether the caller may give it.
+  declares, by module, and the roles it names, and for each whether the caller may give it. For a permission it MUST say which
+  roles hold it and whether everybody signed in does.
 
 ### Changing
 
@@ -112,7 +110,7 @@ elarion.UseAuthorization(grants => grants
   whether app passwords are allowed. An update MUST name the version it is based on, and be refused when somebody changed the
   account since.
 - **FR-009**: A permission that a call adds to an account MUST be one the caller holds in that call, and a role that it adds
-  one the caller has. Otherwise the call MUST be refused with `serviceAccounts.right_not_held`, name each such right, and
+  one the caller has. Who works with a credential that admits only certain permissions MUST NOT add a role. Otherwise the call MUST be refused with `service_account.right_not_held`, name each such right, and
   change nothing. What the account has already MUST NOT count as added, and taking a right away MUST NOT need it.
 - **FR-010**: A permission that the application does not declare MUST be refused when a call adds it, and MUST stay with an
   account that has it until somebody takes it away.
@@ -131,14 +129,11 @@ elarion.UseAuthorization(grants => grants
 
 ### Tenants
 
-FR-016 and FR-017 were written before [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md), by which a tenant is a
-store and no table names one. They are written anew before the module is built.
+[ADR-0329](../docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md) decides these. A tenant is a store.
 
-- **FR-016**: In a tenant the operations MUST reach the accounts of that tenant only and make accounts in it. An account of
-  another tenant, or of none, MUST be not found.
-- **FR-017**: In a host with tenants a caller in no tenant MUST need the permission `appPasswords.allTenants`, which is in a
-  set of its own, and be refused with `appPasswords.tenant_required` without it. With it they reach every account, and name
-  the tenant of a new one or say that it has none.
+- **FR-016**: In a host with several stores the operations MUST answer a call in the application's own store only, and refuse any
+  other with `service_account.own_store_required`.
+- **FR-017**: An account MUST NOT name a store, and the page of a tenant MUST NOT show which accounts there are.
 - **FR-018**: An application without tenants MUST NOT see a member, a setting or a permission it has to fill in for them.
 
 ### Documentation
@@ -165,9 +160,9 @@ store and no table names one. They are written anew before the module is built.
 
 ## Decisions
 
-- [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md): permissions and a tenant for an
+- [ADR-0328](../docs/decisions/0328-an-independent-agent-acts-as-itself.md): permissions for an
   account, and that nobody gives one a right they do not hold.
 - [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md): the module `AppPasswords` and what every
   operator module has in common.
-- [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md): a person in no tenant.
+- [ADR-0329](../docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md): the accounts in a host with tenants.
 - [ADR-0256](../docs/decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md): service accounts.

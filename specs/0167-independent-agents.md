@@ -221,18 +221,15 @@ three days, and draft one."
 
 ### An application with tenants (P2)
 
-- **Given** a host whose tenants share a database, **when** a service account of one tenant is an agent there, **then** the
-  administrators of the other tenants do not see it, cannot give it a purpose, and nothing of theirs wakes it.
-- **Given** a service account that belongs to no tenant, **when** an administrator of a tenant looks at the page of the
-  agents, **then** it is not there.
-- **Given** a mail of one tenant, **when** the agent works on it, **then** it reads and writes that tenant's data only.
-- **Given** two tenants with a record of the same key, **when** the occasion is announced for both, **then** the tasks are
-  two and neither waits for the other.
-- **Given** a store per tenant, **when** the same happens, **then** the same holds.
-- **Given** a scheduled job that runs in no tenant, **when** it announces an occasion without entering one, **then** the call
-  fails and says that a task belongs to a tenant.
-- **Given** a person whose sign-in names no tenant, **when** they list the tasks, **then** they are refused without the
-  permission `independentAgents.allTenants`.
+- **Given** an account that is an agent in the store of one tenant, **when** the administrator of another tenant looks at the page of
+  the agents, **then** it is not there, and giving it a purpose by its id answers that there is no such agent.
+- **Given** a person who runs the whole application and names a tenant, **when** they give an account a purpose, **then** the
+  administrators of that tenant see the agent, and may change its text and turn it off.
+- **Given** one account that is an agent in two tenants, **when** the same occasion is announced in both, **then** the tasks are two,
+  neither waits for the other, and each reads and writes the data of its tenant only.
+- **Given** a job in the application's own store, **when** it announces an occasion without entering a tenant, **then** the call
+  fails and says that a task belongs to a store.
+- **Given** a person whose sign-in names no tenant and who names none, **when** they list the tasks, **then** they are refused.
 
 ## Requirements
 
@@ -408,20 +405,18 @@ three days, and draft one."
 
 ### Tenants and nodes
 
-FR-060 to FR-063 were written before [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md), by which a tenant is a
-store and no table names one. They are not built, and are written anew before slice 5 of the plan.
+[ADR-0329](../docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md) decides FR-060 to FR-063. A tenant is a store.
 
 - **FR-059**: An application without tenants MUST NOT need any setting, parameter or permission that has to do with tenants.
-- **FR-060**: A service account MUST be able to belong to a tenant, `ServiceAccountDetails.TenantId`, which is set when it is
-  created and does not change. Its name MUST be unique within the tenant only. A caller signed in as the account is in that
-  tenant, without code of the application where the tenant comes from a claim.
-- **FR-061**: In a host with tenants an independent agent MUST be a service account that belongs to a tenant. It MUST be
-  listed, given a purpose, woken and stopped in that tenant only, and each of its operations MUST run in it, wherever the
-  application takes the tenant of a request from.
-- **FR-062**: In a host with tenants a call that announces an occasion, changes a purpose, or turns an agent on or off in no
-  tenant MUST fail.
-- **FR-063**: In a host with tenants a person in no tenant MUST need the permission `independentAgents.allTenants` to read
-  tasks.
+- **FR-060**: A service account MUST NOT name a store. It MUST be an agent of each store that has a purpose for it, and of no other. It
+  MUST be listed, given a purpose, woken and stopped in that store only, and each of its operations MUST run in it, wherever the
+  application takes the store of a request from.
+- **FR-061**: In a host with several stores the first purpose of an account in a store MUST be refused to a caller whose sign-in
+  names a store, as if the account did not exist. The application's code MUST be able to give it.
+- **FR-062**: In a host with several stores a call that announces an occasion, changes a purpose, or turns an agent on or off MUST
+  fail in no store and in the application's own.
+- **FR-063**: In a host with several stores each operation of the module MUST be refused with `independent_agents.store_required` in
+  no store and in the application's own.
 - **FR-064**: A task MUST be run by one node, without a request having to reach a certain node, and a task whose node went
   away MUST be found by another.
 
@@ -465,7 +460,7 @@ store and no table names one. They are not built, and are written anew before sl
 - **A person who gives an agent a task with a text of their own.** They would use rights that are the agent's and not theirs.
   Repeating a task gives it no new text.
 - **Operations and a page for service accounts.** [Spec 0168](0168-operating-service-accounts.md) has them.
-- **One agent for several tenants.** Each tenant has its own service account.
+- **One agent that works across tenants.** An account can be an agent in several, each with its own text and tasks (ADR-0329).
 - **Limits per agent**, and a trial run that writes nothing.
 - **A button that puts an older text of the instructions back.** The audit trail has the text.
 - **The conversation of a task on its page**, and a page that follows a running task by itself.
@@ -478,8 +473,7 @@ store and no table names one. They are not built, and are written anew before sl
 - [ADR-0207](../docs/decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md): the agent that
   acts for the signed-in user.
 - [ADR-0256](../docs/decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md): service accounts.
-- [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md) and
-  [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md): the module and who
-  reaches every tenant.
+- [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md): the module.
+- [ADR-0329](../docs/decisions/0329-an-agent-belongs-to-the-store-that-has-its-purpose.md): an agent in a host with tenants.
 - The comparison of products behind it: [Agents that act on their
   own](../docs/research/2026-12-30-agents-that-act-on-their-own.md).

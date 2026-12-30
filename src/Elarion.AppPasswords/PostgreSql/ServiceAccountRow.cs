@@ -30,6 +30,9 @@ internal sealed partial record ServiceAccountRow {
     /// <summary>Whether it signs in with app passwords (version 5 of the stream).</summary>
     public required bool AllowsAppPasswords { get; init; }
 
+    /// <summary>Counts the changes, from 1 (version 6 of the stream).</summary>
+    public required long Version { get; init; }
+
     /// <summary>When it was created.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
@@ -40,7 +43,7 @@ internal sealed partial record ServiceAccountRow {
     public ServiceAccount ToAccount() {
         return new ServiceAccount {
             Id = Id, Name = Name, Description = Description, Roles = Roles, Permissions = Permissions,
-            AllowsAppPasswords = AllowsAppPasswords, CreatedAt = CreatedAt, DisabledAt = DisabledAt,
+            AllowsAppPasswords = AllowsAppPasswords, Version = Version, CreatedAt = CreatedAt, DisabledAt = DisabledAt,
         };
     }
 }

@@ -345,8 +345,8 @@ public sealed class PostgreSqlMachineCredentialTests(PostgreSqlAppPasswordFixtur
             await connection.OpenAsync(Ct);
             await using var command = new NpgsqlCommand(
                 """
-                ALTER TABLE elarion_service_accounts DROP COLUMN permissions, DROP COLUMN allows_app_passwords;
-                DELETE FROM elarion_app_passwords_schema_history WHERE version = '5';
+                ALTER TABLE elarion_service_accounts DROP COLUMN permissions, DROP COLUMN allows_app_passwords, DROP COLUMN version;
+                DELETE FROM elarion_app_passwords_schema_history WHERE version IN ('5', '6');
                 """, connection);
             await command.ExecuteNonQueryAsync(Ct);
             command.CommandText =
@@ -361,12 +361,39 @@ public sealed class PostgreSqlMachineCredentialTests(PostgreSqlAppPasswordFixtur
         await using var scope = upgraded.CreateScope();
         var accounts = scope.Get<IServiceAccounts>();
         (await accounts.FindAsync(id, Ct))!.Should().BeEquivalentTo(new {
-            Name = "build", Roles = new[] { "robot" }, Permissions = Array.Empty<string>(), AllowsAppPasswords = true,
+            Name = "build", Roles = new[] { "robot" }, Permissions = Array.Empty<string>(), AllowsAppPasswords = true, Version = 1L,
         });
         (await scope.Get<IAppPasswords>().CreateAsync(AppPasswordOwner.ServiceAccount(id), "CI", AppPasswordScope.Dav,
             cancellationToken: Ct)).IsSuccess.Should().BeTrue();
         (await accounts.CreateAsync(new ServiceAccountDetails { Name = "Build" }, Ct)).Error.Code
             .Should().Be(ServiceAccountErrorCodes.NameTaken);
+    }
+
+    [Fact]
+    public async Task Spec0168_FR008_OfManyUpdatesOnOneVersion_OneIsStored() {
+        await using var host = await fixture.CreateHostAsync(StoreHost.Sql);
+        await using var scope = host.CreateScope();
+        var accounts = scope.Get<IServiceAccounts>();
+        var account = (await accounts.CreateAsync(new ServiceAccountDetails { Name = "agent" }, Ct)).Value;
+        account.Version.Should().Be(1);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => accounts.UpdateAsync(account.Id, account.Version,
+            new ServiceAccountDetails { Name = $"agent {i}" }, Ct).AsTask()));
+
+        var stored = results.Should().ContainSingle(static result => result.IsSuccess).Which.Value;
+        results.Where(static result => !result.IsSuccess).Should().HaveCount(7)
+            .And.OnlyContain(static result => result.Error.Code == ServiceAccountErrorCodes.Changed);
+        (await accounts.FindAsync(account.Id, Ct))!.Should().BeEquivalentTo(new { stored.Name, Version = 2L });
+        (await accounts.UpdateAsync(Guid.CreateVersion7(), 1, new ServiceAccountDetails { Name = "x" }, Ct)).Error.Code
+            .Should().Be(ServiceAccountErrorCodes.NotFound);
+        // Without a version the last one wins, as before; disabling counts once, and so does enabling.
+        await accounts.UpdateAsync(account.Id, new ServiceAccountDetails { Name = "agent" }, Ct);
+        await accounts.DisableAsync(account.Id, Ct);
+        await accounts.DisableAsync(account.Id, Ct);
+        (await accounts.FindAsync(account.Id, Ct))!.Version.Should().Be(4);
+        await accounts.EnableAsync(account.Id, Ct);
+        await accounts.EnableAsync(account.Id, Ct);
+        (await accounts.FindAsync(account.Id, Ct))!.Version.Should().Be(5);
     }
 
     [Fact]
