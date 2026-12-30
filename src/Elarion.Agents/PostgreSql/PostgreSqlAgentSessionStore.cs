@@ -7,7 +7,7 @@ namespace Elarion.Agents.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IAgentSessionStore"/>, written once against the SQL session (ADR-0145, ADR-0207): every call
-/// runs on a session of its own on the host's <see cref="ISqlCatalogDatabase"/>, outside any request's unit of work,
+/// runs on a session of its own on the host's <see cref="ISqlOwnStoreDatabase"/>, outside any request's unit of work,
 /// because the agent runtime writes a session's state while a turn streams, not as part of a business transaction.
 /// </summary>
 /// <remarks>
@@ -259,8 +259,8 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
     }
 
     // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
-    private static ISqlCatalogDatabase Database(AsyncServiceScope scope) {
-        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+    private static ISqlOwnStoreDatabase Database(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>();
     }
 
     private static AgentSession ToSession(AgentSessionRow row) {

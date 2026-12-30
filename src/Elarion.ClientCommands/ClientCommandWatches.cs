@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;

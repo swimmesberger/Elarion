@@ -29,16 +29,10 @@ public sealed record ClientEventTopic {
     /// pass. Defaults to <see langword="false"/> (fail-closed).</summary>
     public bool AllowAnyResource { get; init; }
 
-    /// <summary>Whether the topic is cut per tenant (<c>[PerTenant]</c>): a subscription without a resource
-    /// observes the caller's tenant scope, or <c>ClientEventScope.NoTenant</c>, instead of the global scope, and
-    /// the publisher refuses <c>ClientEventScope.Global</c>. Defaults to <see langword="false"/>; cannot be
-    /// combined with <see cref="AllowAnyResource"/>.</summary>
-    public bool PerTenant { get; init; }
-
-    /// <summary>The permission a subscriber in no tenant needs, in a host with tenants, to observe
-    /// <c>ClientEventScope.NoTenant</c> on a <see cref="PerTenant"/> topic; <see langword="null"/> when nobody needs one.
-    /// Without it the subscription observes the caller's own user scope only.</summary>
-    public string? AllTenantsPermission { get; init; }
+    /// <summary>Whether the topic is cut per store (<c>[PerStore]</c>): a subscription without a resource observes the store the
+    /// caller is in instead of the global scope, and the publisher refuses <c>ClientEventScope.Global</c>. Defaults to
+    /// <see langword="false"/>; cannot be combined with <see cref="AllowAnyResource"/>.</summary>
+    public bool PerStore { get; init; }
 
     /// <summary>Whether every node publishes the topic's events itself (<c>[PublishedOnEveryNode]</c>), so that an event stays
     /// on the node that published it. Defaults to <see langword="false"/>: an event goes to every node of the host.</summary>
@@ -56,14 +50,14 @@ public sealed record ClientEventTopic {
     /// <summary>The default <see cref="InterestLinger"/>.</summary>
     public static TimeSpan DefaultInterestLinger { get; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Refuses a topic that is per tenant and also lets any caller name a resource: a routing key every
-    /// tenant shares would cross the tenants.</summary>
+    /// <summary>Refuses a topic that is per store and also lets any caller name a resource: a routing key every store shares
+    /// would cross them.</summary>
     internal void EnsureValid() {
-        if (PerTenant && AllowAnyResource)
+        if (PerStore && AllowAnyResource)
             throw new InvalidOperationException(
-                $"Client-event topic '{Name}' is declared per tenant and also allows any resource. A resource key " +
-                "that any caller may name is shared by every tenant, so it would deliver one tenant's events to " +
-                "another. Remove AllowAnyResource() ([AllowAnyResource]) and let the application's " +
-                "IClientEventSubscriptionAuthorizer decide resource subscriptions, or remove PerTenant() ([PerTenant]).");
+                $"Client-event topic '{Name}' is declared per store and also allows any resource. A resource key that any caller may " +
+                "name is shared by every store, so it would deliver the events of one to another. Remove AllowAnyResource() " +
+                "([AllowAnyResource]) and let the application's IClientEventSubscriptionAuthorizer decide resource subscriptions, or " +
+                "remove PerStore() ([PerStore]).");
     }
 }

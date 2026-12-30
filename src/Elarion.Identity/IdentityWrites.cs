@@ -8,8 +8,8 @@ namespace Elarion.Identity.PostgreSql;
 
 /// <summary>The scope's session on the store the Identity tables live in (<see cref="PostgreSqlIdentityOptions.Store"/>).</summary>
 internal sealed class IdentitySession(IServiceProvider services, IdentityTables tables) {
-    public ISqlStatementSession Session { get; } = tables.Options.Store is MigrationStore.Catalog
-        ? services.GetRequiredService<ISqlCatalogSession>()
+    public ISqlStatementSession Session { get; } = tables.Options.Store is MigrationStore.Own
+        ? services.GetRequiredService<ISqlOwnStoreSession>()
         : services.GetRequiredService<ISqlSession>();
 }
 

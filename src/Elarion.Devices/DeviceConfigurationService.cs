@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 

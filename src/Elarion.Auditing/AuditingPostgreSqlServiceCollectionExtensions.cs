@@ -1,5 +1,5 @@
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
 using Elarion.Auditing.PostgreSql.Migrations.Catalog;

@@ -48,16 +48,16 @@ public abstract class DurableObjectTestBase(IJobStoreFixture fixture) : JobStore
         };
     }
 
-    protected static ICounter CounterOf(StoreScope scope, string key) {
+    protected static ICounter CounterOf(StoreTestScope scope, string key) {
         return scope.Get<IDurableObjects>().Get<ICounter>(key);
     }
 
-    protected static IPairing PairingOf(StoreScope scope, Guid key) {
+    protected static IPairing PairingOf(StoreTestScope scope, Guid key) {
         return scope.Get<IDurableObjects>().Get<IPairing>(key);
     }
 
     /// <summary>Calls <paramref name="call"/> on a scope of its own, outside a transaction, in <paramref name="tenant"/>.</summary>
-    protected static async Task<T> OnScopeAsync<T>(JobTestHost host, Func<StoreScope, Task<T>> call, string? tenant = null) {
+    protected static async Task<T> OnScopeAsync<T>(JobTestHost host, Func<StoreTestScope, Task<T>> call, string? tenant = null) {
         await using var scope = host.CreateScope();
         using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
         return await call(scope);

@@ -58,7 +58,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     /// <inheritdoc />
     public async ValueTask<VapidKeys?> GetAsync(CancellationToken cancellationToken = default) {
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
         return await ReadAsync(session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -66,7 +66,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     public async ValueTask<VapidKeys> GetOrAddAsync(VapidKeys candidate, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(candidate);
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
         await InsertAsync(session, candidate.PublicKey, Protect(candidate), cancellationToken).ConfigureAwait(false);
         return await ReadAsync(session, cancellationToken).ConfigureAwait(false)
                ?? throw new InvalidOperationException("The VAPID key row vanished right after it was inserted.");
@@ -84,7 +84,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
         ArgumentNullException.ThrowIfNull(keys);
         keys.Validate();
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
         var payload = Protect(keys);
         while (true) {
             if (await InsertAsync(session, keys.PublicKey, payload, cancellationToken).ConfigureAwait(false))

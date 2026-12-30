@@ -498,7 +498,7 @@ public sealed class TenantStoreDeviceTests(PostgreSqlMigrationsFixture fixture)
         (await acme.SignsInAsync(device.Id, request.Token)).Should().BeTrue();
         await using var nobody = new DeviceCaller(host.Services);
         (await nobody.Devices.PairAsync(request, Ct)).Value.Device.TenantId.Should().Be("acme");
-        await using var session = await host.Services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct);
+        await using var session = await host.Services.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(Ct);
         (await session.QueryValueAsync<long>($"SELECT count(*) FROM elarion_devices", Ct)).Should().Be(1);
     }
 }

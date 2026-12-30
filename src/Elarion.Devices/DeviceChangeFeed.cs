@@ -1,3 +1,4 @@
+using Elarion.Abstractions.ClientEvents;
 using Elarion.ClientEventFeeds;
 using Elarion.Devices.Operations;
 using Microsoft.Extensions.Logging;
@@ -38,9 +39,10 @@ internal sealed class DeviceChangeFeed(IServiceProvider services, TimeProvider t
     /// <inheritdoc />
     protected override string KeyOf(DeviceChange change) => change.Id;
 
-    // A caller in no tenant sees the devices of every tenant, so it is told of all of them.
     /// <inheritdoc />
-    protected override (string? Tenant, bool NoTenant) AudienceOf(DeviceChange change) => (change.Tenant, true);
+    protected override ClientEventScope AudienceOf(DeviceChange change) {
+        return change.Tenant is { } tenant ? ClientEventScope.Store(tenant) : ClientEventScope.OwnStore;
+    }
 
     /// <inheritdoc />
     protected override DeviceChanged ToEvent(DeviceChange change) {

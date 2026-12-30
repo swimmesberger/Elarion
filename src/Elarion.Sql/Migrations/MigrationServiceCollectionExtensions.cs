@@ -22,9 +22,9 @@ public static class MigrationServiceCollectionExtensions {
     /// migrations), into one version-ordered sequence per migration stream: the streams added through the options or
     /// registered as a service (<see cref="AddElarionMigrationStream"/>; the generated bootstrapper registers one per
     /// module that declares its schema) and the application's (ADR-0143). Applies pending migrations before the host
-    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled. On a host that keeps a store per
-    /// tenant (an <see cref="ITenantStoreMigrator"/> is registered) the configured database is the catalog: the runner
-    /// runs the catalog's steps there and then the tenant's on every tenant store (ADR-0160). Also registers the
+    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled. On a host with several
+    /// stores (an <see cref="IStoreMigrator"/> is registered) the configured database is the application's own store: the
+    /// runner runs the steps of that one there and then the others on every other store (ADR-0160). Also registers the
     /// <see cref="MigrationRunnerFactory"/>, and the database commands (<c>db migrate</c>, <c>db status</c>, …) on the
     /// application's command line, which the host runs with <c>builder.RunElarionCommandAsync(args)</c> (ADR-0150).
     /// </summary>
@@ -57,11 +57,11 @@ public static class MigrationServiceCollectionExtensions {
             var factory = provider.GetRequiredService<MigrationRunnerFactory>();
             var database = provider.GetRequiredService<IMigrationDatabaseFactory>().Create(options, logger);
 
-            // A store per tenant (ADR-0160): the configured database is the catalog, and the tenant's steps run on every
-            // tenant store after the catalog's.
-            if (provider.GetService<ITenantStoreMigrator>() is { } tenants)
-                return new CatalogFirstMigrationRunner(
-                    (MigrationRunner)factory.Create(database, MigrationStore.Catalog), tenants,
+            // Several stores (ADR-0160): the configured database is the application's own, and the other steps run on every
+            // other store after its own.
+            if (provider.GetService<IStoreMigrator>() is { } stores)
+                return new OwnStoreFirstMigrationRunner(
+                    (MigrationRunner)factory.Create(database, MigrationStore.Own), stores,
                     () => factory.Create(database).DescribePlan());
 
             return factory.Create(database);

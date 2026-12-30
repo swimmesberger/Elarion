@@ -55,8 +55,7 @@ internal sealed partial record JobChangeRow {
 /// <param name="Attempts">How often a worker started it.</param>
 /// <param name="Progress">Its latest progress report, or <see langword="null"/>.</param>
 /// <param name="EndedAt">When it ended, or <see langword="null"/> while it waits or runs.</param>
-/// <param name="Tenant">The tenant it is published for, or <see langword="null"/> for none.</param>
-/// <param name="NoTenant">Whether it is published for the subscribers in no tenant as well.</param>
+/// <param name="Audience">Who is told: the subscribers in the store the job is in, who may read it with <c>jobs.get</c> (FR-042).</param>
 /// <param name="Postponed">Whether it waits because its handler postponed it (spec 0092).</param>
 internal sealed record JobChange(
     Guid Id,
@@ -66,33 +65,23 @@ internal sealed record JobChange(
     int Attempts,
     JobProgressValue? Progress,
     DateTimeOffset? EndedAt,
-    string? Tenant,
-    bool NoTenant,
+    ClientEventScope Audience,
     bool Postponed = false) {
     /// <summary>A job that waits from now on, of the store <paramref name="storeKey"/>.</summary>
     public static JobChange Waiting(JobRow row, string storeKey) {
-        var (tenant, noTenant) = Audience(storeKey, row.TenantId);
         return new JobChange(row.Id, row.Name, row.Queue, JobState.Waiting, row.Attempts, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), null, tenant, noTenant);
+            row.ProgressText, row.ProgressOnUtc), null, AudienceOf(storeKey));
     }
 
     /// <summary>The job of <paramref name="row"/> in the state it has now.</summary>
     public static JobChange Of(JobChangeRow row, JobState state, string storeKey) {
-        var (tenant, noTenant) = Audience(storeKey, row.TenantId);
         return new JobChange(row.Id, row.Name, row.Queue, state, row.Attempts, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant);
+            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, AudienceOf(storeKey));
     }
 
-    /// <summary>
-    /// Who is told of a job (FR-042): those who may read it with <c>jobs.get</c>. Under a store per tenant
-    /// (<paramref name="storeKey"/> names it) the store's tenant only, since a caller in no tenant reads the application's
-    /// own store there; in a store several tenants share the job's tenant and those in no tenant; a job without a
-    /// tenant, or of the application's own store, those in no tenant.
-    /// </summary>
-    public static (string? Tenant, bool NoTenant) Audience(string storeKey, string? rowTenant) {
-        if (storeKey.Length > 0) return (storeKey, false);
-
-        return (string.IsNullOrEmpty(rowTenant) ? null : rowTenant, true);
+    /// <summary>The subscribers in the store <paramref name="storeKey"/> names; an empty key is the application's own or the only one.</summary>
+    public static ClientEventScope AudienceOf(string storeKey) {
+        return storeKey.Length > 0 ? ClientEventScope.Store(storeKey) : ClientEventScope.OwnStore;
     }
 
     /// <summary>The client event of the change.</summary>
@@ -141,7 +130,7 @@ internal sealed class JobChangeFeed(IServiceProvider services, TimeProvider time
     protected override Guid KeyOf(JobChange change) => change.Id;
 
     /// <inheritdoc />
-    protected override (string? Tenant, bool NoTenant) AudienceOf(JobChange change) => (change.Tenant, change.NoTenant);
+    protected override ClientEventScope AudienceOf(JobChange change) => change.Audience;
 
     /// <inheritdoc />
     protected override JobChanged ToEvent(JobChange change) => change.ToEvent();

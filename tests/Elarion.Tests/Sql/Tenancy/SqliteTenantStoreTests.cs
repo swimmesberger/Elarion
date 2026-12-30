@@ -160,7 +160,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
 
         foreach (var tenant in new[] { null, "acme" }) {
             await using var scope = host.Enter(tenant);
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
             var count = await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct);
 
             count.Should().Be(1);
@@ -351,7 +351,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         await host.AddContactAsync(null!, "wile", Ct);
         (await host.ContactsAsync(null!, Ct)).Should().Equal("owner", "wile");
         await using (var scope = host.Enter(null)) {
-            scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
+            scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>()
                 .Should().BeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
         }
 
@@ -374,7 +374,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         OneDatabaseRegistration.ApplyAll(services);
         await using var provider = services.BuildServiceProvider();
 
-        provider.GetService<ITenantStoreMigrator>().Should().BeNull();
+        provider.GetService<IStoreMigrator>().Should().BeNull();
         provider.CreateScope().ServiceProvider.GetRequiredService<ISqlDatabase>().Should().NotBeOfType<TenantStoreDatabase>();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         (await TablesAsync(SqlitePath(_catalog))).Should().Contain("contacts").And.Contain("elarion_tenants");

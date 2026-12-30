@@ -48,7 +48,7 @@ A request is in tenant `acme`.
   `NoTenant`, `SystemScope` or `UnknownTenant`.
 - Given a scope that ran a statement in `acme`, when it enters `globex` and runs another, then it is refused with
   `TenantScopeViolationException`.
-- Given any scope, when it asks for `ISqlCatalogSession`, then it reads the catalog, and the session is not the scope's
+- Given any scope, when it asks for `ISqlOwnStoreSession`, then it reads the catalog, and the session is not the scope's
   `ISqlSession`.
 
 ### Keep every store on the plan (P1)

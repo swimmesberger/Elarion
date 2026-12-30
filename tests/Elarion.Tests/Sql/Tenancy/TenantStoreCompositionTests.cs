@@ -54,13 +54,13 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         await host.Services.GetRequiredService<ITenantStores>().ProvisionAsync("acme", cancellationToken: Ct);
 
         elarion.Database.Should().Be(new ElarionDatabase {
-            Kind = ElarionDatabaseKind.Sqlite, ConnectionString = _catalog, IsTenantCatalog = true
+            Kind = ElarionDatabaseKind.Sqlite, ConnectionString = _catalog, IsOwnStore = true
         });
         await using (var scope = host.Services.CreateAsyncScope()) {
             using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope("acme");
             await scope.ServiceProvider.GetRequiredService<ISqlSession>()
                 .ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ({"wile"}, {"Wile"})", Ct);
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
 
             (await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct)).Should().Be(1);
             (await scope.ServiceProvider.GetRequiredService<ISqlSession>().GetConnectionAsync(Ct)).DataSource
@@ -87,19 +87,19 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         using var host = builder.Build();
 
         elarion.Database.Should().Be(new ElarionDatabase {
-            Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused;Database=app", IsTenantCatalog = true
+            Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused;Database=app", IsOwnStore = true
         });
         // Resolving opens nothing: the catalog is the named database, and a tenant's store is a database beside it.
-        host.Services.GetRequiredService<ISqlCatalogDatabase>().GetDataSource().Should().BeAssignableTo<NpgsqlDataSource>()
+        host.Services.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource().Should().BeAssignableTo<NpgsqlDataSource>()
             .Which.ConnectionString.Should().Contain("Database=app");
         host.Services.GetRequiredService<ITenantStoreProvider>().Locate("acme").Should().Be("app_acme");
         await using var scope = host.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ISqlDatabase>().Should().BeOfType<TenantStoreDatabase>();
         scope.ServiceProvider.GetRequiredService<ISqlSession>().BatchDriver
             .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
-        scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>().BatchDriver
+        scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>().BatchDriver
             .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
-        scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
+        scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>()
             .Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
     }
 
@@ -141,14 +141,14 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .Where(static stream => stream.Name.StartsWith("Elarion.", StringComparison.Ordinal))
             .ToDictionary(static stream => stream.Name, static stream => stream.Store);
         streams.Should().Contain(new Dictionary<string, MigrationStore> {
-            ["Elarion.Jobs"] = MigrationStore.Tenant,
-            ["Elarion.Queues"] = MigrationStore.Tenant,
-            ["Elarion.Journals"] = MigrationStore.Tenant,
-            ["Elarion.Idempotency"] = MigrationStore.Tenant,
-            ["Elarion.Auditing"] = MigrationStore.Tenant
+            ["Elarion.Jobs"] = MigrationStore.Every,
+            ["Elarion.Queues"] = MigrationStore.Every,
+            ["Elarion.Journals"] = MigrationStore.Every,
+            ["Elarion.Idempotency"] = MigrationStore.Every,
+            ["Elarion.Auditing"] = MigrationStore.Every
         });
         if (tenantStores) {
-            streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
+            streams.Where(static stream => stream.Value == MigrationStore.Own).Select(static stream => stream.Key)
                 .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Jobs.Catalog", "Elarion.Queues.Catalog", "Elarion.Journals.Catalog", "Elarion.Auditing.Catalog"],
                     "only the tenant catalog, the jobs, messages and entries of the whole application and the audit records of calls in no tenant belong to no tenant here");
         }
@@ -229,7 +229,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
 
         keys.PublicKey.Should().NotBeNullOrEmpty();
         await using (var scope = host.Services.CreateAsyncScope()) {
-            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>();
             (await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_vapid_keys", Ct)).Should().Be(1);
             (await catalog.QueryValueAsync<long>(
                     $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_push_subscriptions'", Ct))

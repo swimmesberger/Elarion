@@ -15,7 +15,7 @@ internal static class JobsCatalogMigrations {
         Name = "Elarion.Jobs.Catalog",
         HistoryTableName = "elarion_catalog_jobs_schema_history",
         Scopes = [new MigrationStreamScope(typeof(JobsCatalogMigrations).Assembly, typeof(JobsCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 

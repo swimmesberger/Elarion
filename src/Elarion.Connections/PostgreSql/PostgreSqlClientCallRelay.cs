@@ -27,7 +27,7 @@ namespace Elarion.Connections.PostgreSql;
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlClientCallRelay(
-    ISqlCatalogDatabase database,
+    ISqlOwnStoreDatabase database,
     INodeHints hints,
     IClientCallReceiver receiver,
     ILogger<PostgreSqlClientCallRelay> logger,

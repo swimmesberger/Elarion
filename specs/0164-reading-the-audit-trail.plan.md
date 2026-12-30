@@ -83,7 +83,7 @@ per index. The timings of inserts varied fivefold between runs on a machine othe
   registered when the host keeps a store per tenant (`JobsOwnStoreTables` is the model). The statements get their table
   names from a small `AuditTables`, as `JobTables` does.
 - `AuditStores` picks the store: the scope's session with a tenant or without a store per tenant; otherwise
-  `ISqlCatalogSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
+  `ISqlOwnStoreSession`, in its transaction where one is open. A scope whose session is on the application's own store, as
   that of a job across tenants is, records there in its own transaction. Retention and sealing run on that store too. A tenant
   whose store is refused, an unknown or a suspended one, has the record of its refused call there, with the tenant's name.
 - The tests showed two failures and not one: every transactional command in no tenant was refused before the trail was

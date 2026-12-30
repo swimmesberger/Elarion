@@ -253,7 +253,7 @@ public sealed class ClientEventGeneratorTests {
     }
 
     [Fact]
-    public void Spec0085_FR001_PerTenantAttributeEmitsTheOptionsCall() {
+    public void Spec0085_FR001_PerStoreAttributeEmitsTheOptionsCall() {
         const string source = Preamble +
                               """
 
@@ -262,12 +262,12 @@ public sealed class ClientEventGeneratorTests {
                                   public static partial class InvoicingModule { }
 
                                   // Per tenant alone, and combined with a requirement.
-                                  [PerTenant]
+                                  [PerStore]
                                   public sealed record InvoiceChanged : IClientEvent {
                                       public required Guid Id { get; init; }
                                   }
 
-                                  [PerTenant]
+                                  [PerStore]
                                   [RequirePermission("payments", "read")]
                                   public sealed record PaymentChanged : IClientEvent {
                                       public required Guid Id { get; init; }
@@ -284,42 +284,13 @@ public sealed class ClientEventGeneratorTests {
             "events.AddTopic<global::Sample.Invoicing.PaymentChanged>(\"invoicing.paymentChanged\", static topic => topic");
         invoice.Should().BeGreaterThanOrEqualTo(0);
         payment.Should().BeGreaterThanOrEqualTo(0);
-        lines[invoice + 1].Should().Be(".PerTenant());");
+        lines[invoice + 1].Should().Be(".PerStore());");
         lines[payment + 1].Should().Be(".RequirePermission(\"payments\", \"read\")");
-        lines[payment + 2].Should().Be(".PerTenant());");
+        lines[payment + 2].Should().Be(".PerStore());");
     }
 
     [Fact]
-    public void Spec0085_FR014_APermissionForAllTenants_IsEmitted_FromALiteralAndFromAConstant() {
-        const string source = Preamble +
-                              """
-
-                              namespace Sample.Invoicing {
-                                  [AppModule("Invoicing")]
-                                  public static partial class InvoicingModule {
-                                      public const string AllTenants = "invoicing.allTenants";
-                                  }
-
-                                  [PerTenant(AllTenantsPermission = InvoicingModule.AllTenants)]
-                                  public sealed record InvoiceChanged : IClientEvent {
-                                      public required Guid Id { get; init; }
-                                  }
-
-                                  [PerTenant(AllTenantsPermission = "payments.allTenants")]
-                                  public sealed record PaymentChanged : IClientEvent {
-                                      public required Guid Id { get; init; }
-                                  }
-                              }
-                              """;
-
-        var extensions = GetGenerated(Generate(source), "InvoicingClientEventExtensions.g.cs");
-
-        extensions.Should().Contain(".PerTenant(\"invoicing.allTenants\"));").And.Contain(".PerTenant(\"payments.allTenants\"));")
-            .And.NotContain(".PerTenant()");
-    }
-
-    [Fact]
-    public void Spec0085_FR008_ReportsElcev004ForPerTenantWithAllowAnyResource_AndWithholdsTheTopic() {
+    public void Spec0085_FR008_ReportsElcev004ForPerStoreWithAllowAnyResource_AndWithholdsTheTopic() {
         const string source = Preamble +
                               """
 
@@ -327,13 +298,13 @@ public sealed class ClientEventGeneratorTests {
                                   [AppModule("Invoicing")]
                                   public static partial class InvoicingModule { }
 
-                                  [PerTenant]
+                                  [PerStore]
                                   [AllowAnyResource]
                                   public sealed record LeakyChanged : IClientEvent {
                                       public required Guid Id { get; init; }
                                   }
 
-                                  [PerTenant]
+                                  [PerStore]
                                   public sealed record InvoiceChanged : IClientEvent {
                                       public required Guid Id { get; init; }
                                   }

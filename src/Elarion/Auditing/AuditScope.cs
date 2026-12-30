@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 
 namespace Elarion.Auditing;
 
@@ -18,8 +18,8 @@ namespace Elarion.Auditing;
 /// is written sequentially by one logical request.
 /// </remarks>
 /// <param name="timeProvider">The clock the records are stamped by; the system's by default.</param>
-/// <param name="tenant">The tenant of the scope, which the records name; none in a host without tenants.</param>
-public sealed class AuditScope(TimeProvider? timeProvider = null, ITenantContext? tenant = null) : IAuditScope {
+/// <param name="store">The store the scope is in, whose key the records name as their tenant; none in a host without tenants.</param>
+public sealed class AuditScope(TimeProvider? timeProvider = null, IScopeStore? store = null) : IAuditScope {
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Stack<Frame> _frames = new();
     private Dictionary<string, string>? _callDetails;
@@ -118,8 +118,7 @@ public sealed class AuditScope(TimeProvider? timeProvider = null, ITenantContext
             Action = frame.Action,
             Module = frame.Module,
             UserId = frame.UserId,
-            // The system scope still answers the tenant it was entered from, and is work of no tenant.
-            TenantId = tenant is { IsSystemScope: false } ? tenant.TenantId : null,
+            TenantId = store?.Current.Key,
             ResourceType = frame.ResourceType ?? frame.DefaultResourceType,
             ResourceId = frame.ResourceId,
             ParentResourceType = frame.ParentResourceType,

@@ -481,7 +481,7 @@ Built (2026-12-07, [spec 0033](../specs/0033-sql-store-per-tenant.md),
 `Elarion.Tenancy` ([ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md)): the catalog with the logins of each tenant,
 provisioning that resumes, the plan per store (a stream says which set it belongs to, `MigrationStream.Store`; the
 position recorded per tenant is the highest version per stream, and a node refuses a store behind its plan), the
-session that refuses a scope without an active and current tenant, `ISqlCatalogSession` beside `ISqlSession`, the loop
+session that refuses a scope without an active and current tenant, `ISqlOwnStoreSession` beside `ISqlSession`, the loop
 across tenants, suspend, export and erase, small pools that close when idle, and the placement of every framework
 store (role leases, app passwords, device identity and the jobs across tenants in the catalog; the rest in the tenant's
 store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: settings change

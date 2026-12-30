@@ -74,7 +74,7 @@ internal sealed class DeviceKeyProtectionStart(
         bool stored;
         try {
             await using var scope = scopeFactory.CreateAsyncScope();
-            await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
+            await using var session = await scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>()
                 .OpenSessionAsync(bounded).ConfigureAwait(false);
             stored = await session.QueryValueAsync<bool>($"SELECT EXISTS (SELECT 1 FROM {DeviceKeyRow.Table})", bounded)
                 .ConfigureAwait(false);
@@ -92,7 +92,7 @@ internal sealed class DeviceKeyProtectionStart(
 
     private async Task ProtectAllAsync(DeviceKeyCipher cipher, Progress progress, CancellationToken cancellationToken) {
         await using var scope = scopeFactory.CreateAsyncScope();
-        var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+        var catalog = scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>();
         var after = "";
         while (true) {
             // One transaction per page, so a large fleet does not wait for the disk once per device. The order is the

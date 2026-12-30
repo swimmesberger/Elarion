@@ -40,7 +40,7 @@ public sealed record ElarionDatabase {
     /// A flag beside <see cref="Kind"/>, not a kind of its own: the kind says which database's SQL a default writes,
     /// and a store per tenant is either database.
     /// </remarks>
-    public bool IsTenantCatalog { get; init; }
+    public bool IsOwnStore { get; init; }
 
     /// <summary>Whether the database is a SQL database (PostgreSQL or SQLite).</summary>
     public bool IsSql => Kind is ElarionDatabaseKind.PostgreSql or ElarionDatabaseKind.Sqlite;

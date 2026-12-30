@@ -5,6 +5,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Operations;
 using Elarion.Devices;

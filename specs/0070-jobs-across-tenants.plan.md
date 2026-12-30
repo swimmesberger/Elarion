@@ -24,13 +24,13 @@ operator module's permission, and `Elarion.Jobs` references no tenancy package.
 
 ## Contracts and generator (FR-001, FR-004)
 
-`AcrossTenantsAttribute` in `Elarion.Abstractions/MultiTenancy`. `HandlerRegistrationGenerator.Jobs.cs` reads it and
+`OwnStoreAttribute` in `Elarion.Abstractions/MultiTenancy`. `HandlerRegistrationGenerator.Jobs.cs` reads it and
 sets `JobDescriptor.OwnStore`, the neutral flag "kept in the application's own store and run without a context".
 `ELTEN002` is reported there, because the generator already knows the handler's transaction.
 
 ## Store (FR-002, FR-003, FR-009)
 
-- **Stream** `Elarion.Jobs.Catalog` with `Store = MigrationStore.Catalog`, as the actor snapshots have it, registered
+- **Stream** `Elarion.Jobs.Catalog` with `Store = MigrationStore.Own`, as the actor snapshots have it, registered
   only when the host has a store per tenant. Its tables have names of their own (`elarion_catalog_jobs` and so on),
   because `db snapshot` runs both sets of steps on one database. The statements take the table names from the store they
   run on.
@@ -75,7 +75,7 @@ FR-051, is the third. Workflows and durable objects compile the same file.
 - **A tenant's job enqueued in no tenant** under a store per tenant now throws from `IJobs` and names the job. Before,
   the session refused it with `TenantStoreUnavailableException`.
 - **FR-008's refusal** stays where spec 0069 put it: `ITenantLoop` refuses in a scheduled job that runs in a tenant's
-  store, and that message names `[AcrossTenants]`. A job a tenant enqueued may still use the loop.
+  store, and that message names `[OwnStore]`. A job a tenant enqueued may still use the loop.
 - **The wake-up.** The catalog's store has the empty key, which no tenant id is, so its hint is `/{queue}` and a woken
   worker looks into that store only.
 - **The outbox uses the shared label** too. Its delivery now skips entering the tenant when the consumer's scope is

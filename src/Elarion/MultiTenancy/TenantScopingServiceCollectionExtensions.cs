@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -36,6 +37,8 @@ public static class TenantScopingServiceCollectionExtensions {
 
         services.TryAddScoped<ITenantResolver, ClaimsTenantResolver>();
         services.TryAddScoped<ITenantContext, TenantContext>();
+        // An application that says itself which store a scope is in keeps its answer.
+        services.TryAddScoped<IScopeStore, TenantScopeStore>();
         // A tenant resolved for one principal is dropped when the scope is seeded with another one.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, TenantScopeInitializer>());
         return services;

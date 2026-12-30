@@ -5,7 +5,8 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
+using Elarion.Tests.Infrastructure;
 using Elarion.Abstractions.Serialization;
 using Elarion.Authorization;
 using Elarion.ClientEvents;
@@ -286,14 +287,14 @@ public sealed partial class ClientEventEndpointsTests {
     }
 
     [Fact]
-    public async Task Spec0085_FR005_PerTenantStream_TakesTheTenantOfTheRequest_NotOneTheClientNames() {
-        // The tenant comes from the request scope's tenant context; a "tenant" the client adds to its
+    public async Task Spec0085_FR005_PerStoreStream_TakesTheStoreOfTheRequest_NotOneTheClientNames() {
+        // The store comes from the request's scope; a "tenant" the client adds to its
         // subscription is not a field of the request and changes nothing.
         var ct = TestContext.Current.CancellationToken;
         await using var host = await StartAsync(
             ct,
-            configureTopics: events => events.AddTopic<InvoiceChanged>("test.invoiceChanged", t => t.PerTenant()),
-            configureServices: services => services.AddScoped<ITenantContext>(_ => new FixedTenant("tenant-a")));
+            configureTopics: events => events.AddTopic<InvoiceChanged>("test.invoiceChanged", t => t.PerStore()),
+            configureServices: services => services.AddTestStores(static _ => StoreScope.Of("tenant-a")));
 
         using var response = await host.Client.GetAsync(
             SubscriptionsUrl("""[{"topic":"test.invoiceChanged","tenant":"tenant-b"}]"""),
@@ -305,10 +306,10 @@ public sealed partial class ClientEventEndpointsTests {
         connected.Should().Contain("event: elarion.connected");
 
         await host.Publisher.PublishAsync(
-            new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Tenant("tenant-b"), ct);
+            new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Store("tenant-b"), ct);
         var forA = Guid.CreateVersion7();
         await host.Publisher.PublishAsync(
-            new InvoiceChanged { InvoiceId = forA }, ClientEventScope.Tenant("tenant-a"), ct);
+            new InvoiceChanged { InvoiceId = forA }, ClientEventScope.Store("tenant-a"), ct);
 
         // The next frame is tenant A's event: tenant B's was never written to this stream.
         var frame = await ReadFrameAsync(reader, ct);
@@ -381,20 +382,6 @@ public sealed partial class ClientEventEndpointsTests {
 
         public bool IsInRole(string role) {
             return false;
-        }
-    }
-
-    private sealed class FixedTenant(string tenantId) : ITenantContext {
-        public string? TenantId { get; } = tenantId;
-
-        public bool IsSystemScope => false;
-
-        public IDisposable SystemScope() {
-            throw new NotSupportedException();
-        }
-
-        public IDisposable Scope(string tenantId) {
-            throw new NotSupportedException();
         }
     }
 

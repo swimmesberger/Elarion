@@ -95,7 +95,7 @@ public sealed class OneNodeStatementTests(JournalFixture fixture) : IClassFixtur
     }
 
     private sealed class StatementLog(JournalNode node) : ISqlCommandListener {
-        private readonly string _connectionString = node.Host.Services.GetRequiredService<ISqlCatalogDatabase>().GetDataSource().ConnectionString;
+        private readonly string _connectionString = node.Host.Services.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource().ConnectionString;
         private int _count;
 
         public int Count => Volatile.Read(ref _count);

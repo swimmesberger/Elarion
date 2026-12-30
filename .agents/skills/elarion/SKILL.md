@@ -1018,7 +1018,7 @@ the Vite dev server and proxy the operations to the host.
   loads is a `[Service(Scope = ServiceScope.Singleton)]` (with `AsSelf = true` when it has an interface, ELJOB011), because any other instance ends
   with the run, and it loads from a parameter: `RefreshAsync([FromServices] IPriceLists lists, CancellationToken ct)`, from the scope of the run. Do not write a
   schedule that polls a table for work: the code that writes the row enqueues the job. Under a store per tenant a
-  schedule runs once in each tenant; work of the whole application adds `[AcrossTenants]` and hands work out with
+  schedule runs once in each tenant; work of the whole application adds `[OwnStore]` and hands work out with
   `ITenantJobs.EnqueueInEachAsync`. In tests: `host.Jobs.AdvanceAsync(TimeSpan)` with a `FakeTimeProvider`.
 - **One canonical serializer.** JSON comes from source-generated metadata: a module's is generated and its contexts are
   found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection

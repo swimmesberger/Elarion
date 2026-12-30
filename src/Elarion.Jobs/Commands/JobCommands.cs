@@ -45,11 +45,11 @@ internal sealed class JobCommands : IElarionCommand {
                                          by state; exit 1 when a job of such a name waits or runs, or a store cannot
                                          be read; --json writes the same as one JSON document
 
-        On a store per tenant, jobs status takes one of
-          --tenant <id>    the store of one tenant
-          --all-tenants    the store of every active tenant
-          --catalog        the tenant catalog
-        and without one covers the catalog and every active tenant's store.
+        On a host with several stores, jobs status takes one of
+          --store <key>    one store (with Elarion.Tenancy, the id of its tenant)
+          --all-stores     every active store
+          --own-store      the application's own store
+        and without one covers the application's own store and every active one.
         """;
 
     public static readonly JobCommands Instance = new();
@@ -101,32 +101,32 @@ internal sealed class JobCommands : IElarionCommand {
         foreach (var descriptor in context.Services) copy.Add(descriptor);
         await using var provider = copy.BuildServiceProvider();
 
-        var tenants = provider.GetService<ITenantStoreMigrator>();
-        if (target.Any && tenants is null)
+        var others = provider.GetService<IStoreMigrator>();
+        if (target.Any && others is null)
             throw new CommandException(
-                $"jobs status {target} acts on a store per tenant; this host keeps one database.", UsageError);
+                $"jobs status {target} picks one of several stores; this host keeps one database.", UsageError);
 
         var stores = new List<JobStoreStatus>();
-        if (tenants is null) {
+        if (others is null) {
             stores.Add(await ReadAsync(provider, JobStatusStore.Database, null, provider.GetService<IMigrationRunner>(),
                 JobsMigrations.Stream.Name, ct).ConfigureAwait(false));
         }
         else {
-            if (!target.Tenants)
-                stores.Add(await ReadAsync(provider, JobStatusStore.Catalog, null, provider.GetService<IMigrationRunner>(),
+            if (!target.Others)
+                stores.Add(await ReadAsync(provider, JobStatusStore.Own, null, provider.GetService<IMigrationRunner>(),
                     JobsCatalogMigrations.Stream.Name, ct).ConfigureAwait(false));
 
-            if (!target.Catalog) {
-                IReadOnlyList<string> ids = target.TenantId is { } one ? [one] : await tenants.ListTenantsAsync(ct).ConfigureAwait(false);
-                foreach (var tenantId in ids) {
+            if (!target.Own) {
+                IReadOnlyList<string> ids = target.Store is { } one ? [one] : await others.ListStoresAsync(ct).ConfigureAwait(false);
+                foreach (var key in ids) {
                     try {
-                        await using var store = await tenants.OpenAsync(tenantId, ct).ConfigureAwait(false);
-                        stores.Add(await ReadAsync(store.Services, JobStatusStore.Tenant, tenantId, store.Runner,
+                        await using var store = await others.OpenAsync(key, ct).ConfigureAwait(false);
+                        stores.Add(await ReadAsync(store.Services, JobStatusStore.Keyed, key, store.Runner,
                             JobsMigrations.Stream.Name, ct).ConfigureAwait(false));
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or DbException or IOException
                                                    or MigrationException) {
-                        throw new CommandException($"jobs status failed on tenant '{tenantId}': {ex.Message}", Failure);
+                        throw new CommandException($"jobs status failed on store '{key}': {ex.Message}", Failure);
                     }
                 }
             }
@@ -144,7 +144,7 @@ internal sealed class JobCommands : IElarionCommand {
                 await context.Error.WriteLineAsync($"{Heading(store) ?? "jobs status:"} {store.Problem}").ConfigureAwait(false);
         }
         else {
-            await JobStatusText.WriteAsync(context.Output, document, tenants is not null).ConfigureAwait(false);
+            await JobStatusText.WriteAsync(context.Output, document, others is not null).ConfigureAwait(false);
         }
 
         return document.UnknownJobsWaitOrRun || document.StoresWithProblems ? Failure : Success;
@@ -154,21 +154,21 @@ internal sealed class JobCommands : IElarionCommand {
     /// Reads one store in a scope of <paramref name="services"/>; a store whose job tables are missing or behind the build
     /// answers a sentence that says so instead (FR-021: the command changes nothing, so it does not migrate them).
     /// </summary>
-    private static async Task<JobStoreStatus> ReadAsync(IServiceProvider services, JobStatusStore kind, string? tenantId,
+    private static async Task<JobStoreStatus> ReadAsync(IServiceProvider services, JobStatusStore kind, string? key,
         IMigrationRunner? runner, string stream, CancellationToken ct) {
         try {
             var scope = services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
-                return await JobStatusReader.ReadAsync(scope.ServiceProvider, kind, tenantId, ct).ConfigureAwait(false);
+                return await JobStatusReader.ReadAsync(scope.ServiceProvider, kind, key, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoreDatabase.IsMissingTableOrColumn(ex)) {
             return new JobStoreStatus {
-                Kind = kind, TenantId = tenantId, Problem = await MissingTablesAsync(runner, stream, ex, ct).ConfigureAwait(false)
+                Kind = kind, Store = key, Problem = await MissingTablesAsync(runner, stream, ex, ct).ConfigureAwait(false)
             };
         }
-        catch (InvalidOperationException ex) when (kind == JobStatusStore.Catalog
+        catch (InvalidOperationException ex) when (kind == JobStatusStore.Own
                                                     && services.GetService<JobsOwnStoreTables>() is null) {
-            // The catalog has no job tables at all: the job store was added before the stores (spec 0070, FR-009).
+            // The application's own store has no job tables at all: the job store was added before the stores (spec 0070, FR-009).
             return new JobStoreStatus { Kind = kind, Problem = ex.Message };
         }
     }
@@ -195,38 +195,38 @@ internal sealed class JobCommands : IElarionCommand {
 
     internal static string? Heading(JobStoreStatus store) {
         return store.Kind switch {
-            JobStatusStore.Catalog => "Catalog:",
-            JobStatusStore.Tenant => $"Tenant '{store.TenantId}':",
+            JobStatusStore.Own => "The application's own store:",
+            JobStatusStore.Keyed => $"Store '{store.Store}':",
             _ => null
         };
     }
 
     /// <summary>
-    /// Which stores of a store per tenant the command covers, as the database commands pick them (ADR-0166):
-    /// <c>--tenant &lt;id&gt;</c>, <c>--all-tenants</c> or <c>--catalog</c>, one at a time; none is the catalog and every
-    /// active tenant's store.
+    /// Which of a host's stores the command covers, as the database commands pick them (ADR-0166):
+    /// <c>--store &lt;key&gt;</c>, <c>--all-stores</c> or <c>--own-store</c>, one at a time; none is the application's own
+    /// store and every active one.
     /// </summary>
-    private sealed record StatusTarget(string? TenantId, bool AllTenants, bool Catalog) {
-        public bool Any => TenantId is not null || AllTenants || Catalog;
+    private sealed record StatusTarget(string? Store, bool AllStores, bool Own) {
+        public bool Any => Store is not null || AllStores || Own;
 
-        public bool Tenants => TenantId is not null || AllTenants;
+        public bool Others => Store is not null || AllStores;
 
         public static StatusTarget Read(CommandLine line) {
-            var target = new StatusTarget(line.Option("tenant"), line.Flag("all-tenants"), line.Flag("catalog"));
-            if ((target.TenantId is null ? 0 : 1) + (target.AllTenants ? 1 : 0) + (target.Catalog ? 1 : 0) > 1)
-                throw new CommandException("jobs status takes one of --tenant, --all-tenants and --catalog.", UsageError);
+            var target = new StatusTarget(line.Option("store"), line.Flag("all-stores"), line.Flag("own-store"));
+            if ((target.Store is null ? 0 : 1) + (target.AllStores ? 1 : 0) + (target.Own ? 1 : 0) > 1)
+                throw new CommandException("jobs status takes one of --store, --all-stores and --own-store.", UsageError);
             return target;
         }
 
         public override string ToString() {
-            return TenantId is { } tenant ? $"--tenant {tenant}" : AllTenants ? "--all-tenants" : Catalog ? "--catalog" : "";
+            return Store is { } store ? $"--store {store}" : AllStores ? "--all-stores" : Own ? "--own-store" : "";
         }
     }
 }
 
 /// <summary>
 /// The text of <c>jobs status</c>: a table per part of each store, in aligned columns without colours, so it reads in a
-/// pipeline's log; under a store per tenant each store under a heading, as the database commands write them.
+/// pipeline's log; with several stores each under a heading, as the database commands write them.
 /// </summary>
 internal static class JobStatusText {
     private const string None = "-";

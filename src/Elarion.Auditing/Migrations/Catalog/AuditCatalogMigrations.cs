@@ -13,7 +13,7 @@ internal static class AuditCatalogMigrations {
         Name = "Elarion.Auditing.Catalog",
         HistoryTableName = "elarion_catalog_audit_schema_history",
         Scopes = [new MigrationStreamScope(typeof(AuditCatalogMigrations).Assembly, typeof(AuditCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 

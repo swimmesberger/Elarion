@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Elarion.WorkerStores;

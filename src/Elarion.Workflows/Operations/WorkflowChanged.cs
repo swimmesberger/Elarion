@@ -11,11 +11,9 @@ namespace Elarion.Workflows.Operations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Who receives it.</b> The topic is per tenant and requires the permission of <c>workflows.runs.get</c>: a subscriber in
-/// a tenant receives the changes of that tenant's runs, a subscriber in no tenant those of every run of a store that
-/// several tenants share, and of the runs without a tenant. In a host with tenants that takes the permission
-/// <see cref="WorkflowsModule.AllTenants"/>: a subscriber in no tenant without it is told nothing. Under a store per tenant, a run lives in its tenant's store,
-/// and only that tenant's subscribers are told. It is sent in a host that has the Workflows module.
+/// <b>Who receives it.</b> The topic is per store and requires the permission of <c>workflows.runs.get</c>: a subscriber is told of the runs in
+/// the store its stream was opened in, which in a host with one database is all of them. It is sent in a host that has the
+/// Workflows module.
 /// </para>
 /// <para>
 /// <b>When.</b> A step whose handler runs in the advance starts (<see cref="State"/> is <see langword="null"/>) and ends
@@ -33,12 +31,12 @@ namespace Elarion.Workflows.Operations;
 /// <para>
 /// <b>Read again.</b> Each node keeps the last change of each step, and of each run itself, for a quarter of a second and
 /// sends one event for each: a step that starts and ends in that time is told once, ended. When more than 50 of them
-/// changed for one tenant, or for no tenant, in that time it sends one event with <see cref="ReadAgain"/> set instead. Like every client event it is a hint
+/// changed in one store in that time it sends one event with <see cref="ReadAgain"/> set instead. Like every client event it is a hint
 /// that may be lost: a subscriber reads again when it reconnects.
 /// </para>
 /// </remarks>
 [ClientEvent("workflows.changed")]
-[PerTenant(AllTenantsPermission = WorkflowsModule.AllTenants)]
+[PerStore]
 [RequirePermission("workflows.runs", "get")]
 public sealed record WorkflowChanged : IClientEvent {
     /// <summary>The run's id; <see langword="null"/> on an event that tells to read again.</summary>

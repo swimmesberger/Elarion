@@ -13,8 +13,8 @@ namespace Elarion.Devices.PostgreSql;
 /// unit of work.
 /// </summary>
 internal sealed class PostgreSqlDeviceStore(
-    ISqlCatalogSession session,
-    ISqlCatalogDatabase database,
+    ISqlOwnStoreSession session,
+    ISqlOwnStoreDatabase database,
     DeviceKeyCiphers ciphers,
     DeviceKinds kinds,
     DeviceChangeNotice notice,
@@ -172,7 +172,7 @@ internal sealed class PostgreSqlDeviceStore(
     /// <param name="own">The transaction this work opened, or null.</param>
     /// <param name="ciphers">Encrypts device keys.</param>
     /// <param name="notice">Tells the other nodes after the commit.</param>
-    private sealed class Work(ISqlCatalogSession on, IUnitOfWorkScope? own, DeviceKeyCiphers ciphers,
+    private sealed class Work(ISqlOwnStoreSession on, IUnitOfWorkScope? own, DeviceKeyCiphers ciphers,
         DeviceChangeNotice notice) : IDeviceWork {
         /// <inheritdoc />
         public async ValueTask<DeviceEntry?> FindAsync(string deviceId, CancellationToken cancellationToken) {

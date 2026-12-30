@@ -32,7 +32,7 @@ with `psql` on PostgreSQL 18.7 before the spec was approved; what that did not c
   (`src/Elarion.Sql`); in `SqlSession` the constructor parameter `roles`, `_sessionRole`, `_transactionRole`,
   `_savepointRoles`, `ApplyRoleAsync`, `RoleStatement`, `Applied`, `RestoreTransactionRoleAsync` and the savepoint
   pair; the same in `OwnedSqlSession`, `OwnedSqlTransaction` and `SqlDatabaseExtensions`; the `roles` parameter of
-  `DataSourceSqlDatabase`, `DataSourceCatalogDatabase`, `RoutedCatalogDatabase` and `TenantStoreDatabase`; the two
+  `DataSourceSqlDatabase`, `DataSourceOwnStoreDatabase`, `RoutedOwnStoreDatabase` and `TenantStoreDatabase`; the two
   interceptors in `src/Elarion.EntityFrameworkCore.UnitOfWork/SessionRoleInterceptors.cs`, attached in
   `DbContextServiceCollectionExtensions.cs` only when `ISqlSessionRoles` is registered.
 - **The tenant setting shares the hook.** `PrepareStatement`, `PrepareStatementAsync` and `ReleaseConnection` of the

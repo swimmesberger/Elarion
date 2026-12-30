@@ -52,11 +52,11 @@ internal static partial class ElarionCommands {
                                          refused when it lacks tables the schema snapshot records for the
                                          stream, unless --partial
 
-        On a store per tenant, db migrate, status, seed, reset, drop-stream and baseline take one of
-          --tenant <id>    the store of one tenant
-          --all-tenants    the store of every active tenant
-          --catalog        the tenant catalog (not db reset)
-        and without one act on the catalog and every active tenant's store.
+        On a host with several stores, db migrate, status, seed, reset, drop-stream and baseline take one of
+          --store <key>    one store (with Elarion.Tenancy, the id of its tenant)
+          --all-stores     every active store
+          --own-store      the application's own store (not db reset)
+        and without one act on the application's own store and every active one.
         """;
 
     public static async Task<int?> RunAsync(IServiceCollection services, IHostEnvironment environment,
@@ -167,13 +167,13 @@ internal static partial class ElarionCommands {
         var runner = provider.GetRequiredService<IMigrationRunner>();
         var output = context.Output;
 
-        // The snapshot records the whole plan, both sets of steps on a store per tenant; each database is compared with
+        // The snapshot records the whole plan, both sets of steps on a host with several stores; each database is compared with
         // the tables of its own set (ADR-0166).
         var snapshot = File.Exists(snapshotPath) ? await SchemaSnapshot.ReadFileAsync(snapshotPath, cancellationToken) : null;
         IReadOnlyList<string> stale = snapshot is null
             ? []
             : [
-                .. Stale(runner is CatalogFirstMigrationRunner tenants ? tenants.DescribeWholePlan() : runner.DescribePlan(), snapshot),
+                .. Stale(runner is OwnStoreFirstMigrationRunner stores ? stores.DescribeWholePlan() : runner.DescribePlan(), snapshot),
                 .. Undescribed(provider.GetService<ISchemaStatementSource>(), snapshot)
             ];
 
@@ -346,15 +346,15 @@ internal static partial class ElarionCommands {
         var seed = context.Line.Flag("seed");
         var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
-        if (target.Catalog)
+        if (target.Own)
             throw new CommandException(
-                "db reset --catalog would forget the tenants and leave their stores; reset every store with 'db reset', or one tenant's with 'db reset --tenant <id>'.",
+                "db reset --own-store would forget the stores and leave them behind; reset all of them with 'db reset', or one with 'db reset --store <key>'.",
                 UsageError);
         RequireDevelopment(context, "db reset drops the database", force);
 
         await using var provider = context.BuildProvider();
-        if (target.Tenants) {
-            // One tenant's store, or each active tenant's: dropped, created, migrated, and seeded inside the tenant.
+        if (target.Stores) {
+            // One store, or each active one: dropped, created, migrated and seeded.
             await ForEachDatabaseAsync(context, provider, target, async database => {
                 await database.Store!.ResetAsync(cancellationToken);
                 await context.Output.WriteLineAsync("Dropped and created the store.");
@@ -364,10 +364,10 @@ internal static partial class ElarionCommands {
             return Success;
         }
 
-        // The host as a whole: a store per tenant drops every tenant store the catalog records, then the catalog.
-        if (provider.GetService<IMigrationRunner>() is CatalogFirstMigrationRunner tenants) {
-            await tenants.Tenants.DropStoresAsync(cancellationToken);
-            await context.Output.WriteLineAsync("Dropped every tenant store.");
+        // The host as a whole: with several stores, every one it records and then the application's own.
+        if (provider.GetService<IMigrationRunner>() is OwnStoreFirstMigrationRunner stores) {
+            await stores.Stores.DropStoresAsync(cancellationToken);
+            await context.Output.WriteLineAsync("Dropped every store.");
         }
 
         await provider.GetRequiredService<IMigrationDatabaseTools>().ResetAsync(cancellationToken);
@@ -387,9 +387,9 @@ internal static partial class ElarionCommands {
         RequireDevelopment(context, "db seed writes development data", force);
 
         await using var provider = context.BuildProvider();
-        if (!target.Tenants) {
-            // The host as a whole, or the catalog: scopes without a tenant, from which a seed enters the tenants it fills.
-            RequireTenantStores(context, provider, target);
+        if (!target.Stores) {
+            // The host as a whole, or the application's own store: scopes in that one, from which a seed enters the stores it fills.
+            RequireStores(context, provider, target);
             await RunSeedsAsync(context, CommandDatabase.Host(provider), cancellationToken);
             return Success;
         }
@@ -402,7 +402,7 @@ internal static partial class ElarionCommands {
     /// <summary>
     /// Drops the schema of a stream the application no longer composes, with its tables, data and history: the
     /// deliberate step after <c>db status</c> reported it orphaned. A composed stream is refused, switched off or not,
-    /// because a composed module keeps its data on purpose. On a store per tenant it visits each database the target
+    /// because a composed module keeps its data on purpose. On a host with several stores it visits each database the target
     /// names; one that records no history in the schema says so, and the command fails only when none did.
     /// </summary>
     private static async Task<int> DropStreamAsync(CommandContext context, CancellationToken cancellationToken) {
@@ -418,7 +418,7 @@ internal static partial class ElarionCommands {
         await using var provider = context.BuildProvider();
         var runner = provider.GetService<IMigrationRunner>()
                      ?? throw new InvalidOperationException("No migration plan is registered; call AddElarionMigrations.");
-        var plan = runner is CatalogFirstMigrationRunner tenants ? tenants.DescribeWholePlan() : runner.DescribePlan();
+        var plan = runner is OwnStoreFirstMigrationRunner stores ? stores.DescribeWholePlan() : runner.DescribePlan();
         if (plan.FirstOrDefault(s => string.Equals(s.Schema, schema, StringComparison.OrdinalIgnoreCase)) is { } composed)
             throw new CommandException(
                 $"The plan's {StreamTitle(composed.Name)} keeps its history in schema '{schema}': the module is composed, "
@@ -473,45 +473,45 @@ internal static partial class ElarionCommands {
 
     /// <summary>
     /// Runs <paramref name="action"/> on each database the command's target names (ADR-0166): on a host with one
-    /// database, that one; on a store per tenant, the catalog and every active tenant's store without a target, or the
-    /// one the target names, each under a heading. A tenant's failure stops the command and names the tenant.
+    /// database, that one; on a host with several stores, the application's own and every active one without a target, or the
+    /// one the target names, each under a heading. A store's failure stops the command and names the store.
     /// </summary>
     private static async Task ForEachDatabaseAsync(CommandContext context, ServiceProvider provider, CommandTarget target,
         Func<CommandDatabase, Task> action, CancellationToken cancellationToken) {
-        RequireTenantStores(context, provider, target);
-        if (provider.GetService<ITenantStoreMigrator>() is null
-            || provider.GetRequiredService<IMigrationRunner>() is not CatalogFirstMigrationRunner tenants) {
+        RequireStores(context, provider, target);
+        if (provider.GetService<IStoreMigrator>() is null
+            || provider.GetRequiredService<IMigrationRunner>() is not OwnStoreFirstMigrationRunner stores) {
             await action(CommandDatabase.Host(provider));
             return;
         }
 
-        if (!target.Tenants) {
-            await context.Output.WriteLineAsync("Catalog:");
-            await action(new CommandDatabase(tenants.Catalog, provider.GetService<IMigrationDatabaseTools>(), provider, null, true));
-            if (target.Catalog) return;
+        if (!target.Stores) {
+            await context.Output.WriteLineAsync("The application's own store:");
+            await action(new CommandDatabase(stores.Own, provider.GetService<IMigrationDatabaseTools>(), provider, null, true));
+            if (target.Own) return;
         }
 
-        IReadOnlyList<string> ids = target.TenantId is { } one
+        IReadOnlyList<string> ids = target.Store is { } one
             ? [one]
-            : await tenants.Tenants.ListTenantsAsync(cancellationToken);
-        foreach (var tenantId in ids) {
-            await context.Output.WriteLineAsync($"Tenant '{tenantId}':");
+            : await stores.Stores.ListStoresAsync(cancellationToken);
+        foreach (var key in ids) {
+            await context.Output.WriteLineAsync($"Store '{key}':");
             try {
-                await using var store = await tenants.Tenants.OpenAsync(tenantId, cancellationToken);
+                await using var store = await stores.Stores.OpenAsync(key, cancellationToken);
                 await action(new CommandDatabase(store.Runner, store.Tools, store.Services, store, true));
             }
             catch (Exception ex) when (ex is MigrationException or InvalidOperationException or IOException
                                            or System.Data.Common.DbException) {
                 throw new CommandException(
-                    $"{context.Line.Group} {context.Line.Verb} failed on tenant '{tenantId}': {ex.Message}", Failure);
+                    $"{context.Line.Group} {context.Line.Verb} failed on store '{key}': {ex.Message}", Failure);
             }
         }
     }
 
-    private static void RequireTenantStores(CommandContext context, IServiceProvider provider, CommandTarget target) {
-        if (target.Any && provider.GetService<ITenantStoreMigrator>() is null)
+    private static void RequireStores(CommandContext context, IServiceProvider provider, CommandTarget target) {
+        if (target.Any && provider.GetService<IStoreMigrator>() is null)
             throw new CommandException(
-                $"{context.Line.Group} {context.Line.Verb} {target} acts on a store per tenant; this host keeps one database.",
+                $"{context.Line.Group} {context.Line.Verb} {target} picks one of several stores; this host keeps one database.",
                 UsageError);
     }
 
@@ -570,7 +570,7 @@ internal static partial class ElarionCommands {
 
         await using var scratch = await tools.CreateScratchDatabaseAsync(database, cancellationToken);
         await context.Output.WriteLineAsync($"Migrating {scratch.Name} with the migration plan…");
-        // The whole plan on one database: a host with a store per tenant puts itself back on one (ADR-0160).
+        // The whole plan on one database: a host with several stores puts itself back on one (ADR-0160).
         await using var provider = context.BuildProvider(services => {
             scratch.Redirect(services);
             OneDatabaseRegistration.ApplyAll(services);
@@ -753,38 +753,38 @@ internal static partial class ElarionCommands {
     private sealed record ScratchResult(SchemaSnapshot Snapshot, string DatabaseName, (string Script, string Version)? Dump);
 
     /// <summary>
-    /// Which of a store per tenant's databases a command acts on (ADR-0166): <c>--tenant &lt;id&gt;</c>,
-    /// <c>--all-tenants</c> (every active tenant) or <c>--catalog</c>, one at a time; none is the host as a whole.
+    /// Which of a host's stores a command acts on (ADR-0166): <c>--store &lt;key&gt;</c>,
+    /// <c>--all-stores</c> (every active one) or <c>--own-store</c>, one at a time; none is the host as a whole.
     /// </summary>
-    private sealed record CommandTarget(string? TenantId, bool AllTenants, bool Catalog) {
+    private sealed record CommandTarget(string? Store, bool AllStores, bool Own) {
         /// <summary>Whether a target was given at all.</summary>
-        public bool Any => TenantId is not null || AllTenants || Catalog;
+        public bool Any => Store is not null || AllStores || Own;
 
-        /// <summary>Whether the target is tenant stores: one, or every active one.</summary>
-        public bool Tenants => TenantId is not null || AllTenants;
+        /// <summary>Whether the target is other stores than the application's own: one, or every active one.</summary>
+        public bool Stores => Store is not null || AllStores;
 
         public static CommandTarget Read(CommandLine line) {
-            var target = new CommandTarget(line.Option("tenant"), line.Flag("all-tenants"), line.Flag("catalog"));
-            if ((target.TenantId is null ? 0 : 1) + (target.AllTenants ? 1 : 0) + (target.Catalog ? 1 : 0) > 1)
+            var target = new CommandTarget(line.Option("store"), line.Flag("all-stores"), line.Flag("own-store"));
+            if ((target.Store is null ? 0 : 1) + (target.AllStores ? 1 : 0) + (target.Own ? 1 : 0) > 1)
                 throw new CommandException(
-                    $"{line.Group} {line.Verb} takes one of --tenant, --all-tenants and --catalog.", UsageError);
+                    $"{line.Group} {line.Verb} takes one of --store, --all-stores and --own-store.", UsageError);
             return target;
         }
 
         public override string ToString() {
-            return TenantId is { } tenant ? $"--tenant {tenant}" : AllTenants ? "--all-tenants" : Catalog ? "--catalog" : "";
+            return Store is { } store ? $"--store {store}" : AllStores ? "--all-stores" : Own ? "--own-store" : "";
         }
     }
 
     /// <summary>
-    /// One database a command acts on: its runner, its tools, the services whose scopes reach it, and the tenant's store
-    /// when it is one. <paramref name="OneSetOfSteps"/> marks the catalog or a tenant's store, which hold one set.
+    /// One database a command acts on: its runner, its tools, the services whose scopes reach it, and the opened store
+    /// when it is one. <paramref name="OneSetOfSteps"/> marks one of several stores, which hold one set.
     /// </summary>
     private sealed record CommandDatabase(
         IMigrationRunner? RunnerOrNull,
         IMigrationDatabaseTools? Tools,
         IServiceProvider Services,
-        TenantStoreTarget? Store,
+        StoreTarget? Store,
         bool OneSetOfSteps) {
         public IMigrationRunner Runner => RunnerOrNull
                                           ?? throw new InvalidOperationException(

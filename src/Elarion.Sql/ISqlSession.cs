@@ -7,7 +7,7 @@ namespace Elarion.Sql;
 /// What a statement of the SQL tier runs on: one <see cref="DbConnection"/> and the transaction currently open on it.
 /// Every statement method of the tier (<see cref="SqlSessionExtensions">query and execute</see>, the key statements, the
 /// archive statements, the locks) takes it, so they run alike on the <see cref="ISqlSession">SQL session</see>, on the
-/// <see cref="ISqlCatalogSession">catalog session</see> and on a one-shot session. Code does not inject it: it injects
+/// <see cref="ISqlOwnStoreSession">catalog session</see> and on a one-shot session. Code does not inject it: it injects
 /// the session of the store its data lives in, and the two scoped sessions are types the compiler keeps apart (ADR-0160).
 /// </summary>
 public interface ISqlStatementSession : IAsyncDisposable {
@@ -69,7 +69,7 @@ public interface ISqlStatementSession : IAsyncDisposable {
 /// <para>
 /// It is the session of the store the application's data lives in: the one database, or on a store per tenant the
 /// store of the tenant in scope, where it has no database to open without a tenant (ADR-0160). The catalog is reached
-/// through <see cref="ISqlCatalogSession"/>, which the compiler does not accept in its place, nor this in the
+/// through <see cref="ISqlOwnStoreSession"/>, which the compiler does not accept in its place, nor this in the
 /// catalog's.
 /// </para>
 /// </remarks>

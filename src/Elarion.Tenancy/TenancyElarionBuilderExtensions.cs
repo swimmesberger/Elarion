@@ -12,7 +12,7 @@ public static class TenancyElarionBuilderExtensions {
     /// <summary>
     /// Names the host's database: a store per tenant (ADR-0160), kept where <paramref name="source"/> says. Use it instead of
     /// <c>UsePostgreSql</c> or <c>UseSqlite</c>. The source's database is the tenant catalog, which belongs to no tenant. The
-    /// scope's SQL session is its tenant's store and the unit of work commits there; <c>ISqlCatalogSession</c> is the catalog.
+    /// scope's SQL session is its tenant's store and the unit of work commits there; <c>ISqlOwnStoreSession</c> is the catalog.
     /// Every referenced package whose store belongs to a tenant (the jobs, idempotency, the audit trail) registers it on the
     /// tenant's store; the stores that belong to no tenant (role leases, app passwords, device identity) open the catalog. The
     /// host also calls <c>AddElarionMigrations</c>: the plan makes and migrates every tenant's store. Nothing opens a
@@ -43,7 +43,7 @@ public static class TenancyElarionBuilderExtensions {
         ArgumentNullException.ThrowIfNull(elarion);
         ArgumentNullException.ThrowIfNull(source);
         elarion.UseDatabase(new ElarionDatabase {
-            Kind = source.Kind, ConnectionString = source.CatalogConnectionString, IsTenantCatalog = true
+            Kind = source.Kind, ConnectionString = source.CatalogConnectionString, IsOwnStore = true
         });
         // The plan makes and migrates every tenant's store and tells which position a store must stand at.
         elarion.CheckAtStart(static provider =>

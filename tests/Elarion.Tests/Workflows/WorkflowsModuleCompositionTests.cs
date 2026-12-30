@@ -53,15 +53,14 @@ public sealed class WorkflowsModuleCompositionTests {
     }
 
     [Fact]
-    public void Spec0165_FR029_TheTopicOfTheRuns_AsksForThePermissionForAllTenants() {
+    public void Spec0165_FR029_TheTopicOfTheRuns_IsPerStore() {
         var services = new ServiceCollection();
         WorkflowsClientEventExtensions.AddWorkflowsClientEvents(services);
         using var provider = services.BuildServiceProvider();
 
         var topic = provider.GetRequiredService<ClientEventTopicCatalog>().FindByName("workflows.changed")!;
 
-        topic.PerTenant.Should().BeTrue();
-        topic.AllTenantsPermission.Should().Be(WorkflowsModule.AllTenants);
+        topic.PerStore.Should().BeTrue();
     }
 
     [Fact]

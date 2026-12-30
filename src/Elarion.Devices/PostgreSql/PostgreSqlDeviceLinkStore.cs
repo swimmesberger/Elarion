@@ -1,4 +1,5 @@
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.ClientCommands;
 using Elarion.Sql;
 using Elarion.StoreLoop;
@@ -12,7 +13,7 @@ namespace Elarion.Devices.PostgreSql;
 /// </summary>
 internal sealed class PostgreSqlDeviceLinkStore(
     IServiceScopeFactory scopeFactory,
-    ISqlCatalogDatabase database,
+    ISqlOwnStoreDatabase database,
     ILogger<PostgreSqlDeviceLinkStore> logger,
     IStoreLoop? stores = null) : IDeviceLinkStore {
     /// <inheritdoc />

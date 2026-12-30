@@ -104,7 +104,7 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         SkipUnlessAvailable();
         var driver = PostgreSqlBatchDriver.Instance;
         var database = new DataSourceSqlDatabase(fixture.DataSource, driver);
-        var catalog = new DataSourceCatalogDatabase(fixture.DataSource, driver);
+        var catalog = new DataSourceOwnStoreDatabase(fixture.DataSource, driver);
         await using var opened = await database.OpenSessionAsync(Ct);
         await using var begun = await opened.BeginTransactionAsync(cancellationToken: Ct);
         await using var transaction = await database.BeginTransactionAsync(Ct);

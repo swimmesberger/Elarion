@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading.Channels;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

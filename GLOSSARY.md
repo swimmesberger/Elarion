@@ -764,7 +764,7 @@ and twice a minute in any case, and leaves out what only finds other workers (AD
 _Avoid_: idle worker (which has nothing to do, on any host), sleeping worker, single-node mode
 
 **Job across tenants**:
-A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
+A job of the whole application (`[OwnStore]` beside `[Job]`), which runs once and in no tenant. Every other job
 belongs to the tenant it was enqueued in (ADR-0224).
 _Avoid_: global job, system job, host job
 
@@ -1167,7 +1167,7 @@ the framework stores and application tables that belong to no tenant. `ITenantCa
 _Avoid_: master database, control database, tenant registry, landlord
 
 **Catalog session**:
-The scoped `ISqlCatalogSession`, the session on the tenant catalog: a type of its own beside the SQL session, so a
+The scoped `ISqlOwnStoreSession`, the session on the tenant catalog: a type of its own beside the SQL session, so a
 statement for one cannot be sent to the other. On a host with one database it is the SQL session itself; under a store
 per tenant it is a session of its own whose statements commit one by one (ADR-0160).
 _Avoid_: admin session, master session, global session

@@ -289,7 +289,7 @@ version that declares them, switch their module on, or list a renamed job's form
   database before the rollout.
 - **`--json`** writes the same content as one JSON document on standard output; errors go to standard error.
 - **Under a store per tenant** it covers the tenant catalog and every active tenant's store, each under its own
-  heading; `--tenant`, `--all-tenants` and `--catalog` limit it.
+  heading; `--store`, `--all-stores` and `--own-store` limit it.
 - **A database without the job tables,** or behind the build, gets one sentence that names the pending migration
   steps, and the exit code 1.
 

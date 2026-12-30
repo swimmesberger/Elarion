@@ -33,7 +33,7 @@ public sealed class WebPushNode(StoreHostView host, IAsyncDisposable owner) : IA
     public IServiceProvider Services => host.Services;
 
     /// <summary>A request scope: its SQL session, which is its unit of work, and the stores on it.</summary>
-    public StoreScope CreateScope() {
+    public StoreTestScope CreateScope() {
         return host.CreateScope();
     }
 

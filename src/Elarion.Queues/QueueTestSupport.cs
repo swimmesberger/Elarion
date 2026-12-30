@@ -4,6 +4,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.WorkerStores;

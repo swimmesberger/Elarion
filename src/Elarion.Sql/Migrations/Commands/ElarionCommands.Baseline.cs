@@ -210,7 +210,7 @@ internal static partial class ElarionCommands {
 
         return runner switch {
             null => null,
-            CatalogFirstMigrationRunner tenants => tenants.DescribeWholePlan(),
+            OwnStoreFirstMigrationRunner tenants => tenants.DescribeWholePlan(),
             _ => runner.DescribePlan()
         };
     }

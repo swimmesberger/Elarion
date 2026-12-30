@@ -87,7 +87,7 @@ public abstract class JobOfNoTenantTests(IJobStoreFixture fixture) : JobStoreTes
         (await NotesAsync(host)).Should().Equal(Acme);
     }
 
-    private static async Task CallAsync(StoreScope scope, string call) {
+    private static async Task CallAsync(StoreTestScope scope, string call) {
         var (jobs, schedules) = (scope.Get<IJobs>(), scope.Get<ISchedules>());
         switch (call) {
             case "plain":

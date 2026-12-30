@@ -1956,8 +1956,8 @@ public sealed class PlaceOrder(ISqlSession db) {
 - **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
   activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
 
-**The catalog session.** `ISqlCatalogSession` is the scoped session on the database that belongs to no tenant, and
-`ISqlCatalogDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
+**The catalog session.** `ISqlOwnStoreSession` is the scoped session on the database that belongs to no tenant, and
+`ISqlOwnStoreDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
 derive from `ISqlStatementSession`, which carries the statement surface, so every generated statement and every
 `QueryAsync` runs on either; neither converts to the other, so a service that asks for one cannot be handed the other.
 On a host with one database the catalog session *is* the scope's `ISqlSession`, in its transaction; under

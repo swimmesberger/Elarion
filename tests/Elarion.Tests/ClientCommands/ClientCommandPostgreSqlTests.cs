@@ -636,7 +636,7 @@ public sealed class ClientCommandPostgreSqlTests(PostgreSqlClientCommandsFixture
         }
     }
 
-    private static async Task<Guid> SendAsync(StoreScope scope, CommandCaller to) {
+    private static async Task<Guid> SendAsync(StoreTestScope scope, CommandCaller to) {
         return (await scope.Get<IClientCommands>().SendAsync(to.Principal, new UpdateKiosk("4.2"), cancellationToken: Ct)).Value;
     }
 

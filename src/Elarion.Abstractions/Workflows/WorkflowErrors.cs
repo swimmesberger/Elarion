@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Stores;
 namespace Elarion.Abstractions.Workflows;
 
 /// <summary>The codes of the errors a workflow run ends with when it breaks a rule of workflows (spec 0083).</summary>
@@ -46,7 +47,7 @@ public static class WorkflowErrors {
     public const string StepJobTaken = "workflow.step_job_taken";
 
     /// <summary>
-    /// A step's handler is a job of the application's own store (<c>[AcrossTenants]</c>), which no run in a tenant can wait
+    /// A step's handler is a job of the application's own store (<c>[OwnStore]</c>), which no run in a tenant can wait
     /// for (FR-012): the run fails. The error names the step and the job.
     /// </summary>
     public const string StepJobRefused = "workflow.step_job_refused";

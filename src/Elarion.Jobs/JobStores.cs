@@ -2,6 +2,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;

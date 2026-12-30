@@ -48,7 +48,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
 
         var result = await InTransactionAsync(scope.ServiceProvider, async () => {
             session.CurrentTransaction.Should().BeNull();
-            (await scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>()
+            (await scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>()
                 .QueryValueAsync<long>($"SELECT count(*) FROM elarion_tenants", Ct)).Should().Be(1);
             var statement = () => session.ExecuteAsync($"SELECT 1", Ct);
             (await statement.Should().ThrowAsync<TenantStoreUnavailableException>()).Which.Reason
@@ -129,7 +129,7 @@ public sealed class CommandInNoTenantTests(SqliteMigrationsFixture fixture) : IC
         var result = await preview.HandleAsync(new PreviewedCommand { Preview = true }, Ct);
 
         result.Error.Code.Should().Be(ErrorCodes.PreviewUnsupported);
-        result.Error.Message.Should().Contain("in no tenant");
+        result.Error.Message.Should().Contain("in no store");
         handler.Calls.Should().Be(0);
     }
 

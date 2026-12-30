@@ -145,7 +145,7 @@ public abstract class ElarionTestDatabase {
         cancellationToken.ThrowIfCancellationRequested();
         await using var scope = services.CreateAsyncScope();
         // The catalog is the configured database on every host; a scope without a tenant reaches no tenant's store.
-        var dataSource = scope.ServiceProvider.GetService<ISqlCatalogDatabase>()?.GetDataSource()
+        var dataSource = scope.ServiceProvider.GetService<ISqlOwnStoreDatabase>()?.GetDataSource()
                          ?? scope.ServiceProvider.GetService<ISqlDatabase>()?.GetDataSource()
                          ?? throw new InvalidOperationException(
                              "The host registers no SQL database; call AddElarionPostgreSql or AddElarionSqlite.");

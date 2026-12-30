@@ -369,7 +369,7 @@ internal sealed class MailWebhookHost(ReceiverTestHost web, Microsoft.Extensions
     public ReceiverTestHost Web => web;
 
     public MailTestHost Mail { get; } = new(new StoreHostView(StoreHost.Sql, web.App.Services,
-        () => new StoreScope(StoreHost.Sql, web.App.Services.CreateAsyncScope()), static _ => throw new NotSupportedException()), web, clock, service, log);
+        () => new StoreTestScope(StoreHost.Sql, web.App.Services.CreateAsyncScope()), static _ => throw new NotSupportedException()), web, clock, service, log);
 
     public static async Task<MailWebhookHost> StartAsync(ReceiverFixture fixture, MailTestSetup setup) {
         var plan = MailTestHost.Plan(setup);

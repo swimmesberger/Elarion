@@ -1,5 +1,5 @@
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Webhooks;
 using Elarion.Webhooks;
 using Elarion.WebhookSignatures;

@@ -77,7 +77,7 @@ public sealed class DurableStateTests(PostgreSqlJobStoreFixture fixture)
         (await StateTextAsync(host, Counter.Name, key)).Should().Be(unreadable);
     }
 
-    private static IDrawing DrawingOf(Elarion.Tests.Infrastructure.StoreScope scope, long key) {
+    private static IDrawing DrawingOf(Elarion.Tests.Infrastructure.StoreTestScope scope, long key) {
         return scope.Get<Elarion.Abstractions.DurableObjects.IDurableObjects>().Get<IDrawing>(key);
     }
 }

@@ -432,8 +432,12 @@ public sealed class EventDispatchScopeTests {
         };
     }
 
-    private sealed class TogglingScopeFactory(EventRecorder recorder) : IServiceScopeFactory {
+    private sealed class TogglingScopeFactory(EventRecorder recorder) : IServiceScopeFactory, IServiceProvider {
         public volatile bool Fail;
+
+        public object? GetService(Type serviceType) {
+            return serviceType == typeof(IServiceScopeFactory) ? this : null;
+        }
 
         public IServiceScope CreateScope() {
             if (Fail) throw new InvalidOperationException("scope factory boom");

@@ -10,7 +10,7 @@ namespace Elarion.Devices.Updates;
 
 /// <summary>The rules of <see cref="IDeviceReleases"/>, on the catalog session, where the devices are.</summary>
 internal sealed class DeviceReleaseService(
-    ISqlCatalogSession session,
+    ISqlOwnStoreSession session,
     DeviceKinds kinds,
     DeviceUpdateOptions options,
     TimeProvider time,

@@ -1,4 +1,4 @@
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,8 +35,8 @@ internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTa
 internal sealed class AuditStores(
     ISqlSession session,
     ISqlDatabase database,
-    ISqlCatalogSession catalogSession,
-    ISqlCatalogDatabase catalog,
+    ISqlOwnStoreSession catalogSession,
+    ISqlOwnStoreDatabase catalog,
     IStoreLoop? stores = null,
     AuditOwnStoreTables? ownTables = null) {
     internal const string OwnTablesMissing =

@@ -22,7 +22,7 @@ internal sealed class TenantStores(
     TenantDirectory? directory,
     TenantDataSources? dataSources,
     TenantStoreOptions options,
-    ILogger<TenantStores>? logger) : ITenantStores, ITenantStoreMigrator {
+    ILogger<TenantStores>? logger) : ITenantStores, IStoreMigrator {
     private string? SingleTenant => options.Tenant;
 
     // For the targets this opens.
@@ -80,7 +80,7 @@ internal sealed class TenantStores(
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MigrationStepResult>> MigrateTenantStoresAsync(CancellationToken cancellationToken) {
+    public async Task<IReadOnlyList<MigrationStepResult>> MigrateStoresAsync(CancellationToken cancellationToken) {
         if (SingleTenant is { } single) {
             // The instance's one tenant: its row is made on the first start, and its store is the configured database.
             var row = await catalog.AddProvisioningAsync(single, null, null, cancellationToken).ConfigureAwait(false);
@@ -163,7 +163,7 @@ internal sealed class TenantStores(
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken) {
+    public async Task<IReadOnlyList<string>> ListStoresAsync(CancellationToken cancellationToken) {
         if (SingleTenant is { } single) return [single];
 
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
@@ -171,7 +171,7 @@ internal sealed class TenantStores(
     }
 
     /// <inheritdoc />
-    public async Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
+    public async Task<StoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         if (SingleTenant is { } single) {
             if (single != tenantId)
@@ -207,7 +207,7 @@ internal sealed class TenantStores(
         var database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(factory.Options, logger);
         IReadOnlyList<MigrationStepInfo> pending;
         try {
-            pending = await factory.Create(database, MigrationStore.Catalog).GetPendingAsync(cancellationToken)
+            pending = await factory.Create(database, MigrationStore.Own).GetPendingAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (DbException) {
@@ -250,7 +250,7 @@ internal sealed class TenantStores(
                 database = provider.CreateMigrationDatabase(dataSource, factory.Options, logger);
             }
 
-            var runner = factory.Create(database, MigrationStore.Tenant,
+            var runner = factory.Create(database, MigrationStore.Every,
                 new TenantScopedServices(services, tenantId, location));
             var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
             // A code step may have opened the connections that serve the tenant before a later step created a type they
@@ -274,7 +274,7 @@ internal sealed class TenantStores(
     /// One tenant's store (ADR-0166), on a data source of its own: the runner's <c>MigrateAsync</c> is the stores' own,
     /// which records the position; its other members read the store through the target's database.
     /// </summary>
-    private sealed class Target : TenantStoreTarget {
+    private sealed class Target : StoreTarget {
         private readonly TenantStores _stores;
         private readonly string? _location;
         private DbDataSource? _dataSource;
@@ -297,7 +297,7 @@ internal sealed class TenantStores(
         public override async Task ResetAsync(CancellationToken cancellationToken) {
             if (_location is not { } store)
                 throw new InvalidOperationException(
-                    $"This host is the instance of tenant '{TenantId}': its store is the configured database; reset the " +
+                    $"This host is the instance of tenant '{Key}': its store is the configured database; reset the " +
                     "host's database instead.");
 
             // The store goes with every connection to it, this target's included, which is opened again on the new one.
@@ -326,10 +326,10 @@ internal sealed class TenantStores(
             }
 
             _runner = new RecordingRunner(
-                _stores.Factory.Create(database, MigrationStore.Tenant, Services),
+                _stores.Factory.Create(database, MigrationStore.Every, Services),
                 token => _stores.SingleTenant is null
-                    ? _stores.MigrateStoreAsync(TenantId, _location, token)
-                    : _stores.MigrateTenantStoresAsync(token));
+                    ? _stores.MigrateStoreAsync(Key, _location, token)
+                    : _stores.MigrateStoresAsync(token));
         }
 
         private async ValueTask CloseAsync() {

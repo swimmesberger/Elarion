@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Elarion.Sql;
 
 /// <summary>The catalog as the <see cref="ISqlDatabase"/> its own session opens from.</summary>
-internal sealed class CatalogAsDatabase(ISqlCatalogDatabase catalog) : ISqlDatabase {
+internal sealed class OwnStoreAsDatabase(ISqlOwnStoreDatabase catalog) : ISqlDatabase {
     public ISqlBatchDriver? BatchDriver => catalog.BatchDriver;
 
     public DbDataSource GetDataSource() {

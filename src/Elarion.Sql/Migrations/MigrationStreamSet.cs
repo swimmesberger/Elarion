@@ -7,7 +7,7 @@ internal sealed record PlannedStreamDefinition(
     string? Name,
     MigrationHistoryLocation Location,
     IReadOnlyList<MigrationStreamScope> Scopes,
-    MigrationStore Store = MigrationStore.Tenant,
+    MigrationStore Store = MigrationStore.Every,
     IReadOnlyList<string>? ReadSurface = null,
     bool RunsFirst = false) {
     /// <summary>How logs and messages name the stream.</summary>

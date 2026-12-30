@@ -373,22 +373,22 @@ public abstract class WorkflowTestHostScenarios {
         });
 
         var all = await WorkflowStallTests.CheckAsync(host.Registrations, "check");
-        var globex = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "globex");
-        var acme = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "acme", "--json");
+        var globex = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--store", "globex");
+        var acme = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--store", "acme", "--json");
 
         all.ExitCode.Should().Be(1, all.Output);
-        var acmeSection = all.Output[all.Output.IndexOf("Tenant 'acme':", StringComparison.Ordinal)
-                                     ..all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)];
+        var acmeSection = all.Output[all.Output.IndexOf("Store 'acme':", StringComparison.Ordinal)
+                                     ..all.Output.IndexOf("Store 'globex':", StringComparison.Ordinal)];
         acmeSection.Should().MatchRegex($@"(?m)^test\.scripted\s+a\s+{acmeRun.RunId}\s+steps differ\s+2\s+deploy\s+check");
-        all.Output[all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)..]
+        all.Output[all.Output.IndexOf("Store 'globex':", StringComparison.Ordinal)..]
             .Should().Contain("Every open run fits this build (1 run replayed).");
         globex.ExitCode.Should().Be(0, globex.Output);
-        globex.Output.Should().Contain("Tenant 'globex':").And.NotContain("Tenant 'acme'").And.NotContain(acmeRun.RunId.ToString());
+        globex.Output.Should().Contain("Store 'globex':").And.NotContain("Store 'acme'").And.NotContain(acmeRun.RunId.ToString());
         acme.ExitCode.Should().Be(1, acme.Output);
         using var document = System.Text.Json.JsonDocument.Parse(acme.Output);
         var store = document.RootElement.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
-        store.GetProperty("kind").GetString().Should().Be("Tenant");
-        store.GetProperty("tenantId").GetString().Should().Be("acme");
+        store.GetProperty("kind").GetString().Should().Be("Keyed");
+        store.GetProperty("store").GetString().Should().Be("acme");
         store.GetProperty("runs")[0].GetProperty("runId").GetGuid().Should().Be(acmeRun.RunId);
         _steps.CallsOf(stalls).Select(static c => c.Number).Should().Equal([1, 2], "the check sent no step");
     }

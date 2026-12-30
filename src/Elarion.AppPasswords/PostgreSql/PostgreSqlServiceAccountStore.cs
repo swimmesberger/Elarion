@@ -6,7 +6,7 @@ namespace Elarion.AppPasswords.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IServiceAccountStore"/> (ADR-0256), beside <see cref="PostgreSqlAppPasswordStore"/> and with the
-/// same sessions: one of its own per call on the host's <see cref="ISqlCatalogDatabase"/>, outside any request's unit of
+/// same sessions: one of its own per call on the host's <see cref="ISqlOwnStoreDatabase"/>, outside any request's unit of
 /// work.
 /// </summary>
 /// <remarks>
@@ -101,7 +101,7 @@ internal sealed class PostgreSqlServiceAccountStore(IServiceScopeFactory scopeFa
     }
 
     // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
-    private static ISqlCatalogDatabase Database(AsyncServiceScope scope) {
-        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+    private static ISqlOwnStoreDatabase Database(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>();
     }
 }

@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -48,6 +49,8 @@ internal sealed class CatalogScopes(IServiceProvider root) : IServiceScopeFactor
         var scope = root.CreateAsyncScope();
         try {
             scope.ServiceProvider.GetRequiredService<TenantStoreAccess>().EnterCatalog();
+            // Declared for the whole scope: what asks which store this is (IScopeStore) is answered with the application's own.
+            _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().SystemScope();
             return scope;
         }
         catch {
@@ -63,7 +66,7 @@ internal sealed class CatalogScopes(IServiceProvider root) : IServiceScopeFactor
 /// </summary>
 internal sealed class TenantPlan(MigrationRunnerFactory factory) {
     private readonly Lazy<MigrationPosition> _required = new(() =>
-        MigrationPosition.Of(factory.Create(NoDatabase.Instance, MigrationStore.Tenant).DescribePlan()));
+        MigrationPosition.Of(factory.Create(NoDatabase.Instance, MigrationStore.Every).DescribePlan()));
 
     public MigrationPosition Required => _required.Value;
 
@@ -91,7 +94,7 @@ internal sealed class TenantStoreDatabase(
     TenantDirectory directory,
     TenantDataSources dataSources,
     TenantPlan plan,
-    ISqlCatalogDatabase catalog) : ISqlDatabase, IDisposable {
+    ISqlOwnStoreDatabase catalog) : ISqlDatabase, IDisposable {
     private string? _tenantId;
     private TenantDataSources.Lease? _lease;
 
@@ -114,12 +117,12 @@ internal sealed class TenantStoreDatabase(
             throw new TenantStoreUnavailableException(tenant.TenantId, TenantStoreRefusal.SystemScope,
                 "A system scope spans every tenant, and on a store per tenant no store holds them all: there is no SQL " +
                 "across tenant stores. Enter each tenant in turn (ITenantLoop), or keep data that belongs to no tenant " +
-                "in the catalog (ISqlCatalogSession).");
+                "in the catalog (ISqlOwnStoreSession).");
 
         var id = tenant.TenantId ?? throw new TenantStoreUnavailableException(null, TenantStoreRefusal.NoTenant,
             "No tenant is in scope, and on a store per tenant the SQL session has no database without one. Resolve the " +
             "tenant (ITenantResolver) or enter it (ITenantContext.Scope); data that belongs to no tenant is in the " +
-            "catalog (ISqlCatalogSession).");
+            "catalog (ISqlOwnStoreSession).");
 
         if (_lease is not null && _tenantId == id) return _lease.DataSource;
 

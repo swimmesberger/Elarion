@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -94,7 +94,7 @@ internal sealed class TenantJobs(
     private Guid RunningJobAcrossTenants() {
         if (context is not { JobId: { } id, CommandType: { } commandType } || json is null)
             throw new InvalidOperationException(
-                "ITenantJobs.EnqueueInEachAsync runs only in a job across tenants ([Job] with [AcrossTenants]), and this "
+                "ITenantJobs.EnqueueInEachAsync runs only in a job across tenants ([Job] with [OwnStore]), and this "
                 + "scope runs no job. The hand-out is made once because such a job starts again after a crash and then "
                 + "adds only what is missing; outside of one, a crash would leave some tenants without their work. "
                 + "Enqueue a job across tenants that hands the command out, or enqueue the command in one tenant with IJobs.");
@@ -104,7 +104,7 @@ internal sealed class TenantJobs(
             throw new InvalidOperationException(
                 $"ITenantJobs.EnqueueInEachAsync cannot run in {(running is null ? "the delivery of an event" : $"the job '{running.Name}'")}: it is a job of the tenant it was "
                 + "enqueued in, and the hand-out runs only in a job across tenants, once for the whole application. Mark "
-                + "the job [AcrossTenants] and [NoTransaction], or do only the work of the tenant the job runs in.");
+                + "the job [OwnStore] and [NoTransaction], or do only the work of the tenant the job runs in.");
 
         return id;
     }

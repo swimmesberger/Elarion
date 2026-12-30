@@ -1,5 +1,5 @@
 using Elarion.Abstractions.Mail;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
@@ -15,9 +15,9 @@ namespace Elarion.AspNetCore.Identity;
 /// </summary>
 /// <remarks>
 /// A singleton, since <c>MapIdentityApi</c> takes the sender from the root provider while it maps. So each mail gets a scope of its own, in
-/// the tenant of the request, and is stored whatever becomes of the request's transaction.
+/// the store of the request, and is stored whatever becomes of the request's transaction.
 /// </remarks>
-internal sealed class MailerEmailSender(IServiceScopeFactory scopes, IHttpContextAccessor request,
+internal sealed class MailerEmailSender(IServiceProvider root, IHttpContextAccessor request,
     IOptions<DataProtectionTokenProviderOptions> tokens, TimeProvider clock, ILogger<MailerEmailSender> logger) : IEmailSender {
     // A mail waits six days at most, however long its link works.
     private static readonly TimeSpan MaxWait = TimeSpan.FromDays(6);
@@ -32,15 +32,14 @@ internal sealed class MailerEmailSender(IServiceScopeFactory scopes, IHttpContex
             return new NoOpEmailSender();
         }
 
-        return new MailerEmailSender(services.GetRequiredService<IServiceScopeFactory>(), services.GetRequiredService<IHttpContextAccessor>(),
+        return new MailerEmailSender(services, services.GetRequiredService<IHttpContextAccessor>(),
             services.GetRequiredService<IOptions<DataProtectionTokenProviderOptions>>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System, logger);
     }
 
     public async Task SendEmailAsync(string email, string subject, string htmlMessage) {
-        var tenant = request.HttpContext?.RequestServices.GetService<ITenantContext>()?.TenantId;
-        await using var scope = scopes.CreateAsyncScope();
-        using var entered = tenant is null ? null : scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenant);
+        var store = request.HttpContext is { } http ? StoreScope.In(http.RequestServices) : StoreScope.Only;
+        await using var scope = store.ScopesOf(root).CreateAsyncScope();
         var works = tokens.Value.TokenLifespan;
         var mail = await scope.ServiceProvider.GetRequiredService<IMailer>().EnqueueAsync(
             new OutgoingMail { To = email, Subject = subject, Html = htmlMessage, Confidential = true },

@@ -78,6 +78,6 @@ internal sealed class PostgreSqlDeviceCredentialStore(
 
     // The catalog, resolved per call: on a store per tenant it belongs to no tenant.
     private static ValueTask<ISqlOwnedSession> OpenAsync(AsyncServiceScope scope, CancellationToken cancellationToken) {
-        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(cancellationToken);
+        return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(cancellationToken);
     }
 }

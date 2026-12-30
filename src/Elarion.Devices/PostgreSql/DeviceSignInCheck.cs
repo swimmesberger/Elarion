@@ -12,7 +12,7 @@ namespace Elarion.Devices.PostgreSql;
 /// It reads the devices' rows, one statement for all, and compares the pairing each signed in with. It looks only at principals
 /// that say they are a device, never at a principal id: a person's may have the same text.
 /// </remarks>
-internal sealed class DeviceSignInCheck(ISqlCatalogDatabase catalog) : ISignInCheck {
+internal sealed class DeviceSignInCheck(ISqlOwnStoreDatabase catalog) : ISignInCheck {
     /// <inheritdoc />
     public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(IReadOnlyList<ClaimsPrincipal> principals,
         CancellationToken cancellationToken) {

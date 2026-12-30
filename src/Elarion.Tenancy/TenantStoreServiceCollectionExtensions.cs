@@ -2,6 +2,7 @@ using System.Data.Common;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Elarion.Sql.Tenancy.Migrations;
@@ -16,7 +17,7 @@ public static class TenantStoreServiceCollectionExtensions {
     /// <summary>
     /// Keeps a store per tenant in the database <paramref name="source"/> names, which becomes the tenant catalog. Use it
     /// instead of <c>AddElarionPostgreSql</c> or <c>AddElarionSqlite</c>: the scope's <see cref="ISqlSession"/> is its tenant's
-    /// store and refused without a tenant; the <see cref="ISqlCatalogSession"/> is the catalog; the migration plan runs the
+    /// store and refused without a tenant; the <see cref="ISqlOwnStoreSession"/> is the catalog; the migration plan runs the
     /// catalog's steps there and then the tenant's on every active tenant's store. With
     /// <see cref="TenantStoreOptions.Tenant"/> set, the source's database is that one tenant's store and the catalog both, and
     /// nothing else changes for the application.
@@ -78,7 +79,7 @@ public static class TenantStoreServiceCollectionExtensions {
 
         services.AddSingleton<ITenantStoreProvider>(source.CreateProvider);
         services.AddSingleton(sp => new SqlTenantCatalog(
-            sp.GetRequiredService<ISqlCatalogDatabase>(), sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<ISqlOwnStoreDatabase>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ITenantCatalog>(sp => sp.GetRequiredService<SqlTenantCatalog>());
         services.AddSingleton(sp => new TenantStores(
             sp,
@@ -90,7 +91,7 @@ public static class TenantStoreServiceCollectionExtensions {
             options,
             sp.GetService<ILogger<TenantStores>>()));
         services.AddSingleton<ITenantStores>(sp => sp.GetRequiredService<TenantStores>());
-        services.AddSingleton<ITenantStoreMigrator>(sp => sp.GetRequiredService<TenantStores>());
+        services.AddSingleton<IStoreMigrator>(sp => sp.GetRequiredService<TenantStores>());
         // Scoped: the loop asks the scope whether a schedule's job runs in a tenant's store (spec 0069, FR-023).
         services.AddScoped<ITenantLoop>(sp => new TenantLoop(
             sp, sp.GetRequiredService<ITenantCatalog>(),
@@ -123,8 +124,8 @@ public static class TenantStoreServiceCollectionExtensions {
                 sp.GetRequiredService<TenantDirectory>(),
                 sp.GetRequiredService<TenantDataSources>(),
                 sp.GetRequiredService<TenantPlan>(),
-                sp.GetRequiredService<ISqlCatalogDatabase>()));
-            services.AddElarionSqlCatalogDatabase(sp => sp.GetRequiredService<DbDataSource>());
+                sp.GetRequiredService<ISqlOwnStoreDatabase>()));
+            services.AddElarionSqlOwnStoreDatabase(sp => sp.GetRequiredService<DbDataSource>());
             // The framework's background workers run their work in every tenant store this node serves (ADR-0164). An
             // instance for one tenant registers none: its workers run on the one database, inside its tenant.
             services.AddSingleton<IStoreLoop>(sp => new TenantStoreLoop(
@@ -141,13 +142,13 @@ public static class TenantStoreServiceCollectionExtensions {
     }
 
     private static void OnOneDatabase(IServiceCollection services) {
-        services.RemoveAll<ITenantStoreMigrator>();
+        services.RemoveAll<IStoreMigrator>();
         services.RemoveAll<IStoreLoop>();
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(TenantStoreAccess))) return;
 
         services.RemoveAll<ISqlDatabase>();
-        services.RemoveAll<ISqlCatalogDatabase>();
-        services.RemoveAll<ISqlCatalogSession>();
+        services.RemoveAll<ISqlOwnStoreDatabase>();
+        services.RemoveAll<ISqlOwnStoreSession>();
         services.AddElarionSqlDatabase();
     }
 

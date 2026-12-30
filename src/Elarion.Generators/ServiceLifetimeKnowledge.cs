@@ -49,6 +49,7 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Identity.IPeopleDirectory",
         "global::Elarion.Abstractions.Identity.ISignIns",
         "global::Elarion.Abstractions.MultiTenancy.ITenantContext",
+        "global::Elarion.Abstractions.Stores.IScopeStore",
         "global::Elarion.Abstractions.MultiTenancy.ITenantResolver",
         "global::Elarion.Abstractions.Idempotency.IIdempotencyKeyAccessor",
         "global::Elarion.Abstractions.Idempotency.IIdempotencyKeySeed",
@@ -105,13 +106,13 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Queues.MessageRun",
         "global::Elarion.Abstractions.Coordination.ICommitHints",
         // The packages. A store that one provider registers per scope counts as scoped, so changing the provider changes no code.
-        // ISqlDatabase and ISqlCatalogDatabase are not here: they hold no connection, and an application has them as singletons
+        // ISqlDatabase and ISqlOwnStoreDatabase are not here: they hold no connection, and an application has them as singletons
         // unless each tenant has a database of its own.
         "global::Elarion.ClientEvents.ClientEventSubscriptionResolver",
         "global::Elarion.Agents.AgentCaller",
         "global::Elarion.Agents.AgentSessions",
         "global::Elarion.Sql.ISqlSession",
-        "global::Elarion.Sql.ISqlCatalogSession",
+        "global::Elarion.Sql.ISqlOwnStoreSession",
         "global::Elarion.Sql.ISqlSessionEnlistment",
         "global::Elarion.Sql.Tenancy.ITenantJobs",
         "global::Elarion.Sql.Tenancy.ITenantLoop",

@@ -60,20 +60,13 @@ public sealed class ClientEventTopicOptions {
     }
 
     /// <summary>
-    /// Cuts the topic per tenant: a subscriber receives what was published for the tenant its stream was opened
-    /// in (<see cref="ClientEventScope.Tenant"/>), or for no tenant (<see cref="ClientEventScope.NoTenant"/>) when
-    /// it is in none, and the publisher refuses <see cref="ClientEventScope.Global"/>. Cannot be combined with
-    /// <see cref="AllowAnyResource"/>: the pair is refused when the topic is registered. Declarative form:
-    /// <c>[PerTenant]</c> on the contract.
+    /// Cuts the topic per store: a subscriber receives what was published for the store its stream was opened in
+    /// (<see cref="ClientEventScope.InStore"/>), and the publisher refuses <see cref="ClientEventScope.Global"/>. Cannot be combined with
+    /// <see cref="AllowAnyResource"/>: the pair is refused when the topic is registered. Declarative form: <c>[PerStore]</c> on the
+    /// contract.
     /// </summary>
-    /// <param name="allTenantsPermission">The permission a subscriber in no tenant needs, in a host with tenants, to receive what is
-    /// published for <see cref="ClientEventScope.NoTenant"/>; <see langword="null"/> when nobody needs one. Without it the subscription
-    /// is accepted and silent (<see cref="PerTenantAttribute.AllTenantsPermission"/>).</param>
-    public ClientEventTopicOptions PerTenant(string? allTenantsPermission = null) {
-        if (allTenantsPermission is not null) ArgumentException.ThrowIfNullOrWhiteSpace(allTenantsPermission);
-
-        IsPerTenant = true;
-        AllTenantsPermission = allTenantsPermission;
+    public ClientEventTopicOptions PerStore() {
+        IsPerStore = true;
         return this;
     }
 
@@ -115,9 +108,7 @@ public sealed class ClientEventTopicOptions {
 
     internal bool AllowsAnyResource { get; private set; }
 
-    internal bool IsPerTenant { get; private set; }
-
-    internal string? AllTenantsPermission { get; private set; }
+    internal bool IsPerStore { get; private set; }
 
     internal bool IsPublishedOnEveryNode { get; private set; }
 

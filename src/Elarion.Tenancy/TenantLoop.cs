@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -29,7 +30,7 @@ internal sealed class TenantLoop(
             throw new InvalidOperationException(
                 $"The loop across tenants cannot run inside the job '{schedule}': its schedule already runs the job in "
                 + "every tenant's store, inside the tenant, so the loop would visit every tenant once per tenant. Do the "
-                + "work of the tenant the job runs in, or mark the job [AcrossTenants] so that it runs once, in no "
+                + "work of the tenant the job runs in, or mark the job [OwnStore] so that it runs once, in no "
                 + "tenant, where the loop works.");
 
         var concurrency = options?.MaxConcurrency ?? new TenantLoopOptions().MaxConcurrency;
@@ -90,7 +91,13 @@ internal sealed class TenantStoreLoop(
     public IServiceScopeFactory OwnStore { get; } = new CatalogScopes(services);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<TenantRunResult>> ForEachStoreAsync(
+    public IServiceScopeFactory Store(string key) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return new TenantScopedServices(services, key, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<StoreRunResult>> ForEachStoreAsync(
         Func<IServiceScopeFactory, CancellationToken, Task> work,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(work);
@@ -100,8 +107,9 @@ internal sealed class TenantStoreLoop(
             .Select(static entry => entry.TenantId)
             .ToList();
         // The worker that asked logs each failure, with what failed; the loop adds nothing to it.
-        return TenantLoop.RunAsync(served, static tenantId => tenantId, options.BackgroundConcurrency,
+        var results = await TenantLoop.RunAsync(served, static tenantId => tenantId, options.BackgroundConcurrency,
             (tenantId, token) => work(new TenantScopedServices(services, tenantId, null), token),
-            null, cancellationToken);
+            null, cancellationToken).ConfigureAwait(false);
+        return [.. results.Select(static result => new StoreRunResult { Store = result.TenantId, Error = result.Error })];
     }
 }

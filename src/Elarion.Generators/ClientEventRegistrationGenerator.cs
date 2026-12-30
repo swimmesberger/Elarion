@@ -13,8 +13,8 @@ namespace Elarion.Generators;
 /// namespace match, infers the topic name <c>{module}.{name}</c> (camel-cased, a trailing <c>Event</c>
 /// suffix stripped; <c>[ClientEvent("name")]</c> overrides the full name), reads the contract's
 /// <c>[RequirePermission]</c>/<c>[RequireRole]</c>/<c>[RequirePolicy]</c> attributes as subscribe-time requirements (plus
-/// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment, <c>[PerTenant]</c> as the
-/// cut per tenant, <c>[PublishedOnEveryNode]</c> as the topic whose events stay on their node, and
+/// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment, <c>[PerStore]</c> as the
+/// cut per store, <c>[PublishedOnEveryNode]</c> as the topic whose events stay on their node, and
 /// <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
 /// <c>Add{Module}ClientEvents(this IServiceCollection)</c> — wired into the module's
 /// <c>ConfigureDefaultServices</c> like the other categories, so a topic exists just by declaring the
@@ -37,7 +37,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
     private const string AllowAnyResourceAttributeMetadataName =
         "Elarion.Abstractions.ClientEvents.AllowAnyResourceAttribute";
 
-    private const string PerTenantAttributeMetadataName = "Elarion.Abstractions.ClientEvents.PerTenantAttribute";
+    private const string PerStoreAttributeMetadataName = "Elarion.Abstractions.ClientEvents.PerStoreAttribute";
 
     private const string PublishedOnEveryNodeAttributeMetadataName =
         "Elarion.Abstractions.ClientEvents.PublishedOnEveryNodeAttribute";
@@ -71,10 +71,10 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Warning,
         true);
 
-    private static readonly DiagnosticDescriptor PerTenantWithAllowAnyResource = new(
+    private static readonly DiagnosticDescriptor PerStoreWithAllowAnyResource = new(
         "ELCEV004",
-        "A per-tenant client event cannot allow any resource",
-        "Client event '{0}' is declared [PerTenant] and [AllowAnyResource]; a resource key that any caller may name is shared by every tenant and would cross them — remove [AllowAnyResource] and let the application's IClientEventSubscriptionAuthorizer decide resource subscriptions, or remove [PerTenant]",
+        "A per-store client event cannot allow any resource",
+        "Client event '{0}' is declared [PerStore] and [AllowAnyResource]; a resource key that any caller may name is shared by every store and would cross them — remove [AllowAnyResource] and let the application's IClientEventSubscriptionAuthorizer decide resource subscriptions, or remove [PerStore]",
         "Elarion.Abstractions.ClientEvents",
         DiagnosticSeverity.Error,
         true);
@@ -92,8 +92,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<string> Roles,
         EquatableArray<string> Policies,
         bool AllowAnyResource,
-        bool PerTenant,
-        string? AllTenantsPermission,
+        bool PerStore,
         bool PublishedOnEveryNode,
         string? ObserverFqn,
         double? InterestLingerSeconds,
@@ -147,8 +146,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
 
         string? nameOverride = null;
         var allowAnyResource = false;
-        var perTenant = false;
-        string? allTenantsPermission = null;
+        var perStore = false;
         var publishedOnEveryNode = false;
         string? observerFqn = null;
         double? interestLingerSeconds = null;
@@ -161,7 +159,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         var roleAttribute = compilation.GetTypeByMetadataName(RequireRoleAttributeMetadataName);
         var policyAttribute = compilation.GetTypeByMetadataName(RequirePolicyAttributeMetadataName);
         var allowAnyResourceAttribute = compilation.GetTypeByMetadataName(AllowAnyResourceAttributeMetadataName);
-        var perTenantAttribute = compilation.GetTypeByMetadataName(PerTenantAttributeMetadataName);
+        var perStoreAttribute = compilation.GetTypeByMetadataName(PerStoreAttributeMetadataName);
         var publishedOnEveryNodeAttribute = compilation.GetTypeByMetadataName(PublishedOnEveryNodeAttributeMetadataName);
         var observerAttribute = compilation.GetTypeByMetadataName(SubscriptionObserverAttributeMetadataName);
 
@@ -194,11 +192,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, allowAnyResourceAttribute)) {
                 allowAnyResource = true;
             }
-            else if (SymbolEqualityComparer.Default.Equals(attributeClass, perTenantAttribute)) {
-                perTenant = true;
-                foreach (var named in attribute.NamedArguments)
-                    if (named.Key == "AllTenantsPermission" && named.Value.Value is string permission)
-                        allTenantsPermission = permission;
+            else if (SymbolEqualityComparer.Default.Equals(attributeClass, perStoreAttribute)) {
+                perStore = true;
             }
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, publishedOnEveryNodeAttribute)) {
                 publishedOnEveryNode = true;
@@ -227,8 +222,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             roles.ToImmutable(),
             policies.ToImmutable(),
             allowAnyResource,
-            perTenant,
-            allTenantsPermission,
+            perStore,
             publishedOnEveryNode,
             observerFqn,
             interestLingerSeconds,
@@ -286,9 +280,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
 
             // The pair is refused at registration too; withholding the topic keeps the generated code from
             // compiling into a start-time failure on top of the build error.
-            if (clientEvent.PerTenant && clientEvent.AllowAnyResource) {
+            if (clientEvent.PerStore && clientEvent.AllowAnyResource) {
                 spc.ReportDiagnostic(
-                    DiagnosticInfo.Create(PerTenantWithAllowAnyResource, clientEvent.Location, clientEvent.Fqn)
+                    DiagnosticInfo.Create(PerStoreWithAllowAnyResource, clientEvent.Location, clientEvent.Fqn)
                         .ToDiagnostic());
                 continue;
             }
@@ -343,7 +337,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             foreach (var (fqn, topic, clientEvent) in kvp.Value.OrderBy(static x => x.Topic, StringComparer.Ordinal)) {
                 var topicLiteral = SymbolDisplay.FormatLiteral(topic, true);
                 if (clientEvent.Permissions.Count == 0 && clientEvent.Roles.Count == 0 && clientEvent.Policies.Count == 0 &&
-                    !clientEvent.AllowAnyResource && !clientEvent.PerTenant && !clientEvent.PublishedOnEveryNode &&
+                    !clientEvent.AllowAnyResource && !clientEvent.PerStore && !clientEvent.PublishedOnEveryNode &&
                     clientEvent.ObserverFqn is null) {
                     sb.AppendLine($"            events.AddTopic<{fqn}>({topicLiteral});");
                     continue;
@@ -364,10 +358,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                     requirementLines.Add(
                         $"                .RequirePolicy({SymbolDisplay.FormatLiteral(policy, true)})");
                 if (clientEvent.AllowAnyResource) requirementLines.Add("                .AllowAnyResource()");
-                if (clientEvent.PerTenant)
-                    requirementLines.Add(clientEvent.AllTenantsPermission is { } allTenants
-                        ? $"                .PerTenant({SymbolDisplay.FormatLiteral(allTenants, true)})"
-                        : "                .PerTenant()");
+                if (clientEvent.PerStore)
+                    requirementLines.Add("                .PerStore()");
                 if (clientEvent.PublishedOnEveryNode) requirementLines.Add("                .PublishedOnEveryNode()");
                 if (clientEvent.ObserverFqn is not null) {
                     requirementLines.Add($"                .ObserveSubscriptions<{clientEvent.ObserverFqn}>()");

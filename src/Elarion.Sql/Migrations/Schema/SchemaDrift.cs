@@ -22,16 +22,16 @@ public static partial class SchemaDrift {
         ArgumentNullException.ThrowIfNull(snapshot);
         var runner = services.GetRequiredService<IMigrationRunner>();
         var tools = services.GetRequiredService<IMigrationDatabaseTools>();
-        // On a store per tenant the configured database is the catalog, which holds the tables of the catalog's streams
+        // With several stores the configured database is the application's own, which holds the tables of its own streams
         // only; the snapshot describes both sets (ADR-0160).
-        return await CheckDatabaseAsync(tools, runner.DescribePlan(), snapshot, runner is CatalogFirstMigrationRunner,
+        return await CheckDatabaseAsync(tools, runner.DescribePlan(), snapshot, runner is OwnStoreFirstMigrationRunner,
             cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Describes the database <paramref name="tools"/> act on and compares it with <paramref name="snapshot"/>; with
     /// <paramref name="onlyThePlansTables"/>, with the snapshot's tables of <paramref name="plan"/>'s streams only, for a
-    /// database that holds one set of steps (the catalog, a tenant's store; ADR-0166).
+    /// database that holds one set of steps (one of several stores; ADR-0166).
     /// </summary>
     internal static async Task<IReadOnlyList<SchemaDifference>> CheckDatabaseAsync(IMigrationDatabaseTools tools,
         IReadOnlyList<MigrationStreamInfo> plan, SchemaSnapshot snapshot, bool onlyThePlansTables,

@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Claims;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,8 +14,8 @@ namespace Elarion.Tests.Identity;
 internal sealed class SignInScript {
     private readonly ConcurrentDictionary<string, bool> _closed = new(StringComparer.Ordinal);
 
-    /// <summary>Each question: the tenant it was asked in and the ids of the principals.</summary>
-    public ConcurrentQueue<(string? Tenant, string[] Ids)> Questions { get; } = new();
+    /// <summary>Each question: the key of the store it was asked in and the ids of the principals.</summary>
+    public ConcurrentQueue<(string? Store, string[] Ids)> Questions { get; } = new();
 
     /// <summary>What happens before an answer: it can wait or throw.</summary>
     public Func<CancellationToken, Task>? BeforeAnswer { get; set; }
@@ -43,10 +43,10 @@ internal sealed class SignInScript {
 }
 
 /// <summary>A check of an application with accounts of its own, as <see cref="SignInScript"/> says.</summary>
-internal sealed class ScriptedSignInCheck(SignInScript script, ITenantContext? tenant = null) : ISignInCheck {
+internal sealed class ScriptedSignInCheck(SignInScript script, IScopeStore? store = null) : ISignInCheck {
     public async ValueTask<IReadOnlyCollection<ClaimsPrincipal>> FindEndedAsync(IReadOnlyList<ClaimsPrincipal> principals,
         CancellationToken cancellationToken) {
-        script.Questions.Enqueue((tenant?.TenantId,
+        script.Questions.Enqueue((store?.Current.Key,
             [.. principals.Select(static principal => principal.FindFirst("sub")?.Value ?? "")]));
         if (script.BeforeAnswer is { } before) await before(cancellationToken);
         return [.. principals.Where(script.IsClosed)];

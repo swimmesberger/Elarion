@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Microsoft.Extensions.DependencyInjection;
 

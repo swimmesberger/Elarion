@@ -181,10 +181,10 @@ public sealed class StoreTestHost : IAsyncDisposable {
     public IServiceProvider Services => _services;
 
     /// <summary>A request scope: its SQL session, which is its unit of work, and the store on it.</summary>
-    public StoreScope CreateScope() {
+    public StoreTestScope CreateScope() {
         var scope = _services.CreateAsyncScope();
         _scopes.Add(scope);
-        return new StoreScope(Kind, scope);
+        return new StoreTestScope(Kind, scope);
     }
 
     /// <summary>Runs <paramref name="sql"/> on a connection of its own and returns the first column of the first row.</summary>
@@ -196,7 +196,7 @@ public sealed class StoreTestHost : IAsyncDisposable {
         return (T)(await command.ExecuteScalarAsync())!;
     }
 
-    /// <summary>The number of business rows <see cref="StoreScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
+    /// <summary>The number of business rows <see cref="StoreTestScope.WriteBusinessRowAsync"/> wrote with <paramref name="tag"/>.</summary>
     public async Task<long> CountBusinessRowsAsync(string tag) {
         return await ScalarAsync<long>("SELECT count(*) FROM store_demo_rows WHERE tag = $1", tag);
     }
@@ -208,7 +208,7 @@ public sealed class StoreTestHost : IAsyncDisposable {
 }
 
 /// <summary>One request scope of a <see cref="StoreTestHost"/>.</summary>
-public sealed class StoreScope(StoreHost kind, AsyncServiceScope scope) : IAsyncDisposable {
+public sealed class StoreTestScope(StoreHost kind, AsyncServiceScope scope) : IAsyncDisposable {
     public IServiceProvider Services => scope.ServiceProvider;
 
     public ISqlSession Session => Services.GetRequiredService<ISqlSession>();

@@ -21,7 +21,7 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
     private static readonly MigrationStream CatalogStream = new() {
         Name = "Billing",
         HistoryTableName = "billing_history",
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(BillingStep).Assembly, typeof(BillingStep).Namespace)]
     };
 
@@ -38,8 +38,8 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
         await using var provider = Services(catalog);
         var factory = provider.GetRequiredService<MigrationRunnerFactory>();
 
-        var catalogSteps = await factory.Create(Database(catalog, factory), MigrationStore.Catalog).MigrateAsync(Ct);
-        var tenantSteps = await factory.Create(Database(tenant, factory), MigrationStore.Tenant).MigrateAsync(Ct);
+        var catalogSteps = await factory.Create(Database(catalog, factory), MigrationStore.Own).MigrateAsync(Ct);
+        var tenantSteps = await factory.Create(Database(tenant, factory), MigrationStore.Every).MigrateAsync(Ct);
 
         catalogSteps.Select(s => s.Step.Stream).Should().AllBe("Billing");
         tenantSteps.Select(s => s.Step.Stream).Should().BeEquivalentTo(["Contacts", null]);
@@ -56,7 +56,7 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
 
         applied.Select(s => s.Step.Stream).Distinct().Should().BeEquivalentTo(["Billing", "Contacts", null]);
         provider.GetRequiredService<IMigrationRunner>().DescribePlan()
-            .Single(s => s.Name == "Billing").Store.Should().Be(MigrationStore.Catalog);
+            .Single(s => s.Name == "Billing").Store.Should().Be(MigrationStore.Own);
     }
 
     [Fact]
@@ -64,18 +64,18 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
         var database = fixture.CreateConnectionString();
         await using var provider = Services(database);
         var factory = provider.GetRequiredService<MigrationRunnerFactory>();
-        var runner = factory.Create(Database(database, factory), MigrationStore.Tenant);
+        var runner = factory.Create(Database(database, factory), MigrationStore.Every);
 
         var act = () => runner.BaselineAsync("1", stream: "Billing", cancellationToken: Ct);
 
-        await act.Should().ThrowAsync<MigrationException>().WithMessage("*Billing*catalog's steps*tenant store's*");
+        await act.Should().ThrowAsync<MigrationException>().WithMessage("*Billing*application's own store*other stores*");
     }
 
     [Fact]
     public async Task WithTenantStores_TheRunnerRunsTheCatalogAndThenTheTenantStores() {
         var catalog = fixture.CreateConnectionString();
         var migrator = new RecordingMigrator();
-        await using var provider = Services(catalog, services => services.AddSingleton<ITenantStoreMigrator>(migrator));
+        await using var provider = Services(catalog, services => services.AddSingleton<IStoreMigrator>(migrator));
 
         var applied = await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
@@ -161,19 +161,19 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
         }
     }
 
-    private sealed class RecordingMigrator : ITenantStoreMigrator {
+    private sealed class RecordingMigrator : IStoreMigrator {
         public int Calls { get; private set; }
 
-        public Task<IReadOnlyList<MigrationStepResult>> MigrateTenantStoresAsync(CancellationToken cancellationToken) {
+        public Task<IReadOnlyList<MigrationStepResult>> MigrateStoresAsync(CancellationToken cancellationToken) {
             Calls++;
             return Task.FromResult<IReadOnlyList<MigrationStepResult>>([]);
         }
 
-        public Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken) {
+        public Task<IReadOnlyList<string>> ListStoresAsync(CancellationToken cancellationToken) {
             return Task.FromResult<IReadOnlyList<string>>([]);
         }
 
-        public Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
+        public Task<StoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
             throw new NotSupportedException();
         }
 

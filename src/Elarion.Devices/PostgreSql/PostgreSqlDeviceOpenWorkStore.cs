@@ -1,4 +1,4 @@
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.ClientCommands;
 using Elarion.ClientCommands.PostgreSql;
 using Elarion.Sql;

@@ -46,7 +46,7 @@ public abstract class JobChangedTests(IJobStoreFixture fixture) : JobStoreTestBa
 
         publisher.Of(job.Id).Select(static p => p.Event.State).Should().Equal(JobState.Waiting, JobState.Running,
             JobState.Succeeded);
-        publisher.Of(job.Id).Should().OnlyContain(static p => p.Scope == ClientEventScope.NoTenant);
+        publisher.Of(job.Id).Should().OnlyContain(static p => p.Scope == ClientEventScope.OwnStore);
         ended.Attempts.Should().Be(1);
         ended.EndedAt.Should().NotBeNull();
         ended.Name.Should().Be("test.no-transaction");
@@ -173,24 +173,15 @@ public abstract class JobChangedTests(IJobStoreFixture fixture) : JobStoreTestBa
     }
 
     [Fact]
-    public async Task Spec0082_FR042_ATenantsJob_IsPublishedForItsTenantAndNoTenant_AJobWithoutOne_ForNoTenantOnly() {
+    public async Task Spec0082_FR042_AJob_IsPublishedForTheStoreItIsIn() {
         var publisher = new RecordingPublisher();
-        var host = await HostAsync(configure: services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-            Events(publisher)(services);
-        });
-        var later = new JobOptions { Delay = TimeSpan.FromHours(1) };
+        var host = await HostAsync(configure: Events(publisher));
 
-        var ofAcme = await EnqueueInAsync(host, "acme", new PlainJob(Tag()), later);
-        var ofNone = await host.EnqueueAsync(new PlainJob(Tag()), later);
-        await StateAsync(publisher, ofAcme.Id, JobState.Waiting);
-        await StateAsync(publisher, ofNone.Id, JobState.Waiting);
+        var job = await host.EnqueueAsync(new PlainJob(Tag()), new JobOptions { Delay = TimeSpan.FromHours(1) });
+        await StateAsync(publisher, job.Id, JobState.Waiting);
         await Task.Delay(2 * JobChangeFeed.Window, Ct);
 
-        publisher.Of(ofAcme.Id).Select(static p => p.Scope).Should()
-            .BeEquivalentTo([ClientEventScope.Tenant("acme"), ClientEventScope.NoTenant]);
-        publisher.Of(ofNone.Id).Select(static p => p.Scope).Should().Equal(ClientEventScope.NoTenant);
+        publisher.Of(job.Id).Select(static p => p.Scope).Should().Equal(ClientEventScope.OwnStore);
     }
 
     [Fact]
@@ -303,7 +294,7 @@ public sealed class JobChangedTenantStoreTests(SqliteMigrationsFixture fixture) 
 
         await Wait.UntilAsync(() => publisher.Of(id).Count > 0);
         await Task.Delay(2 * JobChangeFeed.Window, Ct);
-        publisher.Of(id).Select(static p => p.Scope).Should().Equal(ClientEventScope.Tenant("acme"));
+        publisher.Of(id).Select(static p => p.Scope).Should().Equal(ClientEventScope.Store("acme"));
         publisher.Of(id).Single().Event.State.Should().Be(JobState.Waiting);
     }
 }

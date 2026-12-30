@@ -7,13 +7,13 @@ namespace Elarion.Sql;
 /// The handle on the <b>catalog</b>, the store that belongs to no tenant (ADR-0160): the catalog's counterpart to
 /// <see cref="ISqlDatabase"/>, and a type of its own, so a store that lives in the catalog says so by the handle it
 /// resolves and is never handed a tenant's database. A singleton-eligible store opens a one-shot session or a
-/// transaction from it (<see cref="SqlCatalogDatabaseExtensions"/>); scoped code injects <see cref="ISqlCatalogSession"/>.
+/// transaction from it (<see cref="SqlOwnStoreDatabaseExtensions"/>); scoped code injects <see cref="ISqlOwnStoreSession"/>.
 /// </summary>
 /// <remarks>
 /// On a host with one database it hands out that database's data source; on a store per tenant, the catalog's own
-/// (<see cref="SqlServiceCollectionExtensions.AddElarionSqlCatalogDatabase"/>).
+/// (<see cref="SqlServiceCollectionExtensions.AddElarionSqlOwnStoreDatabase"/>).
 /// </remarks>
-public interface ISqlCatalogDatabase {
+public interface ISqlOwnStoreDatabase {
     /// <summary>Returns the data source of the catalog.</summary>
     DbDataSource GetDataSource();
 
@@ -22,8 +22,8 @@ public interface ISqlCatalogDatabase {
 }
 
 /// <summary>The catalog over one data source: the database of a single-database host, or the catalog's own.</summary>
-internal sealed class DataSourceCatalogDatabase(DbDataSource dataSource, ISqlBatchDriver? batchDriver = null)
-    : ISqlCatalogDatabase {
+internal sealed class DataSourceOwnStoreDatabase(DbDataSource dataSource, ISqlBatchDriver? batchDriver = null)
+    : ISqlOwnStoreDatabase {
     public ISqlBatchDriver? BatchDriver => batchDriver;
 
     public DbDataSource GetDataSource() {
@@ -35,7 +35,7 @@ internal sealed class DataSourceCatalogDatabase(DbDataSource dataSource, ISqlBat
 /// The catalog of a host that routes its one <see cref="ISqlDatabase"/> per scope itself
 /// (<c>AddElarionSqlDatabase&lt;TDatabase&gt;</c>): the database the scope routes to, as before the catalog existed.
 /// </summary>
-internal sealed class RoutedCatalogDatabase(ISqlDatabase database) : ISqlCatalogDatabase {
+internal sealed class RoutedOwnStoreDatabase(ISqlDatabase database) : ISqlOwnStoreDatabase {
     public ISqlBatchDriver? BatchDriver => database.BatchDriver;
 
     public DbDataSource GetDataSource() {
@@ -44,11 +44,11 @@ internal sealed class RoutedCatalogDatabase(ISqlDatabase database) : ISqlCatalog
 }
 
 /// <summary>
-/// One-shot sessions and transactions on the <see cref="ISqlCatalogDatabase"/>, as
+/// One-shot sessions and transactions on the <see cref="ISqlOwnStoreDatabase"/>, as
 /// <see cref="SqlDatabaseExtensions"/> opens them on the <see cref="ISqlDatabase"/>: outside any unit of work, each owning
 /// a pooled connection of the catalog until it is disposed.
 /// </summary>
-public static class SqlCatalogDatabaseExtensions {
+public static class SqlOwnStoreDatabaseExtensions {
     /// <summary>
     /// Opens an owning one-shot session on the catalog, as <see cref="SqlDatabaseExtensions.OpenSessionAsync"/> does on
     /// the database.
@@ -56,7 +56,7 @@ public static class SqlCatalogDatabaseExtensions {
     /// <param name="catalog">The catalog.</param>
     /// <param name="cancellationToken">Cancels opening the connection.</param>
     public static async ValueTask<ISqlOwnedSession> OpenSessionAsync(
-        this ISqlCatalogDatabase catalog, CancellationToken cancellationToken = default) {
+        this ISqlOwnStoreDatabase catalog, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(catalog);
         var connection = await catalog.GetDataSource().OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return new OwnedSqlSession(connection, catalog.BatchDriver);
@@ -71,7 +71,7 @@ public static class SqlCatalogDatabaseExtensions {
     /// <param name="isolationLevel">Optional isolation level for the transaction; omit for the provider's default.</param>
     /// <param name="cancellationToken">Cancels opening the connection and beginning the transaction.</param>
     public static ValueTask<ISqlTransaction> BeginTransactionAsync(
-        this ISqlCatalogDatabase catalog, System.Data.IsolationLevel? isolationLevel = null,
+        this ISqlOwnStoreDatabase catalog, System.Data.IsolationLevel? isolationLevel = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(catalog);
         return SqlDatabaseExtensions.BeginTransactionAsync(
@@ -82,7 +82,7 @@ public static class SqlCatalogDatabaseExtensions {
     /// <param name="catalog">The catalog.</param>
     /// <param name="cancellationToken">Cancels opening the connection and beginning the transaction.</param>
     public static ValueTask<ISqlTransaction> BeginTransactionAsync(
-        this ISqlCatalogDatabase catalog, CancellationToken cancellationToken) {
+        this ISqlOwnStoreDatabase catalog, CancellationToken cancellationToken) {
         return catalog.BeginTransactionAsync(isolationLevel: null, cancellationToken);
     }
 }

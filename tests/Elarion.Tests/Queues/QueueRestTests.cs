@@ -76,7 +76,7 @@ public sealed class QueueRestTests(QueueFixture fixture) : IClassFixture<QueueFi
     public async Task AnIdleWorker_AsksOnceATurnWithSeveralNodes_AndNothingOnTheOnlyOne(bool severalNodes) {
         await using var test = severalNodes ? await fixture.StartAsync() : await RestingAsync();
         // What has a rhythm of its own is not counted: it goes by the clock and not by the turns.
-        var log = new LookLog(test.Host.Services.GetRequiredService<ISqlCatalogDatabase>().GetDataSource().ConnectionString);
+        var log = new LookLog(test.Host.Services.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource().ConnectionString);
         var turns = WorkerOf(test.Host).Turns;
         using (SqlCommandListeners.Add(log)) await TurnsAsync(test, 40);
 

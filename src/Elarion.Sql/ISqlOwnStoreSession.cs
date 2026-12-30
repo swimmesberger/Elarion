@@ -13,17 +13,17 @@ namespace Elarion.Sql;
 /// <para>
 /// On a host with one database the catalog is that database, and this is the same session as
 /// <see cref="ISqlSession"/>: its statements join the scope's unit of work. On a store per tenant the catalog is a
-/// database of its own (<see cref="SqlServiceCollectionExtensions.AddElarionSqlCatalogDatabase"/>), and this session is
+/// database of its own (<see cref="SqlServiceCollectionExtensions.AddElarionSqlOwnStoreDatabase"/>), and this session is
 /// not the unit of work: there is no transaction across two databases, so each statement commits on its own. Several
-/// statements that must commit together open a transaction on the <see cref="ISqlCatalogDatabase"/>.
+/// statements that must commit together open a transaction on the <see cref="ISqlOwnStoreDatabase"/>.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
-/// public sealed class Workspaces(ISqlCatalogSession catalog) {
+/// public sealed class Workspaces(ISqlOwnStoreSession catalog) {
 ///     public Task&lt;List&lt;Workspace&gt;&gt; ListAsync(CancellationToken ct) =&gt;
 ///         catalog.QueryAsync&lt;Workspace&gt;($"{Workspace.Select} ORDER BY name", ct);   // a [SqlRecord] of the catalog
 /// }
 /// </code>
 /// </example>
-public interface ISqlCatalogSession : ISqlStatementSession;
+public interface ISqlOwnStoreSession : ISqlStatementSession;

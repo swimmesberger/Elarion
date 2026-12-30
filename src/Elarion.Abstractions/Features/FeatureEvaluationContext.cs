@@ -1,5 +1,5 @@
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Abstractions.Features;
@@ -13,7 +13,7 @@ namespace Elarion.Abstractions.Features;
 /// </summary>
 /// <remarks>
 /// <see cref="FromScope"/> builds the ambient context from the scope's <see cref="ICurrentUser"/> and, when
-/// registered, <see cref="ITenantContext"/>; the gate decorators, the session snapshot, and
+/// registered, <see cref="IScopeStore"/>; the gate decorators, the session snapshot, and
 /// <see cref="IFeatureFlagService"/>'s ambient overloads all evaluate through it, so the same flag cannot answer
 /// differently depending on the entry point. It is an immutable record: derive another caller's context with
 /// <c>context with { UserId = "u-42", Roles = ["admin"] }</c>.
@@ -42,8 +42,8 @@ public sealed record FeatureEvaluationContext {
     public IReadOnlyList<string> Roles { get; init; } = [];
 
     /// <summary>
-    /// The tenant the flag is evaluated for, or <see langword="null"/> when no tenant is resolved or the scope
-    /// spans every tenant (<see cref="ITenantContext.IsSystemScope"/>).
+    /// The tenant the flag is evaluated for: the key of the store the scope is in (<see cref="StoreScope.Key"/>).
+    /// <see langword="null"/> in a host without tenants, in the application's own store and while no tenant is resolved.
     /// </summary>
     public string? TenantId { get; init; }
 
@@ -61,21 +61,20 @@ public sealed record FeatureEvaluationContext {
 
     /// <summary>
     /// Builds the ambient context for <paramref name="services"/>: the scope's <see cref="ICurrentUser"/> (an
-    /// unauthenticated or unregistered user yields an anonymous context) and its <see cref="ITenantContext"/>.
+    /// unauthenticated or unregistered user yields an anonymous context) and the store it is in.
     /// </summary>
     /// <param name="services">The request scope the flag is being evaluated in.</param>
     public static FeatureEvaluationContext FromScope(IServiceProvider services) {
         ArgumentNullException.ThrowIfNull(services);
 
         var user = services.GetService<ICurrentUser>();
-        var tenant = services.GetService<ITenantContext>();
         var authenticated = user is { IsAuthenticated: true } && !string.IsNullOrWhiteSpace(user.UserId);
 
         return new FeatureEvaluationContext {
             Services = services,
             UserId = authenticated ? user!.UserId : null,
             Roles = authenticated ? user!.Roles : [],
-            TenantId = tenant is { IsSystemScope: false } ? tenant.TenantId : null
+            TenantId = StoreScope.In(services).Key
         };
     }
 

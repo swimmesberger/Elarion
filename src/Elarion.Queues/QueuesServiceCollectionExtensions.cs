@@ -1,5 +1,5 @@
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.ConfigurationSections;
 using Elarion.Migrations;
 using Elarion.Queues;

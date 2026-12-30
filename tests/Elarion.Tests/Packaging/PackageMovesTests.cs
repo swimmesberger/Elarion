@@ -78,7 +78,7 @@ public sealed class PackageMovesTests {
 
             foreach (var method in type.GetMethods(Statics).Where(static method => method.ReturnType == typeof(MigrationStream))) {
                 if (method.GetParameters() is [{ ParameterType: var parameter }] && parameter == typeof(MigrationStore))
-                    yield return (MigrationStream)method.Invoke(null, [MigrationStore.Tenant])!;
+                    yield return (MigrationStream)method.Invoke(null, [MigrationStore.Every])!;
             }
         }
     }

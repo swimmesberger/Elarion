@@ -1,8 +1,8 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Substitution;
 using Elarion.ConfigurationSections;
 using Elarion.Jobs;

@@ -11,7 +11,7 @@ internal static class JournalsCatalogMigrations {
         Name = "Elarion.Journals.Catalog",
         HistoryTableName = "elarion_catalog_journals_schema_history",
         Scopes = [new MigrationStreamScope(typeof(JournalsCatalogMigrations).Assembly, typeof(JournalsCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 

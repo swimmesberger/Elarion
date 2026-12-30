@@ -244,7 +244,7 @@ public sealed class IdempotencyStoreIntegrationTests(PostgreSqlIdempotencyStoreF
         trips.Committed.Should().ContainSingle();
     }
 
-    private sealed class LockTimeoutProbeHandler(StoreScope scope) : IHandler<DemoCommand, Result<string>> {
+    private sealed class LockTimeoutProbeHandler(StoreTestScope scope) : IHandler<DemoCommand, Result<string>> {
         public string? ObservedLockTimeout { get; private set; }
 
         public async ValueTask<Result<string>> HandleAsync(DemoCommand request, CancellationToken ct) {
@@ -301,7 +301,7 @@ public sealed class IdempotencyStoreIntegrationTests(PostgreSqlIdempotencyStoreF
     private sealed record DemoCommand(int Id) : ICommand;
 
     // Writes the business row as the host's handlers do: through the EF Core context or through the session.
-    private sealed class DemoHandler(StoreScope scope, string key, int delayMs, bool fail = false)
+    private sealed class DemoHandler(StoreTestScope scope, string key, int delayMs, bool fail = false)
         : IHandler<DemoCommand, Result<string>> {
         public async ValueTask<Result<string>> HandleAsync(DemoCommand request, CancellationToken ct) {
             await scope.WriteBusinessRowAsync(key, ct);

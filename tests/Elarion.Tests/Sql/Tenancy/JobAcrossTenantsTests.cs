@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Jobs;
 using Elarion.Queues;
 using Elarion.Sql;
@@ -176,7 +177,7 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
             await JobNode.StopAsync(host.Services);
         }
 
-        refusals.Should().AllSatisfy(static message => message.Should().Contain("[AcrossTenants]"));
+        refusals.Should().AllSatisfy(static message => message.Should().Contain("[OwnStore]"));
     }
 
     [Fact]

@@ -83,9 +83,9 @@ public sealed class SqlWebPushRegistrationTests {
         var streams = provider.GetServices<MigrationStream>()
             .Where(static stream => stream.Name.StartsWith("Elarion.WebPush", StringComparison.Ordinal)).ToList();
         streams.Select(stream => (stream.Name, stream.Schema, stream.HistoryTableName, stream.Store)).Should().BeEquivalentTo([
-            ("Elarion.WebPush", (string?)null, "elarion_webpush_schema_history", MigrationStore.Tenant),
+            ("Elarion.WebPush", (string?)null, "elarion_webpush_schema_history", MigrationStore.Every),
             // The key pair is the application's: on a store per tenant it is in the catalog (ADR-0160).
-            ("Elarion.WebPush.Keys", (string?)null, "elarion_webpush_keys_schema_history", MigrationStore.Catalog)
+            ("Elarion.WebPush.Keys", (string?)null, "elarion_webpush_keys_schema_history", MigrationStore.Own)
         ]);
         provider.GetServices<ICodeMigration>().Where(static step => step.GetType().Assembly == typeof(WebPushTablesMigration).Assembly)
             .Select(step => (step.GetType(), step.Version)).Should().BeEquivalentTo([

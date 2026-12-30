@@ -71,7 +71,7 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         await using var scope = provider.CreateAsyncScope();
 
         provider.GetRequiredService<ISqlDatabase>().BatchDriver.Should().BeSameAs(PostgreSqlBatchDriver.Instance);
-        provider.GetRequiredService<ISqlCatalogDatabase>().BatchDriver.Should().BeSameAs(PostgreSqlBatchDriver.Instance);
+        provider.GetRequiredService<ISqlOwnStoreDatabase>().BatchDriver.Should().BeSameAs(PostgreSqlBatchDriver.Instance);
         scope.ServiceProvider.GetRequiredService<ISqlSession>().BatchDriver
             .Should().BeSameAs(PostgreSqlBatchDriver.Instance);
     }

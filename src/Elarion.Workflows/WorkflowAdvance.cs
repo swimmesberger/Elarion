@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using Elarion.Abstractions;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Serialization;
@@ -450,15 +451,15 @@ internal sealed class WorkflowRunContext {
         Records = records;
         Token = ct;
         foreach (var record in records) _byName[record.Name] = record;
-        // FR-046: the starts and ends of the run's steps, told to the tenant the run belongs to.
+        // FR-046: the starts and ends of the run's steps, told in the store the run is in.
         if (services.GetService<WorkflowChangeFeed>() is { IsActive: true } changes) {
             _changes = changes;
-            _audience = WorkflowRunStore.AudienceOf(services, run.TenantId);
+            _audience = WorkflowRunStore.AudienceOf(services);
         }
     }
 
     private readonly WorkflowChangeFeed? _changes;
-    private readonly (string? Tenant, bool NoTenant) _audience;
+    private readonly ClientEventScope _audience;
 
     public IServiceProvider Services { get; }
 
@@ -553,7 +554,7 @@ internal sealed class WorkflowRunContext {
         if (_changes is not { } changes) return;
 
         var change = new WorkflowChange(Run.Id, Run.Workflow, name, position,
-            state is null ? null : WorkflowStepStates.Of(state), RunState: null, _audience.Tenant, _audience.NoTenant);
+            state is null ? null : WorkflowStepStates.Of(state), RunState: null, _audience);
         if (state is null)
             changes.Changed(change);
         else

@@ -6,7 +6,7 @@ namespace Elarion.Devices.Updates;
 /// An image, read from its row in parts of 256 KB. Each part is a statement of its own, so a device on a slow network holds no
 /// connection to the database between them, and one that is offered the release no longer gets no further part.
 /// </summary>
-internal sealed class DeviceImageStream(ISqlCatalogSession session, Guid releaseId, string deviceId, int size) : Stream {
+internal sealed class DeviceImageStream(ISqlOwnStoreSession session, Guid releaseId, string deviceId, int size) : Stream {
     internal const int PartBytes = 256 * 1024;
 
     /// <summary>Whether a device is offered a release: its rollout runs, and the device is active and has not ended the update.</summary>

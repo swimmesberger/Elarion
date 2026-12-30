@@ -7,6 +7,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Workflows;
 using Elarion.Pipeline;
 using Elarion.Retries;
@@ -819,7 +820,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         if (job.OwnStore)
             return WorkflowRunEnd.Fail(AppError.Internal(
                 $"The step '{name}' of the workflow run {RunId} runs as the job '{job.Name}', which belongs to the "
-                + "application's own store ([AcrossTenants]): a run lives in the store of its tenant and cannot wait for "
+                + "application's own store ([OwnStore]): a run lives in the store of its tenant and cannot wait for "
                 + "it. Give the step a job of the tenant, or let a step enqueue the job without waiting for it.",
                 WorkflowErrors.StepJobRefused));
 

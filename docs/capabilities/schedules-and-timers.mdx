@@ -110,7 +110,7 @@ On a host with one database a scheduled job runs once, in no tenant. Under a
 [store per tenant](/docs/capabilities/tenant-stores) a schedule runs once in each tenant's store, inside the tenant,
 and `ISchedules` called in a tenant answers for that tenant's schedules. `ITenantLoop` refuses to run inside such a
 job, because the job already runs in every tenant. Work of the whole application declares
-[`[AcrossTenants]`](/docs/capabilities/jobs#jobs-across-tenants): its schedule runs once.
+[`[OwnStore]`](/docs/capabilities/jobs#jobs-across-tenants): its schedule runs once.
 
 ### Testing
 

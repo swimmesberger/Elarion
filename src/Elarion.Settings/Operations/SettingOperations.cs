@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Fields;
 using Elarion.Settings.InProcess;
 using Microsoft.Extensions.DependencyInjection;

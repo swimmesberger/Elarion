@@ -32,7 +32,7 @@ namespace Elarion.Sql;
 /// such setting and ignore it.
 /// </para>
 /// <para>
-/// The same class is the scope's <see cref="ISqlCatalogSession"/>: on a host with one database the catalog is that
+/// The same class is the scope's <see cref="ISqlOwnStoreSession"/>: on a host with one database the catalog is that
 /// database and the session is one instance; on a store per tenant the catalog's session is a second instance over the
 /// catalog's database, which no decorator drives, so its statements commit on their own (ADR-0160).
 /// </para>
@@ -57,7 +57,7 @@ internal sealed class SqlSession(
     ITenantContext? tenant = null,
     SqlTenantRowsSetting? tenantRows = null,
     INodeHints? hints = null)
-    : ISqlSession, ISqlCatalogSession, ISqlSessionEnlistment, IUnitOfWork {
+    : ISqlSession, ISqlOwnStoreSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
     private DbDataSource? _dataSource;
     private List<ISqlSessionParticipant>? _participants;

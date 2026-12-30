@@ -92,7 +92,7 @@ Both repeat work by the clock, and they share nothing else.
 | A run that a crash cuts off | runs again, as every job | is lost; the next run comes after the interval |
 | Times missed while no node ran | lead to one run | are not known |
 | Retries, key, cancel, state | everything a job has | none |
-| Under a [store per tenant](/docs/capabilities/tenant-stores) | once in each tenant's store, or once for the application with `[AcrossTenants]` | once per node, in no tenant |
+| Under a [store per tenant](/docs/capabilities/tenant-stores) | once in each tenant's store, or once for the application with `[OwnStore]` | once per node, in no tenant |
 
 An interval alone does not decide it. Both of these run every five minutes:
 
@@ -429,7 +429,7 @@ ordinary job of its own.
 
 ```csharp
 [Job("prices.recalculateAll")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
@@ -455,7 +455,7 @@ A report over all tenants is one piece of work for the application: a job across
 
 ```csharp
 [Job("reports.usage")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 [Schedule(Cron = "0 4 * * *")]
 public sealed class UsageReport(ITenantLoop tenants, ISqlSession catalog, IJobContext job) : IHandler<UsageReport.Command> {

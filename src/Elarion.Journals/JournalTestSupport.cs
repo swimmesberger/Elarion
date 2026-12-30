@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Journals;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
 using Elarion.Sql;

@@ -223,7 +223,6 @@ public abstract partial class WorkflowOperationsTests {
             .Items.Should().BeEmpty("in a tenant the permission changes nothing");
         (await OkAsync(await CallAsync<ListWorkflows, WorkflowList>(host, new ListWorkflows(), JobOperationsTests.Application)))
             .Workflows.Single(static workflow => workflow.Name == WorkflowTestRegistration.Scripted).Runs!.Open.Should().Be(1);
-        (await CallAsync<CancelRun, CancelledRun>(host, new CancelRun { Id = run, Undo = false }, JobOperationsTests.Application)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]

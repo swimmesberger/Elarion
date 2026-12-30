@@ -15,7 +15,7 @@ internal static class TenantCatalogMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Tenancy",
         HistoryTableName = "elarion_tenancy_schema_history",
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(TenantCatalogMigrations).Assembly, typeof(TenantCatalogMigrations).Namespace)]
     };
 }

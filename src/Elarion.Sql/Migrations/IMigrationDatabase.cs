@@ -184,7 +184,7 @@ public sealed record MigrationSessionStream {
     public IReadOnlyList<string> ReadSurface { get; init; } = [];
 
     /// <summary>The set of steps the stream belongs to.</summary>
-    public MigrationStore Store { get; init; } = MigrationStore.Tenant;
+    public MigrationStore Store { get; init; } = MigrationStore.Every;
 
     /// <summary>Whether this operation runs the stream on this database (its set is the runner's).</summary>
     public bool Runs { get; init; }

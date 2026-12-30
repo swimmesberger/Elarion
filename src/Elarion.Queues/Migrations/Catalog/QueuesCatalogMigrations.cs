@@ -11,7 +11,7 @@ internal static class QueuesCatalogMigrations {
         Name = "Elarion.Queues.Catalog",
         HistoryTableName = "elarion_catalog_queues_schema_history",
         Scopes = [new MigrationStreamScope(typeof(QueuesCatalogMigrations).Assembly, typeof(QueuesCatalogMigrations).Namespace)],
-        Store = MigrationStore.Catalog
+        Store = MigrationStore.Own
     };
 }
 

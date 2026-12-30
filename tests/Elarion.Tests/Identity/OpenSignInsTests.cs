@@ -2,7 +2,7 @@ using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Identity;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
@@ -117,7 +117,7 @@ public sealed class OpenSignInsTests {
         var script = new SignInScript();
         await using var provider = Services(script).BuildServiceProvider();
         var time = (FakeTimeProvider)provider.GetRequiredService<TimeProvider>();
-        using var signIns = new OpenSignIns(provider, provider.GetRequiredService<IServiceScopeFactory>(),
+        using var signIns = new OpenSignIns(provider,
             provider.GetServices<SignInCheckDescriptor>(), time) { AnswerTimeout = TimeSpan.FromMilliseconds(100) };
         await signIns.StartAsync(Ct);
         // It does not even look at its token.
@@ -189,10 +189,12 @@ public sealed class OpenSignInsTests {
     }
 
     [Fact]
-    public async Task Spec0141_FR020_ACheckRunsInTheTenantOfItsPrincipals() {
+    public async Task Spec0141_FR020_ACheckRunsInTheStoreOfItsPrincipals() {
         await using var node = await Node.StartAsync(static services => {
             services.AddElarionClaimsCurrentUser();
-            services.AddElarionTenantScoping();
+            services.AddTestStores(static sp => sp.GetRequiredService<ICurrentUser>().GetClaimValues("tenant").ToArray() is [var store]
+                ? StoreScope.Of(store)
+                : StoreScope.None);
         });
         using var acme = await node.SignIns.OpenAsync(SignInScript.Person("a", new Claim("tenant", "acme")), "thing", Ct);
         using var globex = await node.SignIns.OpenAsync(SignInScript.Person("g", new Claim("tenant", "globex")), "thing", Ct);
@@ -202,26 +204,24 @@ public sealed class OpenSignInsTests {
         node.Time.Advance(OpenSignIns.Interval);
         await SignInScript.Eventually(() => node.Script.Questions.Count == 3);
 
-        node.Script.Questions.Select(static question => (question.Tenant, question.Ids.Single()))
+        node.Script.Questions.Select(static question => (question.Store, question.Ids.Single()))
             .Should().BeEquivalentTo([("acme", "a"), ("globex", "g"), ((string?)null, "n")]);
     }
 
     [Fact]
-    public async Task WhenItsTenantCannotBeFound_ItStaysInTheList_AndIsCheckedOnceItCan() {
-        var resolver = new FailingTenants();
-        await using var node = await Node.StartAsync(services => {
-            services.AddElarionTenantScoping();
-            services.Replace(ServiceDescriptor.Singleton<ITenantResolver>(resolver));
-        });
+    public async Task WhenItsStoreCannotBeFound_ItStaysInTheList_AndIsCheckedOnceItCan() {
+        var fails = true;
+        await using var node = await Node.StartAsync(services => services.AddTestStores(_ =>
+            Volatile.Read(ref fails) ? throw new InvalidOperationException("The tenants are away.") : StoreScope.Of("acme")));
         node.Script.Close("me");
         using var open = await node.OpenAsync("me");
         open.Should().NotBeNull("nobody could be asked, and that refuses nothing");
 
-        resolver.Fails = false;
+        Volatile.Write(ref fails, false);
         node.Time.Advance(OpenSignIns.Interval);
 
         await SignInScript.Eventually(() => open!.Ended.IsCancellationRequested);
-        node.Script.Questions.Last().Tenant.Should().Be("acme");
+        node.Script.Questions.Last().Store.Should().Be("acme");
     }
 
     [Fact]
@@ -306,14 +306,6 @@ public sealed class OpenSignInsTests {
         public async ValueTask DisposeAsync() {
             await signIns.StopAsync(CancellationToken.None);
             await provider.DisposeAsync();
-        }
-    }
-
-    private sealed class FailingTenants : ITenantResolver {
-        public bool Fails { get; set; } = true;
-
-        public string? Resolve() {
-            return Fails ? throw new InvalidOperationException("The tenants are away.") : "acme";
         }
     }
 

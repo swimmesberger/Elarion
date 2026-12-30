@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Sql;
@@ -65,7 +66,7 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
                 second.ServiceProvider.GetRequiredService<ITenantContext>().TenantId));
         }, Ct);
 
-        results.Select(r => r.TenantId).Should().BeEquivalentTo("a", "b");
+        results.Select(r => r.Store).Should().BeEquivalentTo("a", "b");
         results.Should().OnlyContain(r => r.Succeeded);
         seen.Should().OnlyContain(s => s.First == s.Tenant && s.Second == s.Tenant);
         (await host.ContactsAsync("a", Ct)).Should().Equal("owner", "work-a");

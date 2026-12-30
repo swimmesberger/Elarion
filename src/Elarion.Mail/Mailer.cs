@@ -6,7 +6,7 @@ using Elarion.Abstractions.Mail;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Queues;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;

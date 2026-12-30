@@ -186,7 +186,7 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
         var stores = Services.GetService<ITenantStores>()
                      ?? throw new InvalidOperationException(
                          "The host keeps no store per tenant; register AddElarionTenantStores over the test database, or derive from ElarionTestFixture.");
-        var migrator = Services.GetRequiredService<ITenantStoreMigrator>();
+        var migrator = Services.GetRequiredService<IStoreMigrator>();
         var catalog = Services.GetRequiredService<ITenantCatalog>();
 
         // The tenants a test provisioned, erased or left half-provisioned go first, while the catalog still names their
@@ -243,7 +243,7 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
 
     // An erased tenant keeps its row, so that its id is never given out again; a test's tenant does not.
     private async Task ForgetAsync(string tenantId, CancellationToken cancellationToken) {
-        await using var session = await Services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(cancellationToken);
+        await using var session = await Services.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(cancellationToken);
         await session.ExecuteAsync($"DELETE FROM elarion_tenant_logins WHERE tenant_id = {tenantId}", cancellationToken);
         await session.ExecuteAsync($"DELETE FROM elarion_tenants WHERE tenant_id = {tenantId}", cancellationToken);
     }

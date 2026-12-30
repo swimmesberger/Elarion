@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +23,7 @@ namespace Elarion.Devices.PostgreSql;
 /// </remarks>
 internal sealed class PostgreSqlDevicePresenceStore(
     IServiceScopeFactory scopeFactory,
-    ISqlCatalogDatabase database,
+    ISqlOwnStoreDatabase database,
     DeviceKinds kinds,
     DeviceChangeFeed feed,
     ILogger<PostgreSqlDevicePresenceStore> logger,
@@ -228,7 +229,7 @@ internal sealed class PostgreSqlDevicePresenceStore(
                 await using var unitOfWork = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
                     .BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false);
                 var bus = scope.ServiceProvider.GetService<IIntegrationEventBus>();
-                var changes = await work(scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>(), mine,
+                var changes = await work(scope.ServiceProvider.GetRequiredService<ISqlOwnStoreSession>(), mine,
                     publish => bus is null ? Task.CompletedTask : publish(bus), cancellationToken).ConfigureAwait(false);
                 await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
                 Announce(changes);
@@ -256,8 +257,8 @@ internal sealed class PostgreSqlDevicePresenceStore(
         foreach (var result in results) {
             if (result.Error is { } error)
                 logger.LogWarning(error, "The presence of devices of tenant {TenantId} could not be written; it is tried again.",
-                    result.TenantId);
-            tenants.Remove(result.TenantId);
+                    result.Store);
+            tenants.Remove(result.Store);
         }
 
         // The devices of no tenant, and of a tenant that is not active: nobody there consumes an event.

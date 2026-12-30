@@ -263,7 +263,7 @@ internal sealed class ElarionStartCheck(
     public List<string> Gaps() {
         var gaps = CompositionGaps(services, database);
         if (database is { IsSql: true, ConnectionString: null or "" })
-            gaps.Add(database.IsTenantCatalog
+            gaps.Add(database.IsOwnStore
                 ? $"The host keeps a store per tenant on {database.Kind} without the tenant catalog's connection string."
                 : $"The host names a {database.Kind} database without a connection string.");
 

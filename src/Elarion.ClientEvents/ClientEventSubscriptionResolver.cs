@@ -1,7 +1,7 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.ClientEvents;
@@ -25,14 +25,10 @@ namespace Elarion.ClientEvents;
 /// request expands to the topic's global scope plus the caller's own user scope; user scope is always the
 /// caller's own. A topic declaring <c>AllowAnyResource</c> has said "the resource is a routing key, not an
 /// entitlement" — its requirements still apply, but the per-resource authorizer seam is skipped.
-/// A topic-only request on a per-tenant topic expands to the caller's tenant scope in place of the global
-/// scope: <see cref="ClientEventScope.Tenant"/> with the id of the scope's optional
-/// <see cref="ITenantContext"/>, or <see cref="ClientEventScope.NoTenant"/> when the caller is in no tenant,
-/// in the system scope, or in a host that registers no tenant context. The tenant is read once per resolution
-/// and never taken from a request, so a client cannot name one. In a host with tenants a caller in none who does not hold the
-/// topic's <see cref="ClientEventTopic.AllTenantsPermission"/> gets no tenant scope at all, only their own user scope: the
-/// subscription is resolved and silent, because a refusal would end the stream for every other topic of the request. When that
-/// leaves nothing to observe at all (the caller has no user id either), the answer is
+/// A topic-only request on a per-store topic expands to the store the scope is in (<see cref="StoreScope.In"/>) in place of the
+/// global scope. The store is read once per resolution and never taken from a request, so a client cannot name one. A caller in no
+/// store gets only their own user scope: the subscription is resolved and silent, because a refusal would end the stream for every
+/// other topic of the request. When that leaves nothing to observe at all (the caller has no user id either), the answer is
 /// <see cref="ClientEventSubscriptionStatus.NotFound"/>.
 /// </remarks>
 public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog catalog, IServiceProvider services) {
@@ -51,7 +47,7 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
 
         var resolved = new List<ClientEventSubscription>(requests.Count + 1);
         var authorizedTopics = new HashSet<string>(StringComparer.Ordinal);
-        ClientEventScope? tenantScope = null;
+        StoreScope? store = null;
 
         foreach (var request in requests) {
             if (string.IsNullOrEmpty(request.Topic)) return ClientEventSubscriptionResolution.InvalidRequest;
@@ -64,10 +60,11 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
                 return ClientEventSubscriptionResolution.NotFound;
 
             if (request.Resource is null) {
-                // A per-tenant topic never resolves to the global scope: the caller's tenant takes its place.
-                var scope = topic.PerTenant ? tenantScope ??= ResolveTenantScope() : ClientEventScope.Global;
-                if (!topic.PerTenant || MayObserve(topic, scope))
-                    resolved.Add(new ClientEventSubscription { Topic = topic.Name, Scope = scope });
+                // A per-store topic never resolves to the global scope: the store the caller is in takes its place, if there is one.
+                if (!topic.PerStore)
+                    resolved.Add(new ClientEventSubscription { Topic = topic.Name, Scope = ClientEventScope.Global });
+                else if ((store ??= StoreScope.In(services)) is { Kind: not StoreScopeKind.None } origin)
+                    resolved.Add(new ClientEventSubscription { Topic = topic.Name, Scope = ClientEventScope.InStore(origin) });
                 if (currentUser.UserId is { Length: > 0 } userId)
                     resolved.Add(new ClientEventSubscription
                         { Topic = topic.Name, Scope = ClientEventScope.User(userId) });
@@ -94,32 +91,6 @@ public sealed class ClientEventSubscriptionResolver(ClientEventTopicCatalog cata
         return resolved.Count == 0
             ? ClientEventSubscriptionResolution.NotFound
             : ClientEventSubscriptionResolution.Resolved(resolved);
-    }
-
-    /// <summary>
-    /// The tenant scope of the caller, from the scope's tenant context: the same context every read filter of the
-    /// request answers to (ADR-0240). No tenant context (a host without multi-tenancy), the system scope (it spans
-    /// every tenant, and a request is not in it; only a stream the application opens itself can be), and an
-    /// unresolved tenant all count as in no tenant.
-    /// </summary>
-    private ClientEventScope ResolveTenantScope() {
-        var tenant = services.GetService<ITenantContext>();
-        if (tenant is null || tenant.IsSystemScope) return ClientEventScope.NoTenant;
-
-        return tenant.TenantId is { Length: > 0 } tenantId
-            ? ClientEventScope.Tenant(tenantId)
-            : ClientEventScope.NoTenant;
-    }
-
-    /// <summary>
-    /// Whether the caller is told what is published for no tenant on a topic that asks a permission for it: with that
-    /// permission, in the system scope, or in a host without tenants. A tenant's own scope is always the caller's.
-    /// </summary>
-    private bool MayObserve(ClientEventTopic topic, ClientEventScope scope) {
-        if (topic.AllTenantsPermission is not { } permission || scope != ClientEventScope.NoTenant) return true;
-
-        return services.GetService<ITenantContext>() is null or { IsSystemScope: true }
-               || services.GetService<IPermissionChecker>()?.Holds(permission) is true;
     }
 
     private async ValueTask<bool> AuthorizeTopicAsync(AuthorizationRequirements requirements, CancellationToken ct) {

@@ -172,7 +172,7 @@ public sealed class BlobRangeDownloadIntegrationTests(PostgreSqlBlobStoreFixture
         builder.Services.AddProblemDetails();
         // One scope of the store's host per request, disposed with the request as its own scope would be.
         builder.Services.AddScoped(_ => stored.CreateScope());
-        builder.Services.AddScoped(services => services.GetRequiredService<StoreScope>().Get<IBlobStore>());
+        builder.Services.AddScoped(services => services.GetRequiredService<StoreTestScope>().Get<IBlobStore>());
         builder.Services.AddScoped<ICurrentUser, Owner>();
         builder.Services.AddElarionBlobUploads();
 

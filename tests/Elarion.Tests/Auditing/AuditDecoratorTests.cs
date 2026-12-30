@@ -2,7 +2,8 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
+using Elarion.Tests.Infrastructure;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Auditing;
 using Elarion.Pipeline;
@@ -188,22 +189,17 @@ public sealed class AuditDecoratorTests {
     }
 
     [Fact]
-    public void Spec0164_FR001_ARecord_NamesTheTenantInForce_AndNoneInTheSystemScope() {
-        using var provider = AuditedHost(static services => {
-            services.AddSingleton<ITenantResolver, NoTenantResolver>();
-            services.AddElarionTenantScoping();
-        });
+    public void Spec0164_FR001_ARecord_NamesTheStoreOfItsScope_AndNoneInTheApplicationsOwn() {
+        using var provider = AuditedHost(static services => services.AddTestStores());
         using var services = provider.CreateScope();
-        var tenant = services.ServiceProvider.GetRequiredService<ITenantContext>();
         var audit = services.ServiceProvider.GetRequiredService<AuditScope>();
         audit.Begin("sales.createOrder", "Sales", "max", null);
 
-        TenantOfARecord().Should().BeNull("the call is in no tenant");
-        using (tenant.Scope("north")) {
-            TenantOfARecord().Should().Be("north");
-            using (tenant.SystemScope()) TenantOfARecord().Should().BeNull("the system scope is work of no tenant");
-            TenantOfARecord().Should().Be("north");
-        }
+        TenantOfARecord().Should().BeNull("the call is in no store");
+        services.ServiceProvider.EnterStore(StoreScope.Of("north"));
+        TenantOfARecord().Should().Be("north");
+        services.ServiceProvider.EnterStore(StoreScope.Own);
+        TenantOfARecord().Should().BeNull();
 
         string? TenantOfARecord() {
             return audit.BuildRecord(AuditOutcome.Succeeded, null).TenantId;
@@ -225,12 +221,6 @@ public sealed class AuditDecoratorTests {
         services.AddElarionAuditing();
         configure(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-    }
-
-    private sealed class NoTenantResolver : ITenantResolver {
-        public string? Resolve() {
-            return null;
-        }
     }
 
     [Fact]

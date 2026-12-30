@@ -64,7 +64,7 @@ public sealed class JournalRestTests(JournalFixture fixture) : IClassFixture<Jou
         await node.DoneAsync("order-state", "order-paid");
         if (!severalNodes) await RestsAsync(node);
 
-        var log = new LookLog(node.Host.Services.GetRequiredService<ISqlCatalogDatabase>().GetDataSource().ConnectionString);
+        var log = new LookLog(node.Host.Services.GetRequiredService<ISqlOwnStoreDatabase>().GetDataSource().ConnectionString);
         var turns = node.Worker.Turns;
         using (SqlCommandListeners.Add(log)) await TurnsAsync(node, 40);
 

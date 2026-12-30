@@ -1,7 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Substitution;
 using Elarion.Sql;
 using Elarion.Sql.Stores;

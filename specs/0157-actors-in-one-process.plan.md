@@ -187,7 +187,7 @@ app.MapGet("/roles/market-feed", ([FromKeyedServices("market-feed")] IRoleLease 
 Also `GLOSSARY.md` ("Actor" says one process; "Placement" goes; "Ordered stream" and "Role lease" lose the home), `docs/architecture.md`, `README.md`,
 `.agents/skills/elarion/SKILL.md`, "Actors, connections, and live updates" in `.github/instructions/framework.instructions.md`, two cards of
 `website/app/(home)/page.tsx`, and the XML comments that name the home (`IClientEventInterest`, `IClientEventSubscriptionObserver`,
-`IClientConnection*`, `IRoleLease`, `ISqlCatalogSession`). `npm run check:links` finds the links to the two pages and the anchors that go.
+`IClientConnection*`, `IRoleLease`, `ISqlOwnStoreSession`). `npm run check:links` finds the links to the two pages and the anchors that go.
 
 ## What this needs from other designs
 

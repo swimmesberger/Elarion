@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using Elarion.Abstractions.Coordination;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Substitution;
 using Elarion.Pipeline;
 using Elarion.Queues;

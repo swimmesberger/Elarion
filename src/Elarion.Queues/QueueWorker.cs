@@ -4,6 +4,7 @@ using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Sql;
 using Elarion.StoreLoop;
 using Elarion.WorkerStores;

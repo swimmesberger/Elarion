@@ -93,9 +93,8 @@ internal sealed class WorkflowStepJobs(TimeProvider time) : IJobParentObserver {
     // FR-046, FR-048: the client event and the count of the step's end, once it committed; the span is of its writing.
     private static void Tell(IServiceProvider services, ISqlSession session, WorkflowRunHead run, WorkflowStepRow step) {
         if (services.GetService<WorkflowChangeFeed>() is { IsActive: true } changes) {
-            var (tenant, noTenant) = WorkflowRunStore.AudienceOf(services, run.TenantId);
             WorkflowsCommitted.AfterCommit(session, services, changes, new WorkflowChange(run.Id, run.Workflow, step.Name,
-                step.Position, WorkflowStepStates.Of(step.State), RunState: null, tenant, noTenant));
+                step.Position, WorkflowStepStates.Of(step.State), RunState: null, WorkflowRunStore.AudienceOf(services)));
         }
 
         var name = services.GetRequiredService<WorkflowCatalog>().CurrentName(run.Workflow);

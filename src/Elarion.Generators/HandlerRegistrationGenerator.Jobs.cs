@@ -10,12 +10,12 @@ namespace Elarion.Generators;
 // registration, with generated code that keys, merges, stores and runs its command, and, when it runs in a transaction,
 // the completion stage directly inside the transaction stage. The declarations the store could not honour are build
 // errors (ELJOB001 to ELJOB003, ELJOB005 to ELJOB007, ELJOB015); ELJOB004 is the enqueue analyzer's. [Schedule] is read beside
-// [Job] (HandlerRegistrationGenerator.Schedules.cs, ELJOB008 to ELJOB010), and [AcrossTenants] (spec 0070, ELTEN002):
+// [Job] (HandlerRegistrationGenerator.Schedules.cs, ELJOB008 to ELJOB010), and [OwnStore] (spec 0070, ELTEN002):
 // the job of the whole application, which the descriptor marks with the neutral flag OwnStore.
 public sealed partial class HandlerRegistrationGenerator {
     internal const string JobAttributeMetadataName = "Elarion.Abstractions.Jobs.JobAttribute";
     internal const string JobKeyAttributeMetadataName = "Elarion.Abstractions.Jobs.JobKeyAttribute";
-    internal const string AcrossTenantsAttributeMetadataName = "Elarion.Abstractions.MultiTenancy.AcrossTenantsAttribute";
+    internal const string OwnStoreAttributeMetadataName = "Elarion.Abstractions.Stores.OwnStoreAttribute";
     private const string MergeableJobMetadataName = "Elarion.Abstractions.Jobs.IMergeableJob`1";
 
     // WhenWaiting.Merge's value in Elarion.Abstractions.
@@ -25,7 +25,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // A job as the generator emits it: its declared names and rules, the expression that builds the key's text from
     // `request` (null without [JobKey]), the scope and the value type a key of a value is made of (null without a key
     // member, spec 0073), whether the jobs of a key run in order and go on after a failure (spec 0104), whether its command merges, whether it runs in a transaction of its own, and whether it is a job
-    // of the whole application ([AcrossTenants], spec 0070).
+    // of the whole application ([OwnStore], spec 0070).
     internal sealed record JobInfo(
         string Name,
         EquatableArray<string> Aliases,
@@ -106,10 +106,10 @@ public sealed partial class HandlerRegistrationGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private static readonly DiagnosticDescriptor AcrossTenantsDescriptor = new(
+    private static readonly DiagnosticDescriptor OwnStoreDescriptor = new(
         "ELTEN002",
-        "[AcrossTenants] cannot be used",
-        "'{0}' declares [AcrossTenants], but {1}",
+        "[OwnStore] cannot be used",
+        "'{0}' declares [OwnStore], but {1}",
         "Elarion.Generators",
         DiagnosticSeverity.Error,
         true);
@@ -130,13 +130,13 @@ public sealed partial class HandlerRegistrationGenerator {
         var job = FindAttribute(classSymbol, JobAttributeMetadataName);
         var key = FindAttribute(classSymbol, JobKeyAttributeMetadataName);
         var schedule = FindAttribute(classSymbol, ScheduleAttributeMetadataName);
-        var acrossTenants = FindAttribute(classSymbol, AcrossTenantsAttributeMetadataName);
+        var ownStore = FindAttribute(classSymbol, OwnStoreAttributeMetadataName);
         if (job is null) {
-            if (acrossTenants is not null)
+            if (ownStore is not null)
                 diagnostics.Add(DiagnosticInfo.Create(
-                    AcrossTenantsDescriptor, AttributeLocation(acrossTenants, classDecl), handlerFqn,
-                    "the handler declares no [Job]; only a job runs across tenants. Add [Job(\"name\")] and "
-                    + "[NoTransaction], or remove [AcrossTenants]"));
+                    OwnStoreDescriptor, AttributeLocation(ownStore, classDecl), handlerFqn,
+                    "the handler declares no [Job]; only a job runs in the application's own store. Add [Job(\"name\")] and "
+                    + "[NoTransaction], or remove [OwnStore]"));
             if (key is not null)
                 diagnostics.Add(DiagnosticInfo.Create(
                     JobKeyDescriptor, AttributeLocation(key, classDecl), handlerFqn, KeyScope(key),
@@ -275,11 +275,11 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // ELTEN002 (spec 0070, FR-004): a job of the whole application is kept apart from every tenant's data, so no unit
         // of work holds both; under a store per tenant they are even different databases.
-        if (acrossTenants is not null && hasTransaction) {
+        if (ownStore is not null && hasTransaction) {
             diagnostics.Add(DiagnosticInfo.Create(
-                AcrossTenantsDescriptor, AttributeLocation(acrossTenants, classDecl), handlerFqn,
-                "the handler runs in a transaction, and a job across tenants has no transaction to run in: it runs in no "
-                + "tenant, beside the data of every tenant, and its SQL session is the application's own store. Add "
+                OwnStoreDescriptor, AttributeLocation(ownStore, classDecl), handlerFqn,
+                "the handler runs in a transaction, and a job of the application's own store has no transaction to run in: it runs beside "
+                + "the data of every other store, and its SQL session is the application's own store. Add "
                 + "[NoTransaction], and do a tenant's work through ITenantLoop, which hands out a scope on that tenant's "
                 + "store"));
             valid = false;
@@ -298,7 +298,7 @@ public sealed partial class HandlerRegistrationGenerator {
         return new JobInfo(
             name!, aliases.ToImmutableArray(), queue, otherQueues.ToImmutableArray(), retry, maxPostponed, whenWaiting, onInterrupted, keyExpression, keyScope,
             keyValueType, inOrder, continueAfterFailure, merges,
-            hasTransaction, acrossTenants is not null, scheduled, LocationInfo.From(location));
+            hasTransaction, ownStore is not null, scheduled, LocationInfo.From(location));
     }
 
     // A name, a former name or a queue: dot-separated segments of letters, digits, '_' and '-', each starting with a
@@ -512,10 +512,10 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     /// <summary>
-    /// <c>[AcrossTenants]</c> on a class that is no handler the generator registers (<c>ELTEN002</c>); on a handler, the
+    /// <c>[OwnStore]</c> on a class that is no handler the generator registers (<c>ELTEN002</c>); on a handler, the
     /// handler discovery reads it.
     /// </summary>
-    private static EquatableArray<DiagnosticInfo> CheckAcrossTenantsSite(GeneratorAttributeSyntaxContext ctx) {
+    private static EquatableArray<DiagnosticInfo> CheckOwnStoreSite(GeneratorAttributeSyntaxContext ctx) {
         if (ctx.TargetSymbol is not INamedTypeSymbol type || ctx.Attributes.Length == 0)
             return EquatableArray<DiagnosticInfo>.Empty;
 
@@ -531,10 +531,10 @@ public sealed partial class HandlerRegistrationGenerator {
         var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation()
                        ?? type.Locations.FirstOrDefault();
         var reason = type.IsAbstract || type.IsGenericType
-            ? "it is abstract or generic, and only a concrete job handler runs across tenants"
-            : "it does not implement IHandler<TRequest, TResponse>; only a job's handler runs across tenants";
+            ? "it is abstract or generic, and only a concrete job handler runs in the application's own store"
+            : "it does not implement IHandler<TRequest, TResponse>; only a job's handler runs in the application's own store";
         return ImmutableArray.Create(DiagnosticInfo.Create(
-            AcrossTenantsDescriptor, location, type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), reason));
+            OwnStoreDescriptor, location, type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), reason));
     }
 
     // ELJOB002: a name or former name declared by more than one job of the compilation, reported at each job but the

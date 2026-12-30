@@ -99,7 +99,7 @@ public sealed class PostgreSqlDavStoreTests(PostgreSqlDavStoreFixture fixture) :
         var rolledBack = "dav-rb-" + Guid.NewGuid().ToString("N");
         var committed = "dav-ok-" + Guid.NewGuid().ToString("N");
 
-        await using (var scope = new StoreScope(kind, services.CreateAsyncScope())) {
+        await using (var scope = new StoreTestScope(kind, services.CreateAsyncScope())) {
             await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.WriteBusinessRowAsync(rolledBack, Ct);
             await scope.Get<IDavCollectionStore>().PublishAsync(address, Content("a", "A"), Ct);
@@ -113,7 +113,7 @@ public sealed class PostgreSqlDavStoreTests(PostgreSqlDavStoreFixture fixture) :
         (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_dav_changes WHERE collection_id = $1", address.Id)).Should().Be(0);
         (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_dav_objects WHERE collection_id = $1", address.Id)).Should().Be(0);
 
-        await using (var scope = new StoreScope(kind, services.CreateAsyncScope())) {
+        await using (var scope = new StoreTestScope(kind, services.CreateAsyncScope())) {
             await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.WriteBusinessRowAsync(committed, Ct);
             await scope.Get<IDavCollectionStore>().PublishAsync(address, Content("a", "A"), Ct);

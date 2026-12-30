@@ -5,7 +5,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// The SQL tier's <b>single</b> query/execute convenience surface, on <see cref="ISqlStatementSession"/> — the
-/// <see cref="ISqlSession"/>, the <see cref="ISqlCatalogSession"/> and every one-shot session: a connection paired with
+/// <see cref="ISqlSession"/>, the <see cref="ISqlOwnStoreSession"/> and every one-shot session: a connection paired with
 /// its transaction intent. Every call runs on the session's connection and every write enlists
 /// <see cref="ISqlStatementSession.CurrentTransaction"/> automatically, so nothing on this surface can accidentally run
 /// outside the transaction its scope declared; there is deliberately no per-call transaction parameter and no

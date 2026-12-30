@@ -227,11 +227,11 @@ public sealed class Capture(IJobContext job, IPaymentProvider provider) : IHandl
 ## Jobs across tenants
 
 A job belongs to the [tenant](/docs/capabilities/multi-tenancy) it was enqueued in and runs inside it. Work of the
-whole application, such as a report over all tenants, says so with `[AcrossTenants]`:
+whole application, such as a report over all tenants, says so with `[OwnStore]`:
 
 ```csharp
 [Job("reports.usage")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 [Schedule(Cron = "0 3 * * *")]
 public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command> { … }
@@ -240,7 +240,7 @@ public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command>
 - **It runs once and in no tenant**, whatever tenant enqueued it. A scheduled one runs once per occurrence for the
   whole application.
 - **It has no transaction.** The handler declares `[NoTransaction]`, so the job runs
-  [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
+  [at least once](#how-a-job-runs). `[OwnStore]` on a handler without `[Job]`, or on one that runs in a
   transaction, is the build error `ELTEN002`.
 
 On a host with one database the job is stored without a tenant, in the same tables. Enqueued in a unit of work, it commits
@@ -283,7 +283,7 @@ retries:
 
 ```csharp
 [Job("prices.recalculateAll")]
-[AcrossTenants]
+[OwnStore]
 [NoTransaction]
 public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {

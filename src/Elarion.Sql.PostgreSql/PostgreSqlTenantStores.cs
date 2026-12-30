@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Migrations;
 using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;

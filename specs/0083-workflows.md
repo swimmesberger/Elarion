@@ -308,7 +308,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - Parallel steps over a list, and waiting for the first of several signals.
 - A workflow that starts another workflow as a step; a step's handler can start one.
 - A run's result value beside success or failure.
-- A workflow across tenants (`[AcrossTenants]`), and schedules created while the application runs.
+- A workflow across tenants (`[OwnStore]`), and schedules created while the application runs.
 - Queries against a running workflow's variables: what a run has done is in its steps.
 - Changing a recorded answer by hand, and migrating open runs to a rewritten flow; a rewritten flow gets a new name.
 - A page for runs; it follows the page of [spec 0082](0082-operating-jobs.md).

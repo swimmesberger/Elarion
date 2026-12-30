@@ -755,7 +755,7 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
     // A page follows a run (P3)
 
     [Fact]
-    public async Task Spec0083_FR046_AStepThatStartsAndEnds_IsToldToItsTenant_WithoutTheRequestTheAnswerOrTheKey() {
+    public async Task Spec0083_FR046_AStepThatStartsAndEnds_IsToldToTheStoreOfItsRun_WithoutTheRequestTheAnswerOrTheKey() {
         var publisher = new WorkflowEventRecorder();
         var host = await OperationsHostAsync(tenants: true, configure: services =>
             services.AddSingleton<IClientEventPublisher>(publisher));
@@ -780,11 +780,10 @@ public abstract partial class WorkflowOperationsTests(IJobStoreFixture fixture) 
         started.Event.Step.Should().Be("charge");
         started.Event.Position.Should().Be(1);
         started.Event.Workflow.Should().Be(WorkflowTestRegistration.Scripted);
-        started.Scope.Should().Be(ClientEventScope.Tenant("acme"));
+        started.Scope.Should().Be(ClientEventScope.Store("acme"));
         ended.Event.Step.Should().Be("charge");
         publisher.Of(start.RunId).Select(static p => p.Scope).Distinct().Should()
-            .BeEquivalentTo([ClientEventScope.Tenant("acme"), ClientEventScope.NoTenant],
-                "the run's tenant, and the subscribers in no tenant of a store the tenants share");
+            .Equal(ClientEventScope.Store("acme"));
         foreach (var (@event, _) in publisher.Of(start.RunId)) {
             var json = JsonSerializer.Serialize(@event, WorkflowEventsJson.Options);
             json.Should().NotContain("secret").And.NotContain(tag, "no request, answer, input or key");

@@ -103,9 +103,9 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         UnitOfWorkFailureAnswer<TResponse> answer;
         try {
             await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
-            // The host can roll back and this scope cannot: a store per tenant, in no tenant.
+            // The host can roll back and this scope cannot: it has several stores, and the scope is in none.
             if (!scope.RollsBack)
-                return Unsupported("the caller is in no tenant, where the unit of work has no database to roll back");
+                return Unsupported("the caller is in no store, where the unit of work has no database to roll back");
 
             ownsTransaction = scope.OwnsTransaction;
             return await RunAsync(unitOfWork, scope, request, preview, expected, afterCommitMark, ct)

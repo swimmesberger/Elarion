@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Devices;
 using Elarion.Devices.Updates;
 using Elarion.Tests.Connections.Calls;
@@ -371,9 +372,11 @@ public sealed class DeviceProtocolTests {
 
         public IServiceScopeFactory OwnStore => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<TenantRunResult>> ForEachStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work,
+        public IServiceScopeFactory Store(string key) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<StoreRunResult>> ForEachStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work,
             CancellationToken cancellationToken = default) {
-            return Task.FromResult<IReadOnlyList<TenantRunResult>>([]);
+            return Task.FromResult<IReadOnlyList<StoreRunResult>>([]);
         }
     }
 }

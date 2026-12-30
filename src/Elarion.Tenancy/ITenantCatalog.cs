@@ -1,4 +1,5 @@
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 
 namespace Elarion.Sql.Tenancy;
 
@@ -11,7 +12,7 @@ namespace Elarion.Sql.Tenancy;
 /// <remarks>
 /// What an administrative view shows often about every tenant (a count, a last activity, a usage figure) the application
 /// writes into tables of its own in the catalog as it happens, in a migration stream with
-/// <c>Store = MigrationStore.Catalog</c>: there is no SQL across stores, and a view that asks every store on every request
+/// <c>Store = MigrationStore.Own</c>: there is no SQL across stores, and a view that asks every store on every request
 /// does not scale past a handful.
 /// </remarks>
 public interface ITenantCatalog {
@@ -111,7 +112,7 @@ public interface ITenantStores {
 /// A singleton that loops creates a scope first and resolves the loop there.
 /// </para>
 /// <para>
-/// In a job the loop belongs to a job across tenants (<c>[Job]</c> with <c>[AcrossTenants]</c>) that only reads, or that
+/// In a job the loop belongs to a job across tenants (<c>[Job]</c> with <c>[OwnStore]</c>) that only reads, or that
 /// builds one result over all tenants; inside a job of a tenant it throws, since that job already runs in every tenant.
 /// A job that dies in the loop starts again from the first tenant, so a job that changes each tenant's data hands the
 /// work out with <see cref="ITenantJobs.EnqueueInEachAsync{TCommand}"/> instead, and the build warns about a loop in a
@@ -122,7 +123,7 @@ public interface ITenantStores {
 /// <code>
 /// [Job("usage.monthlyReport")]
 /// [Schedule(Cron = "0 4 1 * *")]
-/// [AcrossTenants]                                           // once, in no tenant, where the loop works
+/// [OwnStore]                                           // once, in no tenant, where the loop works
 /// [NoTransaction]
 /// [SuppressMessage("Elarion.Generators", "ELTEN003", Justification = "It only reads, and builds one report.")]
 /// public sealed class BuildUsageReport(ITenantLoop tenants, IUsageReports reports)
@@ -159,4 +160,16 @@ public interface ITenantLoop {
 public sealed record TenantLoopOptions {
     /// <summary>How many tenants run at a time. At least one; the default is four.</summary>
     public int MaxConcurrency { get; init; } = 4;
+}
+
+/// <summary>What the work of one tenant came to in <see cref="ITenantLoop.ForEachTenantAsync"/> or a migration of every store (ADR-0160).</summary>
+public sealed record TenantRunResult {
+    /// <summary>The tenant.</summary>
+    public required string TenantId { get; init; }
+
+    /// <summary>The exception the work ended with; <see langword="null"/> when it completed.</summary>
+    public Exception? Error { get; init; }
+
+    /// <summary>Whether the work completed for the tenant.</summary>
+    public bool Succeeded => Error is null;
 }

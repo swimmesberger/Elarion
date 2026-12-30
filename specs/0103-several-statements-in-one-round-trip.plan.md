@@ -30,7 +30,7 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
   - `QueryOffsetPageAsync` runs the count and the page as a batch on a session with a batch driver (`SqlBatch.IsSentAsOne`),
     and keeps today's two statements otherwise.
 - **The batch driver**: `ISqlBatchDriver` in `src/Elarion.Sql`, `PostgreSqlBatchDriver` in `src/Elarion.Sql.PostgreSql`,
-  registered by `AddProviderOverDataSource`. `ISqlDatabase`, `ISqlCatalogDatabase` and `ISqlStatementSession` have a
+  registered by `AddProviderOverDataSource`. `ISqlDatabase`, `ISqlOwnStoreDatabase` and `ISqlStatementSession` have a
   `BatchDriver`, `null` by default; the scoped session, the one-shot session and its transaction take the database's, a
   tenant's store the catalog's, and `AsSqlSession` a parameter.
 - **`src/Elarion.Sql.Generators`**: `ExecuteMethodNames` and `ExecuteTypeNames` in

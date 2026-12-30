@@ -9,6 +9,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
 using Elarion.Abstractions.Resilience;
+using Elarion.Abstractions.Stores;
 using Elarion.Jobs;
 using Microsoft.Extensions.Hosting;
 using Elarion.Workflows;
@@ -181,7 +182,7 @@ public sealed class JobTestHost : IAsyncDisposable {
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public StoreScope CreateScope() {
+    public StoreTestScope CreateScope() {
         return _view.CreateScope();
     }
 
@@ -319,10 +320,10 @@ public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHo
     /// <summary>Writes a business row in the handler's unit of work, the way the host does.</summary>
     public async Task WriteRowAsync(string? tag = null) {
         await using var scope = new ScopeView(Services);
-        await new StoreScope(kind, scope.Scope).WriteBusinessRowAsync(tag ?? Command.Tag, Token);
+        await new StoreTestScope(kind, scope.Scope).WriteBusinessRowAsync(tag ?? Command.Tag, Token);
     }
 
-    // StoreScope wants a scope; the handler's own scope is passed without being disposed.
+    // StoreTestScope wants a scope; the handler's own scope is passed without being disposed.
     private sealed class ScopeView(IServiceProvider services) : IAsyncDisposable {
         public AsyncServiceScope Scope { get; } = new(new Borrowed(services));
 
@@ -506,7 +507,7 @@ public sealed record BatchJob(string Tag) : ITestJob {
     public const string Queue = "batch";
 }
 
-/// <summary>A job of the whole application (spec 0070): <c>[AcrossTenants]</c> on a <c>[NoTransaction]</c> handler.</summary>
+/// <summary>A job of the whole application (spec 0070): <c>[OwnStore]</c> on a <c>[NoTransaction]</c> handler.</summary>
 public sealed record AcrossJob(string Tag) : ITestJob;
 
 /// <summary>A job of the whole application with a key.</summary>
@@ -692,7 +693,7 @@ internal static class TestJobs {
 
     /// <summary>
     /// The jobs of the whole application (spec 0070), registered as the generator registers a handler with
-    /// <c>[AcrossTenants]</c>: <c>OwnStore</c> set, without a transaction.
+    /// <c>[OwnStore]</c>: <c>OwnStore</c> set, without a transaction.
     /// </summary>
     public static void AddAcross(IServiceCollection services) {
         Add<AcrossJob>(services, "test.across", static d => d with { OwnStore = true }, transactional: false);

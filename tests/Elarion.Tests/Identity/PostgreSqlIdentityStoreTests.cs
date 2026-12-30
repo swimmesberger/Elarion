@@ -17,7 +17,7 @@ namespace Elarion.Tests.Identity;
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlIdentityStoreTests(PostgreSqlIdentityFixture fixture)
     : IClassFixture<PostgreSqlIdentityFixture>, IAsyncDisposable {
-    private readonly List<StoreScope> _scopes = [];
+    private readonly List<StoreTestScope> _scopes = [];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,7 +26,7 @@ public sealed class PostgreSqlIdentityStoreTests(PostgreSqlIdentityFixture fixtu
         foreach (var scope in _scopes) await scope.DisposeAsync();
     }
 
-    private StoreScope Open(StoreTestHost host) {
+    private StoreTestScope Open(StoreTestHost host) {
         var scope = host.CreateScope();
         _scopes.Add(scope);
         return scope;
@@ -460,7 +460,7 @@ public sealed class PostgreSqlIdentityPeopleDirectoryTests(PostgreSqlIdentityFix
     }
 
     // The normalized name is unique and the shown one is the contract's.
-    private static async Task<SqlRole> RoleAsync(StoreScope scope, string name, string suffix) {
+    private static async Task<SqlRole> RoleAsync(StoreTestScope scope, string name, string suffix) {
         var role = new SqlRole { Name = name, NormalizedName = $"{name}-{suffix}".ToUpperInvariant() };
         (await scope.Get<IRoleStore<SqlRole>>().CreateAsync(role, Ct)).ThrowOnFailure();
         return role;

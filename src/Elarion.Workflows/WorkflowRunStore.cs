@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
-using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Abstractions.Workflows;
 using Elarion.AmbientTenant;
 using Elarion.Queues;
@@ -48,14 +49,9 @@ internal sealed class WorkflowRunStore(
         return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;
     }
 
-    /// <summary>
-    /// Who is told of a run of <paramref name="tenantId"/> by a client event: the tenant of the store where each tenant has
-    /// one; else the run's tenant and those in no tenant.
-    /// </summary>
-    public static (string? Tenant, bool NoTenant) AudienceOf(IServiceProvider services, string tenantId) {
-        if (services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is { } store) return (store, false);
-
-        return (tenantId.Length == 0 ? null : tenantId, true);
+    /// <summary>Who is told of a run by a client event: the subscribers in the store of the scope.</summary>
+    public static ClientEventScope AudienceOf(IServiceProvider services) {
+        return ClientEventScope.InStore(StoreScope.In(services));
     }
 
     /// <summary>
@@ -65,9 +61,8 @@ internal sealed class WorkflowRunStore(
     public void Tell(Guid runId, string workflow, string tenantId, WorkflowRunState state) {
         if (services.GetService(typeof(WorkflowChangeFeed)) is not WorkflowChangeFeed { IsActive: true } changes) return;
 
-        var (tenant, noTenant) = AudienceOf(services, tenantId);
         WorkflowsCommitted.AfterCommit(session, services, changes,
-            new WorkflowChange(runId, workflow, Step: null, Position: null, State: null, state, tenant, noTenant));
+            new WorkflowChange(runId, workflow, Step: null, Position: null, State: null, state, AudienceOf(services)));
     }
 
     /// <inheritdoc cref="Tell(Guid, string, string, WorkflowRunState)" />

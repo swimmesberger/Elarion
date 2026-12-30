@@ -1,8 +1,8 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Paging;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.AmbientTenant;
 using Elarion.Paging;
 using Elarion.Sql;

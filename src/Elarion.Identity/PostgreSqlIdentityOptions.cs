@@ -19,11 +19,11 @@ public sealed class PostgreSqlIdentityOptions {
     public string? TablePrefix { get; set; }
 
     /// <summary>
-    /// The store the tables live in when the host keeps a store per tenant (ADR-0160). <see cref="MigrationStore.Tenant"/>,
-    /// the default, gives each tenant accounts of its own; <see cref="MigrationStore.Catalog"/> keeps one login that may
+    /// The store the tables live in when the host keeps a store per tenant (ADR-0160). <see cref="MigrationStore.Every"/>,
+    /// the default, gives each tenant accounts of its own; <see cref="MigrationStore.Own"/> keeps one login that may
     /// enter several tenants, as the tenant catalog records it. On a host with one database both are that database.
     /// </summary>
-    public MigrationStore Store { get; set; } = MigrationStore.Tenant;
+    public MigrationStore Store { get; set; } = MigrationStore.Every;
 
     /// <summary>
     /// What the first migration step does when the database has the tables of a stock <c>IdentityDbContext</c>

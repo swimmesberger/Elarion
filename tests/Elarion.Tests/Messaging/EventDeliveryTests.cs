@@ -424,7 +424,7 @@ public abstract class EventDeliveryTests(IEventFixture fixture) {
     private sealed record PublishCommand : ICommand;
 
     // Publishes in each run; the database aborts the first one after it.
-    private sealed class PublishingHandler(StoreScope scope) : IHandler<PublishCommand, Result<string>> {
+    private sealed class PublishingHandler(StoreTestScope scope) : IHandler<PublishCommand, Result<string>> {
         public int Runs { get; private set; }
 
         public async ValueTask<Result<string>> HandleAsync(PublishCommand request, CancellationToken ct) {

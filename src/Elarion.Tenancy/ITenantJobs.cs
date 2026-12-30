@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 
 namespace Elarion.Sql.Tenancy;
 
@@ -26,7 +27,7 @@ namespace Elarion.Sql.Tenancy;
 /// the job that hands out.
 /// </para>
 /// <para>
-/// It throws outside a job across tenants (<c>[Job]</c> with <c>[AcrossTenants]</c>): without a job that starts again,
+/// It throws outside a job across tenants (<c>[Job]</c> with <c>[OwnStore]</c>): without a job that starts again,
 /// a crash would leave some tenants without their work. Where the work only reads, or builds one result over all
 /// tenants, use <see cref="ITenantLoop"/> instead.
 /// </para>
@@ -34,7 +35,7 @@ namespace Elarion.Sql.Tenancy;
 /// <example>
 /// <code>
 /// [Job("prices.recalculateAll")]
-/// [AcrossTenants]
+/// [OwnStore]
 /// [NoTransaction]
 /// public sealed class RecalculateAll(ITenantJobs tenants) : IHandler&lt;RecalculateAll.Command&gt; {
 ///     public async ValueTask&lt;Result&gt; HandleAsync(Command command, CancellationToken ct) {

@@ -611,7 +611,7 @@ public sealed class TenantStoreDevicePresenceTests(PostgreSqlMigrationsFixture f
         (await StatesAsync()).Should().Be(0);
 
         async Task<long> StatesAsync() {
-            await using var session = await host.Services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct);
+            await using var session = await host.Services.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(Ct);
             return await session.QueryValueAsync<long>(
                 $"SELECT count(*) FROM elarion_device_status WHERE offline_since IS NOT NULL", Ct);
         }

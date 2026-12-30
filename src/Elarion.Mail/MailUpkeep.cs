@@ -1,7 +1,7 @@
 using Elarion.Abstractions.Mail;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Queues;
+using Elarion.Abstractions.Stores;
 using Elarion.Queues;
 using Elarion.Sql;
 using Elarion.StoreLoop;

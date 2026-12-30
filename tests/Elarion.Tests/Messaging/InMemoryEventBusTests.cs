@@ -1,11 +1,11 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Results;
+using Elarion.Abstractions.Stores;
 using Elarion.Messaging;
 using Elarion.Messaging.InMemory;
-using Elarion.MultiTenancy;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -142,56 +142,44 @@ public sealed class InMemoryEventBusTests {
         await pump.StopAsync(cts.Token);
     }
 
-    // ADR-0166: the consumer runs in a scope inside the publisher's tenant, as the job store delivers.
+    // ADR-0166: the consumer runs in a scope of the publisher's store, as the job store delivers.
     [Theory]
-    [InlineData("acme", "acme")]
-    [InlineData(null, null)]
-    [InlineData("system", null)]
-    [InlineData("acme inside system", "acme")]
-    public async Task IntegrationEvent_RunsItsConsumersInThePublishersTenant(string? publisherTenant, string? seen) {
+    [InlineData("acme")]
+    [InlineData("own")]
+    [InlineData(null)]
+    public async Task IntegrationEvent_RunsItsConsumersInThePublishersStore(string? publisher) {
         using var cts = new CancellationTokenSource(WaitTimeout);
-        var consumerTenant = "unset";
+        var store = publisher switch { null => StoreScope.None, "own" => StoreScope.Own, _ => StoreScope.Of(publisher) };
+        StoreScope? seen = null;
         var probe = new EventSubscriptionDescriptor {
             EventType = typeof(SampleIntegrationEvent),
             Plane = EventPlane.Integration,
             ServiceType = typeof(EventRecorder),
             Order = 0,
             InvokeAsync = (sp, _, _, _) => {
-                var tenant = sp.GetRequiredService<ITenantContext>();
-                consumerTenant = tenant.IsSystemScope ? "system" : tenant.TenantId;
+                seen = StoreScope.In(sp);
                 sp.GetRequiredService<EventRecorder>().Add("probed");
                 return ValueTask.CompletedTask;
             }
         };
-        await using var provider = BuildProvider(
-            services => {
-                services.AddScoped<ITenantResolver, NoTenantResolver>();
-                services.AddElarionTenantScoping();
-            },
-            probe);
+        await using var provider = BuildProvider(static services => services.AddTestStores(), probe);
         var pump = provider.GetServices<IHostedService>().Single();
         await pump.StartAsync(cts.Token);
 
         using (var scope = provider.CreateScope()) {
-            var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
-            using var entered = publisherTenant switch {
-                null => null,
-                "system" or "acme inside system" => tenant.SystemScope(),
-                _ => tenant.Scope(publisherTenant)
-            };
-            using var inside = publisherTenant == "acme inside system" ? tenant.Scope("acme") : null;
+            scope.ServiceProvider.EnterStore(store);
             await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>()
                 .PublishAsync(new SampleIntegrationEvent("t"), cts.Token);
         }
 
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
-        consumerTenant.Should().Be(seen);
+        seen.Should().Be(store);
 
         await pump.StopAsync(cts.Token);
     }
 
     [Fact]
-    public async Task IntegrationEvent_WithATenantIsDeliveredOnAHostWithoutTenantScoping() {
+    public async Task IntegrationEvent_OfAStoreIsDeliveredOnAHostWithoutALoopAcrossStores() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         await using var provider = BuildProvider(Subscriber(typeof(SampleIntegrationEvent), 0, "integration"));
         var pump = provider.GetServices<IHostedService>().Single();
@@ -203,7 +191,7 @@ public sealed class InMemoryEventBusTests {
                 new SampleIntegrationEvent("x"), typeof(SampleIntegrationEvent),
                 new EventContext<SampleIntegrationEvent>(
                     new SampleIntegrationEvent("x"), Guid.CreateVersion7(), EventPlane.Integration, Guid.CreateVersion7()),
-                TenantId: "acme"), cts.Token);
+                Store: StoreScope.Of("acme")), cts.Token);
         }
 
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
@@ -393,11 +381,6 @@ public sealed class InMemoryEventBusTests {
         }
     }
 
-    private sealed class NoTenantResolver : ITenantResolver {
-        public string? Resolve() {
-            return null;
-        }
-    }
 
     private sealed class ScopeMarker;
 

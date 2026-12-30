@@ -84,7 +84,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
 
     [Fact]
     public async Task Spec0085_FR010_TenantScopes_ReachExactlyTheirSubscribers() {
-        ClientEventScope[] scopes = [ClientEventScope.Tenant("tenant-a"), ClientEventScope.Tenant("tenant-b"), ClientEventScope.NoTenant];
+        ClientEventScope[] scopes = [ClientEventScope.Store("tenant-a"), ClientEventScope.Store("tenant-b"), ClientEventScope.OwnStore];
         var streams = new List<EventStream>();
         foreach (var scope in scopes) streams.Add(await There.SubscribeAsync((TenantTopic, scope)));
 
@@ -99,7 +99,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
 
     [Fact]
     public async Task Spec0150_FR030_WhatANodeCannotRead_IsIgnored_AndTheStreamStaysLive() {
-        using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global), (TenantTopic, ClientEventScope.Tenant("tenant-a")));
+        using var there = await There.SubscribeAsync((InvoiceTopic, ClientEventScope.Global), (TenantTopic, ClientEventScope.Store("tenant-a")));
 
         Here.Hints.Send(ClientEventHint.Channel, "not json");
         Here.Hints.Send(ClientEventHint.Channel, "{}");
@@ -165,7 +165,7 @@ public abstract partial class ClientEventsBetweenNodesTests : IAsyncLifetime {
             .AddTopic<InvoiceChanged>(InvoiceTopic)
             .AddTopic<NoisyChanged>(NoisyTopic)
             .AddTopic<PriceChanged>(PriceTopic, static topic => topic.PublishedOnEveryNode())
-            .AddTopic<TenantInvoiceChanged>(TenantTopic, static topic => topic.PerTenant()));
+            .AddTopic<TenantInvoiceChanged>(TenantTopic, static topic => topic.PerStore()));
     }
 
     internal sealed record InvoiceChanged : IClientEvent {
@@ -406,7 +406,7 @@ public sealed class ClientEventHintTests {
 
     /// <summary>A well-formed hint whose scope kind no build knows yet, as a newer node would send it.</summary>
     internal static string WithUnknownScopeKind() {
-        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")));
+        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Store("tenant-a")));
         const string known = "\"ScopeKind\":3";
         text.Should().Contain(known);
         return text.Replace(known, "\"ScopeKind\":99", StringComparison.Ordinal);
@@ -416,7 +416,7 @@ public sealed class ClientEventHintTests {
     [InlineData(true)]
     [InlineData(false)]
     public void Spec0085_FR010_TenantScopes_SurviveTheWay(bool inTenant) {
-        var envelope = Envelope(inTenant ? ClientEventScope.Tenant("tenant-a") : ClientEventScope.NoTenant);
+        var envelope = Envelope(inTenant ? ClientEventScope.Store("tenant-a") : ClientEventScope.OwnStore);
 
         ClientEventHint.TryDeserialize(ClientEventHint.Serialize(envelope), out var parsed).Should().BeTrue();
 
@@ -429,7 +429,7 @@ public sealed class ClientEventHintTests {
         var id = Guid.Parse("0197c3a0-0000-7000-8000-000000000001");
 
         ClientEventHint.Channel.Should().Be("elarion_client_events");
-        ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")) with { Id = id }).Should().Be(
+        ClientEventHint.Serialize(Envelope(ClientEventScope.Store("tenant-a")) with { Id = id }).Should().Be(
             """{"Id":"0197c3a0-0000-7000-8000-000000000001","Topic":"test.tenantInvoiceChanged","ScopeKind":3,"ScopeValue":"tenant-a","Payload":"{}"}""");
     }
 
@@ -439,8 +439,8 @@ public sealed class ClientEventHintTests {
         ((int)ClientEventScopeKind.Global).Should().Be(0);
         ((int)ClientEventScopeKind.User).Should().Be(1);
         ((int)ClientEventScopeKind.Resource).Should().Be(2);
-        ((int)ClientEventScopeKind.Tenant).Should().Be(3);
-        ((int)ClientEventScopeKind.NoTenant).Should().Be(4);
+        ((int)ClientEventScopeKind.Store).Should().Be(3);
+        ((int)ClientEventScopeKind.OwnStore).Should().Be(4);
     }
 
     [Fact]
@@ -452,7 +452,7 @@ public sealed class ClientEventHintTests {
 
     [Fact]
     public void Spec0085_FR010_ATenantScopeWithoutItsValue_IsRefusedWithoutThrowing() {
-        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")))
+        var text = ClientEventHint.Serialize(Envelope(ClientEventScope.Store("tenant-a")))
             .Replace("\"ScopeValue\":\"tenant-a\"", "\"ScopeValue\":null", StringComparison.Ordinal);
 
         ClientEventHint.TryDeserialize(text, out _).Should().BeFalse();

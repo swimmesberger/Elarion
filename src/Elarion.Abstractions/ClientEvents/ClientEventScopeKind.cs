@@ -19,15 +19,14 @@ public enum ClientEventScopeKind {
     Resource = 2,
 
     /// <summary>
-    /// Subscribers of a <see cref="PerTenantAttribute">per-tenant</see> topic whose stream was opened in the
-    /// tenant named by the scope value. Derived by the server from the request's tenant context; a client
-    /// cannot ask for it.
+    /// Subscribers of a <see cref="PerStoreAttribute">per-store</see> topic whose stream was opened in the store named by the
+    /// scope value. Derived by the server from the scope of the request; a client cannot ask for it.
     /// </summary>
-    Tenant = 3,
+    Store = 3,
 
     /// <summary>
-    /// Subscribers of a <see cref="PerTenantAttribute">per-tenant</see> topic whose stream was opened in no
-    /// tenant: outside every tenant, in the system scope, or in a host without multi-tenancy.
+    /// Subscribers of a <see cref="PerStoreAttribute">per-store</see> topic whose stream was opened in the application's own
+    /// store, or in a host with one database.
     /// </summary>
-    NoTenant = 4
+    OwnStore = 4
 }

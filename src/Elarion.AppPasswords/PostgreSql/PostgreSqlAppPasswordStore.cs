@@ -5,7 +5,7 @@ namespace Elarion.AppPasswords.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IAppPasswordStore"/>, written once against the SQL session (ADR-0145): every call runs on a
-/// session of its own on the host's <see cref="ISqlCatalogDatabase"/> (the catalog, on a store per tenant: ADR-0160),
+/// session of its own on the host's <see cref="ISqlOwnStoreDatabase"/> (the catalog, on a store per tenant: ADR-0160),
 /// outside any request's unit of work, as the EF Core store it replaces did on a scope of its own. Issuing and revoking
 /// a credential is not part of the business transaction of the request that asked for it, and an authentication lookup
 /// happens before any unit of work begins.
@@ -249,8 +249,8 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
     }
 
     // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
-    private static ISqlCatalogDatabase Database(AsyncServiceScope scope) {
-        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+    private static ISqlOwnStoreDatabase Database(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlOwnStoreDatabase>();
     }
 
     // Takes the owner's advisory lock until the transaction ends. A service account's row is locked before any app password
@@ -278,7 +278,7 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
             .ConfigureAwait(false);
     }
 
-    private static async ValueTask<int> RemoveHeldAsync(ISqlCatalogDatabase database, AppPasswordOwner owner,
+    private static async ValueTask<int> RemoveHeldAsync(ISqlOwnStoreDatabase database, AppPasswordOwner owner,
         AppPasswordHolder holder, CancellationToken cancellationToken) {
         await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false)) return 0;

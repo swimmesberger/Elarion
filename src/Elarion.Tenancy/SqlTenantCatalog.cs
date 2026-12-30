@@ -34,10 +34,10 @@ internal sealed partial record TenantRow {
 }
 
 /// <summary>
-/// The tenant catalog on the <see cref="ISqlCatalogDatabase"/> (ADR-0160): every call on a one-shot session of its own.
+/// The tenant catalog on the <see cref="ISqlOwnStoreDatabase"/> (ADR-0160): every call on a one-shot session of its own.
 /// The reads of <see cref="ITenantCatalog"/>, and the writes <see cref="TenantStores"/> makes.
 /// </summary>
-internal sealed class SqlTenantCatalog(ISqlCatalogDatabase catalog, TimeProvider timeProvider) : ITenantCatalog {
+internal sealed class SqlTenantCatalog(ISqlOwnStoreDatabase catalog, TimeProvider timeProvider) : ITenantCatalog {
 
     /// <inheritdoc />
     public async Task<TenantInfo?> FindAsync(string tenantId, CancellationToken cancellationToken = default) {

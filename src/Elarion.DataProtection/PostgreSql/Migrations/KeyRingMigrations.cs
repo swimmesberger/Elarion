@@ -10,7 +10,7 @@ internal static class KeyRingMigrations {
         Name = "Elarion.DataProtection",
         HistoryTableName = "elarion_data_protection_schema_history",
         // The key ring belongs to the application and is read before a tenant is known (ADR-0261, decision 2).
-        Store = MigrationStore.Catalog,
+        Store = MigrationStore.Own,
         Scopes = [new MigrationStreamScope(typeof(KeyRingMigrations).Assembly, typeof(KeyRingMigrations).Namespace)]
     };
 }

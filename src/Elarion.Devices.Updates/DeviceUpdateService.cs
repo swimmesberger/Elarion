@@ -10,7 +10,7 @@ namespace Elarion.Devices.Updates;
 /// lock on the row of the rollout, so its numbers are true on every node.
 /// </summary>
 internal sealed class DeviceUpdateService(
-    ISqlCatalogSession session,
+    ISqlOwnStoreSession session,
     IDeviceNotes devices,
     DeviceUpdateOptions options,
     TimeProvider time) : IDeviceUpdates {

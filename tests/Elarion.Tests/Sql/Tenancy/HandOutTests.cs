@@ -6,6 +6,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Stores;
 using Elarion.Jobs;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
@@ -383,7 +384,7 @@ public abstract class HandOutTests : IAsyncDisposable {
                 .EnqueueInEachAsync(new NoTransactionJob(Tag()), cancellationToken: Ct);
 
             (await handOut.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-                .Contain("runs only in a job across tenants").And.Contain("[AcrossTenants]").And.Contain("runs no job");
+                .Contain("runs only in a job across tenants").And.Contain("[OwnStore]").And.Contain("runs no job");
         }
 
         (await TenantCountAsync(host, "t0", Inner)).Should().Be(0);
@@ -409,7 +410,7 @@ public abstract class HandOutTests : IAsyncDisposable {
         await DrainTenantAsync(host, "t0");
 
         refusals.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>().Which.Message.Should()
-            .Contain($"the job '{Inner}'").And.Contain("[AcrossTenants]");
+            .Contain($"the job '{Inner}'").And.Contain("[OwnStore]");
         (await TenantCountAsync(host, "t1", "test.plain")).Should().Be(0);
     }
 

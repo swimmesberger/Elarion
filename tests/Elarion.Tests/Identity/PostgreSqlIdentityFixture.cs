@@ -87,23 +87,23 @@ public sealed class PostgreSqlIdentityFixture : PostgreSqlStoreFixture {
 
 /// <summary>Identity's managers in one request scope.</summary>
 internal static class IdentityScopeExtensions {
-    public static UserManager<SqlUser> Users(this StoreScope scope) {
+    public static UserManager<SqlUser> Users(this StoreTestScope scope) {
         return scope.Get<UserManager<SqlUser>>();
     }
 
-    public static RoleManager<SqlRole> Roles(this StoreScope scope) {
+    public static RoleManager<SqlRole> Roles(this StoreTestScope scope) {
         return scope.Get<RoleManager<SqlRole>>();
     }
 
     /// <summary>The sign-in manager, with the request it issues its cookie on.</summary>
-    public static SignInManager<TUser> SignIn<TUser>(this StoreScope scope, HttpContext? request = null) where TUser : class {
+    public static SignInManager<TUser> SignIn<TUser>(this StoreTestScope scope, HttpContext? request = null) where TUser : class {
         var context = request ?? new DefaultHttpContext();
         context.RequestServices = scope.Services;
         scope.Get<IHttpContextAccessor>().HttpContext = context;
         return scope.Get<SignInManager<TUser>>();
     }
 
-    public static async Task<SqlUser> SignUpAsync(this StoreScope scope, string? password = null, string? name = null) {
+    public static async Task<SqlUser> SignUpAsync(this StoreTestScope scope, string? password = null, string? name = null) {
         name ??= "user" + Guid.CreateVersion7().ToString("N");
         var user = new SqlUser { UserName = name, Email = name + "@example.test" };
         var result = password is null
@@ -113,7 +113,7 @@ internal static class IdentityScopeExtensions {
         return user;
     }
 
-    public static async Task<SqlRole> NewRoleAsync(this StoreScope scope, params Claim[] claims) {
+    public static async Task<SqlRole> NewRoleAsync(this StoreTestScope scope, params Claim[] claims) {
         var role = new SqlRole { Name = "role" + Guid.CreateVersion7().ToString("N") };
         (await scope.Roles().CreateAsync(role)).ThrowOnFailure();
         foreach (var claim in claims) (await scope.Roles().AddClaimAsync(role, claim)).ThrowOnFailure();

@@ -101,16 +101,16 @@ administrative view lists for every tenant, a plan or a billing account. Its tab
 public static readonly MigrationStream Billing = new() {
     Name = "Billing",
     HistoryTableName = "billing_schema_history",
-    Store = MigrationStore.Catalog,
+    Store = MigrationStore.Own,
     Scopes = [new MigrationStreamScope(typeof(BillingStep).Assembly, "MyApp.Billing.Migrations")]
 };
 ```
 
-A service reads and writes it through `ISqlCatalogSession`. The compiler tells the two sessions apart, so a statement
+A service reads and writes it through `ISqlOwnStoreSession`. The compiler tells the two sessions apart, so a statement
 meant for the catalog cannot be sent to a tenant's store; the generated statements and `QueryAsync` work on both.
 
 ```csharp
-public sealed class RecordUsage(ISqlCatalogSession catalog) {
+public sealed class RecordUsage(ISqlOwnStoreSession catalog) {
     public Task AddAsync(string tenantId, int count, CancellationToken ct) =>
         catalog.ExecuteAsync($"UPDATE usage SET requests = requests + {count} WHERE tenant_id = {tenantId}", ct);
 }
@@ -163,12 +163,12 @@ run the tenant's steps outside the host's start.
 
 `dotnet run -- db snapshot` and `db dump` run the whole plan, both sets of steps, on one throwaway database.
 `db migrate`, `db status`, `db seed` and `db reset` act on the catalog and every active tenant's store, or on the
-databases `--tenant <id>`, `--all-tenants` or `--catalog` names
+databases `--store <id>`, `--all-stores` or `--own-store` names
 ([commands on a store per tenant](/docs/reference/commands#on-a-store-per-tenant)):
 
 ```bash
 dotnet run -- db status                  # the catalog, then each active tenant, each under a heading
-dotnet run -- db migrate --tenant acme   # acme's store alone, its position recorded in the catalog
+dotnet run -- db migrate --store acme   # acme's store alone, its position recorded in the catalog
 ```
 
 ## 6. Work across tenants
@@ -194,7 +194,7 @@ public sealed class PurgeExpiredSessions(ISqlSession sql) : IHandler<PurgeExpire
 }
 ```
 
-**Work of the whole application.** A job that declares `[AcrossTenants]` is kept in the catalog and runs once, in no
+**Work of the whole application.** A job that declares `[OwnStore]` is kept in the catalog and runs once, in no
 tenant ([Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants)). When it has work that changes every
 tenant's data, it hands a command out with `ITenantJobs.EnqueueInEachAsync` instead of looping: each tenant gets a job
 of its own, once, also when the job starts again after a crash

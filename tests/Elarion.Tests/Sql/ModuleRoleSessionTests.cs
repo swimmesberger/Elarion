@@ -42,8 +42,8 @@ public sealed class ModuleRoleSessionTests {
         });
         elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlDatabase>(
             new DataSourceSqlDatabase(new RecordingDataSource(connection))));
-        elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlCatalogDatabase>(
-            new DataSourceCatalogDatabase(new RecordingDataSource(connection))));
+        elarion.Services.Replace(ServiceDescriptor.Singleton<ISqlOwnStoreDatabase>(
+            new DataSourceOwnStoreDatabase(new RecordingDataSource(connection))));
         await using var services = elarion.Services.BuildServiceProvider();
 
         await using (var scope = services.CreateAsyncScope()) {
@@ -87,7 +87,7 @@ public sealed class ModuleRoleSessionTests {
             await transaction.CommitAsync(Ct);
         }
 
-        await using (var session = await services.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(Ct))
+        await using (var session = await services.GetRequiredService<ISqlOwnStoreDatabase>().OpenSessionAsync(Ct))
             await session.GetConnectionAsync(Ct);
 
         connection.Log.Should().Equal(
