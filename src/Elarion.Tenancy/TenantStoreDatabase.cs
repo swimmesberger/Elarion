@@ -82,7 +82,7 @@ internal sealed class TenantPlan(MigrationRunnerFactory factory) {
 /// <summary>
 /// The <see cref="ISqlDatabase"/> of a store per tenant (ADR-0160): the scope's tenant's store, and nothing without one;
 /// in a scope of <see cref="CatalogScopes"/>, the catalog.
-/// Scoped. It refuses a scope with no tenant, a system scope, a tenant the catalog does not know, a tenant that is not
+/// Scoped. It refuses a scope with no tenant, a tenant the catalog does not know, a tenant that is not
 /// active and a tenant whose store is behind this node's plan, each with a
 /// <see cref="TenantStoreUnavailableException"/>; there is no fallback database. Once a scope has used a tenant's store,
 /// the scope stays with that tenant: a scope that enters another one is refused with a

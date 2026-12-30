@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0085: client events per tenant
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): a topic is cut by the store and not by a tenant: `[PerStore]`, `PerStore()` and `ClientEventScope.InStore`. Where this spec says per tenant, read per store.
+
 ## Intent
 
 A [client event](../GLOSSARY.md) tells a page to query again. Today a topic reaches every subscriber who holds its
@@ -21,7 +23,7 @@ that tenant and nothing else, and the tenant is taken from the request that open
 first topic that needs it is the one that follows a durable job ([spec 0082](0082-operating-jobs.md), FR-028).
 
 ```csharp
-[ClientEvent("invoices.changed"), PerTenant, RequirePermission("invoices", "read")]
+[ClientEvent("invoices.changed"), PerStore, RequirePermission("invoices", "read")]
 public sealed record InvoiceChanged : IClientEvent {
     public required Guid InvoiceId { get; init; }
 }
@@ -76,8 +78,8 @@ A module tells the people who work for the whole application about every tenant'
 
 ## Requirements
 
-- **FR-001**: A client event contract MUST be declarable as per tenant with `[PerTenant]`, and a topic registered by
-  options with `PerTenant()`.
+- **FR-001**: A client event contract MUST be declarable as per tenant with `[PerStore]`, and a topic registered by
+  options with `PerStore()`.
 - **FR-002**: `ClientEventScope.Tenant(tenantId)` MUST name the subscribers of a per-tenant topic who are in that
   tenant, and `ClientEventScope.NoTenant` those who are in none.
 - **FR-003**: A subscriber of a per-tenant topic who is in a tenant MUST receive the events published for that tenant,
@@ -91,7 +93,7 @@ A module tells the people who work for the whole application about every tenant'
   the topic.
 - **FR-007**: A publish to a tenant's scope or to `ClientEventScope.NoTenant` on a topic that is not per tenant MUST
   be refused with an error that names the topic.
-- **FR-008**: A contract that declares both `[PerTenant]` and `[AllowAnyResource]` MUST be reported by the build, and
+- **FR-008**: A contract that declares both `[PerStore]` and `[AllowAnyResource]` MUST be reported by the build, and
   the same pair in the topic options MUST be refused at start.
 - **FR-009**: In a host without multi-tenancy every subscriber of a per-tenant topic MUST count as in no tenant.
 - **FR-010**: Events of the two new scopes MUST reach subscribers on every node wherever the host broadcasts client
@@ -102,10 +104,7 @@ A module tells the people who work for the whole application about every tenant'
   per-tenant topic too.
 - **FR-013**: The published page on client events MUST say when a topic is per tenant, who receives what, that the
   subscribe-time check is not the security boundary, and how to tell those outside the tenants as well.
-- **FR-014**: A per-tenant topic MUST be able to name a permission, `[PerTenant(AllTenantsPermission = "…")]` or
-  `PerTenant("…")`. In a host with tenants a subscriber in no tenant who does not hold it MUST NOT receive what is published for no
-  tenant, and MUST still receive the events for their own user; the subscription MUST NOT be refused for it, unless
-  nothing is left to observe. In a tenant, in the system scope and in a host without tenants the permission MUST NOT be asked for.
+- **FR-014**: Removed: a topic asks no permission of its own for the subscribers in no tenant ([ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md)).
 
 ## Success criteria
 

@@ -671,7 +671,7 @@ The [client event](/docs/capabilities/events/client-events) `devices.changed` te
 chip, that its name, kind, state, presence, versions or status changed, that a configuration was applied or failed, or that a command
 was sent or changed its state. It carries the id, and the state and the presence unless only the configuration or a command
 changed; the page reads the rest again. It takes `AddElarionClientEvents()`, and the permission of `devices.get` to subscribe. Subscribers
-in the device's tenant receive it, and those in no tenant. That a device was heard again and nothing else changed is no event.
+in the store of the device receive it. That a device was heard again and nothing else changed is no event.
 
 When more than 50 devices change within a quarter of a second, one event with `readAgain` and no id stands for all of them. Like
 every client event it is a hint that can be lost, so a page reads again when it reconnects.
@@ -750,17 +750,22 @@ The secret needs 43 to 128 base64url characters. Importing a device again change
 
 ## Tenants
 
-A device belongs to the tenant it was created in. A caller in a tenant sees and changes only that tenant's devices; a caller
-without one, such as the device that is being paired, is not limited. On a host with a
-[store per tenant](/docs/capabilities/tenant-stores) the devices live in the catalog, because a device signs in before its tenant is
-known. Each call of `IDevices` is then a transaction of its own. When a pairing handler fails afterwards, the device is
-paired and your rows are not there: the device repeats its request, and the handler writes them then. Reports, contacts and
-history are in the catalog too. `DeviceWentOffline` and `DeviceCameBack` reach the consumers of the device's tenant, twice if a
-crash comes between the event and the mark, and not at all for a tenant that is not active or a device without one.
+An application without tenants has nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), a device is in
+the [store of its tenant](/docs/capabilities/tenant-stores), with its reports, contacts, history, configurations and commands. So what
+your handler writes and what it does with the device commit together, a pairing among them. A caller sees and changes the devices of the tenant
+they work in.
 
-Configurations and commands are different: `elarion_device_configurations`, `elarion_client_commands` and the messages of the commands
-are in the tenant's store, so a change commits with the tenant's data. A device in no tenant has neither on such a host. Both are written before
-the rest of a report, so a crash in between repeats the part in the catalog.
+**A device names no tenant when it signs in.** The application's own store keeps an index that says in which tenant's store a device id or a
+pairing code is, and nothing else about it. Everything after the sign-in, such as `DeviceWentOffline`, happens in that store.
+
+- **A tenant that is suspended,** or whose store waits for a migration, has its devices answered `503` with `Retry-After`. They keep their
+  secret and come back later. A device of an erased tenant is refused like one nobody knows.
+- **The id of a device is unique in the whole application,** not only in its tenant.
+- **Software releases** belong to the application and are offered to the devices of every tenant; see
+  [device updates](/docs/capabilities/device-updates).
+
+Earlier previews kept the devices of all tenants in the application's own store. The [changelog](https://github.com/swimmesberger/Elarion/blob/main/CHANGELOG.md)
+says how to move them.
 
 ## Device keys
 
@@ -875,7 +880,7 @@ app.MapGet("/account", ShowAccount)
 ## Upgrade from devices without client calls
 
 Devices are asked over their connections, whose calls between nodes add one empty table, `elarion_client_calls`, in a stream of
-its own, `Elarion.Connections`. Under a store per tenant it is in the catalog.
+its own, `Elarion.Connections`. With a store per tenant it is in the application's own store.
 
 ## Upgrade from devices without configuration and commands
 

@@ -2,11 +2,15 @@
 type: Architecture Decision Record
 title: "ADR-0190: The SQL tier scopes rows per tenant"
 description: "A record marked [SqlTenantScoped] maps a tenant column; every statement the SQL tier writes for it is scoped to the current tenant of ITenantContext: the key, keys and many-rows statements carry the tenant predicate, writes stamp the tenant and refuse another one, an upsert or insert-or-get that meets another tenant's row throws TenantScopeViolationException, and no tenant fails closed. ITenantContext.SystemScope() is the one escape hatch, shared with the EF tier. ELSQL068 warns on a fixed-text statement over a tenant-scoped table that never names the tenant column; PostgreSQL row-level security is an opt-in second line (EnforceTenantRows) whose policies db migrate keeps, and the outbox records the publisher's tenant."
-status: stable
+status: deprecated
+superseded_by: 0327
 ---
 # ADR-0190: The SQL tier scopes rows per tenant
 
-- Status: Accepted (implemented 2026-12-09)
+> Superseded: no table is shared between tenants, so no statement carries a tenant. `[SqlTenantScoped]` and `EnforceTenantRows()` are gone
+> ([ADR-0327](0327-tenancy-is-a-package-over-stores.md)).
+
+- Status: Superseded by [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
 - Date: 2026-12-09
 - Amended by: [ADR-0321](0321-tenant-rows-need-a-session-of-their-own.md) (the setting needs a connection to
   the server itself, and a pooler is refused)

@@ -27,8 +27,8 @@ public sealed record AuditRecord {
     public string? UserId { get; init; }
 
     /// <summary>
-    /// The tenant in force when the record was built, or <see langword="null"/> in no tenant and in the system scope
-    /// (ADR-0318). A caller in a tenant reads that tenant's records alone.
+    /// The tenant in force when the record was built, or <see langword="null"/> in no tenant
+    /// (ADR-0318). It is a fact of the record: who may read it follows from the store it is in.
     /// </summary>
     public string? TenantId { get; init; }
 

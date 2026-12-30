@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0111: A device is known, paired in one step and signed in everywhere
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): a device is in the store of its tenant, so FR-039 is a transaction of that store, which can be the caller's own unit of work. A device id is unique in the whole application, and signing in finds the store.
+
 ## Intent
 
 The baseline is the published page [Device identity](../docs/capabilities/devices.mdx). Elarion can hand a device a key for
@@ -179,8 +181,8 @@ Existing devices:
 
 A store per tenant:
 
-- FR-039: On a host with a store per tenant, each call of `IDevices` MUST be one transaction on the catalog, committed when it
-  returns, and FR-011 MUST let a device repeat a pairing whose handler failed afterwards.
+- FR-039: On a host with a store per tenant, a device and all that belongs to it MUST be in the store of its tenant, and each call of
+  `IDevices` MUST take part in the caller's unit of work there.
 
 Testing:
 

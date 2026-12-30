@@ -33,7 +33,7 @@ public sealed class ConsumedOutsideAttribute : Attribute {
 /// <remarks>
 /// <para>
 /// Every call runs on the scope's SQL session, so what the operation writes with an outcome commits together with the end of the
-/// message. Inside a tenant it reaches the messages of that tenant only.
+/// message. It reaches the messages of the scope's store only.
 /// </para>
 /// <para>
 /// The consumer has a message for a time. When that is over and nobody reported, the message can be taken again, by anybody. So the

@@ -200,8 +200,8 @@ Sessions, their owners and the runtime's session state go through `IAgentSession
 
 - On a host that names a PostgreSQL database they are in its tables `elarion_agent_sessions` and
   `elarion_agent_session_files`, from the migration stream `Elarion.Agents`. A host without the composition entry calls
-  `AddElarionPostgreSqlAgentSessions()`. On a store per tenant the sessions live in the catalog, with the tenant in
-  their ownership record.
+  `AddElarionPostgreSqlAgentSessions()`. With a store per tenant a session is in the store of its user's
+  tenant, and its tool calls work there; a call in no tenant is refused with `agents.store_required`.
 - On any other host they are files under `SessionDirectory` (`agent-sessions`, under the content root), on one node.
 
 The runtime's state is written to the store as the turn streams, so a new runtime, on this node or another, resumes

@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0070: jobs across tenants
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the contract is `[OwnStore]`, and what this spec calls the tenant catalog is the application's own store.
+
 ## Intent
 
 [Spec 0068](0068-durable-jobs.md) and [spec 0069](0069-schedules-and-node-timers.md) are the baseline, and

@@ -19,13 +19,12 @@ namespace Elarion.Abstractions.Jobs;
 /// throws when no composed handler with <c>[Job]</c> takes the command.
 /// </para>
 /// <para>
-/// A job belongs to the tenant it was enqueued in. Called in a tenant, <see cref="GetAsync"/>, <see cref="CancelAsync"/>
-/// and <see cref="RetryAsync"/> find only that tenant's jobs: a job of another tenant, or of none, answers as an id that
-/// does not exist, also when all tenants share one database. Called in no tenant or in the system scope, they find every
-/// job of the store.
+/// Every call works on the store the scope is in, which is the one database of an application without tenants. Under a store
+/// per tenant <see cref="GetAsync"/>, <see cref="CancelAsync"/> and <see cref="RetryAsync"/> answer a job of another store as an
+/// id that does not exist.
 /// </para>
 /// <para>
-/// An enqueue with <see cref="JobOptions.OnceKey"/> adds at most one job for the same job, tenant and key, for as long as
+/// An enqueue with <see cref="JobOptions.OnceKey"/> adds at most one job for the same job and key, for as long as
 /// the store keeps that job (spec 0073). <see cref="FindWaitingAsync{TCommand}(string, CancellationToken)"/> and
 /// <see cref="CancelWaitingAsync{TCommand}(string, CancellationToken)"/> find and cancel the one waiting job of a key of a
 /// job under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or <see cref="WhenWaiting.Merge"/>,
@@ -76,8 +75,8 @@ public interface IJobs {
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the read.</param>
     /// <returns>
-    /// The job, or <see langword="null"/> when no job has the id, it ended and was deleted after its retention, or, called
-    /// in a tenant, it is a job of another tenant or of none.
+    /// The job, or <see langword="null"/> when no job has the id, it ended and was deleted after its retention, or it is
+    /// in another store.
     /// </returns>
     ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default);
 
@@ -91,7 +90,7 @@ public interface IJobs {
     /// <param name="ct">Cancels the request, not the job.</param>
     /// <returns>
     /// Whether the job was cancelled, asked to stop, or had already ended; <see cref="JobCancelOutcome.NotFound"/>, with
-    /// nothing changed, for a job of another tenant or of none when called in a tenant.
+    /// nothing changed, for a job of another store.
     /// </returns>
     ValueTask<JobCancelOutcome> CancelAsync(Guid id, CancellationToken ct = default);
 
@@ -107,16 +106,16 @@ public interface IJobs {
     /// <param name="ct">Cancels the request.</param>
     /// <returns>
     /// Whether the job waits again; refused when it has not ended, ended with success or as superseded, or when a newer job
-    /// of its tenant, name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
+    /// of its name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
     /// <see cref="WhenWaiting.Merge"/>. <see cref="JobRetryOutcome.NotFound"/>, with nothing changed, for a job of another
-    /// tenant or of none when called in a tenant. <see cref="JobRetryOutcome.RecordedByParent"/> for the job of a workflow's
+    /// store. <see cref="JobRetryOutcome.RecordedByParent"/> for the job of a workflow's
     /// step whose end the run has recorded, or whose run has ended: the run would not learn of another answer, so the run is
     /// what goes on.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
-    /// The job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's tenant, or under
+    /// The job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's store, or under
     /// a former name of the job: for a page that shows a deadline. It takes no lock and does not wait for another
     /// transaction, so a command that moved the job and has not committed yet leaves the page with the time before.
     /// </summary>
@@ -150,7 +149,7 @@ public interface IJobs {
         where TCommand : class, ICommand;
 
     /// <summary>
-    /// Cancels the job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's tenant,
+    /// Cancels the job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's store,
     /// or under a former name of the job, so it never runs, and the caller never had to store its id: a deadline that is
     /// no longer needed. Inside a unit of work it takes effect when that commits. A job that runs goes on.
     /// </summary>
@@ -203,7 +202,7 @@ public sealed record JobOptions {
     public TimeSpan? Delay { get; init; }
 
     /// <summary>
-    /// Makes the enqueue happen once: a later enqueue of the same job with the same key in the same tenant adds no job and
+    /// Makes the enqueue happen once: a later enqueue of the same job with the same key adds no job and
     /// answers the first one's id with <see cref="EnqueueOutcome.AlreadyEnqueued"/>, also when both run at once on two
     /// nodes, and also after the job ended, for as long as the store keeps it (its retention). A rollback frees the key.
     /// <see langword="null"/>, the default, enqueues every time.
@@ -479,7 +478,7 @@ public enum JobCancelOutcome {
     /// <summary>The job had already ended; nothing changed.</summary>
     AlreadyEnded,
 
-    /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
+    /// <summary>No job of the store has the id; nothing changed.</summary>
     NotFound
 }
 
@@ -492,7 +491,7 @@ public enum CancelWaitingOutcome {
     /// <summary>No job waits under the key, but one runs; it goes on, and nothing changed.</summary>
     Running,
 
-    /// <summary>No job of the key waits or runs in the caller's tenant; nothing changed.</summary>
+    /// <summary>No job of the key waits or runs in the caller's store; nothing changed.</summary>
     NotFound
 }
 
@@ -505,7 +504,7 @@ public enum JobRetryOutcome {
     /// <summary>The job has not ended, or ended with success or as superseded; nothing changed.</summary>
     NotRetryable,
 
-    /// <summary>A newer job of its tenant, name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
+    /// <summary>A newer job of its name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
     NewerWaits,
 
     /// <summary>
@@ -514,6 +513,6 @@ public enum JobRetryOutcome {
     /// </summary>
     RecordedByParent,
 
-    /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
+    /// <summary>No job of the store has the id; nothing changed.</summary>
     NotFound
 }

@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0082: operating jobs
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store.
+
 ## Intent
 
 [Durable jobs](../docs/capabilities/jobs.mdx) and [schedules](../docs/capabilities/schedules-and-timers.mdx) are the
@@ -110,20 +112,17 @@ The payment provider announces an hour of maintenance.
   still paused.
 - **Given** any host, **when** an operator calls `jobs.queues.list`, **then** the answer holds each queue with its
   waiting and running jobs, its oldest overdue job, its limits and its pause.
-- **Given** a host whose tenants share one store, **when** a caller in a tenant pauses or resumes a queue, **then** the
-  call is refused and the queue is unchanged, and a caller in no tenant who holds `jobs.allTenants`, or one in the system
-  scope, succeeds.
 
 ### A sign-in names no tenant (P1)
 
 A support person of the tenant `north` signs in through a directory that sends no tenant for them, or two.
 
 - **Given** a host with tenants, **when** they list the jobs, open one, retry the failed ones or pause a queue, **then** each call
-  is refused with `jobs.tenant_required`, nothing changes, and no job of any tenant is answered.
+  is refused with `jobs.store_required`, nothing changes, and no job of any tenant is answered.
 - **Given** an open page of theirs, **when** a job of `south` changes, **then** they are told nothing, and the other topics of the
   same stream go on.
-- **Given** a person who works for the whole application and holds `jobs.allTenants`, **when** they make the same calls, **then** they
-  see and change the jobs of every tenant.
+- **Given** a person who works for the whole application and holds `tenants.wholeApplication`, **when** they make the same calls,
+  **then** they see and change the jobs of the application's own store, or those of the tenant their request names.
 - **Given** an application without tenants, **when** an operator makes the same calls, **then** they succeed, and no permission more
   is asked for.
 
@@ -166,13 +165,10 @@ A support person of the tenant `north` signs in through a directory that sends n
   change each matching job on its own, and answer how many were changed and how many were not, by outcome.
 - **FR-011**: A call of `jobs.retryMany` or `jobs.cancelMany` MUST change at most a documented number of jobs and say
   whether more match.
-- **FR-012**: The operations for jobs MUST see the jobs `IJobs` sees for the caller: in a tenant that tenant's jobs,
-  and in no tenant, for a caller who may (FR-047), the jobs of the store, which under a store per tenant are the jobs across
-  tenants.
-- **FR-047**: In a host with tenants every operation but `jobs.schedules.list` MUST be refused with `jobs.tenant_required` for a caller
-  in no tenant who does not hold the permission `jobs.allTenants`, before it reads or changes anything. The permission MUST be in
-  a set of its own, MUST allow no operation by itself, and MUST change nothing for a caller in a tenant. A host without tenants
-  and a call in the system scope MUST NOT be asked for it, and `IJobs` and `ISchedules` MUST NOT ask for it.
+- **FR-012**: The operations for jobs MUST see the jobs of the store the caller is in, which are those `IJobs` sees.
+- **FR-047**: Where one instance serves several tenants every operation but `jobs.schedules.list` MUST be refused with
+  `jobs.store_required` for a caller in no store, before it reads or changes anything. A caller in no tenant who holds
+  `tenants.wholeApplication` is in the application's own store. `IJobs` and `ISchedules` MUST NOT ask for it.
 
 ### Queues
 
@@ -182,16 +178,13 @@ A support person of the tenant `north` signs in through a directory that sends n
 - **FR-014**: `jobs.queues.pause` MUST stop every node from starting a job of the queue until `jobs.queues.resume`,
   across restarts and deployments, and MUST leave running jobs and enqueues alone.
 - **FR-015**: A waiting job of a paused queue MUST NOT be named by the worker's warning about overdue jobs.
-- **FR-036**: In a store that several tenants share, `jobs.queues.pause` and `jobs.queues.resume` MUST be refused for
-  a caller in a tenant, since a queue there holds the jobs of every tenant; under a store per tenant a pause MUST hold
-  for the caller's store alone.
+- **FR-036**: A pause of a queue MUST hold for the caller's store alone.
 
 ### Schedules
 
 - **FR-016**: `jobs.schedules.list`, `jobs.schedules.pause`, `jobs.schedules.resume` and `jobs.schedules.runNow`
   MUST do what `ISchedules` does and answer what it answers.
-- **FR-037**: In a store that several tenants share, `jobs.schedules.pause`, `jobs.schedules.resume` and
-  `jobs.schedules.runNow` MUST be refused for a caller in a tenant, since a schedule's job there runs in no tenant.
+- **FR-037**: Removed: no table is shared between tenants ([ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md)).
 
 ### The command line
 
@@ -202,8 +195,8 @@ A support person of the tenant `north` signs in through a directory that sends n
   name waits or runs; a former name that a job declares as an alias is known, and jobs that ended and schedules do
   not change the exit code.
 - **FR-019**: `jobs status --json` MUST write the same content as one JSON document.
-- **FR-020**: Under a store per tenant `jobs status` MUST cover the tenant catalog and every active tenant's store,
-  and `--tenant`, `--all-tenants` and `--catalog` MUST limit it as they do for the database commands.
+- **FR-020**: Under a store per tenant `jobs status` MUST cover the application's own store and every active tenant's store,
+  and `--store`, `--all-stores` and `--own-store` MUST limit it as they do for the database commands.
 - **FR-021**: `jobs status` MUST change nothing in the database and start no worker.
 - **FR-038**: On a store that lacks a table or a column the command reads, `jobs status` MUST say so in one sentence
   that names the pending steps, exit with 1, and still report the other stores; a pending step that the command does
@@ -235,9 +228,8 @@ A support person of the tenant `north` signs in through a directory that sends n
 - **FR-028**: A change of a job's state and a stored progress MUST send a client event that names the job, on every
   node on PostgreSQL, to subscribers who may read the job.
 - **FR-029**: The client event MUST NOT carry the stored command or the job's state value.
-- **FR-042**: The client event MUST be per tenant ([spec 0085](0085-client-events-per-tenant.md)): a subscriber in a
-  tenant receives the changes of that tenant's jobs only, and a subscriber in no tenant those of every job that
-  `jobs.get` would answer it, which is none without the permission of FR-047.
+- **FR-042**: The client event MUST be per store ([spec 0085](0085-client-events-per-tenant.md)): a subscriber receives the changes of
+  the jobs that `jobs.get` would answer them.
 - **FR-043**: The client event MUST NOT carry the job's key or its last error, which the application writes and which
   may hold personal data.
 - **FR-044**: When more jobs change within a documented time than a documented number, the module MAY send one
@@ -293,6 +285,5 @@ A support person of the tenant `north` signs in through a directory that sends n
   the permission of its name.
 - [ADR-0112](../docs/decisions/0112-elarion-ships-ui-components.md): Elarion ships UI components that bind framework
   contracts.
-- [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md): what a person in no tenant
-  needs, and why each module has a permission of its own for it.
+- [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): what a caller in no tenant may do
 - The choices this spec makes are in [the plan](0082-operating-jobs.plan.md), under "Decided, and open to change".

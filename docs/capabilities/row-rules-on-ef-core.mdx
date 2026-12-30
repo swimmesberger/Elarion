@@ -230,8 +230,7 @@ check resolve. Two registered `[ResourceFilter]` classes for one entity are repo
   **A scope does not survive an OR.** `AnyOf(tenantScopedFilter, groupRule)` lets `groupRule` reach rows of every
   tenant, and an `Unrestricted()` alternative lifts the scope for its callers. Keep the scope outside the
   alternatives — `QueryAuthorizers.AllOf(scope, QueryAuthorizers.AnyOf(…))`, where an unrestricted alternative is
-  neutral — or leave tenancy to [ambient tenant scoping](/docs/capabilities/multi-tenancy), which no composition can
-  lift. `Require` of a `[ResourceFilter]` is such a scope.
+  neutral. `Require` of a `[ResourceFilter]` is such a scope.
 </Callout>
 
 ### Wider for reading than for writing
@@ -330,7 +329,7 @@ The check is one `EXISTS` for the row with that key, among the rows the rule let
 does not need the grants table.
 
 - **Without the check** the grants table alone answers, which knows neither the owner nor the bypass. It denies more, never less.
-- **The set's query filters apply**: a soft-deleted row is denied, and tenant scoping holds. To keep a hidden record authorized for
+- **The set's query filters apply**: a soft-deleted row is denied. To keep a hidden record authorized for
   the accounts that could see it (a restore command), shape the set:
   `AddElarionResourceFilterCheck<AppDbContext, Contact, Guid>(c => c.Id, rows => rows.IgnoreQueryFilters(["SoftDelete"]))`.
   Name the filter you drop. A bare `IgnoreQueryFilters()` drops the tenant filter with it.

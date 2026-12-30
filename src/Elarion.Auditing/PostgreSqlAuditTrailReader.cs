@@ -54,8 +54,7 @@ internal sealed partial record AuditListRow {
 
 /// <summary>
 /// The <see cref="IAuditTrailReader"/> of the durable trail (ADR-0318, spec 0164): each read is one statement over the index
-/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>), limited to the caller's tenant. Every
-/// tenant's entries are read in the system scope alone.
+/// its filter has, in the store the scope's trail is in (<see cref="AuditStores"/>).
 /// </summary>
 internal sealed class PostgreSqlAuditTrailReader(
     AuditStores stores,

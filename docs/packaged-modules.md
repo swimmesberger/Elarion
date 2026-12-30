@@ -195,7 +195,7 @@ application cannot reference that application's entities, and the module's table
   stores the kind and the ID. Inside one context that pair is the last resort; between contexts it is the only
   option ([polymorphic references](concepts/polymorphic-references.mdx)). The owner's delete reaches the module
   as an integration event.
-- Tenancy and identity come from the framework: the module uses ambient tenant scoping and the current user like
+- Tenancy and identity come from the framework: the module works in the store of its caller and with the current user like
   any other module, so one package works in a single-tenant and a multi-tenant host. It never models tenants or
   users of its own. The names of the people and groups it stored by id, and each person's groups, come from the
   framework's people directory (`IPeopleDirectory`, [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md)),

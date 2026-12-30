@@ -122,8 +122,10 @@ composition, not scale-out (ADR-0056): document extension recipes, but keep pack
 **Most applications have no tenants.** They run one instance per tenant: a process, a configuration and a database each, and
 no tenant in the code. One instance that serves many tenants is supported as well, and only that is what the tenancy features
 are for (`docs/capabilities/multi-tenancy.mdx`). Design and document every feature for the application without tenants first:
-it needs no tenant, no setting for one, and says so in plain words. Then make it hold with rows per tenant and with a store
-per tenant. Test both; a unique key that includes a null `tenant_id` is the usual mistake.
+it needs no tenant, no setting for one, and says so in plain words. A tenant is a store of its own (ADR-0327), so no table has a
+tenant column and code outside `Elarion.Tenancy` asks for the store of a scope (`StoreScope.In`), never for a tenant. Then make the
+feature hold with several stores and test it with two; what is kept in memory or told to other nodes without the store's key is the
+usual mistake.
 
 **PostgreSQL first.** Design for PostgreSQL and use what it offers; never build for the lowest common denominator.
 SQLite is a second-class database: it must not shape, weaken or delay a feature, nor add a setting, an abstraction or a

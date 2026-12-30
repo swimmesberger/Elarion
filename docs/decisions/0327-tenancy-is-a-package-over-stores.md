@@ -2,24 +2,24 @@
 type: Architecture Decision Record
 title: "ADR-0327: Tenancy is a package over stores, and no table is shared between tenants"
 description: "A tenant inside one application is a store of its own: a database on PostgreSQL, a file on SQLite. Core knows stores and never tenants; the opt-in package Elarion.Tenancy says which store a scope works on. Tenant columns, row-level security, [SqlTenantScoped] and the tenant filter of the EF Core adapter go, without a replacement in the framework."
-status: draft
+status: stable
 ---
 # ADR-0327: Tenancy is a package over stores, and no table is shared between tenants
 
-- Status: Proposed (step 1 of the order of work is built: the package `Elarion.Tenancy`; a trial with devices is described below)
+- Status: Accepted (implemented 2026-12-30)
 - Date: 2026-12-30
-- Would supersede: [ADR-0075](0075-ambient-tenant-scoping.md), [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md),
+- Supersedes: [ADR-0075](0075-ambient-tenant-scoping.md), [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md),
   [ADR-0191](0191-the-current-tenants-rows-are-generated-statements.md),
   [ADR-0321](0321-tenant-rows-need-a-session-of-their-own.md),
   [ADR-0326](0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md)
-- Would amend: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the store per tenant becomes the only form, and leaves core),
-  [ADR-0224](0224-tenancy-builds-on-jobs.md) (no label on a row),
+- Amends: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the store per tenant is the only form, has left core, and has the
+  devices), [ADR-0224](0224-tenancy-builds-on-jobs.md) (no label on a row),
   [ADR-0240](0240-a-client-event-topic-can-be-cut-per-tenant.md) (a topic is cut by the store),
   [ADR-0303](0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md) (tenant scoping leaves the list),
-  [ADR-0305](0305-a-package-is-a-battery-and-keeps-its-internals.md) (tenant stores are a battery, not core; built),
-  [ADR-0318](0318-the-audit-trail-names-the-tenant-and-has-a-reader.md) (what the application's own trail keeps, point 9),
+  [ADR-0305](0305-a-package-is-a-battery-and-keeps-its-internals.md) (tenant stores are a battery, not core),
+  [ADR-0318](0318-the-audit-trail-names-the-tenant-and-has-a-reader.md) (who reads which trail),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) and
-  [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md) (their code is in the package)
+  [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md) (their code is in the package, and the commands name a store)
 
 ## Context
 
@@ -45,51 +45,63 @@ A default tenant that is always there would remove the null, and keep the column
 1. **A tenant is a store:** a database on PostgreSQL, a file on SQLite. No table holds the rows of two tenants, and no table of the
    framework names a tenant, except the catalog of the package below and the
    record of point 9.
-2. **Core knows stores and never tenants.** It has these seams, and without the package each is the one database at no cost:
-   - which database the session of a scope opens (`ISqlDatabase`, which exists);
-   - the application's own store, which belongs to no tenant (`ISqlCatalogDatabase`, `ISqlCatalogSession`, `MigrationStore.Catalog` and
-     `IStoreLoop.OwnStore`, which exist; "catalog" is the package's word, so they get a neutral name). Role leases, app passwords, the key
-     ring, the VAPID keys, client calls and jobs across tenants are kept there;
-   - running background work once in every store (`IStoreLoop`, which exists);
-   - finding the store of a thing that arrives with nothing but a name, such as a device that signs in (`IStoreIndex`, new). A webhook
+2. **Core knows stores and never tenants.** Its seams are in `Elarion.Abstractions.Stores`, and without the package each is the one
+   database at no cost:
+   - which database the session of a scope opens (`ISqlDatabase`);
+   - the application's own store, which belongs to no tenant (`ISqlOwnStoreDatabase`, `ISqlOwnStoreSession`, `MigrationStore.Own`). Role
+     leases, app passwords, the key ring, the VAPID keys, client calls, the software releases of devices and jobs across tenants
+     (`[OwnStore]`) are kept there. "Catalog" is the package's word for its list of tenants;
+   - running background work once in every store (`IStoreLoop`);
+   - finding the store of a thing that arrives with nothing but a name, such as a device that signs in (`IStoreIndex`). A webhook
      needs none: its source answers whose it is;
-   - which store a scope is in, for what is shared outside a store: cached results, the audience of a live update, locks in memory (new).
-     The answer has four forms and not one empty key: one store only, the application's own, the store with this key, and *none yet*.
-     What asks in *none yet* shares nothing, as the handler cache does today, because a common "no tenant" entry can be filled by one
+   - which store a scope is in, for what is shared outside a store: cached results, the audience of a live update, locks in memory
+     (`IScopeStore`, read with `StoreScope.In`). The answer has four forms and not one empty key: one store only, the application's own, the
+     store with this key, and *none*. What asks in *none* shares nothing, because a common "no tenant" entry can be filled by one
      tenant and read by another. The key is the same on every node, since hints carry it from one to the other, and it is in no table.
      An application can answer this seam itself, which is what point 5 needs.
 3. **`Elarion.Tenancy` is a battery of its own.** It has the catalog of tenants, what resolves the tenant of a request, creating,
-   migrating, suspending, exporting and erasing a store, work for every tenant, and the page to operate it. It references `Elarion` and
-   `Elarion.Sql`, and no database package references it. A database package gives a `TenantStoreSource`, which is all it knows of
+   migrating, suspending, exporting and erasing a store, work for every tenant, and the module and page to operate it. It references `Elarion`
+   and `Elarion.Sql`, and no database package references it. A database package gives a `TenantStoreSource`, which is all it knows of
    tenants, and the host hands it over: `UseTenantStores(PostgreSqlTenantStores.On(connectionString))`. An application that does not
-   reference the package has no tenant in its tables and settings. Of the contracts that name one today, `ClientCommandOptions.TenantId`,
-   `[AcrossTenants]` and the operator permissions go to the package or get the neutral word; `ResourceFilterAttribute.TenantProperty`,
-   `AuditRecord.TenantId` and `FeatureEvaluationContext.TenantId` stay, because they describe a claim or a fact and no store.
-4. **The door is per operation, not one for all requests.** The tenant is resolved before the caller is authenticated where the request
-   says it (a host name, a route), since the accounts are in the tenant's store, and from the caller's claim otherwise. An operation that
-   works in a tenant's store and has none is refused, which the session does today. Sign-in, pairing, the receipt of a webhook and public
-   pages are asked nothing. The same holds for connections, MCP, gRPC and WebDAV. A person who runs the whole application gets the
-   application's own store with one permission of the package, which `GrantAll` does not include. Jobs, queues, journals and the audit
-   trail have tables there; for mail, webhooks, workflows and settings the operator picks a tenant. The permissions of ADR-0326 stay until
-   this is built.
-5. **The tenant filter of the EF Core adapter goes and is not replaced.** It was released in 0.5.2 (`ITenantScoped`,
-   `AddElarionTenantScopingEntityFrameworkCore`). An application that uses it has three ways:
+   reference the package has no tenant in its tables and settings. `ResourceFilterAttribute.TenantProperty`, `AuditRecord.TenantId` and
+   `FeatureEvaluationContext.TenantId` stay, because they describe a claim or a fact and no store.
+4. **The door is per operation, not one for all requests.**
+   - *Where the tenant comes from.* The accounts are in the tenants' stores, so the request says which one it is for, before anybody is
+     signed in: a host name, a route or a header (`Elarion.Tenancy.AspNetCore`, a package of its own because it needs ASP.NET Core). Otherwise
+     it is the caller's claim. An unknown tenant is a 404, a suspended one a 503.
+   - *A sign-in is bound to its tenant.* The same user id can be two people in two stores, so the ticket carries the tenant, in its properties
+     and not only in the principal, which ASP.NET Core Identity makes anew every half hour.
+   - *Refusal.* An operation that works in a store and has none is refused with the module's code `*.store_required`. Sign-in, pairing, the
+     receipt of a webhook and public pages are asked nothing. The same holds for connections, MCP, gRPC and WebDAV.
+   - *The people who run the application* hold `TenancyPermissions.WholeApplication`. It says where they work and allows no operation by itself.
+     It is held by name: `GrantAll` does not include it, it is in no permission set, and nobody whose principal names a tenant holds it. So
+     neither an administrator of a tenant nor a sign-in that lost its claim works for all. Jobs, queues, journals and the audit trail have tables
+     in the application's own store; for mail, webhooks, workflows and settings the operator names a tenant with the request.
+5. **The tenant filter of the EF Core adapter went and is not replaced.** It was released in 0.5.2 (`ITenantScoped`,
+   `AddElarionTenantScopingEntityFrameworkCore`). An application that uses it has three ways, and the changelog says them:
    - keep its shared tables, with a query filter and a stamp of its own on its `DbContext`, **and** its own answer to the last seam of
      point 2. 0.5.2 also kept the results of `[Cacheable]` apart per tenant; with the filter alone, one tenant is served another's result;
    - move each tenant to a store of its own, on the SQL session;
    - run one instance per tenant.
-   The package supports the SQL session only. The filter goes in the release that has the package, not before it, and the changelog says
-   the three ways.
-6. **The fixed tenant of an instance (`TenantStoreOptions.Tenant`) goes.** An instance for one tenant is an application without
+   The package supports the SQL session only.
+6. **The fixed tenant of an instance (`TenantStoreOptions.Tenant`) went.** An instance for one tenant is an application without
    tenants, or, where the same build serves both, a host with one tenant provisioned.
-7. **SQLite is backed up as one archive.** The application's file and each tenant's file are copied with SQLite's own backup while they are
-   written to, and packed into one archive with a list of the tenants. Restoring takes the whole archive or one tenant.
-   Each file is consistent in itself, and they are copied one after the other: the application's file goes last, so that every store in the
-   archive is known to its catalog.
-8. **No column goes while tenants can share its table.** Each battery that loses its column refuses to start in a host that has a tenant
-   context and no store per tenant, and the migration that drops the column refuses while a row names a tenant.
-9. **The audit trail of the application's own store keeps the tenant's name.** A refused call to an unknown or suspended tenant has no other
-   place to be recorded, and the seals cover the name. It is a fact in a record, not what separates rows. A tenant's own trail needs none.
+7. **SQLite is backed up as one archive.** `backup create` and `ISqliteBackup` copy the application's file and each tenant's with SQLite's own
+   backup while they are written to, into one tar with a list of the tenants. Each file is consistent in itself. They are copied one after the
+   other and the application's goes last, so every store in the archive is known to its catalog; where a tenant was added meanwhile, the copy goes
+   on until the list is the same twice. `backup restore` takes all of it or one tenant, with the application stopped, and keeps the files
+   it replaces. The catalog names a tenant's file and not its path, so an archive can be restored in another directory. The command is in
+   `Elarion.Sql.Sqlite` and serves an application without tenants the same way. PostgreSQL has its own tools.
+8. **The columns go by a migration that looks first.** A table that holds the rows of more than one tenant stops the plan before anything
+   changes. One with the rows of a single tenant, which is a tenant's store of a preview, loses the column. No release had these columns
+   but previews did, so this protects those. A host cannot have a tenant context without stores any more, so there is no start check for it.
+9. **The audit trail keeps the tenant's name,** in each tenant's trail and in the application's own. The digest of a seal covers it, so
+   without the column no old seal could be verified; and a refused call to an unknown or suspended tenant has no other place to be
+   recorded. It is a fact in a record. Who sees an entry is decided by the store alone.
+10. **Devices are in their tenant's store,** so a pairing, a configuration or a command commits with the tenant's data. The index of
+    point 2 knows the store of a device id and of a pairing code. The id is unique in the whole application. Releases of software are the
+    application's, and a rollout is counted and driven per store. The device of a suspended tenant is told to come back later (503); that of an
+    erased one is refused, and an open connection ends.
 
 ## What was tried
 
@@ -120,16 +132,8 @@ ADR-0160 kept them in the catalog for it. The trial moved them into the store of
 - 657 of the 680 device tests passed before their expectations were brought up to date. 22 of the 23 others put tenants on one database,
   which is what this decision ends, and one lists the migrations.
 
-It left these open, and they are part of the work:
-
-- **Rollouts of firmware.** `Elarion.Devices.Updates` joins the releases, which are the application's, with the devices in one statement. The
-  releases stay in the application's store, and a rollout has to be counted and driven per tenant store.
-- **A suspended tenant.** Its devices were let in and told to come back later. The sign-in now fails while it opens the store, and
-  has to say "come back later" instead of "wrong token", or a device drops its token.
-- **An open connection.** The trial keeps the connection of a device whose store does not answer, and a suspended or erased tenant looks the
-  same. Refused has to end the connection; only unreachable may keep it.
-- **Moving existing devices** from the catalog into the stores. A step of the migration plan runs in one store and cannot do it.
-- **Names in the index** of an erased tenant, and of a device whose creation was rolled back.
+The trial left open how rollouts, suspended tenants and open connections behave; point 10 has the answers. A step of the migration plan runs in
+one store, so it cannot move the devices of a preview from the catalog into the stores. The changelog has the statements.
 
 ## Consequences
 
@@ -142,25 +146,16 @@ It left these open, and they are part of the work:
   application that anybody signs up for by the thousand. Such an application keeps its rows apart itself.
 - **It breaks applications with shared tables.** The changelog names what to write instead. Nothing converts the tables: a tenant's rows are
   copied into its store with a command the application writes.
+- An identity that is not a sign-in of the application (a token of an identity provider, an app password) needs the tenant's claim in its
+  principal.
+- Entries of a journal that a preview wrote in a tenant's store have keys that named the tenant. After the upgrade they are not found by key.
 - The rule in `AGENTS.md` to test each feature with rows per tenant and with a store per tenant becomes: test it with two stores.
-
-## Order of work
-
-`main` publishes a preview with every merge, so each step leaves it safe for a host with tenants.
-
-1. **The package** `Elarion.Tenancy` with what `Elarion.Sql` had, without a change of behavior. Built.
-2. The seam that says which store a scope is in, with its four answers, for the cache, client events, client commands and the workers.
-3. The archive for SQLite. It depends on no other step.
-4. The door and the application's own store (point 4). Then the permissions of ADR-0326 go.
-5. The end of shared tables: `[SqlTenantScoped]`, row-level security, the filter of EF Core, and the refusal of point 8. This is the release
-   that breaks applications, and it needs this record accepted.
-6. The columns, a few batteries at a time, jobs, queues and journals first.
-7. Devices and their updates last, with the open points above. They are the hardest, and nothing waits for them.
 
 ## Rejected alternatives
 
-- **Columns first, shared tables last.** The order this record had before its review. In between, a host with shared tables starts and shows
-  each tenant the rows of all in every battery that has lost its column.
+- **`GrantAll` includes the permission for the whole application.** The administrator role of a tenant usually has `GrantAll`. One of its people whose
+  sign-in lost its tenant would then operate all of them.
+- **A permission per operator module**, as ADR-0326 had it. Where somebody works is one question, and six answers to it can differ.
 - **One empty key for every scope without a store.** Also from before the review; see point 2.
 - **`UseTenantStores()` after `UsePostgreSql(…)`.** The database would be named first as the application's and turned into the catalog by a
   later call, and what a package registered in between would be on the wrong store.

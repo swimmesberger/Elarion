@@ -429,7 +429,9 @@ strongest form, so the framework offers levels, and names one as its own.
 |---|---|---|---|
 | An instance per tenant | process, configuration and database | the deployment, one instance for each tenant | a single-tenant application; the framework adds nothing and must not stand in the way |
 | A store per tenant | a database on PostgreSQL, a file on SQLite | the framework, inside one instance | the same single-tenant schema and the same handlers; no tenant column anywhere |
-| Rows per tenant | rows in shared tables, by a tenant column | the EF tier's scoping as it exists; on the SQL tier the generated statements, with PostgreSQL row-level security as an opt-in second guard (ADR-0190) | a tenant column in every scoped table |
+
+A third level, rows of several tenants in shared tables, existed on both tiers and was removed
+([ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md)); what this section says of it is history.
 
 The second level is the one the framework makes easy and the documentation recommends. It is offered on the SQL
 tier only (the author's answer, 2026-12-05): the EF tier keeps its scoping by filter as it is, as the third
@@ -483,8 +485,8 @@ provisioning that resumes, the plan per store (a stream says which set it belong
 position recorded per tenant is the highest version per stream, and a node refuses a store behind its plan), the
 session that refuses a scope without an active and current tenant, `ISqlOwnStoreSession` beside `ISqlSession`, the loop
 across tenants, suspend, export and erase, small pools that close when idle, and the placement of every framework
-store (role leases, app passwords, device identity and the jobs across tenants in the catalog; the rest in the tenant's
-store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: settings change
+store (role leases, app passwords and the jobs across tenants in the catalog; the rest, since ADR-0327 the devices too, in the
+tenant's store). Not built, each named in the ADR: settings change
 notification from a tenant's store; a test fixture for a store per tenant; database commands per tenant; stores on more
 than one server.
 
@@ -495,7 +497,7 @@ the loop across stores, `IStoreLoop`. A host with one database registers none, a
 a store per tenant the work runs in every tenant store the node serves, four at a time, with scopes inside the tenant.
 Actor snapshots stay refused, because an actor has no tenant.
 
-Rows per tenant on the SQL tier followed (2026-12-09, [spec 0042](../specs/0042-sql-tenant-rows.md),
+Removed again on 2026-12-30 (ADR-0327): rows per tenant on the SQL tier, which followed (2026-12-09, [spec 0042](../specs/0042-sql-tenant-rows.md),
 [ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md)), for an application that keeps one database and
 whose users belong to several tenants: `[SqlTenantScoped]` on a record ends every generated statement by key with the
 tenant predicate, stamps an insert and refuses a row of another tenant, refuses a statement without a tenant, and
@@ -733,7 +735,7 @@ showed it, because the one application on the tier uses lower-case names.
   revisable as an opt-in target, at the cost of a database at build time.
 - **A login in several tenants.** Partly decided in
   [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the catalog records which tenants a login may
-  enter, and app passwords and device identity live in the catalog. Where the login itself lives (the Identity
+  enter, and app passwords live in the catalog. Where the login itself lives (the Identity
   tables) stays the application's choice, a stream of either set. Since
   [ADR-0288](decisions/0288-identity-has-stores-on-the-sql-session.md) the tables have stores on the SQL session, whose option
   `Store` is that choice: the tenant's set by default, the catalog for one login that enters several tenants. The people

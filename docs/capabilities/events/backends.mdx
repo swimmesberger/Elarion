@@ -258,8 +258,7 @@ event with the writes or not at all.
 The publisher's tenant travels with the event. When the publishing scope is inside a tenant
 ([`ITenantContext`](/docs/capabilities/multi-tenancy)), the consumers' scope enters the same tenant. Under a
 [store per tenant](/docs/capabilities/tenant-stores), a consumer therefore reads and writes the store the event was
-published in, as with the journal. A system scope is not carried: an event published across every tenant
-reaches consumers without a tenant.
+published in, as with the journal.
 
 A configuration overload reads the `EventBus` section and throws on a value that is not a boolean, an integer or a time
 span:

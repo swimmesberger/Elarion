@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0165: operating workflows, and modules a host opts into
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): the operations work in the store the caller is in. A caller in none is refused with `*.store_required`, and one permission, `tenants.wholeApplication`, puts a caller in no tenant in the application's own store.
+
 ## Intent
 
 [Workflows](../docs/capabilities/workflows.mdx) and [operating jobs](../docs/capabilities/operating-jobs.mdx) are the
@@ -115,15 +117,11 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 
 ### Tenants (P1)
 
-- **Given** a database that tenants share, **when** an operator in `north` lists runs or changes many, **then** they reach
+- **Given** a store per tenant, **when** an operator in `north` lists runs or changes many, **then** they reach
   the runs of `north` alone, and the id of a run of `south` is answered as not found.
-- **Given** the same database, **when** a caller in no tenant who holds `workflows.allTenants`, or one in the system scope, lists
-  runs, **then** they see the runs of every tenant, each with its tenant.
-- **Given** the same database, **when** a person whose sign-in names no tenant, or two, and who does not hold it calls any operation
-  on runs, **then** it is refused with `workflows.tenant_required` and nothing changes.
 - **Given** a store per tenant, **when** a caller in no tenant calls any operation on runs, **then** it is refused with
-  `workflows.tenant_required`, and the page says that a tenant has to be entered.
-- **Given** either of the last two, **when** the caller lists the workflows, **then** they see their names and signals without
+  `workflows.store_required`, and the page says that a tenant has to be entered.
+- **Given** the same, **when** the caller lists the workflows, **then** they see their names and signals without
   counts.
 
 ### An application without runs (P2)
@@ -217,16 +215,12 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 
 ### Tenants
 
-- **FR-023**: The operations MUST keep the tenant rules they have: in a tenant its runs; on a shared database in the system scope,
-  or in no tenant with the permission of FR-029, every run; under a store per tenant refused outside a tenant with
-  `workflows.tenant_required`. A preview there is refused as every preview without a database to roll back in, with
-  `preview.unsupported`.
-- **FR-024**: `workflows.list` outside a tenant MUST answer without counts under a store per tenant and for a caller who is refused by
-  FR-029, and MUST NOT be refused.
-- **FR-029**: In a host with tenants every operation on runs MUST be refused with `workflows.tenant_required` for a caller in no
-  tenant who does not hold the permission `workflows.allTenants`, before it reads or changes anything, and `workflows.changed` MUST
-  tell them nothing. The permission MUST be in a set of its own, MUST allow no operation by itself, and MUST change nothing for a
-  caller in a tenant. A host without tenants MUST NOT ask for it, and `IWorkflows` MUST NOT ask for it.
+- **FR-023**: The operations on runs MUST reach the runs of the store the caller is in, and MUST be refused in none with
+  `workflows.store_required`, in the application's own store too. A preview there is refused as every preview without a database to roll
+  back in, with `preview.unsupported`.
+- **FR-024**: `workflows.list` MUST answer without counts where the operations on runs are refused by FR-023, and MUST NOT be refused.
+- **FR-029**: Removed: FR-023 says who is refused ([ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md)). `workflows.changed` MUST tell a caller in no store nothing, and
+  `IWorkflows` MUST NOT ask for a permission.
 
 ### The page
 
@@ -262,5 +256,4 @@ The step `charge` succeeded, and then a bug in the code after it failed the run.
 
 - [ADR-0317](../docs/decisions/0317-a-battery-s-operator-module-is-opt-in.md): opt-in modules, a module per battery, and
   what operator modules and their pages share.
-- [ADR-0326](../docs/decisions/0326-a-person-in-no-tenant-needs-a-permission-per-operator-module.md): what a person in no tenant
-  needs, and why each module has a permission of its own for it.
+- [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): what a caller in no tenant may do

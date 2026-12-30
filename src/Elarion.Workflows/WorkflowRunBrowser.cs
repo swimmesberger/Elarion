@@ -99,8 +99,8 @@ internal sealed record WorkflowRunFound(
 /// <summary>
 /// The reads of the operations on runs beyond <see cref="IWorkflows"/> (spec 0083, FR-042, FR-043): a page of the runs
 /// that match a filter, newest first, with what each waits for; one run with its input and its records; the latest run of
-/// a key. Every read is of stored rows only: no workflow code runs. Each sees what <see cref="IWorkflows"/> sees for the
-/// caller: in a tenant that tenant's runs, in no tenant every run of the store.
+/// a key. Every read is of stored rows only: no workflow code runs. Each sees what <see cref="IWorkflows"/> sees: the runs of the
+/// store the scope is in.
 /// </summary>
 /// <remarks>
 /// Newest first is by id: a run's id is a version 7 GUID minted when it was started, so the primary key serves a

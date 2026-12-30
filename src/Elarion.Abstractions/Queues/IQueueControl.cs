@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Queues;
 
 /// <summary>What an operator sees of the queues, and does to them (ADR-0275, point 9).</summary>
 /// <remarks>
-/// A queue is the store's: on one database it holds the messages of every tenant, so a pause or a hold stops them all. Where
+/// A queue is the store's, and so is a pause or a hold. Where
 /// the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the
 /// application's own.
 /// </remarks>
@@ -35,7 +35,7 @@ public interface IQueueControl {
     /// </summary>
     /// <remarks>
     /// It is not a failure: the messages that wait use up no attempt, and expire when their time is over. For a queue declared with
-    /// <see cref="QueueAttribute"/>, <paramref name="key"/> is the value of its key member, in the tenant of the scope; for the
+    /// <see cref="QueueAttribute"/>, <paramref name="key"/> is the value of its key member; for the
     /// messages of a layer it is the key they are stored with (<see cref="StoredMessage.Key"/>).
     /// </remarks>
     /// <example>

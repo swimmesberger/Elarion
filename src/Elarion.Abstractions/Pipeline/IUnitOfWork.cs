@@ -116,7 +116,7 @@ public interface IUnitOfWorkScope : IAsyncDisposable {
     /// <summary>
     /// Whether a rollback of this scope takes back what was written in it, asked where the unit of work itself rolls back
     /// (<see cref="IUnitOfWork.SupportsRollback"/>). A scope that began without a transaction answers
-    /// <see langword="false"/>: that of the SQL session in no tenant or in the system scope, under a store per tenant,
+    /// <see langword="false"/>: that of the SQL session outside a tenant, under a store per tenant,
     /// where the scope has no database. A preview asks it before it runs the handler.
     /// </summary>
     bool RollsBack => true;

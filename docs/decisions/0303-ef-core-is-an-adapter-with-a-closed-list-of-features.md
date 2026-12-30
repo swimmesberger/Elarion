@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-28)
 - Date: 2026-12-28
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (tenant scoping leaves the list)
 - Amends: [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (a context's own transactions, one transaction per item on a
   context), [ADR-0223](0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md) (the interceptor for a context off
   the session), [ADR-0288](0288-identity-has-stores-on-the-sql-session.md) (point 9, the overload with a `DbContext`),

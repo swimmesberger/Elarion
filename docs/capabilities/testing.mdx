@@ -223,7 +223,7 @@ public sealed class ItemTests(ReferenceHost host) : IClassFixture<ReferenceHost>
 ## A store per tenant
 
 An application with a [store per tenant](/docs/capabilities/tenant-stores) derives its fixture from
-`TenantStoreTestFixture` and names the tenants every test starts with. The leased database is the tenant catalog; the
+`TenantStoreTestFixture` and names the tenants every test starts with. The leased database is the application's own store with the tenant catalog; the
 tenants' stores live beside it, a database `{catalog}_{tenant}` on the PostgreSQL test server or files in
 `database.TenantDirectory` on SQLite, and go with it when it is dropped:
 

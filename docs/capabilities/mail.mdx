@@ -236,8 +236,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
   likely too old. The person asks for a new one.
 - `mail.get` answers the HTML part as text. Show it in an `<iframe sandbox>` without scripts, for it is not yours.
 
-Where one instance serves several tenants, a caller sees the mails of their tenant, and [one in no tenant](#who-sees-the-mails-of-all-tenants)
-needs a permission more. What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one.
+Where one instance serves several tenants, a caller sees the mails of [the tenant they work in](#who-sees-the-mails). What somebody changed is in the [audit trail](/docs/concepts/auditing) of a host that has one.
 
 ## Confidential mails
 
@@ -318,20 +317,11 @@ Accounts whose `Receipts` are `Webhook` need the setting `Elarion:Mail:Receipts`
 tenant has an account of its own at Resend, each has its own secret and URL, `/webhooks/resend/{account}`: an
 [`IWebhookSources`](/docs/capabilities/receiving-webhooks#several-accounts-at-one-sender) answers the secret and the tenant.
 
-### Who sees the mails of all tenants
+### Who sees the mails
 
-The [operations](#looking-at-the-mails-and-helping) reach the mails of the caller's tenant. A caller in no tenant is refused with
-`mail.tenant_required`, until the host grants them `mail.allTenants` beside the permission of the operation; then they reach the mails of
-every tenant:
-
-```csharp
-builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
-    .Grant("operator", ElarionPermissionSets.Mail.Operate, ElarionPermissionSets.Mail.AllTenants)));
-```
-
-Do not grant it to people of a tenant, and give them no role with every permission (`GrantAll`), which holds it too: a person whose sign-in
-names no tenant, or two, is in no tenant as well. In a tenant the permission changes nothing. With a store per tenant there are no mails
-outside a tenant, and a call in none is refused with it too. A host without tenants does not ask for it.
+The [operations](#looking-at-the-mails-and-helping) work on the mails of one tenant: that of the caller, or the one the request names when the
+caller works for the [whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application). A call in none is refused with
+`mail.store_required`.
 
 ## Another way to send
 

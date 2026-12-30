@@ -118,60 +118,44 @@ internal sealed class InvoicingClientProjections(IClientEventPublisher clientEve
 
 The scope is the audience of this publish: `ClientEventScope.Global` (every subscriber of the topic),
 `ClientEventScope.User(id)` (one user), or `ClientEventScope.Resource(key)` (an application-defined group).
-A [per-tenant topic](#per-tenant-topics) takes `ClientEventScope.Tenant(id)` and `ClientEventScope.NoTenant`
-in place of `Global`. Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a
+A [topic per store](#topics-per-store) takes `ClientEventScope.InStore(…)` in place of `Global`. Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a
 slow client loses old hints, never stalls delivery to others.
 
-### Per-tenant topics
+### Topics per store
 
-When the tenants of a host share the application, `Global` reaches every tenant: an event that says "invoice 42
-changed" tells every tenant that the invoice exists. A topic whose events belong to a tenant is declared
-`[PerTenant]`:
+An application with one database does not need this. Where one instance [serves several tenants](/docs/capabilities/multi-tenancy), each in
+a store of its own, `Global` still reaches everybody: an event that says "invoice 42 changed" tells every tenant that the invoice exists. A
+topic about data of a store is declared `[PerStore]`:
 
 ```csharp
-[PerTenant, RequirePermission("invoices", Verbs.Read)]
+[PerStore, RequirePermission("invoices", Verbs.Read)]
 public sealed record InvoiceChanged : IClientEvent {
     public required Guid InvoiceId { get; init; }
 }
 
-await clientEvents.PublishAsync(new InvoiceChanged { InvoiceId = id }, ClientEventScope.Tenant(tenantId), ct);
+// services: the scope the change was made in
+await clientEvents.PublishAsync(new InvoiceChanged { InvoiceId = id }, ClientEventScope.InStore(StoreScope.In(services)), ct);
 ```
 
-A subscriber of a per-tenant topic observes its own user and its tenant, which the server takes from the request
-that opens the stream, as it takes the user. Nothing the client sends names a tenant.
+`StoreScope.In` answers the store of a scope, and on one database that is simply the one there is. So the same module works in both, and
+none of it names a tenant.
 
-| Subscriber | Receives what was published for |
+| Subscriber | Receives what was published in |
 | --- | --- |
-| In tenant A | `Tenant("A")`, and its own user |
-| In no tenant, or in the system scope | `NoTenant`, and its own user; see below for a topic that asks for a permission |
-| In a host without [multi-tenancy](/docs/capabilities/multi-tenancy) | `NoTenant`, and its own user |
+| In a host with one database | that database, and for its own user |
+| In a tenant | that tenant's store, and for its own user |
+| Who works for the [whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application) | the application's own store, and for its own user |
+| In no store | nothing but what is for its own user |
 
-- **Those outside the tenants are told when the publisher says so.** An event for tenant A reaches tenant A only.
-  A module whose operators outside the tenants see every tenant's records publishes for `NoTenant` as well; the
-  [Jobs module](/docs/capabilities/operating-jobs) does.
-- **A publish that names no tenant is refused.** `Global` on a per-tenant topic throws, and so do `Tenant` and
-  `NoTenant` on any other topic: an event nobody can receive is a mistake, not a quiet loss.
-- **A resource works as before:** the application's [subscription authorizer](#4-map-the-endpoint) decides it.
-  `[PerTenant]` together with `[AllowAnyResource]` is a build error (`ELCEV004`), because a routing key that every
-  tenant can name would cross the tenants.
-- **"In no tenant" is whatever the tenant context says.** A signed-in user whose tenant the resolver did not find, or
-  whose sign-in names two, is in no tenant too, and receives what was published for `NoTenant`. When that says
-  something about every tenant's records, name the permission of the people who may hear it:
+- **The server decides the store,** from the request that opens the stream, as it does with the user. Nothing a client sends names one.
+- **A subscription in no store is not refused,** only silent: the topics of a page share one stream, and one refused topic would end it for
+  the others.
+- **`Global` on such a topic throws,** and so does a store on any other topic: an event nobody can receive is a mistake, not a quiet loss.
+- **A resource works as before:** the application's [subscription authorizer](#4-map-the-endpoint) decides it. `[PerStore]` together with
+  `[AllowAnyResource]` is a build error (`ELCEV004`), because a routing key that everybody can name would cross the stores.
+- The store of a stream is fixed when it opens. A page that changes its tenant opens a new stream.
 
-  ```csharp
-  [PerTenant(AllTenantsPermission = "invoices.allTenants"), RequirePermission("invoices", Verbs.Read)]
-  public sealed record InvoiceChanged : IClientEvent { /* … */ }
-  ```
-
-  A subscriber in no tenant who does not hold it receives nothing for `NoTenant`. The subscription is not refused, since
-  one refused topic would end the stream for the others. In a tenant and in a host without multi-tenancy nobody is
-  asked. The events of the Jobs and Workflows modules do this with `jobs.allTenants` and `workflows.allTenants`.
-- The tenant of a stream is fixed when it opens. A page that changes its tenant opens a new stream.
-
-The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerTenant())`, or
-`t.PerTenant("invoices.allTenants")` with the permission. The decision and
-its rejected alternatives are in
-[ADR-0240](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md).
+The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerStore())`.
 
 ## 4. Map the endpoint
 

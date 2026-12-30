@@ -25,8 +25,8 @@ namespace Elarion.Workflows;
 /// started under a former name of the workflow is found too, by every name of the workflow.
 /// <para>
 /// Where the host keeps a store per tenant, a run is kept in the store of the tenant it was started in, and its
-/// messages with it. The application's own store, the tenant catalog,
-/// has no workflow tables: a start, a read or a find in no tenant or in the system scope is refused, naming why, before
+/// messages with it. The application's own store
+/// has no workflow tables: a start, a read or a find outside a tenant is refused, naming why, before
 /// a statement is sent.
 /// </para>
 /// </remarks>

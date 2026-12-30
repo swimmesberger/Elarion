@@ -31,7 +31,7 @@ internal sealed partial record AuditLogRow {
     /// <summary>The acting user's id; <see langword="null"/> for anonymous or system callers.</summary>
     public string? UserId { get; init; }
 
-    /// <summary>The tenant the call was made in; <see langword="null"/> in no tenant, in the system scope, and on a record
+    /// <summary>The tenant the call was made in; <see langword="null"/> in no tenant and on a record
     /// from before the trail kept it.</summary>
     public string? TenantId { get; init; }
 

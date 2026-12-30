@@ -2,11 +2,15 @@
 type: Architecture Decision Record
 title: "ADR-0191: The current tenant's rows are generated statements"
 description: "A tenant-scoped SQL record gets TenantRows, every row of the current tenant: FindManyAsync(T.TenantRows[, orderBy]) reads them and DeleteManyAsync(T.TenantRows) deletes them, one statement each ending with the tenant predicate, and TenantRows.Select(session) is the read as a SqlStatement for the existing paging calls; the system scope is refused rather than read as every tenant, and replacing the rows is the delete and InsertManyAsync in one unit of work, not a method of its own."
-status: stable
+status: deprecated
+superseded_by: 0327
 ---
 # ADR-0191: The current tenant's rows are generated statements
 
-- Status: Accepted (implemented 2026-12-10)
+> Superseded: no table is shared between tenants. `TenantRows` is gone
+> ([ADR-0327](0327-tenancy-is-a-package-over-stores.md)).
+
+- Status: Superseded by [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
 - Date: 2026-12-10
 - Related: [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md) (rows per tenant on the SQL tier),
   [ADR-0157](0157-rows-and-children-are-loaded-by-keys.md) (rows by keys), [ADR-0175](0175-many-rows-by-key-are-one-statement.md),

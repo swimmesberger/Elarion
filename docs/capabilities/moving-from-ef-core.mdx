@@ -81,7 +81,7 @@ On SQLite it is `UseSqlite` with `options.UseSqlite(connection)`.
 | `[Audited]`, `[AuditIgnore]`, `AddElarionAuditChangeCapture<AppDbContext>()` | [`audit.AddChange(…)`](/docs/concepts/auditing#usage) in each handler whose record needs the changed fields. If you only delete the attributes, nothing fails and the records lose those fields |
 | `HasElarionJsonStringArray()` on SQLite | nothing: EF Core maps `string[]` to the same column. Run `UPDATE posts SET tags = '[]' WHERE tags = ''` once, because EF Core refuses an empty string |
 | `HasElarionJsonStringArray()` on PostgreSQL | a value converter and comparer of your own; EF Core's own mapping is `text[]`, another column type |
-| `IQueryAuthorizer<T>`, `Rule`, `ITenantScoped<T>`, `SortMap<T>` and what belongs to them | the same types in the package `Elarion.EntityFrameworkCore`; the [changelog](https://github.com/swimmesberger/Elarion/blob/main/CHANGELOG.md) lists the namespaces |
+| `IQueryAuthorizer<T>`, `Rule`, `SortMap<T>` and what belongs to them | the same types in the package `Elarion.EntityFrameworkCore`; the [changelog](https://github.com/swimmesberger/Elarion/blob/main/CHANGELOG.md) lists the namespaces |
 
 ### 4. End EF Core's migrations and move the accounts
 
@@ -154,7 +154,7 @@ What a feature is called on each side:
 | --- | --- |
 | `SaveChangesAsync` on tracked entities | [`InsertAsync`, `UpdateAsync`, `DeleteAsync`](/docs/capabilities/sql-mapping#rows-by-key), each at once |
 | a concurrency token, `xmin` | [`[SqlVersion]`](/docs/capabilities/sql-mapping#rows-by-key) |
-| `ITenantScoped<T>` | [`[SqlTenantScoped]`](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-session) |
+| `ITenantScoped<T>` of 0.5.2 | nothing: [a store per tenant](/docs/capabilities/multi-tenancy#leaving-shared-tables) has no tenant column |
 | [`[ResourceFilter]` with `WhereAuthorized`](/docs/capabilities/row-rules-on-ef-core) | [`[ResourceFilter]` with `Allows` in the statement](/docs/concepts/resource-authorization#on-elarionsql) |
 | `UseElarionEnumStringConversions()` | nothing: [an enum is text](/docs/capabilities/sql-mapping#enums), except a `[Flags]` enum |
 | an enum without a conversion, which EF Core stores as a number | `[SqlEnum(SqlEnumStorage.Number)]` on the property |
@@ -178,7 +178,6 @@ What a feature is called on each side:
 | --- | --- |
 | A query filter of yours (`HasQueryFilter`) hides archived rows from every query | A statement says what it returns. A moved read without the condition returns the archived rows |
 | A `SaveChanges` interceptor stamps a row, or turns a deletion into an update | It does not run. A moved delete deletes |
-| Tenant scoping holds for every query | It holds for the generated statements. The build warns about a fixed-text statement that names no tenant (`ELSQL068`). On PostgreSQL, turn on [row-level security](/docs/capabilities/multi-tenancy#row-level-security) with `EnforceTenantRows()` before the first read of a scoped table moves. On SQLite there is nothing behind the warning |
 | A `Shared` rule names its `ResourceTypeName` | Give the new filter the same name. Without one it is the type's full name, and the shares recorded under the old name are not found |
 
 ### 6. Remove the last context

@@ -332,10 +332,9 @@ protocol with its next firmware.
 
 ## 12. Open
 
-- **Store per tenant.** The device's row and its credential live in the tenant catalog, because a device signs in before
-  its tenant is known; spec 0111 lets the device repeat a pairing whose second commit failed. Configuration and commands
-  have to commit with the tenant's data, so they are in the tenant's store, and a device whose tenant's store is not
-  available is answered `503`.
+- **Store per tenant.** Decided: a device, its configurations and its commands are in the store of its tenant, and an index in the application's
+  own store says in which one a device id or a pairing code is ([ADR-0327](decisions/0327-tenancy-is-a-package-over-stores.md)). A device whose
+  tenant's store is not available is answered `503`.
 - **One link per device across nodes.** A device that changes nodes leaves an old link behind. A link number
   on the device's row, raised at connect, ends it: the older node hears of it, and late reports are refused. Tested with
   several nodes on one database, not in a deployment.

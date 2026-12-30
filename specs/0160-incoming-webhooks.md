@@ -127,8 +127,8 @@ public sealed class BookPayment(ISqlSession db) : IHandler<PaymentWebhook> {
 - **FR-018**: Where one instance serves several tenants the sources MUST also answer the tenant, and the delivery MUST be stored and handled
   in that tenant.
 - **FR-019**: A test host MUST be able to send a signed delivery to a receiver through the endpoint with one call.
-- **FR-020**: The package MUST run on PostgreSQL and under Native AOT, in an application without tenants with nothing to set for it, with
-  rows per tenant and with a store per tenant, and MUST refuse SQLite at the start with its name.
+- **FR-020**: The package MUST run on PostgreSQL and under Native AOT, in an application without tenants with nothing to set for it, and
+  with a store per tenant, and MUST refuse SQLite at the start with its name.
 - **FR-021**: `Elarion.Mail` MUST declare the receiver `resend` when `Receipts` is `Webhook`, and only then.
 
 ## Success criteria

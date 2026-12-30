@@ -1,28 +1,19 @@
 ---
 title: A store per tenant
-description: Each tenant's data lives in a database or a file of its own, inside one instance — a tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, the loop across tenants, the framework's background work in every store, and suspend, export and erase.
+description: Each tenant's data lives in a database or a file of its own, inside one instance. The tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, work across tenants, the framework's background work in every store, suspend, export and erase, and one archive for a backup on SQLite.
 ---
 
-The recommended way for **one instance to serve several tenants**: every tenant's data in a store of its own, a
-**database** on PostgreSQL and a **file** on SQLite. The application keeps one schema with no tenant column and writes
-its handlers as for a single tenant; the framework keeps the list of tenants, makes their stores, migrates them, routes
-each request to its tenant's store and refuses a statement that has no tenant.
+How **one instance serves several tenants**: every tenant's data is in a store of its own, a **database** on PostgreSQL and a **file** on
+SQLite. The application keeps one schema with no tenant column and writes its handlers as for a single tenant. The package
+`Elarion.Tenancy` keeps the list of tenants, makes their stores, migrates them, routes each request to its tenant's store and refuses a
+statement that has no tenant.
 
-| Level | What is separate | What the application writes |
-|---|---|---|
-| An instance per tenant, the usual model | process, configuration and database | a single-tenant application, deployed once per tenant, without any tenancy feature |
-| **A store per tenant** | a database or a file, inside one instance | the same single-tenant application |
-| Rows per tenant | rows in shared tables | a tenant column in every table, on [the record](/docs/capabilities/multi-tenancy) |
-
-If you deploy the application once per tenant and nothing else is planned, you do not need this page: name the database
-with `UsePostgreSql` and leave tenants out ([which model](/docs/capabilities/multi-tenancy)).
-
-The first two share the code and the schema: an application written for a store per tenant runs as an instance per
-tenant by setting one option, and back. Moving to or from shared tables is a migration of every table.
+If you deploy the application once per tenant, you do not need this page: name the database with `UsePostgreSql` or `UseSqlite` and leave
+tenants out ([which model](/docs/capabilities/multi-tenancy)). Who is in which tenant, and who works for the whole application, is on that page
+too.
 
 <Callout type="info">
-  A store per tenant needs the [SQL session](/docs/capabilities/sql-mapping). The entities of an EF Core context share their
-  tables, [scoped per tenant](/docs/capabilities/entity-framework#tenant-scoping).
+  A store per tenant needs the [SQL session](/docs/capabilities/sql-mapping). An EF Core context has one database.
 </Callout>
 
 ## 1. Register it
@@ -60,7 +51,7 @@ Every tenant store gets the same schema: the application's migration steps, the 
 [modules](/docs/capabilities/migrations#module-migration-streams) and the framework stores that belong to a tenant. The catalog
 gets the steps that belong to no tenant.
 
-The tenant of a request comes from the [tenant resolver](/docs/capabilities/multi-tenancy#resolving-the-tenant), a
+The tenant of a request comes from the [tenant resolver](/docs/capabilities/multi-tenancy#the-tenant-of-a-caller), a
 claim by default, or from `ITenantContext.Scope(tenantId)`.
 
 ## 2. Write handlers for one tenant
@@ -79,14 +70,14 @@ public sealed class CreateContact(ISqlSession sql) {
 }
 ```
 
-**No tenant, no session.** A statement of a scope that has no tenant, that is a system scope, or whose tenant is not
+**No tenant, no session.** A statement of a scope that has no tenant, that works in the application's own store, or whose tenant is not
 active or not current has nowhere to run: it throws `TenantStoreUnavailableException`, whose `Reason` says which
-(`NoTenant`, `SystemScope`, `UnknownTenant`, `NotActive`, `Behind`). There is no fallback database. A scope that
+(`NoTenant`, `OwnStore`, `UnknownTenant`, `NotActive`, `Behind`). There is no fallback database. A scope that
 worked in one tenant and then enters another is refused with `TenantScopeViolationException`: a scope is one
 tenant's.
 
-A command sent in no tenant or in the system scope still runs, so an operator without a tenant can work on what the
-catalog holds, such as devices. Its unit of work has no database and holds no transaction: what the command writes on the
+A command sent outside a tenant still runs, so an operator can work on what the
+catalog holds, such as the releases of a device's software. Its unit of work has no database and holds no transaction: what the command writes on the
 catalog commits statement by statement, as in a tenant, and `ISqlSession` refuses every statement, also after the command
 entered a tenant itself. Such a command cannot be previewed, because nothing would be rolled back. To change a tenant's
 data from there, enter the tenant before you send the command, or use a scope per tenant (`ITenantLoop`).
@@ -123,7 +114,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| role leases, app passwords, devices with their codes and keys, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), jobs across tenants and their schedules, the audit records of calls in no tenant, the tenant catalog | jobs and their schedules, queues, mails, webhook endpoints with their events, journals with the integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| role leases, app passwords, the software releases and rollouts of devices, the calls to connected clients, the Web Push VAPID key pair, the [key ring](/docs/capabilities/key-ring), jobs across tenants with their queues, journals and schedules, the audit records of calls in no tenant, the tenant catalog with the index of the devices | jobs and their schedules, queues, workflows, mails, webhook endpoints with their events, journals with the integration events, durable objects, devices with their configurations and commands, agent sessions, accounts, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 ## 4. Provision a tenant
 
@@ -141,6 +132,8 @@ public sealed class CreateWorkspace(ITenantStores stores, ITenantCatalog catalog
     }
 }
 ```
+
+The [`Tenants` module](/docs/capabilities/multi-tenancy#manage-the-tenants) has this as an operation, with a page.
 
 A tenant id is lowercase letters, digits, `-` and `_`, at most 40 characters (`TenantIds.IsValid`), because it names
 the store. On PostgreSQL the login needs the `CREATEDB` privilege.
@@ -167,7 +160,7 @@ databases `--store <id>`, `--all-stores` or `--own-store` names
 ([commands on a store per tenant](/docs/reference/commands#on-a-store-per-tenant)):
 
 ```bash
-dotnet run -- db status                  # the catalog, then each active tenant, each under a heading
+dotnet run -- db status                  # the application's own store, then each active tenant's, each under a heading
 dotnet run -- db migrate --store acme   # acme's store alone, its position recorded in the catalog
 ```
 
@@ -257,7 +250,7 @@ stores: it carries the publisher's tenant with the event, and its consumers run 
 The role leases are in the catalog, and their worker is unchanged. A [node timer](/docs/capabilities/schedules-and-timers#node-timers)
 runs once per node, in no tenant.
 
-On a host with one database, and on an instance per tenant, there is no loop across stores: each worker runs once, as it
+On a host with one database there is no loop across stores: each worker runs once, as it
 always did.
 
 ## 7. Suspend, export, erase
@@ -271,7 +264,7 @@ await stores.EraseAsync("acme", ct);                // dropped; the catalog keep
 
 - **Export** writes the whole store with the database's own tool: a plain SQL script from `pg_dump` on PostgreSQL
   (`PostgreSqlTenantStoreOptions.DumpTool` names another binary, for one matching the server's version), a database
-  file from `VACUUM INTO` on SQLite.
+  file from `VACUUM INTO` on SQLite. It is what a customer who leaves gets.
 - **Erase** marks the tenant erased first, so no node serves it, then drops the database (`DROP DATABASE … WITH
   (FORCE)`) or deletes the file, and removes the tenant's location, name and logins from the catalog. A call after a
   failure completes it. The id is never given out again.
@@ -279,21 +272,49 @@ await stores.EraseAsync("acme", ct);                // dropped; the catalog keep
 Other nodes learn of a suspension or an erasure within `TenantStoreOptions.CatalogRefreshInterval` (ten seconds); the
 node that made it knows at once.
 
-## An instance per tenant
+## 8. Back up
 
-An application that is only ever deployed once per tenant uses `UsePostgreSql` and has no tenant at all. This section is
-for an application built for a store per tenant that some tenants get as an instance of their own. Set one option, and the
-same application runs for one tenant on one database:
+**On PostgreSQL** every tenant is a database of the server, so the server's own backup has them all, at one point in time. To have a customer
+back as they were, dump the databases one by one as well (`pg_dump app_acme`).
 
-```csharp
-builder.AddElarion(elarion => elarion.UseTenantStores(
-    PostgreSqlTenantStores.On(connectionString),
-    options => options.Tenant = "acme"));
+**On SQLite** the application's file and each tenant's belong together. One command writes them into one archive while the application goes on:
+
+```bash
+dotnet run -- backup create /backups/2026-12-30.tar
 ```
 
-The configured database is then the tenant's store and the catalog both, every scope is inside `acme` without a
-resolver, the catalog session is the request's session, and the plan runs both sets of steps on it. Provisioning
-another tenant or erasing this one is refused.
+The archive is a plain tar with `application.db`, `stores/acme.db` and the others, and a list of them. Each file is copied with SQLite's own
+backup, so it is whole, also while it is written to. The files are copied one after the other, the application's last, so every tenant in the
+archive is known to its catalog. It holds the data unencrypted, as the files do, and does not hold what is not in SQLite, such as blobs and keys in
+a directory.
+
+A job writes it by the clock, to where the application keeps its backups:
+
+```csharp
+[Job("backup.nightly")]
+[OwnStore]
+[NoTransaction]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class BackUp(ISqliteBackup backup) : IHandler<BackUp.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await using var file = File.Create($"/backups/{DateTime.UtcNow:yyyy-MM-dd}.tar");
+        await backup.CreateAsync(file, ct);
+        return Result.Success();
+    }
+}
+```
+
+Restore with the application stopped, all of it or one tenant:
+
+```bash
+dotnet run -- backup restore /backups/2026-12-30.tar
+dotnet run -- backup restore /backups/2026-12-30.tar --store acme
+```
+
+The files that are replaced are kept in a folder beside them. One restored tenant is brought up to the plan of the build you run.
+[The commands](/docs/reference/commands#backup) say what is refused. An application without tenants backs up its one file the same way.
 
 ## Settings changes across nodes
 
@@ -373,16 +394,14 @@ pooler, for which the next migration waits. With several nodes a node would also
   connection goes back to its pool, which [makes no sense in this mode](https://www.npgsql.org/doc/compatibility.html#pgbouncer).
 - **Your own SQL must not use a session either** in a tenant's store: no `SET` without `LOCAL`, no `pg_advisory_lock`, no
   `LISTEN` and no temporary table that outlives its transaction.
-- **Two settings do not go with a pooler**, and the host refuses to start: `RunAs` of the
-  [module roles](/docs/capabilities/migrations#module-roles) and
-  [`EnforceTenantRows()`](/docs/capabilities/multi-tenancy). Both live in the session: the pooler would refuse the role, and a
-  statement could run in the tenant another client set. The second is not needed where each tenant has a database.
+- **`RunAs` of the [module roles](/docs/capabilities/migrations#module-roles) does not go with a pooler**, and the host refuses to start: the
+  role lives in the session, and the pooler would refuse it.
 
 `ConfigureDataSource` is for everything else, such as a type mapping. It runs for every data source, the pooled ones
 included, after the pooler's settings are applied. Creating, exporting and erasing a store connect with the catalog's
 connection string alone, so a password belongs there and not in a password provider.
 
-A host with one database, an [instance per tenant](#an-instance-per-tenant) among them, listens and migrates on the
+A host with one database listens and migrates on the
 connections it serves from. The setting has no effect there: connect the host to the server itself.
 
 ## Tests
@@ -399,9 +418,10 @@ servers is beyond the scale tier of one PostgreSQL server; ADR-0166 says what an
 
 ## Related
 
-- [Multi-tenancy](/docs/capabilities/multi-tenancy) — the tenant context and rows per tenant
+- [Multi-tenancy](/docs/capabilities/multi-tenancy) — the tenant of a request, the whole application, the page that manages the tenants
 - [Migrations](/docs/capabilities/migrations) — streams, the catalog's and the tenant's sets of steps
 - [SQL mapping](/docs/capabilities/sql-mapping) — the session and the catalog session
-- [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md) — the design, the trade-offs and the alternatives rejected
+- [ADR-0327: Tenancy is a package over stores](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0327-tenancy-is-a-package-over-stores.md): why there are no shared tables
+- [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the design, the trade-offs and the alternatives rejected
 - [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores and how often a worker visits them
 - [ADR-0166: The gaps of a store per tenant are closed](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) — what else a store per tenant now covers

@@ -107,8 +107,8 @@ Ids are `Guid` or `string`, which the store assigns, or `int` or `long`, which t
 `[SqlKey, SqlGenerated]`.
 
 With [a store per tenant](/docs/capabilities/tenant-stores) each tenant has accounts of its own. `options.Store =
-MigrationStore.Own` keeps the accounts in the catalog instead, one login for several tenants, and the catalog records
-which tenants a login may enter. Accounts of several tenants as rows of one table are not supported.
+MigrationStore.Own` keeps the accounts in the application's own store instead, one login for several tenants, and the tenant catalog
+records which tenants a login may enter. Accounts of several tenants as rows of one table are not supported.
 
 ### Moving from EF Core
 

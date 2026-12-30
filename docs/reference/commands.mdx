@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, key-ring, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, health, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, key-ring, migration add, backup), their options, the store they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -26,7 +26,7 @@ return 0;
 
 `RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
 `Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`,
-`health`, `db`, `migration`, `jobs`, `key-ring`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+`health`, `db`, `migration`, `jobs`, `key-ring`, `backup`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
 service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
 not matter to it; `composition` and `health` build none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
@@ -58,20 +58,19 @@ On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migra
 | --- | --- |
 | `--store <id>` | The store of one tenant, whatever its state, except an erased one |
 | `--all-stores` | The store of every active tenant, one after the other |
-| `--own-store` | The tenant catalog; refused by `db reset` |
+| `--own-store` | The application's own store, with the tenant catalog; refused by `db reset` |
 
-Without one, a command acts on the host as a whole: `db migrate` and `db status` on the catalog and then every active
-tenant's store, each under a heading (`Catalog:`, `Tenant 'acme':`); `db seed` on scopes without a tenant, so a seed
+Without one, a command acts on the host as a whole: `db migrate` and `db status` on the application's own store and then every active
+tenant's, each under a heading (`The application's own store:`, `Store 'acme':`); `db seed` on scopes without a tenant, so a seed
 enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog;
 `db drop-stream` and `db baseline` visit the catalog and then every active tenant's store, as `db migrate` does. Two of
 the options together are a usage error (exit code 2), and so is any of them on a host with one database. A tenant the
 catalog does not know, or an erased one, is exit code 1, and so is the first tenant whose store fails; the heading
-names it. On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) `--store` takes the
-instance's tenant, whose store is the configured database. `db snapshot` and `db dump` take none: they run the whole plan
+names it. `db snapshot` and `db dump` take none: they run the whole plan
 on one throwaway database.
 
 ```bash
-dotnet run -- db status                    # the catalog and every active tenant
+dotnet run -- db status                    # the application's own store and every active tenant's
 dotnet run -- db migrate --store acme     # acme's store alone; the catalog records where it stands
 dotnet run -- db reset --store acme --seed
 ```
@@ -555,6 +554,30 @@ The option needs `Elarion.EntityFrameworkCore`, which `builder.AddElarion(…)` 
   ```
 - **Usage errors** (exit code 2): a context the application does not register (the message lists those it does), a
   stream the plan does not have, a `--kind` other than `V` or `B`.
+
+## backup
+
+```bash
+dotnet run -- backup create /backups/2026-12-30.tar
+dotnet run -- backup restore /backups/2026-12-30.tar
+dotnet run -- backup restore /backups/2026-12-30.tar --store acme
+```
+
+On SQLite only; `UseSqlite` and `SqliteTenantStores` bring the commands. PostgreSQL has tools of its own.
+
+`backup create` writes the application's database file, and with [a store per tenant](/docs/capabilities/tenant-stores#8-back-up) the file of every
+tenant, into one tar archive, while the application goes on. The archive appears under its name when it is whole, and only its owner can read it.
+A file that exists already is left as it is, with exit code 1.
+
+`backup restore` puts the files back, with the application stopped:
+
+| | |
+| --- | --- |
+| Without `--store` | All files of the archive. A tenant's file that the archive does not have moves away too, so what is there is what was backed up. |
+| `--store <key>` | The file of one tenant, which then gets the steps of the plan it lacks. The catalog has to know the tenant, and it must not be erased. |
+
+What was there before is kept in a folder `before-restore-…` beside it, which the command names. It checks the whole archive before it moves a file, and
+refuses one that was cut off, that holds anything else, or whose databases are damaged. It also refuses while another process has one of the files open.
 
 ## In a pipeline
 

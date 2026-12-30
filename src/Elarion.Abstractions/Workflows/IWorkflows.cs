@@ -19,14 +19,9 @@ namespace Elarion.Abstractions.Workflows;
 /// the run ended, the next start of the key adds a new run.
 /// </para>
 /// <para>
-/// A run belongs to the tenant it was started in, and its steps run in that tenant. Called in a tenant,
-/// <see cref="GetAsync"/> and <see cref="FindAsync{TWorkflow}"/> find only that tenant's runs; called in no tenant or in
-/// the system scope, every run of the store.
-/// </para>
-/// <para>
-/// Where the host keeps a store per tenant, a run is kept in the store of its tenant, and the tenant catalog
-/// has no workflows: every call is refused in no tenant and in the system scope, with an
-/// <see cref="InvalidOperationException"/> that says so, and a tenant's calls see only its own store.
+/// Every call works on the store the scope is in, and the steps of a run work there too. Where the host keeps a store per
+/// tenant, the application's own store has no workflows: every call outside a tenant is refused with an
+/// <see cref="InvalidOperationException"/> that says so.
 /// </para>
 /// </remarks>
 /// <example>
@@ -54,8 +49,8 @@ public interface IWorkflows {
     /// <returns>The id of the new run, or of the open one, and which of the two it is.</returns>
     /// <exception cref="ArgumentException"><paramref name="key"/> is empty or too long.</exception>
     /// <exception cref="InvalidOperationException">
-    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is in
-    /// no tenant or in the system scope: workflows run only inside a tenant there.
+    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is
+    /// outside a tenant: workflows run only inside a tenant there.
     /// </exception>
     ValueTask<WorkflowStart> StartAsync<TWorkflow, TInput>(TInput input, string key, CancellationToken ct = default)
         where TWorkflow : class, IWorkflow<TInput>
@@ -64,9 +59,9 @@ public interface IWorkflows {
     /// <summary>Reads a run and its steps.</summary>
     /// <param name="runId">The run's id, as <see cref="StartAsync{TWorkflow,TInput}"/> answered it.</param>
     /// <param name="ct">Cancels the read.</param>
-    /// <returns>The run, or <see langword="null"/> when the store keeps no run of this id visible in the current tenant.</returns>
+    /// <returns>The run, or <see langword="null"/> when the store keeps no run of this id.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The host keeps a store per tenant, and the call is in no tenant or in the system scope: workflows run only inside a
+    /// The host keeps a store per tenant, and the call is outside a tenant: workflows run only inside a
     /// tenant there.
     /// </exception>
     ValueTask<WorkflowRunInfo?> GetAsync(Guid runId, CancellationToken ct = default);
@@ -77,8 +72,8 @@ public interface IWorkflows {
     /// <typeparam name="TWorkflow">The workflow, a class with <see cref="WorkflowAttribute"/>.</typeparam>
     /// <returns>The run, or <see langword="null"/> when the store keeps none of the key in the current tenant.</returns>
     /// <exception cref="InvalidOperationException">
-    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is in
-    /// no tenant or in the system scope: workflows run only inside a tenant there.
+    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is
+    /// outside a tenant: workflows run only inside a tenant there.
     /// </exception>
     ValueTask<WorkflowRunInfo?> FindAsync<TWorkflow>(string key, CancellationToken ct = default) where TWorkflow : class;
 
@@ -106,8 +101,8 @@ public interface IWorkflows {
     /// <returns>Whether the run got the signal, or why not.</returns>
     /// <exception cref="ArgumentException">The value's JSON is larger than 1 MB.</exception>
     /// <exception cref="InvalidOperationException">
-    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is in no
-    /// tenant or in the system scope: workflows run only inside a tenant there.
+    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is
+    /// outside a tenant: workflows run only inside a tenant there.
     /// </exception>
     /// <example>
     /// <code>
@@ -134,8 +129,8 @@ public interface IWorkflows {
     /// The value's JSON is larger than 1 MB; or the run's workflow does not declare <paramref name="signal"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is in no
-    /// tenant or in the system scope.
+    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is
+    /// outside a tenant.
     /// </exception>
     ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, Guid runId, T value, CancellationToken ct = default)
         where T : class;
@@ -173,7 +168,7 @@ public interface IWorkflows {
     /// <param name="ct">Cancels the call.</param>
     /// <returns>What the cancel did; never an exception for a run that has ended or that does not exist.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The host keeps a store per tenant, and the call is in no tenant or in the system scope.
+    /// The host keeps a store per tenant, and the call is outside a tenant.
     /// </exception>
     ValueTask<WorkflowCancelOutcome> CancelAsync(Guid runId, bool undo, CancellationToken ct = default);
 
@@ -187,8 +182,8 @@ public interface IWorkflows {
     /// <typeparam name="TWorkflow">The workflow, a class with <see cref="WorkflowAttribute"/>.</typeparam>
     /// <returns>What the cancel did; <see cref="WorkflowCancelOutcome.NotFound"/> when the key has no run.</returns>
     /// <exception cref="InvalidOperationException">
-    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is in
-    /// no tenant or in the system scope.
+    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is
+    /// outside a tenant.
     /// </exception>
     ValueTask<WorkflowCancelOutcome> CancelAsync<TWorkflow>(string key, bool undo, CancellationToken ct = default)
         where TWorkflow : class;

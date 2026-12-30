@@ -87,8 +87,8 @@ property.
 | `CurrentUser` (default) | Entries and tags are isolated by the authenticated user. Requires an [`ICurrentUser`](/docs/capabilities/current-user) with a user id; the id is hashed before it enters the physical cache key. |
 | `Global` | Entries are shared across all users. Use only for data that is not user-specific and carries no authorization context. |
 
-Both scopes sit inside the tenant when [tenant scoping](#tenant-isolation) is registered: `Global` then
-means every user *of the tenant in scope*.
+Where one instance [serves several tenants](#several-tenants), both scopes sit inside the tenant: `Global` then means every
+user *of that tenant*.
 
 <Callout type="warn">
   `CurrentUser` is the default precisely so that one user's cached response is never served to
@@ -209,41 +209,28 @@ Most applications do not have to think about it:
   tool call of an [agent](/docs/capabilities/agents) in the application.
 - **A call over MCP, gRPC or a connection** cannot ask, and takes what the node has.
 
-## Tenant isolation
+## Several tenants
 
-A cache hit never runs the handler, so it never runs the
-[tenant predicate](/docs/capabilities/multi-tenancy#how-it-holds) either. Once
-tenant scoping is registered (`AddElarionTenantScoping()`), the default cache therefore puts the tenant in
-scope into every key and tag, whatever the `Scope`. A `[Cacheable(Scope = HandlerCacheScope.Global)]`
-query over tenant-scoped rows caches one entry per tenant, and a user who belongs to several tenants gets
-one `CurrentUser` entry per tenant. Nothing changes on the handler or its attributes.
+An application without tenants has nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), each
+has a [store of its own](/docs/capabilities/tenant-stores), and a cached answer is kept for the store it was read from, whatever the
+`Scope`. A hit runs no handler and opens no store, so only the key keeps the answer of one tenant from another. Nothing changes on the
+handler or its attributes.
 
-| In scope | Reads | `[CacheInvalidate]` evicts |
+| The call works in | Reads | `[CacheInvalidate]` evicts |
 | --- | --- | --- |
-| A tenant | Cached for that tenant only. | That tenant's entries, every user's at the `Global` default, plus entries cached under a system scope. Other tenants keep theirs. |
-| `SystemScope()` | Cached in a namespace of its own, never served to a tenant. | The listed tags in every tenant. |
-| No tenant resolved | Not cached: the handler runs on every call. | The listed tags in every tenant. |
+| A tenant | Cached for that tenant. | That tenant's entries, every user's at the `Global` default, and those of the application's own store. Other tenants keep theirs. |
+| The application's own store | Cached in a namespace of its own, never served to a tenant. | The listed tags in every store. |
+| No store | Not cached: the handler runs on every call. | The listed tags in every store. |
 
 A tenant's id is hashed before it enters a key or tag, like a user id.
 
-**No tenant means no cache.** This fails closed, the same way the read filter matches no rows when
-the tenant is unresolved. A shared namespace for every caller without a tenant would be keyed on a
-missing value: a handler that enters a tenant itself, with `ITenantContext.Scope` in its body, would
-store that tenant's result there and serve it to the next caller without a tenant. Bypassing gives up
-caching for those callers instead, typically anonymous visitors when the tenant comes from a claim. To
-cache their reads, resolve a tenant for them before the pipeline runs (from the host name, say).
-
-**Invalidation stays inside the tenant.** A tenant's writes are guarded to its own rows, so its
-`[CacheInvalidate]` leaves other tenants' entries alone, and one busy tenant cannot keep flushing
-everyone else's cache. A system scope and a scope with no tenant are not confined to one tenant's rows,
-so their invalidations reach every tenant.
+**No store means no cache.** An entry for "everybody without a tenant" would have no owner: a handler that enters a tenant itself would
+put that tenant's answer there, and the next caller would get it. To cache the reads of visitors who have not signed in, let the
+[request name its tenant](/docs/capabilities/multi-tenancy#the-tenant-of-a-request).
 
 <Callout type="warn">
-  The cache cannot tell what a handler reads, so data that is not tenant-scoped is cached per tenant
-  as well. When such data changes inside a tenant — a user's own profile, cached in each of their
-  tenants — only that tenant's copy is evicted, and the other copies stay until they expire. Dispatch
-  a command that changes shared data inside a system scope, which evicts every tenant, or keep
-  `DurationSeconds` short for reads of such data.
+  What a handler reads from the application's own store, such as a price list for all tenants, is cached per tenant as well. Change such
+  data with a command that works in that store, which evicts every tenant's copy, or keep `DurationSeconds` short.
 </Callout>
 
 ## Memory
@@ -268,7 +255,7 @@ Every host that is composed with `builder.AddElarion(…)` has the cache; a host
 
 - `GetOrCreateAsync` answers or runs the handler. The policy says the key, the tags, the duration, and how a response
   becomes bytes and back. Its key contains only values of the request, so the user and the
-  [tenant](#tenant-isolation) are up to your cache.
+  [tenant](#several-tenants) are up to your cache.
 - `InvalidateWithCommitAsync` is called **inside the command's transaction**, before it commits. A cache that evicts right
   there evicts too early: a query that runs before the commit stores the old state again. Hand the eviction to
   [`ICommitHints`](/docs/capabilities/node-hints) and evict when the hint arrives.

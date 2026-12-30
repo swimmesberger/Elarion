@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-28
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (a trail is read by its store)
 - Amends: [ADR-0045](0045-handler-action-audit-trail.md) (querying is the application's),
   [ADR-0229](0229-a-sealed-audit-trail.md) (the bytes a seal covers),
   [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the audit trail is the tenant's)

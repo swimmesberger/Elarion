@@ -17,12 +17,12 @@ internal readonly record struct AuditStore(ISqlStatementSession Session, AuditTa
 
 /// <summary>
 /// Which store the audit trail of a scope is in (spec 0164, FR-002). On a host with one database there is one. Under a
-/// store per tenant it is the store of the scope's tenant; a scope that has none, in no tenant or in the system scope, uses
-/// the application's own store, the tenant catalog, and so does a scope that works on that store itself, as a job of the
+/// store per tenant it is the store of the scope's tenant; a scope outside a tenant uses
+/// the application's own store, and so does a scope that works on that store itself, as a job of the
 /// whole application does.
 /// </summary>
 /// <remarks>
-/// The catalog session is not the scope's unit of work (ADR-0160), so a record in no tenant commits on its own, after what
+/// The session on the application's own store is not the scope's unit of work (ADR-0160), so a record in no tenant commits on its own, after what
 /// the handler wrote there. A job of the whole application has its unit of work on the application's own store, and its
 /// record commits with it.
 /// </remarks>

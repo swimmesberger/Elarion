@@ -641,10 +641,10 @@ An after-commit, at-most-once, latest-wins hint sent to the browser, telling it 
 light payload and is not a durable event plane.
 _Avoid_: push notification (which names Web Push), real-time event, live update, message
 
-**Per-tenant topic**:
-A client-event topic whose subscribers receive only what was published for their tenant, or for no tenant when
-they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
-_Avoid_: tenant channel, tenant-scoped event
+**Topic per store**:
+A client-event topic (`[PerStore]`) whose subscribers receive only what was published for the store their stream was opened in; the
+server takes the store from the request (ADR-0240, ADR-0327).
+_Avoid_: per-tenant topic, tenant channel
 
 **Message**:
 One piece of work in a queue: claimed by one worker or taken by one outside consumer, tried again when it fails, and deleted
@@ -764,8 +764,8 @@ and twice a minute in any case, and leaves out what only finds other workers (AD
 _Avoid_: idle worker (which has nothing to do, on any host), sleeping worker, single-node mode
 
 **Job across tenants**:
-A job of the whole application (`[OwnStore]` beside `[Job]`), which runs once and in no tenant. Every other job
-belongs to the tenant it was enqueued in (ADR-0224).
+A job of the whole application (`[OwnStore]` beside `[Job]`), which runs once, in the application's own store. Every other job
+is in the store it was enqueued in (ADR-0224).
 _Avoid_: global job, system job, host job
 
 **Schedule**:
@@ -1109,51 +1109,33 @@ _Avoid_: embedding field, vector store (a separate database)
 
 **Instance per tenant**:
 The usual model of tenancy: every tenant has a deployment of its own, with its process, configuration and database, and the
-application knows no tenant. It uses no tenancy feature, and everything in it is "in no tenant". An application built for a
-**store per tenant** can run this way as well, with its one tenant configured (ADR-0160).
+application knows no tenant. It uses no tenancy feature (ADR-0160).
 _Avoid_: single-tenant mode, dedicated tenant
 
 **Store per tenant**:
-The level of tenancy the SQL tier makes easy for one instance that serves several tenants: each tenant's data in a store
-of its own, a database on PostgreSQL or a file on SQLite, with one schema and no tenant column (ADR-0160). The same application runs as an
-**instance per tenant** (one tenant configured, the configured database its store) by configuration only; **rows per
-tenant** keeps them in shared tables.
-_Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database
+How one instance serves several tenants, with the package `Elarion.Tenancy`: each tenant's data in a store of its own, a database on
+PostgreSQL or a file on SQLite, with one schema and no tenant column (ADR-0160, ADR-0327).
+_Avoid_: database per tenant (for the model, which is a file on SQLite), silo, shard, tenant database
 
-**Rows per tenant**:
-The level of tenancy that keeps every tenant's rows in shared tables, told apart by a tenant column: on the SQL tier by
-**tenant-scoped records** (ADR-0190), in the EF Core adapter by its query filter and `SaveChanges` stamp (ADR-0075).
-_Avoid_: shared schema, discriminator column, pooled tenancy
+**Store of a scope**:
+The answer of `StoreScope.In(services)`: the only store of a host with one database, the application's own, the one with a key (a
+tenant's id), or none. Core asks for it and never for a tenant (`IScopeStore`, ADR-0327).
+_Avoid_: current tenant (in core), ambient store, partition
 
-**Tenant-scoped record**:
-A `[SqlRecord]` marked `[SqlTenantScoped]`: its table holds the rows of every tenant by its **tenant column**, every
-statement the generator writes for it runs in the scope's tenant (the **tenant predicate**, the stamped insert), and a
-statement of it without a tenant throws (ADR-0190).
-_Avoid_: multi-tenant record, tenant entity, tenant-aware table
+**Store index**:
+Which store has a thing that arrives with nothing but a name, such as a device that signs in (`IStoreIndex`, ADR-0327). It is in the
+application's own store and holds the name and the store's key only.
+_Avoid_: tenant lookup, device registry, routing table
 
-**Tenant column**:
-The column of a tenant-scoped record that names a row's tenant, `tenant_id` unless `[SqlTenantScoped(Column = …)]`
-names another; never assigned by an update (ADR-0190).
-_Avoid_: discriminator, owner column, workspace column (for the concept)
+**Store claim**:
+The claim of a signed-in caller that names their store (`StoreClaim`): `tenant` with `Elarion.Tenancy`, unless
+`TenantStoreOptions.TenantClaim` says otherwise (ADR-0327).
+_Avoid_: tenant header, scope claim
 
-**Tenant predicate**:
-` AND tenant_id = @elarion_tenant`, the end of every generated statement by key, by keys, of many rows and of children of
-a tenant-scoped record, bound to the scope's tenant and dropped in the system scope; `session.TenantId<T>()` binds the
-same tenant in a hand-written statement (ADR-0190).
-_Avoid_: tenant filter (the EF Core adapter's query filter), scope clause
-
-**Tenant rows**:
-Every row of the current tenant of a tenant-scoped record, `Record.TenantRows`: read with
-`FindManyAsync(Record.TenantRows)`, deleted with `DeleteManyAsync(Record.TenantRows)`, and paged through
-`Record.TenantRows.Select(session)`, each statement ending with `WHERE tenant_id = @elarion_tenant`. The system scope has
-no current tenant and is refused (ADR-0191).
-_Avoid_: all rows, find all, list all, the tenant's table
-
-**Tenant row policy**:
-The PostgreSQL row-level security policy `elarion_tenant_rows` that `EnforceTenantRows()` has `db migrate` keep on the
-table of every tenant-scoped record, forced, reading the connection's `elarion.tenant` setting, which the SQL session
-sets: the second guard, for the statements the generator did not write (ADR-0190).
-_Avoid_: RLS filter, tenant policy (unqualified), row security recipe
+**Work for the whole application**:
+Work in the application's own store, and in the tenant a request names, by somebody who is in no tenant. It takes the permission
+`TenancyPermissions.WholeApplication`, which is held by name only: `GrantAll` does not include it (ADR-0327).
+_Avoid_: system scope, super admin, host mode, all tenants
 
 **Tenant store**:
 One tenant's store under a store per tenant: the database or file the scope's SQL session opens inside that tenant,
@@ -1161,16 +1143,16 @@ holding the tenant's set of migration steps and the framework stores that commit
 _Avoid_: tenant database, tenant schema, shard
 
 **Tenant catalog**:
-The store that belongs to no tenant, the configured database: which tenants exist, their state (provisioning, active,
-suspended, erased), where each tenant store is and where it stands in the plan, which tenants a login may enter, and
-the framework stores and application tables that belong to no tenant. `ITenantCatalog` reads it (ADR-0160).
+The list of tenants in the application's own store: which exist, their state (provisioning, active, suspended, erased), where each
+tenant store is and where it stands in the plan, and which tenants a login may enter. `ITenantCatalog` reads it (ADR-0160). "The
+catalog" also stands for that whole store where only tenancy is meant.
 _Avoid_: master database, control database, tenant registry, landlord
 
-**Catalog session**:
-The scoped `ISqlOwnStoreSession`, the session on the tenant catalog: a type of its own beside the SQL session, so a
+**Own store's session**:
+The scoped `ISqlOwnStoreSession`, the session on the application's own store: a type of its own beside the SQL session, so a
 statement for one cannot be sent to the other. On a host with one database it is the SQL session itself; under a store
 per tenant it is a session of its own whose statements commit one by one (ADR-0160).
-_Avoid_: admin session, master session, global session
+_Avoid_: catalog session, admin session, master session, global session
 
 **Provisioning**:
 Making a tenant's store as one operation that resumes: record the tenant as provisioning, create the database or the
@@ -1198,9 +1180,9 @@ with one result per tenant (ADR-0164). An application's job uses the loop across
 _Avoid_: store iterator, tenant fan-out, per-tenant worker
 
 **Application's own store**:
-The store that belongs to no tenant, as a framework worker sees it: the one database of a host with one, the tenant
-catalog under a store per tenant (`IStoreLoop.OwnStore`). The jobs across tenants are kept there (ADR-0224). The job
-store uses this name because it does not know what a tenant or a catalog is.
+The store that belongs to no tenant: the one database of a host with one, and the configured database under a store per tenant, with the
+tenant catalog. Role leases, app passwords, the key ring, software releases of devices and the jobs across tenants are kept there (ADR-0224,
+ADR-0327).
 _Avoid_: global store, system store, host store
 
 **Audit seal**:
@@ -1303,8 +1285,7 @@ _Avoid_: fetch size, chunked query, paging (keyset pages are another read), serv
 The statement family of a SQL record that inserts the rows of the caller's query into the record's table in one
 statement, each column taken from the query's output column of the same name: `InsertFromAsync<T>`,
 `InsertFromReturningAsync<T>`, and, where the key statements allow them, `InsertMissingFromAsync<T>` (a key the table
-holds is skipped) and `UpsertFromAsync<T>`. The tier writes the column lists, the conflict clause from the key and the
-current tenant; the query stays the caller's SQL (ADR-0250).
+holds is skipped) and `UpsertFromAsync<T>`. The tier writes the column lists and the conflict clause from the key; the query stays the caller's SQL (ADR-0250).
 _Avoid_: INSERT … SELECT helper, insert-select, copy from query, bulk move, merge
 
 **Stale rows**:
@@ -1668,9 +1649,9 @@ connection (ADR-0143).
 _Avoid_: module migrations (for the stream itself), migration set, sub-plan, schema history (which is one part of it)
 
 **Step set**:
-Which store a migration stream's steps run on under a store per tenant: the catalog's or the tenant's
-(`MigrationStream.Store`, the tenant's by default and for the application's stream). A host with one database runs
-both sets there; under a store per tenant the plan runs the catalog's set on the tenant catalog and then the tenant's
+Which store a migration stream's steps run on under a store per tenant: the application's own or every tenant's
+(`MigrationStream.Store`, `Every` by default and for the application's stream). A host with one database runs
+both sets there; under a store per tenant the plan runs the own set on the application's own store and then the other
 set on every tenant store, and records each tenant's **position**, the highest version applied per stream (ADR-0160).
 _Avoid_: migration target, tenant migrations (for the set), shard migrations
 

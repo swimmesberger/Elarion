@@ -14,7 +14,7 @@ namespace Elarion.Tests.SqlTenancy;
 /// <summary>
 /// A store per tenant on SQLite (ADR-0160, spec 0033): a file per tenant next to the catalog's, provisioned as one
 /// resumable operation, served only inside its tenant and only while active and current, suspended, exported and erased;
-/// the loop across tenants; and the same application as an instance for one tenant.
+/// and the loop across tenants.
 /// </summary>
 public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IClassFixture<SqliteMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -100,7 +100,7 @@ An operation, an `[HttpEndpoint]` and the application's own middleware share **o
 anonymous `ICurrentUser` and no tenant. Scoped state derived from the caller does not keep that early answer: the
 current user is replaced when `UseElarion()` seeds the principal, and the tenant context caches a tenant only once it
 found one, and resolves it again when a different principal is seeded (see
-[Multi-tenancy › When the tenant is read](/docs/capabilities/multi-tenancy#when-the-tenant-is-read)). Work a
+[Multi-tenancy › The tenant of a caller](/docs/capabilities/multi-tenancy#the-tenant-of-a-caller)). Work a
 middleware does that needs the caller belongs after `UseElarion()`.
 
 `app.MapElarion()` maps every Elarion route into one prefix-less route group and returns it:

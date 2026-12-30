@@ -38,7 +38,7 @@ so they work in an EF Core host and an EF-free host alike. Their tables are not 
 from two [migration streams](/docs/capabilities/migrations#module-migration-streams): `Elarion.WebPush` for the
 subscriptions, recorded in `elarion_webpush_schema_history`, and `Elarion.WebPush.Keys` for the VAPID key pair,
 recorded in `elarion_webpush_keys_schema_history`. The key pair is the application's, so with a
-[store per tenant](/docs/capabilities/tenant-stores) it lives in the tenant catalog and signs every tenant's pushes,
+[store per tenant](/docs/capabilities/tenant-stores) it lives in the application's own store and signs every tenant's pushes,
 while each tenant's subscriptions live in its own store; on a host with one database both are in that database.
 Version 1 of each creates its table only where it is missing, so a database whose EF Core
 migrations created them (the earlier `UseElarionWebPush()` mapping) keeps them and their rows. The stores write with

@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-17
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (no row names a tenant)
 - Related: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the catalog and its session),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) (work in every store),
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (enqueue once)

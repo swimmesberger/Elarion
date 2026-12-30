@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Queues;
 
 /// <summary>
 /// The untyped side of the queue (ADR-0275, point 11), for a package that builds a layer on it. Every call runs on the
-/// scope's SQL session, and one in a tenant finds the messages of that tenant only.
+/// scope's SQL session.
 /// </summary>
 /// <remarks>
 /// Where the host keeps a store per tenant, a call works on the store of the scope's tenant, and one in no tenant on the

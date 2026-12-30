@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-07)
 - Date: 2026-12-07
+- Amended by: [ADR-0327](0327-tenancy-is-a-package-over-stores.md)
+  (its code is in `Elarion.Tenancy`)
 - Amends: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the first item of its "What is not built")
 - Related: [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the stores on the session),
   [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) and [ADR-0073](0073-leased-work-rows.md) (the outbox's

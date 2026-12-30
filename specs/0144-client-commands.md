@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0144: Tell a client to do something once, also when it is away
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): a command belongs to a store and carries no tenant (FR-012, FR-013).
+
 ## Intent
 
 The baseline is [Device commands](../docs/capabilities/devices.mdx), [Connections](../docs/capabilities/connections/index.mdx) and
@@ -76,7 +78,7 @@ What to use when the server has something to say or to give:
 
 - Given two tenants that each send a command to a principal with the same id, then neither waits for the other, and each client gets the
   command of its own tenant only.
-- Given work in the system scope that names a tenant, when it sends, then the client in that tenant gets the command.
+- Given work that enters a tenant, when it sends, then the client in that tenant gets the command.
 
 ### Commands to devices stay as they are (P1)
 
@@ -118,13 +120,11 @@ What to use when the server has something to say or to give:
 
 ### Whose command it is
 
-- **FR-012**: A command MUST belong to a principal in a tenant, or to one in no tenant. The order, the limit of FR-003,
-  `Replace`, what a client is given and what it can report on MUST be those of that pair, so that commands to the same principal id in two
-  tenants have nothing to do with each other.
-- **FR-013**: The tenant MUST be the caller's. A caller in no tenant or in the system scope MUST be able to name one with
-  `ClientCommandOptions.TenantId`; a caller in a tenant that names another MUST be refused. Under a store per tenant a command without a
-  tenant MUST be refused. `IClientCommands` MUST show and cancel for a caller in a tenant only that tenant's commands, and for one in no tenant or
-  in the system scope every command of the database, each with its tenant.
+- **FR-012**: A command MUST be in the store it was sent in. The order, the limit of FR-003, `Replace`, what a client is given and what it can
+  report on MUST be those of the principal in that store, so that commands to the same principal id in two tenants have nothing to do with
+  each other.
+- **FR-013**: To send to a client of another tenant, code MUST enter that tenant first; there is no option for it. In no store a command MUST be
+  refused. `IClientCommands` MUST show and cancel the commands of the store it is called in only.
 - **FR-014**: `ClientCommandEnded` MUST be consumed in the tenant of the command.
 
 ### Bring it to the client

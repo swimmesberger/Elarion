@@ -420,8 +420,7 @@ Outside a transaction the rules follow the statement:
   runs it. Otherwise the `failed` row is recorded as described [above](#non-transactional-sql-scripts).
 - Such a script sets its own limit with a plain `SET lock_timeout`; `SET LOCAL` has no effect outside a transaction.
 
-The changes the plan itself makes to existing tables follow the same rules: row-level security for tenant-scoped tables,
-the ownership and grants of [module roles](#module-roles), and `db drop-stream`.
+The changes the plan itself makes to existing tables follow the same rules: the ownership and grants of [module roles](#module-roles), and `db drop-stream`.
 
 On **SQLite** `StepLockTimeout` has no effect. SQLite has no queue in which a waiting schema change blocks later readers,
 and the one process that owns the file serves nothing before its migrations are done.
@@ -535,8 +534,8 @@ Identity, Web Push and sealing are host calls.
 | `AddElarionQueues()` | `Elarion.Queues` | `elarion_queues_schema_history` | `elarion_queue_messages` and those beside it |
 | `AddElarionJournals()` | `Elarion.Journals` | `elarion_journals_schema_history` | `elarion_journal_entries` and those beside it |
 | `AddElarionJobs()` | `Elarion.Jobs` | `elarion_jobs_schema_history` | `elarion_jobs`, `elarion_job_schedules`, `elarion_job_once` |
-| `AddElarionQueues()`, `AddElarionJournals()`, under a store per tenant | `Elarion.Queues.Catalog`, `Elarion.Journals.Catalog` (catalog) | `elarion_catalog_queues_schema_history`, `elarion_catalog_journals_schema_history` | the same tables with the prefix `elarion_catalog_` |
-| `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (catalog) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
+| `AddElarionQueues()`, `AddElarionJournals()`, under a store per tenant | `Elarion.Queues.Catalog`, `Elarion.Journals.Catalog` (own store) | `elarion_catalog_queues_schema_history`, `elarion_catalog_journals_schema_history` | the same tables with the prefix `elarion_catalog_` |
+| `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (own store) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
 | `AddElarionMail()` | `Elarion.Mail` | `elarion_mail_schema_history` | `elarion_mails`, `elarion_mail_attachments` |
 | `AddElarionWebhooks()` | `Elarion.Webhooks` | `elarion_webhooks_schema_history` | `elarion_webhook_endpoints`, `elarion_webhook_events`, `elarion_webhook_deliveries` |
 | `AddElarionPostgreSqlRoleLease(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
@@ -547,7 +546,7 @@ Identity, Web Push and sealing are host calls.
 | `AddElarionPostgreSqlClientCommands()`, `AddElarionPostgreSqlDevices()` | `Elarion.ClientCommands` | `elarion_client_commands_schema_history` | `elarion_client_commands` |
 | `AddElarionPostgreSqlAuditing()` | `Elarion.Auditing` | `elarion_audit_schema_history` | `elarion_audit_log` |
 | `AddElarionAuditSealing(…)` | `Elarion.Auditing.Sealing` | `elarion_audit_seal_schema_history` | `elarion_audit_seals`, and the column `seal_no` on `elarion_audit_log` |
-| `AddElarionPostgreSqlAuditing()`, `AddElarionAuditSealing(…)`, under a store per tenant | `Elarion.Auditing.Catalog`, `Elarion.Auditing.Sealing.Catalog` (catalog) | `elarion_catalog_audit_schema_history`, `elarion_catalog_audit_seal_schema_history` | `elarion_catalog_audit_log`, `elarion_catalog_audit_seals` |
+| `AddElarionPostgreSqlAuditing()`, `AddElarionAuditSealing(…)`, under a store per tenant | `Elarion.Auditing.Catalog`, `Elarion.Auditing.Sealing.Catalog` (own store) | `elarion_catalog_audit_schema_history`, `elarion_catalog_audit_seal_schema_history` | `elarion_catalog_audit_log`, `elarion_catalog_audit_seals` |
 | `AddElarionPostgreSqlResourceGrants()` | `Elarion.ResourceGrants` | `elarion_resource_grants_schema_history` | `elarion_resource_grants` |
 | `AddElarionPostgreSqlWebDav()` | `Elarion.WebDav` | `elarion_webdav_schema_history` | `elarion_dav_collections`, `elarion_dav_objects`, `elarion_dav_changes` |
 | `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
@@ -555,23 +554,23 @@ Identity, Web Push and sealing are host calls.
 | `AddElarionPostgreSqlSearch()` | `Elarion.Search`, before every other stream | `elarion_search_schema_history` | none: the function `elarion_search_text` ([Search](/docs/capabilities/search)) |
 | `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
-| `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
-| `AddElarionPostgreSqlKeyRing()` | `Elarion.DataProtection` (catalog) | `elarion_data_protection_schema_history` | `elarion_key_ring` |
+| `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (own store) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
+| `AddElarionPostgreSqlKeyRing()` | `Elarion.DataProtection` (own store) | `elarion_data_protection_schema_history` | `elarion_key_ring` |
 
 Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
 created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings, Web
 Push and job stores support PostgreSQL and SQLite, the others PostgreSQL only.
 
-### The catalog's steps and the tenant's
+### The application's own steps and the tenant's
 
 Under [a store per tenant](/docs/capabilities/tenant-stores) a stream belongs to one of two sets of steps:
 `MigrationStream.Store` is `MigrationStore.Every` (the default, and the application's own stream) or
-`MigrationStore.Own`. The host's plan runs the catalog's set on the tenant catalog first, then the tenant's set on
+`MigrationStore.Own`. The host's plan runs the own set on the application's own store first, then the tenant's set on
 every active tenant's store, a few at a time, and records in the catalog where each store stands; a node refuses a
 tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
 
-The role leases, app passwords, device identity, the jobs across tenants and the audit records of calls in no tenant are the
-catalog's; every other store above is the tenant's, because it commits with the tenant's data. The host chooses for the Identity tables
+The role leases, app passwords, the key ring, the Web Push keys, the software releases of devices, the jobs across tenants and the audit
+records of calls in no tenant are the application's own; every other store above is the tenant's, because it commits with the tenant's data. The host chooses for the Identity tables
 (`PostgreSqlIdentityOptions.Store`), which are the tenant's by default. `MigrationStreamInfo.Store` says which set a stream of
 `DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
 
@@ -616,7 +615,7 @@ that. Every one of these keeps the database's history:
   a module the application no longer composes. Nothing drops it on its own: `db status` and `db migrate` list it as
   `orphaned` and do not fail, `ValidateAsync` returns it in `MigrationValidationResult.Orphaned`, and
   `IMigrationRunner.FindOrphanedStreamsAsync` finds it alone. Every stream of the plan counts as composed, both sets
-  of steps on a [store per tenant](#the-catalogs-steps-and-the-tenants).
+  of steps on a [store per tenant](#the-applications-own-steps-and-the-tenants).
 - **Dropping it is a deliberate step.** `db drop-stream <schema>` (`IMigrationRunner.DropStreamAsync`) drops the
   schema with its tables, data and history on PostgreSQL; on SQLite, which has no schemas, it drops the history
   table and leaves the stream's tables to you. It refuses a stream of the plan, switched off or not, a schema without
@@ -642,7 +641,7 @@ does not count: it is a step that was deleted or squashed into a [baseline
 script](#starting-a-new-database-from-a-baseline-script). A failed row blocks as a failed row.
 
 `AheadOfPlan = AheadOfPlanPolicy.Ignore` plans the stream as if the newer rows were not there. It has one legitimate
-use: the deployment that [moves a module out of the application's stream](#the-catalogs-steps-and-the-tenants),
+use: the deployment that [moves a module out of the application's stream](#the-applications-own-steps-and-the-tenants),
 when the module's old steps were the newest of that stream.
 
 ## Module roles
@@ -768,7 +767,7 @@ module, or a process that serves one module.
 - **Every connection of the host's data source carries the role**, the one that listens to the
   [other nodes](/docs/capabilities/node-hints) too, unless `Elarion:Hints:ConnectionString` names another. On a database that has no roles yet such a connection cannot open; every service that
   opens one at start logs the failure and tries again (the listeners, the job worker, node timers,
-  the settings refresher) or gives up a check it makes once (the login check under `EnforceTenantRows()`, the
+  the settings refresher) or gives up a check it makes once (the
   re-protection of secret settings, the Web Push key warm-up), and none stops the host.
 - **Some connections stay the login's, on purpose.** The migration's and `db drop-stream`'s, which create and drop the
   roles; the maintenance connection a store per tenant creates and drops tenant databases on; and the connection of
@@ -792,7 +791,7 @@ reads on the read surface; when the door is intended, suppress the warning (`<No
 surfaces; a module switched off keeps its role and grants, and its data stays readable; a module removed is no longer
 granted anything new, and `db drop-stream` drops its role after what the role owns and holds in the database
 (`DROP OWNED BY`, and each grantor takes back what it granted the role on its tables, the application role on the
-tables of the application's schema). On a [store per tenant](#the-catalogs-steps-and-the-tenants) every tenant's database is provisioned,
+tables of the application's schema). On a [store per tenant](#the-applications-own-steps-and-the-tenants) every tenant's database is provisioned,
 and the roles, which the server shares, serve all of them; `db drop-stream` keeps a role that another tenant's database
 still uses, with a warning, until the last one drops the stream.
 

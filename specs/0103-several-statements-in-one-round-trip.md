@@ -7,6 +7,8 @@ status: stable
 ---
 # Spec 0103: several statements in one round trip
 
+> Changed by [ADR-0327](../docs/decisions/0327-tenancy-is-a-package-over-stores.md): `EnforceTenantRows()` and tenant-scoped records are gone, and with them every scenario and requirement here that names them.
+
 This spec adds to the SQL tier described on the published [SQL mapping](../docs/capabilities/sql-mapping.mdx) page. The
 decision and its rejected alternatives are in
 [ADR-0263](../docs/decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md); how it is built,

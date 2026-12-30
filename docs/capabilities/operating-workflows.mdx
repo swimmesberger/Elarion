@@ -140,31 +140,16 @@ One deployment can stall two hundred runs, and one outage can fail as many. `wor
 
 ## In a tenant
 
-A caller in a [tenant](/docs/capabilities/multi-tenancy) sees and changes that tenant's runs. A caller in no tenant is refused with
-`workflows.tenant_required`, until the host grants them `workflows.allTenants`; then they see and change those of every tenant, each with its
-`tenantId`:
-
-```csharp
-builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
-    .Grant("tenant-admin", ElarionPermissionSets.Workflows.Operate) // in their tenant
-    .Grant("operator",                                              // for the whole application, in no tenant
-        ElarionPermissionSets.Workflows.Operate, ElarionPermissionSets.Workflows.AllTenants)));
-```
-
-- **It goes beside the permission of an operation** and allows none by itself. Neither `Read` nor `Operate` holds it; a role with
-  every permission (`GrantAll`) does. In a tenant it changes nothing.
-- **Do not grant it to people of a tenant,** and give them no role with every permission. A person whose sign-in names no tenant, or two, is in
-  no tenant too, and with the permission reaches the runs of all.
-- **`workflows.list` answers without it too,** then without the numbers of runs, and without the next time and the pause of a schedule.
-- **A host without tenants** does not ask for it, and neither does `IWorkflows`, which your code calls.
-
-Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its tenant's store, so a call in no tenant is refused with the
-permission too: repeat it in the tenant.
+An application without tenants has nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), a run is in the
+[store of its tenant](/docs/capabilities/tenant-stores), and a caller sees and changes the runs of the tenant they work in. Who works for the
+[whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application) names the tenant with the request. A call in none is refused
+with `workflows.store_required`. Only `workflows.list` answers it, without the numbers of runs and without the next time and the pause of a
+schedule.
 
 ## Following a run
 
-The client event `workflows.changed` tells a page that a run changed, per tenant, with the permission `workflows.runs.get`. Somebody in no
-tenant is told of every tenant's runs with `workflows.allTenants`, and of none without it:
+The client event `workflows.changed` tells a page that a run changed, with the permission `workflows.runs.get`. Where one instance serves
+several tenants, a run is told to its tenant only:
 
 - **A step started or ended:** the event names the step, its position and its `state`, which is empty while the step's handler runs.
 - **The run itself changed:** the event has a `runState` and no step. A run starts, ends, stalls, fails an advance that is tried again, is

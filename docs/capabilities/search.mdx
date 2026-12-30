@@ -113,17 +113,8 @@ tells of a record the caller may not see. `ClientAccess.Allows` above is a
 [resource filter](/docs/concepts/resource-authorization#on-elarionsql); a list of the caller's own records says
 `c.owner_id = {user.UserId}`.
 
-A record with `[SqlTenantScoped]` needs its own line:
-
-```sql
-WHERE c.tenant_id = {db.TenantId<Guid>()} AND {ClientAccess.Allows(user, ResourceOperation.Read, "c")} AND {s.Matches}
-```
-
-<Callout type="warn">
-  No diagnostic asks for the tenant's line here: the build reads fixed text only, and this statement is not. A record that a user of
-  another tenant shared with the caller appears without it. [Row-level security](/docs/capabilities/multi-tenancy#row-level-security)
-  holds without the line, and a [store per tenant](/docs/capabilities/tenant-stores) needs none.
-</Callout>
+Where one instance [serves several tenants](/docs/capabilities/multi-tenancy), each has a store of its own, and a search finds what is in
+the caller's. The statement names no tenant.
 
 ## Order and pages
 

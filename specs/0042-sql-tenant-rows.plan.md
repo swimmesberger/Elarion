@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0042: rows per tenant on the SQL tier"
 description: "How spec 0042 is built: the attribute and the tenant column on the record's static interface, the tenant predicate in the generated texts, one runtime step that binds, stamps and guards the tenant after the generated binders, the build checks, the row-level security setting on the session and the policies db migrate keeps, and the outbox's tenant column, with the tests of each."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
-status: stable
+status: deprecated
 ---
 # Plan 0042: rows per tenant on the SQL tier
 

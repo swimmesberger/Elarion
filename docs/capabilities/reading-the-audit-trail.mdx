@@ -135,32 +135,16 @@ export const labels = createLabels({
 
 ## In a tenant
 
-A caller in a [tenant](/docs/capabilities/multi-tenancy) sees the entries made in that tenant, in every operation. A caller in no tenant
-sees nothing until the host grants them `auditTrail.allTenants`, and then every entry of the store:
+An application without tenants has one trail and nothing to do here. Where one instance [serves several](/docs/capabilities/multi-tenancy), each
+has a trail in its [store](/docs/capabilities/tenant-stores), and the application has one of its own:
 
-```csharp
-builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
-    .Grant("auditor", ElarionPermissionSets.AuditTrail.Operate)         // in their tenant
-    .Grant("support-lead",                                              // for the whole application, in no tenant
-        ElarionPermissionSets.AuditTrail.Read, ElarionPermissionSets.AuditTrail.ReadAllTenants)));
-```
+| Caller | Sees |
+| --- | --- |
+| In a tenant | The trail of that tenant |
+| Who works for the [whole application](/docs/capabilities/multi-tenancy#work-for-the-whole-application) | The application's own trail: the [calls in no tenant](/docs/concepts/auditing#under-a-store-per-tenant), and those in a tenant that has no store in service. Or the trail of the tenant the request names |
+| In neither | Nothing: the call is refused with `audit_trail.store_required`, and the attempt is an entry |
 
-| Caller | `list`, `get`, `export` | `status` |
-| --- | --- | --- |
-| In a tenant, with or without `auditTrail.allTenants` | The entries of that tenant | Without the trail's extent, which is that of all tenants |
-| In no tenant, with `auditTrail.allTenants` | Every entry of the store | With the trail's extent |
-| In no tenant, without it | Refused with `audit_trail.tenant_required`, and the attempt is an entry | Without the trail's extent |
-
-- **It goes beside the permission of an operation** and allows none by itself. Neither `Read` nor `Operate` holds it; a role with
-  every permission (`GrantAll`) does.
-- **Do not grant it to people of a tenant.** A person whose sign-in names no tenant, or two, is in no tenant too, and with the permission
-  reads the entries of all.
-- **An entry from before the trail kept the tenant** belongs to none, so only who reads all tenants sees it.
-- **A host without tenants** has one trail and does not ask for the permission.
-
-Under a [store per tenant](/docs/capabilities/tenant-stores) a tenant sees the trail of its own store. A caller in no tenant sees, with the
-permission, the application's own trail: the [calls in no tenant](/docs/concepts/auditing#under-a-store-per-tenant), and those in a tenant
-that has no store in service. No operation reads several stores at once.
+No operation reads several trails at once.
 
 ## A history of your own
 
@@ -185,9 +169,8 @@ public sealed class InvoiceHistoryHandler(IAuditTrailReader trail) : IHandler<In
 ```
 
 - **The reader checks no permission.** The handler does, with the application's own.
-- **It keeps tenants apart.** In a tenant it reads that tenant's entries. In no tenant it throws `TenantScopeViolationException`, as a
-  [statement of a tenant's rows](/docs/capabilities/multi-tenancy) does. Work that spans every tenant, such as a nightly report, declares
-  it: `using var _ = tenant.SystemScope();`.
+- **It reads the trail of the store it is called in.** Where one instance serves several tenants, that is the tenant's. Called in none it
+  throws. A report over all of them runs per tenant, with [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants).
 - **It leaves no entry.** Mark the handler `[Auditable]` where it matters who read the history.
 - `FindAsync` answers one entry, `ReadAsync` streams every entry that matches, for another file format or another system, and
   `StatusAsync` answers the state of the trail.
