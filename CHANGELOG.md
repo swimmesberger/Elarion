@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.
 wins over compatibility, and an entry says what went and what to write instead (ADR-0307). Move all Elarion packages of an
 application to one version together.
 
+An application on 0.5.2 starts with [Upgrading from 0.5.2](https://elarion.wimmesberger.dev/docs/getting-started/upgrading-from-0-5-2),
+which has the steps in order. The entries below have the details.
+
 ## [Unreleased]
 
 **An application on EF Core upgrades in one change** (spec 0152, ADR-0303). EF Core is an adapter of the SQL session now, with a closed
