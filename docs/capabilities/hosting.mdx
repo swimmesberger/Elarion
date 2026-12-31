@@ -67,8 +67,7 @@ needs no `using`. It composes in this order, once (a second call throws):
    node timers when a module has one.
 
 A host written before the composition entry called `builder.Services.AddElarion(builder.Configuration)`,
-`builder.Services.AddElarionCurrentUser()` and `app.UseElarionCurrentUser()`. Those calls still compile into an error,
-`CS0619`, whose message names the call that replaced them: `builder.AddElarion(elarion => …)`,
+`builder.Services.AddElarionCurrentUser()` and `app.UseElarionCurrentUser()`. They are gone: write `builder.AddElarion(elarion => …)`,
 `elarion.UseCurrentUser(…)` and `app.UseElarion()`.
 
 ### The options

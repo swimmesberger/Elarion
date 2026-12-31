@@ -1506,12 +1506,6 @@ the upgrade. The second step comes before every other: put each context on the s
   now logs once, at `Information`, how many modules own no schema and which, and that their tables stay with the
   application role, so no module boundary applies to them. See
   [Migrations › Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
-- **The calls the composition entry replaced name their replacement** (`Elarion`, `Elarion.AspNetCore`).
-  `builder.Services.AddElarion(builder.Configuration)` failed with `CS1503: cannot convert from 'ConfigurationManager' to
-  'Action<IElarionBuilder>?'`, which says nothing about the new call. It, `services.AddElarionCurrentUser(…)` and
-  `app.UseElarionCurrentUser()` are now error-level `[Obsolete]` overloads, hidden from completion, whose `CS0619` message
-  names `builder.AddElarion(elarion => …)`, `elarion.UseCurrentUser(…)` or `app.UseElarion()` and the
-  [Hosting](https://elarion.wimmesberger.dev/docs/capabilities/hosting) page.
 - **A route parameter the request does not receive is a build warning** (`Elarion`). A `POST`/`PUT`/`PATCH`
   `[HttpEndpoint("pages/{slug}")]` binds its request from the JSON body only, so the `{slug}` a client sent was dropped
   without a word, as was a `GET`/`DELETE` token that no member is named like. It is now `ELHTTP008` (warning), with
