@@ -281,6 +281,7 @@ internal static partial class ElarionCommands {
         var besides = adopted ? await DescribeStreamsBesideAsync(context, cancellationToken) : null;
         List<SchemaObjectName> adoptedTables = [];
         List<SchemaColumnName> adoptedColumns = [];
+        IReadOnlyList<string> efMigrations = [];
         var request = new DumpRequest(streamName, adopted, tool, async (provider, plan, snapshot, creators) => {
             var stream = plan.FirstOrDefault(s => s.Name == streamName)
                          ?? throw new CommandException(
@@ -322,7 +323,8 @@ internal static partial class ElarionCommands {
                 Tool = tool
             };
             var script = await provider.GetRequiredService<IMigrationDatabaseTools>().DumpAsync(options, cancellationToken);
-            return (script, parsedVersion.Text.Replace('.', '_'));
+            efMigrations = EntityFrameworkMigrationsUpTo(stream, parsedVersion);
+            return (NameEntityFrameworkMigrations(efMigrations) + script, parsedVersion.Text.Replace('.', '_'));
         });
         var built = await BuildOnScratchAsync(context, database, cancellationToken, request);
 
@@ -337,6 +339,10 @@ internal static partial class ElarionCommands {
         await context.Output.WriteLineAsync(
             $"Wrote {outputPath}: the baseline script of {StreamTitle(streamName)}, dumped from {built.DatabaseName}. "
             + "Embed it like the other scripts; it runs only on a database whose history is empty.");
+        if (efMigrations.Count > 0)
+            await context.Output.WriteLineAsync(
+                $"It names the {efMigrations.Count} EF Core migration(s) it stands for: a database that EF Core migrated to exactly "
+                + "them, and that has no migration history yet, is recorded as at this version and does not run it.");
         if (adopted) await WriteAdoptedAsync(context.Output, adoptedTables, adoptedColumns);
         return Success;
     }

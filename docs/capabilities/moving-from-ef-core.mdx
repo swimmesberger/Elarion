@@ -34,20 +34,9 @@ until the last context is gone:
 
 ### 1. Before the upgrade, on the old version
 
-**Run the EF Core migrations through the [migration plan](/docs/capabilities/migrations#ef-core-migrations-as-steps)**, if the
-application still calls `Database.MigrateAsync()`, and deploy that everywhere. The plan then has a history in every database, and
-step 4 depends on it: the baseline script written there runs on every database that has none.
-
-```csharp
-builder.Services.AddElarionPostgreSql(connectionString);     // or AddElarionSqlite
-builder.Services.AddElarionMigrations(options => options.AddEntityFrameworkMigrations<AppDbContext>());
-```
-
-A deployed database that missed this step fails with "already exists" at the first start of the new version. The script runs in
-one transaction, so nothing of it stays. Record the version of your last EF Core migration once,
-`dotnet run -- db baseline 20260901000300`, and start again.
-
-**Check that every database has run every EF Core migration.** Step 4 deletes them.
+**Check that every database has run every EF Core migration.** Step 4 deletes them, and the new version refuses a database that
+lacks one, before it changes anything. An application that calls `Database.MigrateAsync()` needs no release in between: the
+baseline script of step 4 [takes such a database over](/docs/capabilities/migrations#a-database-that-only-ef-core-migrated).
 
 **An application with `Elarion.EntityFrameworkCore.Design` that will still add EF Core migrations** restores the newest Designer
 file now: set `<ElarionNewestMigrationDesignerFromSnapshot>false</ElarionNewestMigrationDesignerFromSnapshot>` and add one more
@@ -109,20 +98,32 @@ database the stream runs first, and the EF Core migration that created the same 
    });
    ```
 
-3. **Write the baseline script** while the EF Core migrations are still in the plan and the new stores are registered:
+3. **Write the baseline script** while the EF Core migrations are in the plan and the new stores are registered. An application
+   that called `Database.MigrateAsync()` puts them there for this one run:
+
+   ```csharp
+   builder.Services.AddElarionMigrations(options => options.AddEntityFrameworkMigrations<AppDbContext>());
+   ```
 
    ```bash
    dotnet run -- db dump --adopted
    ```
 
-   It holds the schema your migrations made, without the tables a stream creates.
-   [The command](/docs/reference/commands#tables-a-store-took-over) prints what it left out.
+   It holds the schema your migrations made, without the tables a stream creates, and starts with the ids of the migrations.
+   [The command](/docs/reference/commands#tables-a-store-took-over) prints what it left out. Rows your migrations inserted
+   (`HasData`, `InsertData`) are not in it: write them as [required data](/docs/capabilities/migrations#required-data), or a new
+   database starts without them.
 4. **Remove EF Core's migrations**: `AddEntityFrameworkMigrations`, the migration classes and the model snapshot. Later changes of
    the schema are [SQL scripts](/docs/capabilities/migrations#sql-script-conventions).
 5. **Write the schema snapshot and commit it:** `dotnet run -- db snapshot`. From now on `dotnet run -- db status` fails when the
    context's model and the schema differ ([how it compares them](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)).
-6. **Run `dotnet run -- db status` on a copy of a deployed database.** It shows what the baseline script lacks, such as an index
-   somebody added by hand.
+6. **Run `dotnet run -- db status`, `db migrate` and `db status` again on a copy of a deployed database.** The first says whether
+   the database is in the state the script stands for, the last what the script lacks, such as an index somebody added by hand.
+
+A context with snake_case names (`UseSnakeCaseNamingConvention()`) called the indexes `ix_…`, and the stores create theirs as `"IX_…"`.
+A deployed database then has some of them twice, which costs a little on every write. Drop your own in a script of the application,
+for example `DROP INDEX IF EXISTS ix_user_roles_role_id;`. To find them, look for tables in `pg_indexes` where two index names differ in
+capitals only.
 
 A test that called `Database.EnsureCreated()` now runs the plan, as the application does.
 
@@ -134,7 +135,8 @@ command says that there is nothing to leave out.
 context, mapped as on SQLite. If one of its migrations created a table that a store creates today, such as the settings, it needs
 the baseline script too, or a new database fails. Its later migrations run after the script.
 
-Deploy part one now.
+Deploy part one now: stop the old version, take a backup, start the new one. Each step of the plan commits by itself, so when a
+script of yours fails, the stores have taken their tables over already.
 
 ## Part two: table by table
 

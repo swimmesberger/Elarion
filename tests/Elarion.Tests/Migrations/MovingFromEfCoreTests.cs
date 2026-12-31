@@ -100,27 +100,87 @@ public sealed class MovingFromEfCoreTests : IClassFixture<PostgreSqlMigrationsFi
         (await PostgreSqlIdentityMigrationTests.ScalarAsync(deployed, "SELECT count(*) FROM orders")).Should().Be(4);
     }
 
-    [Fact]
-    public async Task Spec0152_FR021_ADatabaseThatOnlyEfCoreMigrated_IsRefusedUntilItIsBaselined() {
+    // The old release called MigrateAsync itself, so the plan has no history of the database; the new one takes it over in one
+    // start, together with a script of its own, and without a context.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0012_FR020_ADatabaseThatOnlyEfCoreMigrated_MovesInOneStart(bool snakeCase) {
         Assert.SkipUnless(_fixture.IsAvailable, _fixture.SkipReason);
         await DumpBaselineAsync();
-
-        // The old release called MigrateAsync itself, so the plan has no history of this database.
+        _scripts.Add(("V20260201000100__move.sql", "ALTER TABLE orders ADD COLUMN note text; UPDATE orders SET note = number;"));
         var deployed = await _fixture.CreateDatabaseAsync(Ct);
-        await using (var context = new MovingDbContext(new DbContextOptionsBuilder<MovingDbContext>().UseNpgsql(deployed).Options))
-            await context.Database.MigrateAsync(Ct);
-        await SignUpOnEfCoreAsync(deployed, PostgreSqlIdentityFixture.NewPassword());
+        await MigrateOnEfCoreAsync(deployed, snakeCase);
+        var password = PostgreSqlIdentityFixture.NewPassword();
+        var user = await SignUpOnEfCoreAsync(deployed, password);
+        await ExecuteAsync(deployed,
+            $"INSERT INTO orders (id, user_id, number, channels) VALUES ('{Guid.CreateVersion7()}', '{user}', 'A-1', 'Email')");
 
+        var status = await RunAsync(WithoutContext(deployed), "db", "status");
+        status.ExitCode.Should().Be(1, status.Output);
+        status.Output.Should().Contain($"pending   B{LastEfMigration}__baseline.sql").And.NotContain("invalid");
+        var moved = await RunAsync(WithoutContext(deployed), "db", "migrate");
+        moved.ExitCode.Should().Be(0, moved.Output);
+        moved.Output.Should().Contain($"satisfied B{LastEfMigration}__baseline.sql").And.Contain("applied   V20260201000100__move.sql");
+
+        await SucceedsAsync(WithoutContext(deployed), "db", "snapshot");
+        await BothMigrateAsync(deployed, WithoutContext);
+        await AccountIsTheSameAsync(deployed, user, password);
+        (await PostgreSqlIdentityMigrationTests.ScalarAsync(deployed, "SELECT count(*) FROM orders WHERE note = 'A-1'")).Should().Be(1);
+        (await PostgreSqlIdentityMigrationTests.ScalarAsync(deployed,
+            $"SELECT count(*) FROM elarion_schema_history WHERE version = '{LastEfMigration}' AND outcome = 'baseline'")).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("20260101000200_Settings", "did not run '20260101000300_Orders'")]
+    [InlineData(null, "does not know '20260101000400_Later'")]
+    public async Task Spec0012_FR021_ADatabaseThatEfCoreLeftInAnotherState_IsRefusedBeforeAnyStep(string? target, string reason) {
+        Assert.SkipUnless(_fixture.IsAvailable, _fixture.SkipReason);
+        await DumpBaselineAsync();
+        var deployed = await _fixture.CreateDatabaseAsync(Ct);
+        await MigrateOnEfCoreAsync(deployed, snakeCase: false, target);
+        if (target is null)
+            await ExecuteAsync(deployed, "INSERT INTO \"__EFMigrationsHistory\" VALUES ('20260101000400_Later', '10.0.0')");
+        var before = await SchemaAsync(deployed);
+
+        var status = await RunAsync(Host(deployed), "db", "status");
+        status.ExitCode.Should().Be(1, status.Output);
+        status.Output.Should().Contain("invalid").And.Contain(reason);
         var refused = await RunAsync(Host(deployed), "db", "migrate");
         refused.ExitCode.Should().Be(1, refused.Output);
-        refused.Output.Should().Contain("already exists");
+        refused.Output.Should().Contain(reason);
 
+        // The accounts' stream runs before the application's and would have changed its tables.
+        (await SchemaAsync(deployed)).Should().BeEquivalentTo(before);
+        if (target is not null) return;
         await SucceedsAsync(Host(deployed), "db", "baseline", LastEfMigration);
         await BothMigrateAsync(deployed, Host);
-        (await PostgreSqlIdentityMigrationTests.ScalarAsync(deployed, "SELECT count(*) FROM users")).Should().Be(1);
+    }
+
+    // An application that keeps its EF Core migrations and has the script for new databases only.
+    [Theory]
+    [InlineData("20260101000200_Settings")]
+    [InlineData(null)]
+    public async Task Spec0012_FR023_WhileThePlanHoldsTheEfCoreMigrations_ADatabaseMayBeBehindTheScript(string? target) {
+        Assert.SkipUnless(_fixture.IsAvailable, _fixture.SkipReason);
+        await DumpBaselineAsync();
+        var deployed = await _fixture.CreateDatabaseAsync(Ct);
+        await MigrateOnEfCoreAsync(deployed, snakeCase: false, target);
+
+        await BothMigrateAsync(deployed, database => Services(database, efMigrations: true, stores: true, context: true));
     }
 
     // ---- The steps ------------------------------------------------------------------------------------
+
+    private static async Task MigrateOnEfCoreAsync(string database, bool snakeCase, string? target = null) {
+        var options = new DbContextOptionsBuilder<MovingDbContext>().UseNpgsql(database);
+        if (snakeCase) options.UseSnakeCaseNamingConvention();
+        await using var context = new MovingDbContext(options.Options);
+        await context.Database.MigrateAsync(target, Ct);
+        (await PostgreSqlIdentityMigrationTests.ScalarAsync(database,
+                "SELECT count(*) FROM pg_attribute WHERE attrelid = '\"__EFMigrationsHistory\"'::regclass AND attname = 'migration_id'"))
+            .Should().Be(snakeCase ? 1L : 0L);
+    }
 
     private async Task DumpBaselineAsync() {
         var scratch = await _fixture.CreateDatabaseAsync(Ct);

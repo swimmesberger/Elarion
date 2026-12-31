@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Xunit;
 
 namespace Elarion.Tests.Migrations;
@@ -66,6 +68,63 @@ public sealed class MigrationPlanEntityFrameworkSqliteTests(SqliteMigrationsFixt
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Spec0012_FR020_ADatabaseThatOnlyEfCoreMigrated_IsTakenOverByTheDumpedScript(bool snakeCase) {
+        var deployed = fixture.CreateConnectionString();
+        await using (var context = new RawDbContext(Options(deployed, snakeCase))) await context.Database.MigrateAsync(TestToken);
+        var script = await DumpAsync();
+        script.Should().StartWith("-- elarion: ef-migration 20260903000100_RawStatements\n");
+        SqliteMigrationRunner Runner(string database) {
+            var options = new MigrationOptions();
+            options.AddStepSource(new WrittenScripts(("B20260903000100__baseline.sql", script),
+                ("V20261001000000__note.sql", "ALTER TABLE raw_items ADD COLUMN note TEXT;")));
+            return new SqliteMigrationRunner(database, options);
+        }
+
+        (await Runner(deployed).GetPendingAsync(TestToken)).Should().HaveCount(2);
+        var onDeployed = await Runner(deployed).MigrateAsync(TestToken);
+        var onFresh = await Runner(fixture.CreateConnectionString()).MigrateAsync(TestToken);
+
+        onDeployed.Select(a => $"{a.Step.Name}:{a.Outcome}").Should().Equal(
+            "B20260903000100__baseline.sql:Satisfied", "V20261001000000__note.sql:Applied");
+        onFresh.Select(a => a.Outcome).Should().Equal(MigrationOutcome.Baseline, MigrationOutcome.Applied);
+        (await Runner(deployed).MigrateAsync(TestToken)).Should().BeEmpty();
+        (await Runner(deployed).ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Spec0012_FR024_AScriptThatAlsoStandsForAStepOfAnotherKind_NamesNoEfCoreMigration() {
+        // EF Core's history cannot say whether the database has the step's table.
+        (await DumpAsync(("V20260101000000__own.sql", "CREATE TABLE own (id INTEGER PRIMARY KEY);")))
+            .Should().Contain("raw_items").And.NotContain("elarion: ef-migration");
+    }
+
+    private async Task<string> DumpAsync(params (string, string)[] scripts) {
+        var folder = Directory.CreateTempSubdirectory("elarion_ef_dump_").FullName;
+        try {
+            var services = Registrations(fixture.CreateConnectionString());
+            services.AddSingleton<IMigrationStepSource>(new WrittenScripts(scripts));
+            var output = new StringWriter();
+            var file = Path.Combine(folder, "baseline.sql");
+            var exitCode = await ElarionCommands.RunAsync(services,
+                new HostingEnvironment { ContentRootPath = folder, EnvironmentName = Environments.Development },
+                ["db", "dump", "--output", file], output, TestToken);
+            exitCode.Should().Be(0, output.ToString());
+            return await File.ReadAllTextAsync(file, TestToken);
+        }
+        finally {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static DbContextOptions<RawDbContext> Options(string connectionString, bool snakeCase) {
+        var options = new DbContextOptionsBuilder<RawDbContext>().UseSqlite(connectionString);
+        if (snakeCase) options.UseSnakeCaseNamingConvention();
+        return options.Options;
+    }
+
     private static IMigrationRunner CreateEfExitRunner(string connectionString) {
         var options = new MigrationOptions();
         options.AddScripts(typeof(MigrationPlanEntityFrameworkSqliteTests).Assembly,
@@ -74,6 +133,10 @@ public sealed class MigrationPlanEntityFrameworkSqliteTests(SqliteMigrationsFixt
     }
 
     private static ServiceProvider BuildProvider(string connectionString) {
+        return Registrations(connectionString).BuildServiceProvider();
+    }
+
+    private static ServiceCollection Registrations(string connectionString) {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddDbContext<RawDbContext>(o => o.UseSqlite(connectionString));
@@ -82,7 +145,7 @@ public sealed class MigrationPlanEntityFrameworkSqliteTests(SqliteMigrationsFixt
             o.ApplyOnStartup = false;
             o.AddEntityFrameworkMigrations<RawDbContext>();
         });
-        return services.BuildServiceProvider();
+        return services;
     }
 
     public sealed class RawDbContext(DbContextOptions<RawDbContext> options) : DbContext(options);

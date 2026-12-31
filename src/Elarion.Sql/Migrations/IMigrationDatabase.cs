@@ -113,6 +113,16 @@ public interface IMigrationSession : IAsyncDisposable {
     }
 
     /// <summary>
+    /// The ids in EF Core's own history table, <c>__EFMigrationsHistory</c>, where the connection points, without writing
+    /// anything; empty when there is no such table (ADR-0330). The runner compares them with the ids a baseline script names,
+    /// on a database whose migration history is empty. The default finds none, so such a database is treated as a new one.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    Task<IReadOnlyList<string>> FindEntityFrameworkMigrationsAsync(CancellationToken cancellationToken) {
+        return Task.FromResult<IReadOnlyList<string>>([]);
+    }
+
+    /// <summary>
     /// Drops the orphaned stream whose history is at <paramref name="history"/>, a location
     /// <see cref="FindHistoriesAsync"/> found with a schema: the schema with everything in it where the database has
     /// schemas, the history table alone where it has none. Called by an exclusive session only, once the runner has

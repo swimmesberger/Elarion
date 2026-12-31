@@ -9,6 +9,9 @@ namespace Elarion.Migrations;
 /// silently skipped — and all problems are collected, not just the first.
 /// </summary>
 internal static class MigrationScriptDiscovery {
+    /// <summary>The directive that names one EF Core migration a baseline script stands for (ADR-0330).</summary>
+    internal const string EntityFrameworkMigrationDirective = "ef-migration";
+
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static MigrationStepSet Discover(IReadOnlyList<MigrationScriptSource> sources) {
@@ -60,9 +63,18 @@ internal static class MigrationScriptDiscovery {
         }
 
         var normalized = MigrationChecksum.Normalize(content);
-        if (!TryParseDirectives(normalized, out var noTransaction, out var directiveError)) {
+        if (!TryParseDirectives(normalized, out var noTransaction, out var efMigrations, out var directiveError)) {
             errors.Add(new MigrationValidationError
                 { StepName = resourceName, Message = $"Migration script '{resourceName}': {directiveError}" });
+            return null;
+        }
+
+        if (efMigrations.Count > 0 && !isBaseline) {
+            errors.Add(new MigrationValidationError {
+                StepName = resourceName,
+                Message = $"Migration script '{resourceName}' carries '-- elarion: {EntityFrameworkMigrationDirective}', which "
+                          + "names what a baseline script stands for; only a 'B{version}__{description}.sql' script can have it."
+            });
             return null;
         }
 
@@ -95,7 +107,8 @@ internal static class MigrationScriptDiscovery {
             // Over the file as it is, so the recorded checksum is the checksum of the file in the repository.
             ContentChecksum = MigrationChecksum.Compute(normalized),
             NoTransaction = noTransaction,
-            IsBaseline = isBaseline
+            IsBaseline = isBaseline,
+            EntityFrameworkMigrations = efMigrations
         };
     }
 
@@ -191,8 +204,11 @@ internal static class MigrationScriptDiscovery {
     /// lines. An unknown directive is an error — a typo silently ignored would change transaction
     /// semantics without anyone noticing.
     /// </summary>
-    internal static bool TryParseDirectives(string normalizedSql, out bool noTransaction, out string error) {
+    internal static bool TryParseDirectives(string normalizedSql, out bool noTransaction,
+        out IReadOnlyList<string> entityFrameworkMigrations, out string error) {
         noTransaction = false;
+        var efMigrations = new List<string>();
+        entityFrameworkMigrations = efMigrations;
         error = "";
 
         foreach (var rawLine in normalizedSql.Split('\n')) {
@@ -207,11 +223,19 @@ internal static class MigrationScriptDiscovery {
             var directive = comment["elarion:".Length..].Trim();
             if (string.Equals(directive, "no-transaction", StringComparison.OrdinalIgnoreCase)) {
                 noTransaction = true;
+                continue;
             }
-            else {
-                error = $"unknown directive '-- elarion: {directive}'; supported: 'no-transaction'.";
-                return false;
+
+            var words = directive.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (words is [var name, var id]
+                && string.Equals(name, EntityFrameworkMigrationDirective, StringComparison.OrdinalIgnoreCase)) {
+                efMigrations.Add(id);
+                continue;
             }
+
+            error = $"unknown directive '-- elarion: {directive}'; supported: 'no-transaction' and, in a baseline script, "
+                    + $"'{EntityFrameworkMigrationDirective} {{id}}'.";
+            return false;
         }
 
         return true;

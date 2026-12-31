@@ -44,9 +44,29 @@ public sealed class MigrationScriptDiscoveryTests {
     [Fact]
     public void DirectiveBelowTheLeadingCommentBlockIsIgnored() {
         MigrationScriptDiscovery
-            .TryParseDirectives("SELECT 1;\n-- elarion: no-transaction\n", out var noTransaction, out _)
+            .TryParseDirectives("SELECT 1;\n-- elarion: no-transaction\n", out var noTransaction, out _, out _)
             .Should().BeTrue();
         noTransaction.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Spec0012_FR019_ABaselineScriptNamesTheEfCoreMigrationsItStandsFor() {
+        MigrationScriptDiscovery.TryParseDirectives(
+                "-- elarion: ef-migration 20260101000100_First\n-- elarion: ef-migration 20260101000200_Second\n\n-- a dump\nSELECT 1;",
+                out _, out var ids, out _)
+            .Should().BeTrue();
+        ids.Should().Equal("20260101000100_First", "20260101000200_Second");
+
+        MigrationScriptDiscovery.TryParseDirectives("-- elarion: ef-migration\nSELECT 1;", out _, out _, out var error)
+            .Should().BeFalse();
+        error.Should().Contain("unknown directive");
+    }
+
+    [Fact]
+    public void Spec0012_FR019_AnyOtherScriptThatNamesEfCoreMigrations_FailsClosed() {
+        var set = Discover("EfMigrationsInVersioned.");
+
+        set.Errors.Should().ContainSingle().Which.Message.Should().Contain("V1__first.sql").And.Contain("ef-migration");
     }
 
     [Fact]

@@ -291,6 +291,44 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
                 .Should().Be(login);
     }
 
+    // Spec 0012, FR-025: EF Core's history is the application's table, which a module's role may not read, and it holds the
+    // migrations of every context.
+    [Fact]
+    public async Task Spec0012_FR025_AModulesStream_IsTakenOverFromEfCore_UnderModuleRoles() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        await ScalarAsync(connectionString,
+            """
+            CREATE TABLE "__EFMigrationsHistory" ("MigrationId" varchar(150) PRIMARY KEY, "ProductVersion" varchar(32) NOT NULL);
+            INSERT INTO "__EFMigrationsHistory" VALUES ('1_Parcels', '10.0.0'), ('1_Orders', '10.0.0');
+            CREATE SCHEMA parcels; CREATE TABLE parcels.parcels (id int PRIMARY KEY); CREATE TABLE orders (id int PRIMARY KEY);
+            """);
+        var scope = new MigrationStreamScope(typeof(PostgreSqlModuleRoleTests).Assembly, "Parcels.Migrations");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix });
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            options.AddStream(new MigrationStream { Name = "Parcels", Schema = "parcels", Scopes = [scope] });
+            options.AddStepSource(new WrittenScripts(
+                ("B1__baseline.sql", "-- elarion: ef-migration 1_Parcels\nCREATE TABLE parcels.parcels (id int PRIMARY KEY);"),
+                ("V2__weight.sql", "ALTER TABLE parcels.parcels ADD COLUMN weight int;")) { Scope = scope });
+            options.AddStepSource(new WrittenScripts(
+                ("B1__baseline.sql", "-- elarion: ef-migration 1_Orders\nCREATE TABLE orders (id int PRIMARY KEY);")));
+        });
+        await using var provider = services.BuildServiceProvider();
+        var runner = provider.GetRequiredService<IMigrationRunner>();
+
+        (await runner.ValidateAsync(Ct)).Errors.Should().BeEmpty();
+        var applied = await runner.MigrateAsync(Ct);
+
+        applied.Select(step => $"{step.Step.Stream} {step.Step.Name} {step.Outcome}").Should().Equal(
+            "Parcels B1__baseline.sql Satisfied", "Parcels V2__weight.sql Applied", " B1__baseline.sql Satisfied");
+        (await ScalarAsync(connectionString, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'parcels.parcels'::regclass"))
+            .Should().Be(_prefix + "_parcels");
+    }
+
     // UseModuleRoles gives a role only to a module with a schema; one without says so once, at provisioning.
     [Fact]
     public async Task ModulesWithoutASchema_AreNamedAtProvisioning_AsLeftToTheApplicationRole() {
