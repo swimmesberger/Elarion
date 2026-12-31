@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0330: A baseline script takes over a database that EF Core migrated"
 description: "A baseline script names the EF Core migrations it stands for. A database without a migration history in which EF Core's own history lists exactly these is recorded as being at the script's version; any difference is refused by name. So an application leaves EF Core's migrations in one release."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-31T12:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0330: A baseline script takes over a database that EF Core migrated
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-31
 - Amends: [ADR-0139](0139-a-new-database-starts-from-a-baseline-script.md) (its point 3, "it runs on an empty history and
   nowhere else"), [ADR-0057](0057-postgresql-sql-migration-runner.md) (`BaselineAsync` is no longer the only way to mark an

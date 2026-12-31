@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+* **Decision**: accepted [ADR-0330](decisions/0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md); [ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md) and [ADR-0057](decisions/0057-postgresql-sql-migration-runner.md) now point to it
 * **Decision**: proposed [ADR-0330](decisions/0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md): a baseline script names the EF Core migrations it stands for, and a database in exactly that state is taken over, so an application leaves EF Core's migrations without a release in between. [Spec 0012](../specs/0012-baseline-scripts.md) requires it, and [migrations](capabilities/migrations.mdx), [moving from EF Core](capabilities/moving-from-ef-core.mdx) and [commands](reference/commands.mdx) describe it
 
 ## 2026-12-30
