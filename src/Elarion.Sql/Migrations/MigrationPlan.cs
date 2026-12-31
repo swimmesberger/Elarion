@@ -134,6 +134,12 @@ internal sealed record MigrationPlan {
     /// </summary>
     public PlannedStep? PendingBaseline { get; init; }
 
+    /// <summary>
+    /// Whether <see cref="PendingBaseline"/> is recorded without running: EF Core brought the database to exactly the state
+    /// the script stands for (ADR-0330).
+    /// </summary>
+    public bool AdoptsBaseline { get; init; }
+
     /// <summary>Pending versioned steps in version order, all kinds interleaved (out-of-order ones included).</summary>
     public required IReadOnlyList<PlannedStep> PendingVersioned { get; init; }
 
@@ -168,8 +174,91 @@ internal sealed record MigrationPlan {
     }
 }
 
+/// <summary>What EF Core recorded in a database that has no migration history (ADR-0330).</summary>
+/// <param name="Applied">The ids in EF Core's own history table; empty without one.</param>
+/// <param name="Known">Every id the plan can account for: those its baseline scripts name and those of its steps, of all streams.</param>
+internal sealed record EntityFrameworkHistory(IReadOnlySet<string> Applied, IReadOnlySet<string> Known);
+
 /// <summary>Pure planning shared by migrate, validate, and pending queries.</summary>
 internal static class MigrationPlanner {
+    private const int NamedMigrations = 5;
+
+    /// <summary>
+    /// The newest baseline script that names the EF Core migrations it stands for. A newer one without them, written after
+    /// the application left EF Core, does not hide it: the steps between the two bring the database there.
+    /// </summary>
+    public static PlannedStep? FindAdoptable(MigrationStepCatalog steps) {
+        return steps.Baselines.LastOrDefault(p => EntityFrameworkMigrationsOf(p).Count > 0);
+    }
+
+    /// <summary>The EF Core migrations a baseline script stands for; empty for every other step.</summary>
+    public static IReadOnlyList<string> EntityFrameworkMigrationsOf(PlannedStep planned) {
+        return planned.Step is ScriptMigrationStep script ? script.EntityFrameworkMigrations : [];
+    }
+
+    /// <summary>
+    /// The plan for a database whose history is empty and in which EF Core recorded <paramref name="ef"/> (ADR-0330). It is
+    /// taken over only when EF Core ran exactly what <paramref name="baseline"/> stands for; a difference is refused, since
+    /// a missing migration would be skipped for good.
+    /// </summary>
+    public static MigrationPlan BuildOnEntityFramework(MigrationStepCatalog steps, PlannedStep baseline,
+        EntityFrameworkHistory ef) {
+        var named = EntityFrameworkMigrationsOf(baseline);
+        var missing = named.Where(id => !ef.Applied.Contains(id)).ToList();
+        var unknown = ef.Applied.Where(id => !ef.Known.Contains(id)).Order(StringComparer.Ordinal).ToList();
+
+        // None of this stream's migrations and none the plan cannot account for: the database is new to the stream, for
+        // example to a module added in this release, whose table of ids holds those of the other contexts.
+        if (unknown.Count == 0 && missing.Count == named.Count) return Build(steps, []);
+
+        if (unknown.Count == 0 && missing.Count == 0) {
+            var marker = new AppliedMigrationRow {
+                InstalledRank = 1,
+                Kind = MigrationOutcomes.Baseline,
+                Version = baseline.Version!.Text,
+                Description = baseline.Step.Description,
+                StepName = baseline.Step.Name,
+                Checksum = null,
+                Outcome = MigrationOutcomes.Baseline
+            };
+            return Build(steps, [marker]) with { PendingBaseline = baseline, AdoptsBaseline = true };
+        }
+
+        // An application that keeps its EF Core migrations still holds the missing ones as steps: they run, and each that
+        // EF Core ran is recorded as satisfied, as if there were no baseline script.
+        if (unknown.Count == 0 && missing.All(id => steps.Versioned.Any(p => p.Step.Name == id)))
+            return Build(steps with { Baselines = [] }, []);
+
+        return new MigrationPlan {
+            PendingVersioned = [],
+            OutOfOrder = [],
+            PendingRepeatable = [],
+            Errors = [new MigrationValidationError { StepName = baseline.Step.Name, Message = Mismatch(baseline, missing, unknown) }],
+            FailedRows = []
+        };
+    }
+
+    private static string Mismatch(PlannedStep baseline, List<string> missing, List<string> unknown) {
+        var version = baseline.Version!.Text;
+        var message = "The database has no migration history, and what EF Core recorded in __EFMigrationsHistory is not what the "
+                      + $"baseline script '{baseline.Step.Name}' stands for.";
+        if (missing.Count > 0)
+            message += $" EF Core did not run {Names(missing)}: migrate this database with the last release that holds the EF "
+                       + "Core migrations first.";
+        if (unknown.Count > 0)
+            message += $" The script does not know {Names(unknown)}. When the schema is the script's all the same, for example "
+                       + $"because old migrations were combined, record it with 'db baseline {version}"
+                       + (baseline.Stream is null ? "" : $" --stream {baseline.Stream}")
+                       + "'. When they are another application's, delete the script's "
+                       + $"'-- elarion: {MigrationScriptDiscovery.EntityFrameworkMigrationDirective}' lines.";
+        return message;
+    }
+
+    private static string Names(List<string> ids) {
+        var named = string.Join(", ", ids.Take(NamedMigrations).Select(id => $"'{id}'"));
+        return ids.Count <= NamedMigrations ? named : $"{named} and {ids.Count - NamedMigrations} more";
+    }
+
     public static MigrationPlan Build(MigrationStepCatalog steps, IReadOnlyList<AppliedMigrationRow> history) {
         var errors = new List<MigrationValidationError>();
         var failedRows = new List<AppliedMigrationRow>();

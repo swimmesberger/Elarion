@@ -22,7 +22,7 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
     /// <summary>The maintenance database <c>CREATE DATABASE</c> and <c>DROP DATABASE</c> connect to.</summary>
     private const string MaintenanceDatabase = "postgres";
 
-    private const string EfHistoryTable = "__EFMigrationsHistory";
+    internal const string EfHistoryTable = "__EFMigrationsHistory";
 
     // A host that keeps winning is no start or poll that meets the reset once; the test shall see it.
     private const int EmptyAttempts = 5;

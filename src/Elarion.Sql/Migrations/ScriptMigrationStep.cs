@@ -39,6 +39,12 @@ internal sealed class ScriptMigrationStep : MigrationStep {
     /// </summary>
     public bool IsBaseline { get; init; }
 
+    /// <summary>
+    /// The ids of the EF Core migrations a baseline script stands for, from its <c>-- elarion: ef-migration {id}</c> lines
+    /// (ADR-0330): a database that EF Core brought to exactly this state is recorded as being at the script's version.
+    /// </summary>
+    public IReadOnlyList<string> EntityFrameworkMigrations { get; init; } = [];
+
     public override string Kind => MigrationStepKinds.Sql;
 
     public override string Name => ScriptName;

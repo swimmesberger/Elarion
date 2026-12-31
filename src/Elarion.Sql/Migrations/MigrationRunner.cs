@@ -89,6 +89,7 @@ public class MigrationRunner : IMigrationRunner {
         // Every stream is planned and checked before any step runs: a stream that is blocked stops the whole plan, so
         // no stream runs ahead of a problem the operator has to see first. The histories are read after the lock is
         // held: an instance that waited behind another runner sees its records and no-ops.
+        var planner = new StreamPlanner(session, catalog);
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank, MigrationPlan Plan)>();
         foreach (var stream in InSet(catalog)) {
             await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
@@ -96,7 +97,7 @@ public class MigrationRunner : IMigrationRunner {
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
             var nextRank = rows.Count == 0 ? 1 : rows.Max(r => r.InstalledRank) + 1;
-            runs.Add((stream, history, nextRank, MigrationPlanner.Build(stream.Steps, rows)));
+            runs.Add((stream, history, nextRank, await planner.PlanAsync(stream, rows, cancellationToken)));
         }
 
         foreach (var run in runs)
@@ -108,7 +109,9 @@ public class MigrationRunner : IMigrationRunner {
             await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var nextRank = firstRank;
             if (plan.PendingBaseline is not null)
-                applied.Add(await ApplyAsync(session, history, plan.PendingBaseline, nextRank++, cancellationToken));
+                applied.Add(plan.AdoptsBaseline
+                    ? await AdoptAsync(history, plan.PendingBaseline, nextRank++, cancellationToken)
+                    : await ApplyAsync(session, history, plan.PendingBaseline, nextRank++, cancellationToken));
 
             foreach (var planned in plan.PendingVersioned.Concat(plan.PendingRepeatable)) {
                 if (plan.OutOfOrder.Contains(planned))
@@ -143,13 +146,14 @@ public class MigrationRunner : IMigrationRunner {
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
         await session.BeginPlanAsync(SessionPlan(), cancellationToken);
+        var planner = new StreamPlanner(session, catalog);
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank)>();
         foreach (var stream in InSet(catalog)) {
             await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var history = session.GetHistory(stream.Definition.Location);
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
-            var plan = MigrationPlanner.Build(stream.Steps, rows);
+            var plan = await planner.PlanAsync(stream, rows, cancellationToken);
             ThrowIfBlocked(stream.Definition, plan);
             if (plan.PendingBaseline is not null || plan.PendingVersioned.Count > 0)
                 throw new MigrationException(
@@ -182,11 +186,12 @@ public class MigrationRunner : IMigrationRunner {
         await session.BeginPlanAsync(SessionPlan(), cancellationToken);
         var errors = new List<MigrationValidationError>(catalog.Errors);
         var pending = new List<MigrationStepInfo>();
+        var planner = new StreamPlanner(session, catalog);
         foreach (var stream in InSet(catalog)) {
             var definition = stream.Definition;
             await session.EnterStreamAsync(definition.Name, cancellationToken);
             var rows = await LoadIfExistsAsync(session.GetHistory(definition.Location), cancellationToken);
-            var plan = MigrationPlanner.Build(stream.Steps, rows);
+            var plan = await planner.PlanAsync(stream, rows, cancellationToken);
             errors.AddRange(plan.Errors.Select(error => Tag(definition, error)));
             foreach (var row in plan.FailedRows)
                 errors.Add(new MigrationValidationError {
@@ -298,10 +303,12 @@ public class MigrationRunner : IMigrationRunner {
         await using var session = await _database.ConnectAsync(false, cancellationToken);
         await session.BeginPlanAsync(SessionPlan(), cancellationToken);
         var pending = new List<MigrationStepInfo>();
+        var planner = new StreamPlanner(session, catalog);
         foreach (var stream in InSet(catalog)) {
             await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var rows = await LoadIfExistsAsync(session.GetHistory(stream.Definition.Location), cancellationToken);
-            pending.AddRange(MigrationPlanner.Build(stream.Steps, rows).Pending.Select(p => p.ToInfo()));
+            var plan = await planner.PlanAsync(stream, rows, cancellationToken);
+            pending.AddRange(plan.Pending.Select(p => p.ToInfo()));
         }
 
         return pending;
@@ -520,6 +527,21 @@ public class MigrationRunner : IMigrationRunner {
         return stream.Name is null
             ? error
             : error with { Stream = stream.Name, Message = $"Migration stream '{stream.Name}': {error.Message}" };
+    }
+
+    /// <summary>
+    /// Records a baseline script that did not run, because EF Core already brought the database to its state (ADR-0330). The
+    /// row is the one the script writes when it runs, so later runs treat both databases alike.
+    /// </summary>
+    private async Task<MigrationStepResult> AdoptAsync(IMigrationHistory history, PlannedStep baseline, int installedRank,
+        CancellationToken cancellationToken) {
+        await history.InsertAsync(Row(baseline, installedRank, MigrationOutcomes.Baseline, 0), null, cancellationToken);
+        _logger.LogInformation(
+            "Recorded {Stream} as at version {Version} without running {StepName}: EF Core's history lists every migration the script stands for.",
+            StreamName(baseline), baseline.Version!.Text, baseline.Step.Name);
+        return new MigrationStepResult {
+            Step = baseline.ToInfo(), Outcome = MigrationOutcome.Satisfied, Duration = TimeSpan.Zero
+        };
     }
 
     private async Task<MigrationStepResult> ApplyAsync(IMigrationSession session, IMigrationHistory history,

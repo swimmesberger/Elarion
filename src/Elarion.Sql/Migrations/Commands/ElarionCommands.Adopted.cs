@@ -13,6 +13,26 @@ namespace Elarion.Migrations;
 internal static partial class ElarionCommands {
     private const string AdoptedFlag = "adopted";
 
+    /// <summary>The kind of an EF Core step, which the adapter defines and core knows by name only.</summary>
+    private const string EntityFrameworkKind = "ef";
+
+    /// <summary>
+    /// The EF Core migrations a baseline script of <paramref name="stream"/> at <paramref name="version"/> stands for
+    /// (ADR-0330); none when it stands for a step of another kind too. EF Core's history says nothing about that step, so a
+    /// database could not be recognised by it.
+    /// </summary>
+    private static IReadOnlyList<string> EntityFrameworkMigrationsUpTo(MigrationStreamInfo stream, MigrationVersion version) {
+        var steps = stream.Steps
+            .Where(step => !IsBaselineScript(step) && MigrationVersion.TryParse(step.Version ?? "", out var own)
+                                                   && own.CompareTo(version) <= 0)
+            .ToList();
+        return steps.All(step => step.Kind == EntityFrameworkKind) ? [.. steps.Select(step => step.Name)] : [];
+    }
+
+    private static string NameEntityFrameworkMigrations(IReadOnlyList<string> ids) {
+        return string.Concat(ids.Select(id => $"-- elarion: {MigrationScriptDiscovery.EntityFrameworkMigrationDirective} {id}\n"));
+    }
+
     /// <summary>
     /// Whether the stream keeps its tables beside the application's: it has a name and no schema, as the streams of the
     /// framework's stores have. Its tables are the ones the application's own steps may have created before it.

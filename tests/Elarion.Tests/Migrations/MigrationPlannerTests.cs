@@ -134,6 +134,73 @@ public sealed class MigrationPlannerTests {
         plan.Errors.Should().ContainSingle().Which.Message.Should().Contain("(none)");
     }
 
+    private static MigrationPlan OnEntityFramework(MigrationStepCatalog steps, string[] applied, params string[] knownElsewhere) {
+        var baseline = MigrationPlanner.FindAdoptable(steps)!;
+        return MigrationPlanner.BuildOnEntityFramework(steps, baseline, new EntityFrameworkHistory(applied.ToHashSet(),
+            MigrationPlanner.EntityFrameworkMigrationsOf(baseline).Concat(steps.Versioned.Select(p => p.Step.Name))
+                .Concat(knownElsewhere).ToHashSet()));
+    }
+
+    /// <summary>The scripts of <see cref="ScriptCatalog"/>, where <c>B2</c> names the EF Core migrations 1_A and 2_B.</summary>
+    private static MigrationStepCatalog AdoptableCatalog(params string[] scripts) {
+        var catalog = ScriptCatalog(scripts);
+        return catalog with {
+            Baselines = [
+                .. catalog.Baselines.Select(p => p.Version!.Text == "2"
+                    ? p with { Step = Named((ScriptMigrationStep)p.Step, "1_A", "2_B") }
+                    : p)
+            ]
+        };
+    }
+
+    private static ScriptMigrationStep Named(ScriptMigrationStep step, params string[] ids) {
+        return new ScriptMigrationStep {
+            ResourceName = step.ResourceName, ScriptName = step.ScriptName, Sql = step.Sql, ContentChecksum = step.ContentChecksum,
+            NoTransaction = step.NoTransaction, ParsedVersion = step.ParsedVersion, ScriptDescription = step.ScriptDescription,
+            IsBaseline = step.IsBaseline, EntityFrameworkMigrations = ids
+        };
+    }
+
+    [Fact]
+    public void Spec0012_FR020_WhatEfCoreMigratedToTheBaselineScriptsState_IsRecordedAndNotBuiltAgain() {
+        var plan = OnEntityFramework(AdoptableCatalog("B2", "V3", "R"), ["2_B", "1_A"]);
+
+        plan.Errors.Should().BeEmpty();
+        plan.AdoptsBaseline.Should().BeTrue();
+        plan.Pending.Select(p => p.Step.Name).Should().Equal("B2__s.sql", "V3__s.sql", "R__s.sql");
+    }
+
+    [Theory]
+    [InlineData("1_A", "did not run '2_B'")]
+    [InlineData("1_A,2_B,3_C", "does not know '3_C'")]
+    [InlineData("0_Combined", "did not run '1_A', '2_B'")]
+    public void Spec0012_FR021_AnyDifferenceToWhatEfCoreRan_IsRefusedByName(string applied, string reason) {
+        var plan = OnEntityFramework(AdoptableCatalog("B2", "V3", "R"), applied.Split(','));
+
+        plan.Pending.Should().BeEmpty();
+        plan.Errors.Should().ContainSingle().Which.Message.Should().Contain("B2__s.sql").And.Contain(reason);
+    }
+
+    [Fact]
+    public void Spec0012_FR022_WhenEfCoreRanOnlyWhatOtherStreamsKnow_TheDatabaseIsNewToThisStream() {
+        var plan = OnEntityFramework(AdoptableCatalog("B2", "V3"), ["1_Other"], "1_Other");
+
+        plan.Errors.Should().BeEmpty();
+        plan.AdoptsBaseline.Should().BeFalse();
+        plan.PendingBaseline!.Step.Name.Should().Be("B2__s.sql");
+    }
+
+    [Fact]
+    public void Spec0012_FR020_ANewerBaselineScriptWithoutIds_DoesNotHideTheOneThatNamesThem() {
+        var held = OnEntityFramework(AdoptableCatalog("B2", "V3", "V4", "B4", "V5"), ["1_A", "2_B"]);
+        held.Errors.Should().BeEmpty();
+        held.AdoptsBaseline.Should().BeTrue();
+        held.Pending.Select(p => p.Step.Name).Should().Equal("B2__s.sql", "V3__s.sql", "V4__s.sql", "V5__s.sql");
+
+        var deleted = OnEntityFramework(AdoptableCatalog("B2", "B4", "V5"), ["1_A", "2_B"]);
+        deleted.Errors.Should().ContainSingle().Which.Message.Should().Contain("B4__s.sql").And.Contain("no longer holds the steps");
+    }
+
     [Fact]
     public void ARecordedBaselineScript_SkipsWhatItStandsFor_AndItsChecksumIsNeverCompared() {
         var plan = MigrationPlanner.Build(ScriptCatalog("B2", "V3"), [Row(1, "sql", "2", "baseline", "other")]);

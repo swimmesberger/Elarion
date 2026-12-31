@@ -7,15 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.
 wins over compatibility, and an entry says what went and what to write instead (ADR-0307). Move all Elarion packages of an
 application to one version together.
 
+An application on 0.5.2 starts with [Upgrading from 0.5.2](https://elarion.wimmesberger.dev/docs/getting-started/upgrading-from-0-5-2),
+which has the steps in order. The entries below have the details.
+
 ## [Unreleased]
 
 **An application on EF Core upgrades in one change** (spec 0152, ADR-0303). EF Core is an adapter of the SQL session now, with a closed
 list of features; what is not on the list is under Changed and Removed below. 0.5.2 has none of the replacements, so follow part one of
-[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) from its first step, which happens before
+[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) from its first step, a check you make before
 the upgrade. The second step comes before every other: put each context on the session with `UseDbContext`. A context left on
 `AddDbContext` compiles with the new calls and loses rows and events without an error.
 
 ### Added
+- **A database that only EF Core migrated is taken over by the baseline script** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  `Elarion.Sql.Sqlite`, spec 0012, ADR-0330). An application that calls `Database.MigrateAsync()` leaves EF Core's migrations in one
+  release. `db dump` starts the script with the ids of the EF Core migrations it stands for (`-- elarion: ef-migration {id}`). A
+  database without a migration history whose `__EFMigrationsHistory` lists exactly these is recorded as being at the script's
+  version; one that lacks an id or has another is refused by name before any step runs. Before, it failed with "already exists". A
+  script written earlier has no ids: write it again with `db dump`, or add the lines. A migration provider of your own implements
+  `IMigrationSession.FindEntityFrameworkMigrationsAsync`. See
+  [A database that only EF Core migrated](https://elarion.wimmesberger.dev/docs/capabilities/migrations#a-database-that-only-ef-core-migrated).
 - **The tenant of a request, and people who run the whole application** (`Elarion.Tenancy`, `Elarion.Tenancy.AspNetCore`, ADR-0327). Accounts are in the
   tenants' stores, so a request says which one it is for before anybody is signed in:
   `services.AddElarionTenantOfRequest(TenantOfRequest.Subdomain("example.com"))` and `app.UseElarionTenants()`, or a route value, a header or a function of
