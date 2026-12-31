@@ -10,7 +10,9 @@
 //                              to <version>, and roll the changelog "[Unreleased]" section
 //                              into a dated "[<version>]" release. [date] defaults to today.
 //   bump-prefix <version>      Set VersionPrefix only (used to open the next dev cycle).
-//   notes <version>            Print the changelog body for <version> to stdout (release notes).
+//   notes <version>            Print the changelog body for <version> to stdout (release notes). GitHub refuses a
+//                              release body over 125,000 characters; a longer section is printed as its
+//                              introduction with a link to the changelog of the tag.
 //   commit <message>           Commit the staged changes onto the remote branch through the GitHub API
 //                              (GITHUB_TOKEN, GITHUB_REPOSITORY; RELEASE_BRANCH defaults to main), then
 //                              move the local checkout onto that commit.
@@ -24,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STABLE_SEMVER = /^\d+\.\d+\.\d+$/;
+const MAX_RELEASE_BODY = 125_000;
 
 function fail(message) {
   console.error(`error: ${message}`);
@@ -121,7 +124,21 @@ function printNotes(version) {
       break;
     }
   }
-  process.stdout.write(`${lines.slice(start + 1, end).join('\n').trim()}\n`);
+  const section = lines.slice(start + 1, end);
+  const body = section.join('\n').trim();
+  if (body.length < MAX_RELEASE_BODY) {
+    process.stdout.write(`${body}\n`);
+    return;
+  }
+
+  const link = lines.map((line) => line.match(/^\[Unreleased\]:\s*(\S+)\/compare\//)).find(Boolean);
+  if (!link) fail('CHANGELOG.md has no [Unreleased] link to take the repository from');
+  const firstHeading = section.findIndex((line) => /^### /.test(line));
+  const introduction = section.slice(0, firstHeading === -1 ? 0 : firstHeading).join('\n').trim();
+  const pointer = `This release has too many changes for this page. All of them are in the [changelog](${link[1]}/blob/v${version}/CHANGELOG.md).`;
+  const notes = [introduction, pointer].filter(Boolean).join('\n\n');
+  if (notes.length >= MAX_RELEASE_BODY) fail(`the introduction of ${version} in CHANGELOG.md is too long for a GitHub release`);
+  process.stdout.write(`${notes}\n`);
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
