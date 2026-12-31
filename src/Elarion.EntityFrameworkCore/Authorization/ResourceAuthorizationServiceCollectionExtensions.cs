@@ -45,7 +45,7 @@ public static class ResourceAuthorizationServiceCollectionExtensions {
     /// <c>[RequireResource(Operation = "update")]</c> without the handler repeating it.
     /// </para>
     /// <para>
-    /// The set's query filters apply — a soft-deleted row is denied, and ambient tenant scoping still holds. Pass
+    /// The set's query filters apply — a soft-deleted row is denied. Pass
     /// <paramref name="rows"/> to check a different set, for example
     /// <c>rows =&gt; rows.IgnoreQueryFilters(["SoftDelete"])</c> when a hidden record must stay authorized for the
     /// accounts that could see it (a restore command).

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-31
+
+* **Update**: [Architecture](architecture.md) says what ADR-0303 decided, that the SQL session is the way to data and EF Core an adapter on it, where it still named two persistence tiers
+
 ## 2026-12-30
 
 * **Creation**: the published page [Independent agents](capabilities/independent-agents.mdx), with the sample `samples/Inbox`: how to declare and announce what wakes an agent, which rights to give it, and which of its own work it still hears of. The [plan of spec 0167](../specs/0167-independent-agents.plan.md) says that all of it is built

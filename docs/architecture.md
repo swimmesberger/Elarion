@@ -82,8 +82,10 @@ gets fixed.
 - PostgreSQL is the database the framework is designed for. SQLite is supported as a second-class database that never
   shapes a feature: it gets the closest semantics or goes without
   ([ADR-0226](decisions/0226-postgresql-first-sqlite-second.md)).
-- The two persistence tiers are kept apart and migrations are one plan across them
-  ([ADR-0058](decisions/0058-aot-sql-row-mapping.md),
+- The SQL session is the way to data, EF Core is an adapter on it with a closed list of features, and migrations are one
+  plan for both
+  ([ADR-0303](decisions/0303-ef-core-is-an-adapter-with-a-closed-list-of-features.md),
+  [ADR-0058](decisions/0058-aot-sql-row-mapping.md),
   [ADR-0060](decisions/0060-database-neutral-migration-core.md),
   [ADR-0081](decisions/0081-one-migration-plan.md)).
 - Canonical JSON is one framework-owned configuration, so framework subsystems never collide with the host's
