@@ -79,6 +79,20 @@ An application runs its EF Core migrations through the plan. Its last EF migrati
 - Given a deployed database whose history ends at an EF step older than the last one, when the same plan runs,
   then it is refused as in the scenario above.
 
+### A database that only EF Core migrated is taken over (P1)
+
+An application calls `Database.MigrateAsync()`. Its next release has the baseline script `db dump` wrote, a script with a later
+version, and no EF Core migration.
+
+- Given a deployed database in which EF Core ran every migration, when the plan runs, then the baseline script is recorded and
+  does not run, the later script runs, and the database has the schema of a new one.
+- Given a deployed database that lacks the last EF Core migration, when the plan runs or is validated, then it is refused, the
+  message names the migration, and no step ran, also none of a store's stream.
+- Given a deployed database whose EF Core history holds a migration the script does not name, when the plan runs, then it is
+  refused and the message names the migration.
+- Given that application with its EF Core migrations still in the plan, when the plan runs on a database that lacks one of them,
+  then that migration runs.
+
 ### The rules of a version (P2)
 
 - Given a baseline script and a versioned step of the same version, when the plan is validated, then validation
@@ -93,7 +107,7 @@ An application runs its EF Core migrations through the plan. Its last EF migrati
 - **FR-002**: A baseline script MAY have the version of another step of any kind; two baseline scripts MUST NOT
   have the same version, and validation MUST fail naming both when they do.
 - **FR-003**: When the history has no rows, a run MUST execute the baseline script with the highest version
-  before any other step, and no other baseline script.
+  before any other step, and no other baseline script, except on a database FR-020, FR-021 or FR-023 is about.
 - **FR-004**: A baseline script's statements and its history row MUST commit in one transaction; the row MUST
   have the outcome `baseline`, the script's version and name, and its checksum.
 - **FR-005**: On a database whose history holds a baseline script's row, no versioned step of any kind at or
@@ -126,6 +140,24 @@ An application runs its EF Core migrations through the plan. Its last EF migrati
 - **FR-018**: Discovering and running baseline scripts MUST work in an application published with NativeAOT and
   trimming, without a trim or AOT warning.
 
+- **FR-019**: A baseline script MAY name the EF Core migrations it stands for, each in a line `-- elarion: ef-migration {id}`
+  before its first statement. Validation MUST fail, naming the script, for such a line in any other script.
+- **FR-020**: When a stream's history has no rows and EF Core's own history holds every migration the stream's newest baseline
+  script with such lines names, and none that is unknown to the plan, a run MUST record that script with the outcome `baseline`
+  without executing it, and MUST then run the steps above its version. An id is known when a baseline script or a versioned step
+  of any stream has it.
+- **FR-021**: When EF Core's history lacks some of the named migrations or holds an unknown one, a run MUST fail before any step
+  of any stream runs, and validation MUST fail, with a message that names the migrations and the script.
+- **FR-022**: When EF Core's history holds none of the named migrations and no unknown one, the database MUST be treated as new
+  to the stream.
+- **FR-023**: When EF Core's history lacks some of the named migrations, holds no unknown one, and the plan holds every one it
+  lacks as a step, a run MUST run the steps as if there were no baseline script.
+- **FR-024**: `db dump` MUST write these lines for every EF Core step the script stands for, and MUST NOT write any when the
+  script also stands for a versioned step of another kind.
+- **FR-025**: EF Core's history MUST be read without a reference to EF Core and without a write, from `__EFMigrationsHistory` where
+  the connection points, with the column `MigrationId` or `migration_id`, also for a stream whose database role may not read it,
+  and only for a stream whose history has no rows.
+
 ## Success criteria
 
 - **SC-001**: A new database of a plan with a baseline script is migrated by the baseline script and the steps
@@ -136,6 +168,8 @@ An application runs its EF Core migrations through the plan. Its last EF migrati
   without converting a migration.
 - **SC-004**: A database that cannot be brought to the baseline script's state is never migrated past it.
 - **SC-005**: A developer adds the output of the documented dump command to the plan without editing it.
+- **SC-006**: An application that calls `Database.MigrateAsync()` leaves EF Core's migrations with one release and no command per
+  database.
 
 ## Out of scope
 
@@ -156,6 +190,8 @@ An application runs its EF Core migrations through the plan. Its last EF migrati
 - [ADR-0139](../docs/decisions/0139-a-new-database-starts-from-a-baseline-script.md): a baseline script as a
   file of the plan, run on an empty history only, at the version of the last step it holds; old steps may be
   deleted; the way off EF Core's migrations.
+- [ADR-0330](../docs/decisions/0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md): the script names the EF Core
+  migrations it stands for, and a database in exactly that state is taken over.
 - [ADR-0081](../docs/decisions/0081-one-migration-plan.md): the one plan, which this spec extends by a kind of
   script.
 - [ADR-0057](../docs/decisions/0057-postgresql-sql-migration-runner.md): no repair and no undo, which stays.

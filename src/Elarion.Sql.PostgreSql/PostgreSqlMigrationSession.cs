@@ -140,6 +140,44 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     }
 
     /// <summary>
+    /// The ids in <c>__EFMigrationsHistory</c> of the schema the application's stream is in. The column is
+    /// <c>MigrationId</c>, or <c>migration_id</c> where the context used snake_case names.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> FindEntityFrameworkMigrationsAsync(CancellationToken cancellationToken) {
+        const string find = """
+                            SELECT n.nspname::text, a.attname::text
+                            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                            WHERE c.relname = $1 AND c.relkind IN ('r', 'p')
+                              AND n.nspname = coalesce($2::text, current_schema()::text)
+                              AND a.attname IN ('MigrationId', 'migration_id')
+                            """;
+        string table, column;
+        await using (var command = new NpgsqlCommand(find, _connection) {
+                         CommandTimeout = _commandTimeoutSeconds,
+                         Parameters = {
+                             new NpgsqlParameter<string> { TypedValue = PostgreSqlMigrationDatabaseTools.EfHistoryTable },
+                             new NpgsqlParameter<string?> { TypedValue = _schema }
+                         }
+                     })
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken)) {
+            if (!await reader.ReadAsync(cancellationToken)) return [];
+
+            table = PostgreSqlMigrationDatabaseTools.Quote(reader.GetString(0)) + "."
+                    + PostgreSqlMigrationDatabaseTools.Quote(PostgreSqlMigrationDatabaseTools.EfHistoryTable);
+            column = PostgreSqlMigrationDatabaseTools.Quote(reader.GetString(1));
+        }
+
+        await using var query = new NpgsqlCommand($"SELECT {column} FROM {table}", _connection) {
+            CommandTimeout = _commandTimeoutSeconds
+        };
+        await using var rows = await query.ExecuteReaderAsync(cancellationToken);
+        var ids = new List<string>();
+        while (await rows.ReadAsync(cancellationToken)) ids.Add(rows.GetString(0));
+        return ids;
+    }
+
+    /// <summary>
     /// Drops the schema of an orphaned stream with everything in it (<c>DROP SCHEMA … CASCADE</c>): its tables, its data
     /// and its history. Refused for the schema the application's stream lives in and for <c>public</c>, whose objects
     /// belong to whatever else uses the database: there the orphaned stream's tables are dropped by hand.

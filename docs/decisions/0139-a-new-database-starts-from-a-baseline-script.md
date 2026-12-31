@@ -8,6 +8,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-12-06
+- Amended by: [ADR-0330](0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md) (point 3: a database that only EF Core
+  migrated is taken over)
 - Amends: [ADR-0081](0081-one-migration-plan.md) (the kinds of step in the one plan, and "one version space")
 - Related: [ADR-0057](0057-postgresql-sql-migration-runner.md) (the runner, no repair and no undo),
   [The SQL tier as the main path](../sql-tier.md) (section 2.6),

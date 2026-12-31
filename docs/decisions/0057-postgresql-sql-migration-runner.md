@@ -10,6 +10,8 @@ status: stable
   [ADR-0060](0060-database-neutral-migration-core.md), which extracts the neutral `Elarion.Migrations`
   core this ADR anticipated and adds a SQLite provider; every other decision here stands)
 - Date: 2026-07-13
+- Amended by: [ADR-0330](0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md) (`BaselineAsync` is no longer the
+  only way to mark an existing schema)
 - Related: [ADR-0060](0060-database-neutral-migration-core.md) (the neutral-core extraction + SQLite provider),
   [ADR-0025](0025-distributed-scheduler-coordination.md) (scale positioning),
   [ADR-0056](0056-postgres-extensions-posture.md) (one-Postgres composition posture),

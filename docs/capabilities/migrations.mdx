@@ -807,7 +807,8 @@ the run naming the offenders.
 
 `BaselineAsync(version)` marks an existing schema as already at a version — steps of every kind at or below
 it are treated as applied and never run. It is explicit only (allowed solely while the history is empty);
-there is no `baselineOnMigrate` auto-magic. It creates nothing: for a database that has no schema yet, a
+there is no `baselineOnMigrate` auto-magic, and only a database that
+[EF Core migrated](#a-database-that-only-ef-core-migrated) is recognised without it. It creates nothing: for a database that has no schema yet, a
 [baseline script](#starting-a-new-database-from-a-baseline-script) is the one that builds it. The command
 `dotnet run -- db baseline <version> [--stream <name>]` runs it on the configured database
 ([Commands](/docs/reference/commands#db-baseline)).
@@ -961,6 +962,7 @@ tenant. A **baseline script** replaces that history with one file
   `baseline`); every versioned step of every kind at or below its version is then skipped, and the steps above it
   and the repeatable scripts run as usual;
 - a database that has history **never runs it** and does not notice it;
+- a database that [only EF Core migrated](#a-database-that-only-ef-core-migrated) is taken over when it is in the script's state;
 - with several baseline scripts, only the one with the highest version runs.
 
 Give it the version of the last step it holds: `B20261201120000__baseline.sql` is the state after the step
@@ -987,6 +989,11 @@ A new database goes another way: the store's stream runs first and creates the t
 "already exists". So does a baseline script that holds the table. `db dump --adopted` leaves those tables out and adds
 your own columns to them ([how it finds them](/docs/reference/commands#tables-a-store-took-over)). Indexes, constraints
 and triggers of your own on these tables you add to the script by hand; the command says so.
+
+**The script holds no rows.** What the steps it stands for inserted, such as countries or order statuses (`HasData` and
+`InsertData` in EF Core), is missing in a new database, and nothing says so. Make it [required data](#required-data) in the same
+change, for example `R__statuses.sql` with `ON CONFLICT DO NOTHING`. To find it, run the old steps on an empty database and look which
+tables have rows.
 
 By hand, from a database the plan migrated, the same dump is as follows, for an application whose plan has only its own
 stream. With the stream of a store, use `db dump`: `pg_dump` has no option that leaves a function or a type out.
@@ -1033,12 +1040,13 @@ Things to know:
 
 ## Leaving EF Core migrations
 
-An application that runs its EF Core migrations through the plan can stop, without touching a deployed database
-and without converting a migration:
+An application can stop running EF Core's migrations without converting one, whether it ran them through the plan or with
+`Database.MigrateAsync()`:
 
 1. Write a baseline script with the version of the **last EF migration**, with `db dump` or from a database the
    plan migrated (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`). When the EF migrations created a
    table that a store of the framework has taken over (the settings, the accounts), it is `db dump --adopted`.
+   `db dump` needs the EF Core migrations in the plan for this one run: `AddEntityFrameworkMigrations<TContext>()`.
 2. Remove `AddEntityFrameworkMigrations<TContext>()` from `AddElarionMigrations`, and with it the migrations and
    the model snapshot if nothing else needs them.
 3. Write every later schema change as a SQL script with a later version.
@@ -1049,6 +1057,34 @@ drops it; the dump command above leaves it out of new ones. Converting the EF mi
 the same versions is refused: a version recorded for an `ef` step cannot be claimed by a `sql` step. An
 application that keeps reading through EF Core has two descriptions of its schema afterwards, the model and the
 scripts; `db status` [compares them](#an-ef-core-model-and-the-snapshot).
+
+### A database that only EF Core migrated
+
+A database that `Database.MigrateAsync()` migrated has no history of the plan. The baseline script `db dump` writes starts with the
+ids of the EF Core migrations it stands for:
+
+```sql
+-- elarion: ef-migration 20260627154636_InitialCreate
+-- elarion: ef-migration 20260901000300_RequireSlug
+```
+
+At the first start the runner compares them with `__EFMigrationsHistory`
+([ADR-0330](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0330-a-baseline-script-takes-over-a-database-ef-core-migrated.md)):
+
+| EF Core's history | What happens |
+| --- | --- |
+| No table, or an empty one | A new database: the script runs |
+| Exactly the listed ids | The script is recorded without running (`satisfied` in the output, `baseline` in the history), and the later steps run |
+| A listed id is missing | Refused before any step runs. Migrate the database with the last release that holds the EF Core migrations. While they are still steps of the plan, they run instead |
+| An id the script does not list | Refused before any step runs. When old migrations were combined and the schema is the same, record it with `db baseline <version>` |
+| Only ids of other contexts of the application | New to this stream: the script runs |
+
+`db status` says the same without changing anything, so run it on a copy of each deployed database first. The ids show which
+migrations ran, not that nobody changed the schema since.
+
+The runner reads the table under its default name in the schema of the connection, with the columns as EF Core or snake_case names
+them. For a table you moved with `MigrationsHistoryTable`, use `db baseline <version>` on each database. `db dump` lists no ids when
+the script also stands for a SQL script or a code step, because EF Core's history says nothing about those.
 
 ## From EnsureCreated to a migration stream
 

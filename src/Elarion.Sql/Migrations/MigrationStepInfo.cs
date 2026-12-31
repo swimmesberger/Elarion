@@ -34,7 +34,8 @@ public enum MigrationOutcome {
 
     /// <summary>
     /// <see cref="MigrationStep.IsAlreadySatisfiedAsync"/> reported nothing to do; recorded without running
-    /// (a fresh install, or an adopted database that already has the change).
+    /// (a fresh install, or an adopted database that already has the change). Also a baseline script on a database that EF
+    /// Core brought to the script's state, whose history row says <c>baseline</c>.
     /// </summary>
     Satisfied,
 

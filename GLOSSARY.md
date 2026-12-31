@@ -1682,8 +1682,9 @@ _Avoid_: module sandbox, module isolation, tenant boundary (a different line)
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of
 its version. It runs only on a database whose history is empty, and the steps at or below its version are then
-skipped; a database with history never runs it (ADR-0139). Not `BaselineAsync`, which marks an existing
-schema as being at a version and creates nothing.
+skipped; a database with history never runs it (ADR-0139). It can name the EF Core migrations it stands for; a database
+that only EF Core migrated, to exactly these, is then recorded as being at its version (ADR-0330). Not `BaselineAsync`, which
+marks an existing schema as being at a version and creates nothing.
 _Avoid_: squashed migration, schema file, initial migration
 
 **Create script**:

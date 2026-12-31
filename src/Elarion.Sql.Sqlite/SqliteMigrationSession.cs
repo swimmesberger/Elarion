@@ -55,6 +55,29 @@ internal sealed class SqliteMigrationSession(
     }
 
     /// <summary>
+    /// The ids in <c>__EFMigrationsHistory</c>. The column is <c>MigrationId</c>, or <c>migration_id</c> where the context
+    /// used snake_case names.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> FindEntityFrameworkMigrationsAsync(CancellationToken cancellationToken) {
+        string? column;
+        await using (var find = connection.CreateCommand()) {
+            find.CommandText = "SELECT name FROM pragma_table_info('__EFMigrationsHistory') WHERE name IN ('MigrationId', 'migration_id')";
+            find.CommandTimeout = commandTimeoutSeconds;
+            column = await find.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        if (column is null) return [];
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT \"{column}\" FROM \"__EFMigrationsHistory\"";
+        command.CommandTimeout = commandTimeoutSeconds;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var ids = new List<string>();
+        while (await reader.ReadAsync(cancellationToken)) ids.Add(reader.GetString(0));
+        return ids;
+    }
+
+    /// <summary>
     /// Drops the history table of an orphaned stream, and nothing else: SQLite has no schema that holds the stream's
     /// tables, and a table's name does not say for certain which stream created it, so those tables stay.
     /// </summary>

@@ -20,6 +20,8 @@ internal sealed class WrittenScripts(params (string FileName, string Text)[] scr
         var normalized = MigrationChecksum.Normalize(text);
         if (!MigrationScriptDiscovery.TryRemoveDumpClientLines(normalized, out var sql, out error))
             throw new ArgumentException(error, nameof(text));
+        if (!MigrationScriptDiscovery.TryParseDirectives(normalized, out _, out var efMigrations, out error))
+            throw new ArgumentException(error, nameof(text));
 
         return new ScriptMigrationStep {
             ResourceName = Scope is null ? fileName : Scope.Namespace + "." + fileName,
@@ -30,7 +32,8 @@ internal sealed class WrittenScripts(params (string FileName, string Text)[] scr
             Sql = baseline ? sql : normalized,
             ContentChecksum = MigrationChecksum.Compute(normalized),
             NoTransaction = false,
-            IsBaseline = baseline
+            IsBaseline = baseline,
+            EntityFrameworkMigrations = efMigrations
         };
     }
 }
