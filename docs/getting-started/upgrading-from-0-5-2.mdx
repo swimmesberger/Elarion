@@ -1,0 +1,358 @@
+---
+title: Upgrading from 0.5.2
+description: How an application on 0.5.2 moves to the next release, step by step. What to check before, what to replace, what changes without an error, and how to move each database.
+---
+
+The release after 0.5.2 changes most of the framework's surface. This page takes an application from 0.5.2 to it in one change and one
+deployment. It assumes the common case: an ASP.NET Core host, handlers in modules, EF Core on PostgreSQL, a generated TypeScript client.
+Skip what you do not use.
+
+An upgrade in small deployments is not possible. 0.5.2 has none of the replacements, and the new release has none of what they replace.
+You can still work in small commits on a branch, in the order below: each step removes one group of compiler errors.
+
+- **The [changelog](https://github.com/swimmesberger/Elarion/blob/main/CHANGELOG.md)** has every change with its reasons. This page has the
+  ones an upgrade meets, in the order it meets them.
+- **[Moving from EF Core](/docs/capabilities/moving-from-ef-core)** covers the contexts, the migrations and the accounts. Step 5 and
+  step 7 send you there.
+
+## Read this first: what changes without an error
+
+The compiler finds most of what you must change. It does not find these. Check each one against your application.
+
+| What | What happens if you miss it | Step |
+| --- | --- | --- |
+| A context stays on `AddDbContext` | It has a connection of its own. Its rows are not in the transaction of the command, and rows and events get lost | [5](#5-put-the-data-on-the-session) |
+| `dotnet ef migrations add` after the upgrade | The accounts left the context's model, so EF Core writes a `DropTable` for each account table. Running that migration deletes the accounts | [7](#7-end-ef-cores-migrations) |
+| Rows left in a table of leased work or in the outbox | Nothing works them any more | [1](#1-prepare-on-the-old-version) |
+| Rows your EF Core migrations inserted | They are not in the baseline script, so a new database starts without them | [7](#7-end-ef-cores-migrations) |
+| A handler sent in process relied on `[RequirePermission]` or another requirement | It is not checked there any more. Only `[RequireResource]` is | [4](#4-operations-and-permissions) |
+| An operation without a requirement | It asked for a signed-in caller, or for nobody at all. It now asks for the permission named like the operation, and refuses everyone who does not hold it | [4](#4-operations-and-permissions) |
+| `[Audited]` deleted and nothing put in its place | The audit records lose their changed fields | [5](#5-put-the-data-on-the-session) |
+| Two versions run on one database | The old version fails on every blob it reads or saves | [9](#9-move-each-database) |
+
+## 1. Prepare, on the old version
+
+Do these while 0.5.2 still runs.
+
+1. **Move to .NET 11.** The packages target `net11.0` only. Change `TargetFramework`, `global.json`, the build image and the runtime image.
+2. **Upgrade PostgreSQL to 16 or later.** The migrations refuse an older server before they change anything.
+3. **Check that every database has run every EF Core migration.** The new version refuses one that lacks a migration.
+4. **Plan how the tables of work get empty.** This matters when you use `ILeasedWorkRow` or the outbox (`AddElarionOutbox`). Stop what
+   writes new rows, keep the workers running, and wait until nothing is left. For the outbox, this has to answer `0`:
+
+   ```sql
+   SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL;
+   ```
+
+   For a leased-work table, count the rows its worker would still claim. A row you cannot wait for becomes a message in the new version.
+   Write a step that sends one for each row that is left.
+5. **Write down what each role may do**, for example from the table of role claims. You compare it with the new grants in step 4.
+6. **Take a copy of a deployed database** to test with. Step 9 needs it.
+
+## 2. Packages
+
+Move all Elarion packages to one version together. Many packages went into the one they serve. Replace each reference, and remove the old
+one even where the new one is there already: it stays on nuget.org and brings the same types a second time.
+
+| Remove | Reference instead |
+| --- | --- |
+| `Elarion.EntityFrameworkCore.UnitOfWork` | `Elarion.EntityFrameworkCore` |
+| `Elarion.EntityFrameworkCore.Identity`, `Elarion.AspNetCore.Identity` | `Elarion.Identity`, or Microsoft's package when the accounts stay on EF Core |
+| `Elarion.EntityFrameworkCore.LeasedWork` | `Elarion.Queues` |
+| `Elarion.EntityFrameworkCore.Design` | nothing |
+| `Elarion.Settings.EntityFrameworkCore`, `Elarion.Settings.Configuration` | `Elarion.Settings` |
+| `Elarion.AppPasswords.EntityFrameworkCore` | `Elarion.AppPasswords` |
+| `Elarion.Idempotency.EntityFrameworkCore`, `Elarion.Coordination.PostgreSql` | `Elarion.Sql.PostgreSql` |
+| `Elarion.Migrations`, `Elarion.Paging` | `Elarion.Sql`. The paging helpers over `IQueryable` are in `Elarion.EntityFrameworkCore` |
+| `Elarion.Migrations.EntityFrameworkCore`, `Elarion.Authorization.EntityFrameworkCore` | `Elarion.EntityFrameworkCore` |
+| `Elarion.Auditing.EntityFrameworkCore` | `Elarion.Auditing` |
+| `Elarion.CalDav`, `Elarion.CardDav` | `Elarion.WebDav` |
+| `Elarion.Blobs.Tus` | `Elarion.Blobs.AspNetCore` |
+| `Elarion.Messaging.InMemory` | `Elarion` |
+| `Elarion.Messaging.Outbox` | `Elarion.Messaging.Journals` |
+| `Elarion.Scheduling.EntityFrameworkCore` | `Elarion.Jobs` |
+| `Elarion.Caching`, `Elarion.Caching.PostgreSql` | nothing: the cache is part of `Elarion` |
+| `Elarion.BulkOperations.PostgreSql` | `Elarion.EntityFrameworkCore.BulkOperations` alone, without a registration |
+| `Elarion.WebDav.EntityFrameworkCore`, `Elarion.WebPush.EntityFrameworkCore`, `Elarion.Devices.EntityFrameworkCore` | `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Devices` |
+| `Elarion.Settings.PostgreSql`, `Elarion.ClientEvents.PostgreSql` | nothing. A host of several nodes sets `Elarion:SeveralNodes` |
+| `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, `Elarion.Connections.AspNetCore.Simulation` | `Elarion.Connections`, `Elarion.Testing`, `Elarion.Testing.AspNetCore` |
+| `Elarion.Actors.PostgreSql` | nothing: an actor keeps nothing. The changelog says what takes its place, and how to keep the snapshots |
+
+Three more changes belong here:
+
+- **The host references `Elarion.Sql.PostgreSql`.** It brings the database that every store uses.
+- **An assembly with validation attributes references `Elarion.Validation`.** Without it the build fails with `ELVAL002`.
+- **Central package versions of `Microsoft.Extensions.*` go to 11.** `Elarion.Validation` and `Elarion.Identity` need `Microsoft.Extensions.Validation`
+  and `Microsoft.Extensions.Identity.*` in version 11. A pin on 10 fails the restore with `NU1109`. EF Core itself can stay on 10.
+
+[Packages](/docs/reference/packages) lists what each package brings.
+
+## 3. Names and attributes
+
+Most of these are a search and replace. Do them in one commit, before anything that needs thought.
+
+| Before | Now |
+| --- | --- |
+| `[Handler]`, `[Handler("name")]` | `[Operation]`, `[Operation("name")]`. Names, URLs and permissions stay |
+| `HandlerTransports`, its member `JsonRpc` | `OperationTransports`, `Rpc` |
+| `[McpHandler]` | `[McpTool]` |
+| `[assembly: UseElarion]`, `[assembly: GenerateModuleBootstrapper]`, every `[assembly: Generate…]` | delete: a reference to `Elarion` turns generation on |
+| `[assembly: ElarionAuthorizationDefaults]` | delete, and read [step 4](#4-operations-and-permissions) |
+| `[GenerateKernelServiceRegistration]`, its partial method and the call of it | delete: `builder.AddElarion(…)` registers these services |
+| `[TransactionIsolation(level)]` | `[Transaction(level)]` |
+| `[AppModule("Billing", DependsOn = "…")]` | `[AppModule("Billing")]`: the dependencies are derived |
+| `[AppModule("Core", Kind = …)]` | `[AppModule("Core")]`. A module is always on, unless the host names it in `[assembly: SwitchableModules("…")]` |
+| `using Elarion.Expressions;` | `using Elarion.EntityFrameworkCore.Expressions;` |
+| `IQueryAuthorizer<T>`, `QueryAuthorizers`, `WhereAuthorized`, `QuerySets`, `IPrincipalDirectory<TKey>` | add `using Elarion.EntityFrameworkCore.Authorization;` |
+| `RowLockMode` | add `using Elarion.Abstractions.Coordination;`, and always write the mode: `NoKeyUpdate` for a row you change, `Update` for one you delete |
+
+Then the compiler leads you through the rest:
+
+- **`[assembly: ProducesError(…)]` is gone.** Remove it. Declare a handler's own error as
+  [a case of its result](/docs/reference/result-and-errors#declared-errors-the-cases-of-the-result), or keep `[ProducesError]` on the
+  handler for a code it only forwards.
+- **A type with `[DeclaredError]` is `partial`** (`ELRPC031`), and so is every type around it.
+- **A `switch` expression that misses a case does not build** (`CS8509`). This holds for every switch expression of the assembly. Add the
+  arm, or add `CS8509` to `WarningsNotAsErrors`.
+- **`[DecoratorList]` is gone.** The framework places its own stages, the transaction included. Mark each decorator of your own with
+  `[HandlerDecorator(PipelineSlot.Outer)]`, `Admitted` or `Inner`. A decorator that stood before the transaction is `Admitted`, one that
+  stood after it is `Inner` ([Decorator pipelines](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)). It wraps every handler
+  of its module, or of the assembly when it is outside a module.
+- **An `OffsetPage<T>` you build yourself sets `Page` and `Size`.** `OffsetPage<T>.Empty` is gone.
+- **`QueryAuthorizers.WhenPermission` has no parameter for the claim type.** It asks the grants of the host. An `IPrincipalDirectory<TKey>`
+  of your own has a new member `Grants`: inject `IPermissionGrants` and return it.
+- **A setting whose record has validation attributes belongs in a module** (`ELVAL004`). Move the class with `[SettingDefinitions]` into
+  the namespace of a module. The limits are enforced now: a write that breaks one is refused with `settings.invalid_value`.
+
+## 4. Operations and permissions
+
+In 0.5.2 a handler was callable once a transport carried it. Now `[Operation]` is the one way in, and only an operation has a permission.
+This is the step that needs the most care, because part of it fails without an error.
+
+**Give `[Operation]` to every handler a caller reaches.** The build names most of them: `ELAUTH019` reports `[HttpEndpoint]`,
+`[RequirePermission]` or `[AllowAnonymous]` on a handler without it. For one that has only a route, or that code of the host calls, keep
+it off the other transports:
+
+```csharp
+[Operation(Transports = OperationTransports.None)]
+[HttpEndpoint(HttpVerb.Post, "export/invoices/pdf")]
+[RequirePermission("invoices", Verbs.Read)]
+public sealed class DownloadInvoicePdf : IHandler<DownloadInvoicePdf.Query, Result<ElarionStreamedFile>> { /* … */ }
+```
+
+**An endpoint you wrote by hand sends through `IOperationSender`.** With `IHandlerSender`, or with the handler injected, its caller is not
+checked. The build warns (`ELAUTH021`). A CalDAV or CardDAV source and a Web Push handler need `[Operation]` as well, and the host
+refuses to start without it.
+
+**Look at every requirement that protected a call in process.** A handler that another handler, a job or an event consumer sends through
+`IHandlerSender` evaluates `[RequireResource]` and nothing else. If an inner handler carried the permission that should stop the outer
+call, put the permission on the outer operation, or check it in the handler with `IPermissionChecker`.
+[On whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts) explains the rule.
+
+**Decide what operations without a requirement should ask for.** With `[assembly: ElarionAuthorizationDefaults]` they asked for a signed-in
+caller. Now such an operation requires the permission named like it, for example `invoices.create`. For each one:
+
+| You want | Write |
+| --- | --- |
+| the operation's own permission | nothing, and grant it |
+| any signed-in caller | `[RequireAuthenticated]` |
+| everyone | `[AllowAnonymous]` |
+
+**Say who holds what.** A host without a grant refuses every call, and warns at start. If your roles carry permissions as claims, as with
+ASP.NET Core Identity's role claims, one line keeps that. Name the claim type you used before:
+
+```csharp
+elarion.UseAuthorization(grants => grants.GrantFromClaims("permission"));
+```
+
+Otherwise [grant them in code](/docs/concepts/authorization#granting-permissions). Compare the result with the list from step 1.
+
+## 5. Put the data on the session
+
+The unit of work belongs to the SQL session now, and an EF Core context joins it. Follow steps 2 and 3 of
+[Moving from EF Core](/docs/capabilities/moving-from-ef-core#2-put-every-context-on-the-session): they replace `AddDbContext` with
+`UseDbContext`, and the calls that began a transaction, took an advisory lock or captured audit changes.
+
+Four things are worth knowing beside them:
+
+- **A transaction runs again** after a serialization failure or a deadlock, up to three times. A command that calls another system inside
+  its transaction would call it again. Move the call into [a job or a queue](/docs/concepts/background-work#a-call-to-another-system), or
+  set `[NoTransaction]`.
+- **A blocked statement gives up after five seconds** with `concurrency.locked`. `[Transaction(LockTimeout = "30s")]` allows more.
+- **These failures are a `Conflict`** (409) with a code `concurrency.*`, where they were an unexpected error. A translator of your own for
+  them still answers first; delete it if it adds nothing.
+- **The rows of the framework's stores are not entities any more.** A query over `StoredBlob`, `Setting` or `AuditLogEntry` does not
+  compile. Use the contract (`IBlobStore`, `ISettingsManager`), or map the columns you read to a type of your own and leave the table out
+  of the migrations.
+
+## 6. The host
+
+One call composes the application, two put it into the pipeline:
+
+```csharp title="Program.cs"
+builder.Services.AddElarionMigrations(options => options.AddScripts(typeof(BillingModule).Assembly, "MyApp.Migrations."));
+
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    .UseAuthorization(grants => grants.GrantFromClaims("permission")));
+
+var app = builder.Build();
+
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();
+```
+
+`UseDbContext` from step 5 goes into the same call. Then remove what it replaces:
+
+| Before | Now |
+| --- | --- |
+| `services.AddElarion(configuration)`, `AddElarionCurrentUser()` | `builder.AddElarion(…)` |
+| `AddElarionUnitOfWork<TContext>()` | delete: the database is named once, with `UsePostgreSql` |
+| `AddElarionAuthorization(…)` | `UseAuthorization(…)` |
+| `AddElarionJsonRpc(…)`, `MapElarionJsonRpc()`, `MapElarionSession()`, `MapElarionEndpoints(…)` | `app.MapElarion()` |
+| `AddElarionSession(…)`, `AddElarionJson()`, `AddElarionHttpJson()`, `AddElarionValidation()` | delete, unless the call sets an option |
+| `app.UseElarionCurrentUser()` | `app.UseElarion()` |
+| `AddElarionSettingsEntityFrameworkCore<TContext>()` | delete: a declared setting registers the store |
+| `AddElarionSettings(o => o.AddDefinitions(ElarionSettingDefinitions.All))` | delete it when every setting is declared in a module, and keep it for one that is not |
+| `AddElarionPostgreSqlBlobLifecycle<TContext>()`, `AddElarionPostgreSqlStagedUploads<TContext>()` | the same calls without the type argument |
+| `AddElarionAppPasswordsEntityFrameworkCore<TContext>()` | delete: a use of `IAppPasswords` registers the store |
+| `AddElarionScheduler(configuration)` | delete, see [step 8](#8-work-in-the-background) |
+| `Elarion.JsonRpc` options such as the batch size | gone with [JSON-RPC over HTTP](/docs/capabilities/transports/operations#what-remains-of-json-rpc) |
+
+What serves files, proxy identity, app passwords for WebDAV and cross-origin protection keeps its calls.
+
+The host now refuses to start in cases where 0.5.2 went on. These are the ones an upgrade meets:
+
+- **A service the build does not see.** A store is registered because a handler, an attribute or a constructor uses it. For one that only a
+  minimal API or a middleware uses, add `elarion.DeclareUse(ElarionCapability.Jobs)`
+  ([Hosting](/docs/capabilities/hosting#a-use-the-build-does-not-see)).
+- **Secret settings with an unprotected key ring.** With `AddElarionSettingsDataProtection()`, keys kept in a database, a cache or a blob
+  store need an encryptor, for example `ProtectKeysWithCertificate(…)`. Keys written before stay readable to everyone who reads the
+  store: make a new key, protect the secrets again with `ISettingReprotector`, and remove the old ones.
+- **A switched-off module.** `Modules:Billing:Enabled = false` is refused unless `[assembly: SwitchableModules("Billing")]` names it.
+- **Several processes on one database**, a worker beside the web application included, set `Elarion:SeveralNodes` to `true` on each. Without
+  it the host starts, and the others hear of changes late.
+
+## 7. End EF Core's migrations
+
+Follow [step 4 of Moving from EF Core](/docs/capabilities/moving-from-ef-core#4-end-ef-cores-migrations-and-move-the-accounts). It turns
+the EF Core migrations into one baseline script, moves the accounts, and replaces `Database.MigrateAsync()`, which throws on a context of the
+session. You need no release in between: the script takes over a database that only EF Core migrated.
+
+Check three things in the result:
+
+- **Rows your migrations inserted.** Search the migrations for `InsertData`, `HasData` and `INSERT INTO` in `migrationBuilder.Sql`. Write
+  the rows a new database needs as [required data](/docs/capabilities/migrations#required-data).
+- **Indexes that exist twice.** With snake_case names, a deployed database keeps `ix_…` beside the `"IX_…"` a store creates. Drop yours in a
+  script. Indexes you added to a framework table yourself stay, and nothing drops them.
+- **A longer `CommandTimeout` for migrations** is not needed any more. The plan sets [no limit](/docs/capabilities/migrations#options)
+  unless you give one.
+
+## 8. Work in the background
+
+`[ScheduledJob]`, the in-memory scheduler and leased work are gone. Which replacement fits depends on what the work does:
+
+| The work | Write |
+| --- | --- |
+| happens once for the application: sends, bills, changes rows | a command handler with [`[Job]` and `[Schedule]`](/docs/capabilities/schedules-and-timers#schedules) |
+| belongs to the process: refreshes a cache, cleans a folder | a method with [`[NodeTimer("5m")]`](/docs/capabilities/schedules-and-timers#node-timers) |
+| polls a table every few seconds for rows to work | [a queue](/docs/capabilities/queues) or a job, sent by whoever writes the row |
+| was a leased-work row | a `[Queue]` record with the id of the row, sent in the transaction that stores it |
+
+```csharp
+// Before
+public sealed class OverdueJob(IOverdueInvoices invoices) {
+    [ScheduledJob("billing.overdue", FixedRate = "1h")]
+    public async ValueTask RunAsync(CancellationToken ct) => await invoices.MarkAsync(ct);
+}
+
+// Now
+[Job("billing.overdue")]
+[Schedule(Every = "1h")]
+public sealed class MarkOverdue(IOverdueInvoices invoices) : IHandler<MarkOverdue.Command, Result> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await invoices.MarkAsync(ct);
+        return Result.Success();
+    }
+}
+```
+
+- **A job runs in one transaction**, because it is a command. A job that loops over many rows with a transaction each, or that calls
+  another system, declares `[NoTransaction]`.
+- **`Every` is at least ten seconds.** Faster work was polling: send a message instead.
+- **`[NodeTimer]` is the smallest change** when one node runs, but a run that a crash cuts off is lost, and a second node runs it too.
+- **Jobs and queues need the packages** `Elarion.Jobs` and `Elarion.Queues`. Their tables come with the migration plan.
+
+[Work that runs later](/docs/concepts/background-work) helps with the choice.
+
+### The client and the build
+
+| Before | Now |
+| --- | --- |
+| `@swimmesberger/elarion-jsonrpc-client-generator` | `@swimmesberger/elarion-client-generator`, with the command `elarion-client-generator` |
+| the client's `url: '/rpc'` | the same prefix. Each operation is `/rpc/{operation}`, so a proxy rule for exactly `/rpc` needs the paths below it |
+| `error.rpcCode` | `error.status` or `error.kind` |
+| `idGenerator`, `batch` | gone |
+| `createElarionEvents({ eventSource })`, `session.eventSource` | `createElarionEvents({ fetch })`, `session.fetch` |
+| `ElarionJsonRpcGenerateSchema`, `ElarionJsonRpcSchemaOutputPath` | `ElarionGenerateSchema`, `ElarionSchemaOutputPath` |
+| `JsonRpcSchemaGeneration.IsRunning` | `BuildTimeExport.IsRunning` in `Elarion.Hosting` |
+
+The export runs the application until its host starts, so code between `Build()` and `Run()` runs in the build. Move database work into a
+hosted service ([Guarding startup work](/docs/capabilities/transports/schema-generation#guarding-startup-work)).
+
+Generate the client again and compare the schema with the old one. Operations and types should be the same, apart from new error codes and
+the members `page` and `size` of an offset page. A missing operation is one that lost its `[Operation]`. An open browser tab still has the
+old client, which calls `/rpc` itself and fails: let the web application reload after a deployment.
+
+## 9. Move each database
+
+Try it on the copy from step 1 before you deploy. Run the new version's commands against it:
+
+```bash
+dotnet run -- db status
+```
+
+```bash
+dotnet run -- db migrate
+```
+
+```bash
+dotnet run -- db status
+```
+
+The first says whether the database is in the state the baseline script stands for. The last names what still differs. Then start the
+application on the copy, sign in, open a stored file, save a setting, and run one job.
+
+For each deployed database, in this order:
+
+1. Stop what writes new work, and let the workers empty their tables.
+2. **Stop every node of the old version.** The two versions cannot share a database.
+3. Take a backup. There is no way back to 0.5.2 without it.
+4. Start one node of the new version. It runs the plan before it serves requests.
+5. Run `db status`, look at the log for warnings of the start, and start the other nodes.
+
+An application with one database for each customer moves them one at a time. Each keeps its old version until its turn.
+
+Afterwards you can drop the tables nothing reads any more: `elarion_outbox_messages`, `elarion_scheduler_claims`, `elarion_cache` and your
+old leased-work tables. Do it in a later release, when you are sure you will not restore the backup.
+
+## Checklist
+
+- [ ] No `AddDbContext`, `MigrateAsync` or `EnsureCreated` is left.
+- [ ] Every handler a caller reaches has `[Operation]`, and no `ELAUTH021` warning is open.
+- [ ] Each role can do what it could before, tested with a user who is no administrator.
+- [ ] The exported schema has every operation it had.
+- [ ] A new database starts with the rows it needs, and `db status` finds no difference on a new and on a deployed one.
+- [ ] No old leased-work or outbox row is waiting.
+- [ ] The backup is taken, and somebody has restored one.
+
+## Next steps
+
+- [Moving from EF Core, part two](/docs/capabilities/moving-from-ef-core#part-two-table-by-table): move tables to the SQL session, at your
+  own pace.
+- [Troubleshooting](/docs/reference/troubleshooting) and [Diagnostics](/docs/reference/diagnostics) explain the messages of the build and the start.
