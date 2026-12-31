@@ -26,7 +26,9 @@ Preview versions are never written into the docs.
 
 1. Make sure `main` is green and `<VersionPrefix>` is the version you want to ship (bump it to a
    minor/major by hand if the next release is more than a patch).
-2. Move the changes you're shipping under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+2. Move the changes you're shipping under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md). GitHub takes at most
+   125,000 characters as release notes. For a longer section the release shows only the text before its first `###`
+   heading and a link to the changelog, so say there what a reader must know.
 3. Run the **Release** workflow (Actions → *Release* → *Run workflow*). Leave the version input
    empty to use `VersionPrefix`, or type an explicit `MAJOR.MINOR.PATCH` to override.
 

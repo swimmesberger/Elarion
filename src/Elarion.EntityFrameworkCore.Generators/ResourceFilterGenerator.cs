@@ -546,7 +546,7 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             // same way in SQL, and an answer that drops the scope would list principals of every tenant.
             sb.AppendLine("        throw new global::System.NotSupportedException(");
             sb.AppendLine(
-                $"            {Literal($"'{target.ClassName}' scopes rows by the tenant claim ({scope.PropertyName}), which has no relation over stored principals. Keep tenancy in ambient tenant scoping and declare the rule without TenantProperty to list the principals a row is visible to.")});");
+                $"            {Literal($"'{target.ClassName}' scopes rows by the tenant claim ({scope.PropertyName}), which has no relation over stored principals. Declare the rule without TenantProperty to list the principals a row is visible to, and keep the rows of each tenant in a store of its own.")});");
             sb.AppendLine("    }");
             return;
         }

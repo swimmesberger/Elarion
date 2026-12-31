@@ -82,9 +82,9 @@ public static class DbContextLockExtensions {
     /// <see cref="RowLockMode.Update"/> before deleting it or changing its key.
     /// </summary>
     /// <remarks>
-    /// The row is first looked up through the entity's own set, so its query filters (tenant scoping, soft delete) and
+    /// The row is first looked up through the entity's own set, so its query filters (soft delete, for example) and
     /// a hierarchy's discriminator apply: a row the context cannot see is reported missing and never locked, so an id
-    /// from a request cannot probe or stall another tenant's rows. The key is converted to its provider value, so a
+    /// from a request cannot probe or stall rows the caller may not see. The key is converted to its provider value, so a
     /// strongly typed key with a value converter works. To lock a filtered row on purpose, use the
     /// <see cref="RowLockOptions"/> overload with <see cref="RowLockOptions.IgnoreQueryFilters"/>.
     /// </remarks>

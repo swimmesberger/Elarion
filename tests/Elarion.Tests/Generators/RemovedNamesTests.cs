@@ -84,6 +84,23 @@ public sealed class RemovedNamesTests {
             .Select(static method => method.DeclaringType!.FullName + "." + method.Name).Should().BeEmpty();
     }
 
+    // A name that is replaced is deleted, not kept for its message ("Remove, do not deprecate", AGENTS.md). The compiler
+    // itself marks a ref struct with the attribute, so those do not count.
+    [Fact]
+    public void NoTypeOrMemberOfAnyElarionPackage_IsObsolete() {
+        var types = ElarionPackageTypes();
+
+        types.Should().Contain(static type => type.FullName == "Elarion.Abstractions.OperationAttribute",
+            "the packages' types are found");
+        types.Where(static type => !type.IsByRefLike).SelectMany(static type => type.GetMembers(
+                    BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(static member => member.MemberType is not (MemberTypes.Constructor or MemberTypes.NestedType))
+                .Append(type))
+            .Where(static member => member.CustomAttributes.Any(
+                static attribute => attribute.AttributeType == typeof(ObsoleteAttribute)))
+            .Select(static member => $"{member.DeclaringType?.FullName}.{member.Name}").Should().BeEmpty();
+    }
+
     private static IEnumerable<DiagnosticDescriptor> Descriptors() {
         return typeof(AppModuleDiscoveryGenerator).Assembly.GetTypes()
             .Where(static type => !type.ContainsGenericParameters)

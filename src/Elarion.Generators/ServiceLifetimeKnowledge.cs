@@ -121,7 +121,6 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Settings.ISettingNormalizer",
         "global::Elarion.Settings.ISettingReprotector",
         "global::Elarion.Settings.ISettingsStore",
-        "global::Elarion.Settings.Sql.ISqlSettingsChangeNotifier",
         "global::Elarion.Authorization.EntityFrameworkCore.IResourceGrantSource",
         "global::Elarion.Blobs.IBlobStore",
         "global::Elarion.Blobs.IBlobLifecycle",
