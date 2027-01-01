@@ -4,7 +4,8 @@ name: Release
 # to a stable release: syncs the doc version literals, rolls the changelog, tags the commit,
 # bumps VersionPrefix to the next dev cycle, and creates a GitHub Release. The published
 # release fires the existing `release: published` job in publish.yml, which builds and pushes
-# the stable NuGet + npm packages from the tag.
+# the stable NuGet + npm packages from the tag. A last job starts deploy-docs.yml, so that the
+# website shows the new version.
 #
 # Pushing to the protected main branch and creating a release that triggers publish.yml both
 # require a non-GITHUB_TOKEN identity (the default token cannot bypass branch protection, and
@@ -37,7 +38,7 @@ jobs:
     steps:
       - name: Generate release app token
         id: app-token
-        uses: actions/create-github-app-token@v3.3.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -50,7 +51,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
 
@@ -119,3 +120,20 @@ jobs:
           gh release create "v${{ steps.resolve.outputs.version }}" \
             --title "v${{ steps.resolve.outputs.version }}" \
             --notes-file "$RUNNER_TEMP/notes.md"
+
+  deploy-website:
+    name: Deploy website
+    # The release commit changes the version in the docs, but its [skip ci] keeps deploy-docs.yml from starting. The
+    # default token is enough: a workflow_dispatch is the event it may start other workflows with. A job of its own, so
+    # that it can be run again alone; the release job cannot, because its tag exists by then.
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+
+    steps:
+      - name: Start the website deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-docs.yml --repo "$GITHUB_REPOSITORY" --ref main
