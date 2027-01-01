@@ -9,6 +9,8 @@ application to one version together.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
 **An application on 0.5.2 upgrades in one change.** Follow
 [Upgrading from 0.5.2](https://elarion.wimmesberger.dev/docs/getting-started/upgrading-from-0-5-2), which has the steps in order and starts
 with what changes without an error. The packages need .NET 11 and PostgreSQL 16 or later. 0.5.2 and this release cannot run on one database at
@@ -7730,7 +7732,8 @@ Initial preview line.
 - Optional Entity Framework Core source generation for `DbSet`s and entity configuration.
 - OpenTelemetry-compatible tracing and metrics for JSON-RPC, scheduling, caching, and resilience.
 
-[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.6.0
 [0.5.2]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.2
 [0.5.1]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.1
 [0.5.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.0

@@ -107,7 +107,7 @@ convention (here `clients.getClient`), while an explicit name is recommended for
 ```xml
 <!-- Application library — the source generator ships inside the Elarion package -->
 <ItemGroup>
-  <PackageReference Include="Elarion" Version="0.5.2" />
+  <PackageReference Include="Elarion" Version="0.6.0" />
 </ItemGroup>
 ```
 
