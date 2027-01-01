@@ -40,9 +40,11 @@ The workflow ([`release.yml`](.github/workflows/release.yml)) then:
   tags `v<version>`;
 - bumps `VersionPrefix` to the next patch and commits it (so previews keep climbing);
 - creates a GitHub Release, which fires the `release: published` job in `publish.yml` to build, test,
-  and push the stable NuGet + npm packages from the tag.
+  and push the stable NuGet + npm packages from the tag;
+- starts [`deploy-docs.yml`](.github/workflows/deploy-docs.yml) on `main`, so the website shows the new version.
 
-Both release commits carry `[skip ci]`, so they don't trigger a redundant preview publish.
+Both release commits carry `[skip ci]`, so they don't trigger a redundant preview publish. They don't deploy the website
+either, which is why the workflow starts that itself. When only that job fails, run it again alone (*Re-run failed jobs*).
 
 ## One-time setup: release identity
 
