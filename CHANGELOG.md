@@ -9,6 +9,8 @@ application to one version together.
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
 ### Changed
 - **Breaking: the EF Core packages need EF Core 11, and everything on PostgreSQL needs Npgsql 11** (`Elarion.EntityFrameworkCore`,
   `Elarion.EntityFrameworkCore.BulkOperations`, `Elarion.Sql.PostgreSql` and every package on it). Raise the application's own pins
@@ -7756,7 +7758,8 @@ Initial preview line.
 - Optional Entity Framework Core source generation for `DbSet`s and entity configuration.
 - OpenTelemetry-compatible tracing and metrics for JSON-RPC, scheduling, caching, and resilience.
 
-[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.7.0
 [0.6.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.6.0
 [0.5.2]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.2
 [0.5.1]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.1
