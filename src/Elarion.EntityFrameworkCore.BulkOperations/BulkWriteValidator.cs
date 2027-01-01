@@ -208,8 +208,8 @@ internal static class BulkWriteValidator {
         filter = indexes[0].GetFilter();
         return true;
 
-        static bool SameProperties(IReadOnlyList<IProperty> candidate, HashSet<IProperty> set) {
-            return candidate.Count == set.Count && candidate.All(set.Contains);
+        static bool SameProperties(IReadOnlyList<IPropertyBase> candidate, HashSet<IProperty> set) {
+            return candidate.Count == set.Count && candidate.All(p => p is IProperty property && set.Contains(property));
         }
     }
 

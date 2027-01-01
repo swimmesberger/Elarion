@@ -9,7 +9,7 @@
          samples included, and must stay free of warnings. -->
     <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
     <!-- Samples are applications, not packages: a single TargetFramework, so the repo-wide TargetFrameworks is
-         cleared (the Aspire AppHost SDK cannot run in a multi-targeting outer build). -->
+         cleared. -->
     <TargetFrameworks></TargetFrameworks>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>

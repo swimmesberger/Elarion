@@ -3,9 +3,8 @@ import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import ts from 'typescript'
 import {generateRpcClientFiles, type RpcSchema} from '../src/generate.js'
-import {typeCheck} from './type-check.js'
+import {toJavaScript, typeCheck} from './type-check.js'
 
 // Spec 0119, the client hook of a module's UI package. The headless package and React are stand-ins here; the Jobs
 // package and the Billing sample build the generated hook against the real ones.
@@ -91,7 +90,7 @@ describe('--framework elarion-ui', () => {
       const target = join(dir, name.endsWith('.d.ts') ? name : name.replace(/\.ts$/, '.js'))
       mkdirSync(dirname(target), {recursive: true})
       writeFileSync(target, name.endsWith('.ts') && !name.endsWith('.d.ts')
-        ? ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022}}).outputText
+        ? toJavaScript(source)
         : source, 'utf-8')
     }
     interface Client { call(method: string, params: unknown): Promise<unknown> }

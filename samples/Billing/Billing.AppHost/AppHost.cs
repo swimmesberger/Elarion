@@ -1,7 +1,7 @@
 // .NET Aspire orchestration for the Billing sample: provisions a PostgreSQL container and runs the API
 // against it. `dotnet run --project samples/Billing/Billing.AppHost` brings up the database, injects its
 // connection string into the API (resource name "billing"), and opens the Aspire dashboard with traces
-// and metrics collected over OTLP. Requires a container runtime (Docker/Podman).
+// and metrics collected over OTLP. Requires a container runtime (Docker/Podman) and the Aspire CLI.
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -10,7 +10,7 @@ var postgres = builder.AddPostgres("postgres")
 
 var billingDb = postgres.AddDatabase("billing");
 
-var api = builder.AddProject<Projects.Billing_Api>("api")
+var api = builder.AddDotnetProject("api", "../Billing.Api/Billing.Api.csproj")
     .WithReference(billingDb)
     .WaitFor(billingDb);
 

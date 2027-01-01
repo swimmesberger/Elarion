@@ -75,3 +75,6 @@ __pycache__/
 # The composition document a sample writes with `dotnet run -- composition` (ADR-0163): an output of the build,
 # not committed.
 elarion-composition.json
+
+# The Aspire CLI writes this beside an AppHost when `dotnet run` starts it; it holds only the AppHost's path.
+aspire.config.json

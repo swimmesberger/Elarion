@@ -44,8 +44,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Generator implementation projects are bundled implementation details, not independently selectable
   packages. Do not reconstruct a second package catalog here.
 - Runtime packages build for `net11.0` only (`Directory.Build.props`, ADR-0136); `*.Generators` projects stay
-  `netstandard2.0`. Packages on the .NET release train are at the 11.x major (`Directory.Packages.props`); the EF
-  Core stack stays on 10.x until the Npgsql EF Core 11 provider ships. Do not reference a Microsoft.Extensions
+  `netstandard2.0`. Packages on the .NET release train are at the 11.x major (`Directory.Packages.props`), EF
+  Core and its Npgsql provider included. Do not reference a Microsoft.Extensions
   abstractions package (dependency injection, logging, hosting, options, configuration): the framework provides
   them, and the build fails with `NU1510`. There is one target framework, so no `#if` on a framework symbol and no
   generator that probes which shape the compilation references. Generated code compiles against the consumer's

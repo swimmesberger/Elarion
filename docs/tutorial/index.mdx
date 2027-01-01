@@ -94,6 +94,8 @@ dunning object per client, and feature flags.
 - **.NET 11 SDK** or later (see [Installation](/docs/getting-started/installation)).
 - **Node.js 20.11+** and **npm** for the frontend and client generator.
 - **Docker** or **Podman** — the .NET Aspire app host provisions PostgreSQL in a container.
+- The **[Aspire CLI](https://aspire.dev/get-started/install-cli/)** 17 or later — the app host runs on the orchestrator
+  and the dashboard it brings.
 
 ## Scaffold the solution
 
@@ -126,7 +128,6 @@ The onion points inward — infrastructure and the host depend on the applicatio
 ```bash
 dotnet add src/Billing.Infrastructure reference src/Billing.Application
 dotnet add src/Billing.Api            reference src/Billing.Infrastructure src/Billing.Application
-dotnet add src/Billing.AppHost        reference src/Billing.Api
 ```
 
 </Step>
@@ -190,9 +191,11 @@ We will add an application decorator in [Write the features](/docs/tutorial/feat
 ### Provision PostgreSQL with .NET Aspire
 
 Rather than starting a database by hand, let the Aspire app host provision PostgreSQL and inject its
-connection string into the API. Add the PostgreSQL hosting integration and orchestrate the resources:
+connection string into the API. Add the hosting integrations for .NET projects and PostgreSQL, and orchestrate the
+resources. The app host names the API by the path of its project, so it needs no reference to it:
 
 ```bash
+dotnet add src/Billing.AppHost package Aspire.Hosting.Dotnet
 dotnet add src/Billing.AppHost package Aspire.Hosting.PostgreSQL
 ```
 
@@ -202,7 +205,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 var postgres = builder.AddPostgres("postgres").WithDataVolume();
 var billingDb = postgres.AddDatabase("billing");
 
-builder.AddProject<Projects.Billing_Api>("api")
+builder.AddDotnetProject("api", "../Billing.Api/Billing.Api.csproj")
     .WithReference(billingDb)   // injects ConnectionStrings__billing into the API
     .WaitFor(billingDb);
 

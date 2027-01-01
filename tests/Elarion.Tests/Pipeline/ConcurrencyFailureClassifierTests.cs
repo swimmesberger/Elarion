@@ -26,7 +26,7 @@ public sealed class ConcurrencyFailureClassifierTests {
 
     [Fact]
     public void ASqlStateWrappedThreeLevelsDeep_IsClassified() {
-        // EF Core 10 on Npgsql: InvalidOperationException → DbUpdateException → PostgresException.
+        // As a library that wraps what EF Core throws hands it on: InvalidOperationException → DbUpdateException → PostgresException.
         var wrapped = new InvalidOperationException("transient",
             new DbUpdateException("save", Postgres(PostgresErrorCodes.DeadlockDetected)));
 
@@ -53,7 +53,7 @@ public sealed class ConcurrencyFailureClassifierTests {
 
     [Fact]
     public void EfCoresConcurrencyExceptionAroundASerializationFailure_IsASerializationFailure() {
-        // EF Core 11 on Npgsql reports a serialization failure in SaveChanges with the type of a stale row (FR-006).
+        // EF Core on Npgsql reports a serialization failure in SaveChanges with the type of a stale row (FR-006).
         var exception = new DbUpdateConcurrencyException("save", Postgres(PostgresErrorCodes.SerializationFailure));
 
         UnitOfWorkFailureAnswers.Classify(exception, [new StaleRowConcurrencyFailureClassifier()])

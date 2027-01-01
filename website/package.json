@@ -10,32 +10,32 @@
     "sync:assets": "node scripts/sync-public-assets.mjs",
     "predev": "npm run sync:assets",
     "prebuild": "npm run sync:assets",
-    "postinstall": "fumadocs-mdx && npm run sync:assets",
-    "types:check": "fumadocs-mdx && next typegen && tsc --noEmit"
+    "postinstall": "npm run sync:assets",
+    "types:check": "next typegen && tsc --noEmit"
   },
   "dependencies": {
-    "fumadocs-core": "^16.15.14",
-    "fumadocs-mdx": "^15.4.5",
-    "fumadocs-ui": "^16.15.14",
-    "lucide-react": "^1.48.0",
-    "next": "16.3.6",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "tailwind-merge": "^3.7.0",
-    "zbsearch": "^4.0.0"
+    "fumadocs-core": "^17.0.9",
+    "fumadocs-mdx": "^16.1.7",
+    "fumadocs-ui": "^17.0.9",
+    "lucide-react": "^1.98.0",
+    "next": "16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "zbsearch": "^4.0.6"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/mdx": "^2.0.14",
-    "@types/node": "^26.6.2",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "postcss": "8.5.28",
-    "serve": "^14.2.6",
-    "tailwindcss": "^4.3.3",
-    "typescript": "^6.0.3"
+    "postcss": "8.5.35",
+    "serve": "^14.2.8",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2"
   },
   "overrides": {
-    "postcss": "8.5.28"
+    "postcss": "8.5.35"
   }
 }

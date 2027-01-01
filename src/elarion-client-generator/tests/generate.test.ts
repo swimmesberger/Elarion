@@ -6,14 +6,13 @@ import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import ts from 'typescript'
 import {
   generateRpcClientFiles,
   UnsupportedJsonSchemaError,
   type JsonSchema,
   type RpcSchema,
 } from '../src/generate.js'
-import {typeCheck} from './type-check.js'
+import {toJavaScript, typeCheck} from './type-check.js'
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
@@ -2186,12 +2185,7 @@ describe('RPC client generator', () => {
 
     // The emitted adapter is syntactically valid TypeScript (it strips to runnable JS). It can't be
     // runtime-loaded here because @tanstack/react-start is a consumer-side peer dependency.
-    const transpiled = ts.transpileModule(source, {
-      reportDiagnostics: true,
-      compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-    })
-    expect(transpiled.diagnostics ?? []).toHaveLength(0)
-    expect(transpiled.outputText).toContain('forwardRequestCookie')
+    expect(toJavaScript(source)).toContain('forwardRequestCookie')
   })
 
   it('points the adapter at a renamed client file and honors a custom adapter filename', () => {
@@ -2995,12 +2989,7 @@ async function loadGeneratedSessionClient(source: string): Promise<SessionClient
 // Transpiles one self-contained generated file (it imports nothing) and imports it.
 async function importGeneratedSource<T>(source: string, fileName: string): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-generated-'))
-  const jsSource = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
+  const jsSource = toJavaScript(source)
 
   writeFileSync(join(dir, fileName), jsSource, 'utf-8')
   return await import(pathToFileURL(join(dir, fileName)).href) as T
@@ -3163,12 +3152,7 @@ function fileClientTestSchema(): RpcSchema {
 
 async function loadGeneratedFileClient(clientSource: string): Promise<GeneratedClientModule> {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-file-client-'))
-  const jsSource = ts.transpileModule(clientSource, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
+  const jsSource = toJavaScript(clientSource)
 
   writeFileSync(join(dir, 'rpc-client.mjs'), jsSource, 'utf-8')
   // Schemas validate the user-facing shape: a required File on params, a File as the result (the client
@@ -3230,12 +3214,7 @@ async function loadGeneratedStartAdapter(
 ): Promise<{ module: StartAdapterModule; dir: string; receivedOptions(): Record<string, unknown> }> {
   const generated = generateRpcClientFiles(rpcClientTestSchema(), {framework: 'tanstack-start'})
   const dir = mkdtempSync(join(tmpdir(), 'elarion-start-adapter-'))
-  const jsSource = ts.transpileModule(generated.frameworkAdapterSource as string, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
+  const jsSource = toJavaScript(generated.frameworkAdapterSource as string)
     .replace("from '@tanstack/react-start/server'", "from './react-start-server.mjs'")
     .replace("from '@tanstack/react-start'", "from './react-start.mjs'")
     .replace("from './rpc-client.js'", "from './rpc-client.mjs'")
@@ -3274,9 +3253,7 @@ async function loadGeneratedStartAdapter(
     '',
   ].join('\n'), 'utf-8')
 
-  writeFileSync(join(dir, 'rpc-client-real.mjs'), ts.transpileModule(generated.clientSource, {
-    compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-  }).outputText.replace("from './rpc-schemas.js'", "from './rpc-schemas.mjs'"), 'utf-8')
+  writeFileSync(join(dir, 'rpc-client-real.mjs'), toJavaScript(generated.clientSource).replace("from './rpc-schemas.js'", "from './rpc-schemas.mjs'"), 'utf-8')
   writeFileSync(join(dir, 'rpc-schemas.mjs'),
     'export const rpcParamsSchemas = {}\nexport const rpcResultSchemas = {}\nexport const rpcErrorDataSchemas = {}\n', 'utf-8')
 
@@ -3290,12 +3267,7 @@ async function loadGeneratedStartAdapter(
 
 async function loadGeneratedClient(clientSource: string): Promise<GeneratedClientModule> {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-client-'))
-  const jsSource = ts.transpileModule(clientSource, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
+  const jsSource = toJavaScript(clientSource)
 
   writeFileSync(join(dir, 'rpc-client.mjs'), jsSource, 'utf-8')
   writeFileSync(join(dir, 'rpc-schemas.js'), [
@@ -4001,12 +3973,7 @@ function eventsTestSchema(): RpcSchema {
 
 async function loadGeneratedEventsClient(eventsClientSource: string): Promise<EventsClientModule> {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-events-client-'))
-  const jsSource = ts.transpileModule(eventsClientSource, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
+  const jsSource = toJavaScript(eventsClientSource)
 
   writeFileSync(join(dir, 'events-client.mjs'), jsSource, 'utf-8')
   // The payload-schema stub mirrors what the generated rpc-schemas.ts exports for the events block.
@@ -4427,17 +4394,10 @@ function uploadClientTestSchema(): RpcSchema {
 // File/Blob values) and the generated rpcUploadLimits of `schemasSource`, the one block of it that needs no Zod.
 async function loadGeneratedUploadClient(clientSource: string, schemasSource?: string): Promise<UploadClientModule> {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-upload-client-'))
-  const transpile = (source: string) => ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
-
   const uploadLimits = schemasSource === undefined
     ? 'export const rpcUploadLimits = {}'
-    : transpile(/export const rpcUploadLimits = [\s\S]*?\n} as const\n/.exec(schemasSource)?.[0] ?? '')
-  writeFileSync(join(dir, 'rpc-client.mjs'), transpile(clientSource), 'utf-8')
+    : toJavaScript(/export const rpcUploadLimits = [\s\S]*?\n} as const\n/.exec(schemasSource)?.[0] ?? '')
+  writeFileSync(join(dir, 'rpc-client.mjs'), toJavaScript(clientSource), 'utf-8')
   writeFileSync(join(dir, 'rpc-schemas.js'), [
     'const passThrough = { parse: (value) => value }',
     'const methods = new Proxy({}, { get: () => passThrough })',
@@ -4787,9 +4747,7 @@ describe('client exports (ADR-0100)', () => {
     const block = /export const rpcLimits = [\s\S]*?\nexport function rpcLimitsOf[\s\S]*?\n}\n/.exec(generated.schemasSource)?.[0]
     expect(block).toBeDefined()
     const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-limits-'))
-    writeFileSync(join(dir, 'limits.mjs'), ts.transpileModule(block ?? '', {
-      compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-    }).outputText, 'utf-8')
+    writeFileSync(join(dir, 'limits.mjs'), toJavaScript(block ?? ''), 'utf-8')
     const {rpcLimitsOf} = await import(pathToFileURL(join(dir, 'limits.mjs')).href) as {
       rpcLimitsOf: (method: string, path: string) => Record<string, unknown>
     }
@@ -5261,9 +5219,7 @@ async function importGeneratedClient(generated: { clientSource: string; schemasS
   RpcResultValidationError: new (...args: never[]) => Error
 }> {
   const dir = writeGeneratedSchemas(generated.schemasSource, 'zod')
-  writeFileSync(join(dir, 'rpc-client.js'), ts.transpileModule(generated.clientSource, {
-    compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-  }).outputText, 'utf-8')
+  writeFileSync(join(dir, 'rpc-client.js'), toJavaScript(generated.clientSource), 'utf-8')
   return await import(pathToFileURL(join(dir, 'rpc-client.js')).href)
 }
 
@@ -5279,8 +5235,6 @@ function writeGeneratedSchemas(source: string, zod: string): string {
   mkdirSync(join(dir, 'node_modules'), {recursive: true})
   symlinkSync(dirname(createRequire(import.meta.url).resolve('zod/package.json')), join(dir, 'node_modules', 'zod'), 'dir')
   writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}), 'utf-8')
-  writeFileSync(join(dir, 'rpc-schemas.js'), ts.transpileModule(source.replace("from 'zod'", `from '${zod}'`), {
-    compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-  }).outputText, 'utf-8')
+  writeFileSync(join(dir, 'rpc-schemas.js'), toJavaScript(source.replace("from 'zod'", `from '${zod}'`)), 'utf-8')
   return dir
 }

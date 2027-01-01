@@ -37,14 +37,14 @@
     "@swimmesberger/elarion-contributions": "file:../../../../../src/elarion-contributions",
     "@swimmesberger/elarion-ui": "file:../../../../../src/elarion-ui",
     "@swimmesberger/elarion-ui-headless": "file:../../../../../src/elarion-ui-headless",
-    "@tanstack/react-query": "^5.108.6",
-    "@tanstack/react-router": "^1.171.0",
-    "@types/react": "^19.3.3",
+    "@tanstack/react-query": "^5.109.0",
+    "@tanstack/react-router": "^1.172.1",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "lucide-react": "^1.88.0",
+    "lucide-react": "^1.98.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "zod": "^4.6.7"
   }
 }

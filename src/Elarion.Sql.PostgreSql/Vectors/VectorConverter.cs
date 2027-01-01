@@ -14,7 +14,7 @@ internal sealed class VectorConverter(bool half) : PgStreamingConverter<float[]>
     private int NumberSize => half ? sizeof(short) : sizeof(float);
 
     /// <inheritdoc />
-    public override Size GetSize(SizeContext context, float[] value, ref object? writeState) {
+    protected override Size BindValue(in BindContext context, float[] value, ref object? writeState) {
         return HeaderSize + value.Length * NumberSize;
     }
 

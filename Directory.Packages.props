@@ -3,19 +3,16 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5"/>
-    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.6.5"/>
-    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="13.6.5"/>
-    <!-- Transitive security pin (GHSA-qhrr-8q5h-9q3h): Aspire.Hosting 13.5.x pulls MessagePack 2.5.302. Samples
-         only; drop once upstream catches up. The pin of System.Security.Cryptography.Pkcs for the benchmarks
-         (GHSA-846f-f764-76mx) went with net10.0: on net11.0 the framework provides the package (NU1510). -->
-    <PackageVersion Include="MessagePack" Version="2.5.307"/>
-    <!-- Transitive security pin (GHSA-r5w3-c3gf-w53h): Aspire.Hosting 13.6.x pulls YamlDotNet 18.1.0. Samples
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.2"/>
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2"/>
+    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="17.0.2"/>
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2"/>
+    <!-- Transitive security pin (GHSA-r5w3-c3gf-w53h): Aspire.Hosting 17.0.x pulls YamlDotNet 18.1.0. Samples
          only; remove it once Aspire references 18.1.2 or later. -->
     <PackageVersion Include="YamlDotNet" Version="18.1.2"/>
     <!-- Transitive security pin (GHSA-jhxf-6qff-p2jg): JwtBearer's IdentityModel 8.x pulls Microsoft.Bcl.Cryptography
          10.0.2. Referenced by the projects that use JwtBearer; drop once IdentityModel depends on a patched version. -->
-    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16"/>
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1"/>
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0"/>
     <!-- tests/Elarion.Benchmarks only. A preview: 0.15.x does not recognize net11.0 (the runtime async comparison
          runs on it); return to a stable release once one supports .NET 11. -->
@@ -23,24 +20,23 @@
     <PackageVersion Include="BenchmarkDotNet.Diagnostics.dotTrace" Version="0.16.0-preview.2"/>
     <!-- Bulk-insert benchmark competitors (tests/Elarion.Benchmarks only, never a src/ dependency).
          Deliberately the MIT fork of EFCore.BulkExtensions — the upstream package is revenue-gated dual-license. -->
+    <!-- Built for EF Core 10, and no release for 11 exists: its benchmarks fail on EF Core 11 with a MissingMethodException
+         until there is one. Only the benchmarks use it. -->
     <PackageVersion Include="EFCore.BulkExtensions.MIT.PostgreSql" Version="10.22.0"/>
-    <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1"/>
+    <PackageVersion Include="EFCore.NamingConventions" Version="11.0.0"/>
     <PackageVersion Include="Grpc.AspNetCore.Server" Version="2.85.0"/>
     <PackageVersion Include="Grpc.Core.Api" Version="2.85.0"/>
-    <PackageVersion Include="linq2db.EntityFrameworkCore" Version="10.7.0"/>
-    <PackageVersion Include="PhenX.EntityFrameworkCore.BulkInsert.PostgreSql" Version="0.5.0"/>
+    <PackageVersion Include="linq2db.EntityFrameworkCore" Version="11.0.0"/>
+    <PackageVersion Include="PhenX.EntityFrameworkCore.BulkInsert.PostgreSql" Version="0.6.0"/>
     <!-- SQL row-mapping benchmark competitors (ADR-0058 gate; tests/Elarion.Benchmarks only, never a src/ dependency). -->
-    <PackageVersion Include="Dapper" Version="2.1.89"/>
+    <PackageVersion Include="Dapper" Version="2.1.100"/>
     <PackageVersion Include="Dapper.AOT" Version="1.1.0"/>
-    <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.1"/>
+    <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2"/>
     <!-- Test-only: the Open XML SDK validates and inspects the workbooks Elarion.Spreadsheets writes. -->
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1"/>
-    <!-- The EF Core stack stays on 10.x for both target frameworks: EF Core 11 needs the matching Npgsql provider
-         (Npgsql.EntityFrameworkCore.PostgreSQL 11 is still a release candidate), and EF Core 10 runs on .NET 11.
-         Move these (and Identity.EntityFrameworkCore, which depends on EF Core Relational of its own major) into the
-         per-framework groups below once the provider ships. -->
-    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16"/>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16"/>
+    <!-- The EF Core stack, with Identity.EntityFrameworkCore, is on one version, at the major of the Npgsql provider below. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1"/>
     <!-- Generator Roslyn floor: match the compiler of the oldest SDK band consumers may build with (10.0.3xx = Roslyn 5.6),
          not the repository's own global.json SDK (11.0.1xx = Roslyn 5.12). A newer Microsoft.CodeAnalysis.CSharp makes the
          bundled generators fail to load (CS9057) for consumers on an older SDK; raise it only when that support floor moves.
@@ -49,61 +45,61 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0"/>
     <!-- The code fixes' own reference; it pins Microsoft.CodeAnalysis.CSharp exactly (NU1608). Keep both in step. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0"/>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16"/>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16"/>
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1"/>
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>
     <!-- Elarion.Spreadsheets reads .xlsx, .xlsb and .xls through it, behind an internal interface (ADR-0108). -->
     <PackageVersion Include="Sylvan.Data.Excel" Version="0.5.8"/>
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0"/>
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0"/>
     <!-- Elarion.Agents.Copilot runs the agents on it (ADR-0207). Pinned exactly: its named providers, provider headers and
          permission decisions are experimental (MCPSDK001), so the package follows the SDK's releases one by one. -->
-    <PackageVersion Include="Microsoft.Copilot.SDK" Version="[2.0.12]"/>
+    <PackageVersion Include="Microsoft.Copilot.SDK" Version="[2.0.16]"/>
     <!-- Elarion.Agents speaks AG-UI 1.0 on the agent run (ADR-0211): the protocol's types and its source-generated
          serializer context. AGUI.Client is test-only: the interop tests drive the run endpoint with the official client. -->
     <PackageVersion Include="AGUI.Abstractions" Version="1.0.1"/>
     <PackageVersion Include="AGUI.Client" Version="1.0.1"/>
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100"/>
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101"/>
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0"/>
-    <PackageVersion Include="Npgsql" Version="10.0.3"/>
-    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3"/>
-    <PackageVersion Include="OpenFeature" Version="2.14.1"/>
-    <PackageVersion Include="OpenFeature.Hosting" Version="2.14.1"/>
+    <PackageVersion Include="Npgsql" Version="11.0.0"/>
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0"/>
+    <PackageVersion Include="OpenFeature" Version="2.14.2"/>
+    <PackageVersion Include="OpenFeature.Hosting" Version="2.14.2"/>
     <PackageVersion Include="OpenFeature.Contrib.Provider.FeatureManagement" Version="0.1.2-preview"/>
-    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0"/>
-    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0"/>
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0"/>
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0"/>
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0"/>
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0"/>
     <!-- Only the test project references this: the C# library of Standard Webhooks itself, as the receiver of what Elarion.Webhooks sends. -->
     <PackageVersion Include="StandardWebhooks.StandardWebhooks" Version="1.4.2"/>
-    <PackageVersion Include="Testcontainers.Azurite" Version="4.16.0"/>
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0"/>
-    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3"/>
+    <PackageVersion Include="Testcontainers.Azurite" Version="4.17.0"/>
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0"/>
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4"/>
   </ItemGroup>
   <!-- Packages that ship on the .NET release train, at the major of the one target framework (net11.0,
        ADR-0136). The Microsoft.Extensions abstractions (dependency injection, logging, hosting, options,
        configuration) are part of the framework there, so no project references them as packages. -->
   <ItemGroup>
     <!-- Microsoft.AspNetCore.OpenApi 11 requires Microsoft.OpenApi [3.11.0, 4.0.0). -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="11.0.0"/>
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="11.0.1"/>
     <!-- Only the test project references this: a key ring kept through EF Core, which Elarion.DataProtection.PostgreSql takes
          over. At EF Core's version. -->
-    <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16"/>
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.OpenApi" Version="3.11.0"/>
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
+    <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.OpenApi" Version="3.11.1"/>
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1"/>
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.0"/>
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1"/>
     <!-- 11.0.1: 11.0.0 has known vulnerabilities (GHSA-fq9x-gv3c-8fxr, GHSA-47j5-f64q-w7xc). It needs the logging,
          configuration and dependency injection packages at its own version. -->
     <PackageVersion Include="Microsoft.Extensions.Identity.Stores" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.1"/>
-    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.0"/>
-    <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
+    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.1.0"/>
+    <PackageVersion Include="System.Threading.RateLimiting" Version="11.0.1"/>
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0"/>
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.1"/>
   </ItemGroup>
 </Project>
