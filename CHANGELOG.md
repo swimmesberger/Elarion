@@ -7,16 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.
 wins over compatibility, and an entry says what went and what to write instead (ADR-0307). Move all Elarion packages of an
 application to one version together.
 
-An application on 0.5.2 starts with [Upgrading from 0.5.2](https://elarion.wimmesberger.dev/docs/getting-started/upgrading-from-0-5-2),
-which has the steps in order. The entries below have the details.
-
 ## [Unreleased]
 
-**An application on EF Core upgrades in one change** (spec 0152, ADR-0303). EF Core is an adapter of the SQL session now, with a closed
-list of features; what is not on the list is under Changed and Removed below. 0.5.2 has none of the replacements, so follow part one of
-[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) from its first step, a check you make before
-the upgrade. The second step comes before every other: put each context on the session with `UseDbContext`. A context left on
-`AddDbContext` compiles with the new calls and loses rows and events without an error.
+**An application on 0.5.2 upgrades in one change.** Follow
+[Upgrading from 0.5.2](https://elarion.wimmesberger.dev/docs/getting-started/upgrading-from-0-5-2), which has the steps in order and starts
+with what changes without an error. The packages need .NET 11 and PostgreSQL 16 or later. 0.5.2 and this release cannot run on one database at
+the same time: stop every node of the old version first, and take a backup.
+
+**EF Core is an adapter of the SQL session now**, with a closed list of features (spec 0152, ADR-0303). Put each context on the session with
+`UseDbContext` before anything else: a context left on `AddDbContext` compiles with the new calls and loses rows and events without an error.
+[Moving from EF Core](https://elarion.wimmesberger.dev/docs/capabilities/moving-from-ef-core) has the details.
 
 ### Added
 - **A database that only EF Core migrated is taken over by the baseline script** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
