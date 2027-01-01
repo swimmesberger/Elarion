@@ -58,25 +58,25 @@
   "devDependencies": {
     "@swimmesberger/elarion-contributions": "file:../elarion-contributions",
     "@swimmesberger/elarion-ui-headless": "file:../elarion-ui-headless",
-    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-query": "^5.109.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.14",
-    "@types/react": "^19.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "axe-core": "^4.14.1",
-    "jsdom": "^29.1.1",
-    "lucide-react": "^1.88.0",
+    "jsdom": "^31.3.0",
+    "lucide-react": "^1.98.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "radix-ui": "^1.8.2",
+    "radix-ui": "^1.10.1",
     "tailwind-merge": "^3.7.3"
   }
 }

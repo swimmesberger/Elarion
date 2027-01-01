@@ -215,7 +215,8 @@ Billing.Web/src/
 
 ## Run it
 
-Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install and build the
+Requires a container runtime (Docker or Podman) for PostgreSQL, the
+[Aspire CLI](https://aspire.dev/get-started/install-cli/) 17 or later for the app host and Node.js for the frontend. Install and build the
 web dependencies once, then run the Aspire app host — it provisions the database, creates the schema,
 starts the API and the Vite dev server (injecting the API's https URL as `VITE_API_URL`), and opens the Aspire
 dashboard with traces and metrics:
@@ -311,7 +312,7 @@ Elarion's UI packages, the generated client, the Aspire app host, and authentica
 
    | What | Where | Becomes |
    | --- | --- | --- |
-   | `Billing.*` projects, folders and namespaces, and `Projects.Billing_Api` | every project, `Billing.AppHost/AppHost.cs` | your application's name |
+   | `Billing.*` projects, folders and namespaces, and the project paths | every project, `Billing.AppHost/AppHost.cs` | your application's name |
    | the connection string and database `billing` | `Billing.AppHost/AppHost.cs`, `Billing.Api/Program.cs`, `Billing.Tests/BillingHost.cs` | your database's name |
    | the label namespaces `billing.*`, `clients.*`, `invoicing.*` | `Billing.Web/src/platform/labels.ts`, each UI package's `labels.ts` | your application's and your modules' |
    | `billing-web`, `@billing/clients`, `@billing/invoicing`, `@billing-sample/help` | `Billing.Web/package.json`, `Billing.Application/Modules/*/web`, `module-packages/help`, the root `package.json` workspaces | your package names |

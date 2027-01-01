@@ -9,6 +9,30 @@ application to one version together.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: the EF Core packages need EF Core 11, and everything on PostgreSQL needs Npgsql 11** (`Elarion.EntityFrameworkCore`,
+  `Elarion.EntityFrameworkCore.BulkOperations`, `Elarion.Sql.PostgreSql` and every package on it). Raise the application's own pins
+  of EF Core (also `Microsoft.AspNetCore.Identity.EntityFrameworkCore`) to 11.0.1, and of `Npgsql` and
+  `Npgsql.EntityFrameworkCore.PostgreSQL` to 11.0.0, in the same change. An application that uses neither EF Core nor Npgsql types itself
+  has nothing else to do. Otherwise read the breaking changes of
+  [EF Core 11](https://learn.microsoft.com/ef/core/what-is-new/ef-core-11.0/breaking-changes),
+  [Npgsql 11](https://www.npgsql.org/doc/release-notes/11.0.html) and
+  [its EF Core provider](https://www.npgsql.org/efcore/release-notes/11.0.html); these are the likely ones:
+  - A serialization failure or a deadlock in `SaveChangesAsync` is a `DbUpdateConcurrencyException` around the `PostgresException` now, and
+    no longer an `InvalidOperationException`. Elarion answers it as before; a `catch` of your own may have to change.
+  - `Database.MigrateAsync()` throws when the assembly has no migrations.
+  - `Npgsql.DependencyInjection` is part of `Npgsql`: remove the reference. Remove `Multiplexing` from connection strings.
+- **The other dependencies are at their latest stable versions**: the .NET 11 packages at 11.0.1, `Microsoft.Extensions.Resilience` and
+  `Microsoft.Extensions.TimeProvider.Testing` 11.1.0 (Polly 8.7.0), `Microsoft.Copilot.SDK` 2.0.16, `ModelContextProtocol` 2.5.0 (which brings
+  `Microsoft.Extensions.AI.Abstractions` 11.1.0), `Microsoft.OpenApi` 3.11.1, OpenFeature 2.14.2, `Azure.Storage.Blobs` 12.30.2 and
+  Testcontainers 4.17.0. `Microsoft.Copilot.SDK` is pinned exactly, so an application that references it must move to the same version. See
+  [Versions an application pins](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins).
+- **The npm packages are built with TypeScript 7 and tested with jsdom 31 and Vite 8.4**, and the templates `elarion-module` and
+  `elarion-ui-package` start with TypeScript 7. Their peer ranges are unchanged.
+- **The samples and the tutorial run on Aspire 17.** An app host names a project with `AddDotnetProject("api", "../Billing.Api/Billing.Api.csproj")`
+  from `Aspire.Hosting.Dotnet` instead of `AddProject<Projects.Billing_Api>`, without `Aspire.AppHost.Sdk`, and needs the
+  [Aspire CLI](https://aspire.dev/get-started/install-cli/) on the machine.
+
 ## [0.6.0] - 2027-01-01
 
 **An application on 0.5.2 upgrades in one change.** Follow

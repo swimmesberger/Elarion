@@ -77,13 +77,13 @@
     }
   },
   "devDependencies": {
-    "@angular/core": "^22.2.0",
-    "@tanstack/react-router": "^1.171.0",
-    "@types/node": "^25.9.8",
-    "@types/react": "^19.3.3",
+    "@angular/core": "^22.3.4",
+    "@tanstack/react-router": "^1.172.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "rxjs": "^7.8.2",
-    "typescript": "^6.0.3",
-    "vite": "^8.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }

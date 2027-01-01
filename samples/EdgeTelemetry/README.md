@@ -61,8 +61,8 @@ claim that a specialized workload is a *recipe over the one PostgreSQL*, never a
 
 ## Run it
 
-Single click — the Aspire launcher provisions TimescaleDB (a container runtime must be running;
-Docker or Podman) and starts the API with the connection string injected:
+Single click — the Aspire launcher provisions TimescaleDB (a container runtime must be running,
+Docker or Podman, and the [Aspire CLI](https://aspire.dev/get-started/install-cli/) 17 or later installed) and starts the API with the connection string injected:
 
 ```bash
 dotnet run --project samples/EdgeTelemetry/EdgeTelemetry.AppHost

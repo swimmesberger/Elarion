@@ -3,10 +3,9 @@ import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import ts from 'typescript'
 import {describe, expect, it, vi} from 'vitest'
 import {generateRpcClientFiles, type JsonSchema, type RpcSchema} from '../src/generate.js'
-import {typeCheck} from './type-check.js'
+import {toJavaScript, typeCheck} from './type-check.js'
 
 // The client of the [HttpEndpoint] handlers that are not operations (spec 0065, ADR-0219).
 
@@ -306,10 +305,7 @@ function load(): Promise<HttpModule> {
     mkdirSync(join(dir, 'node_modules'))
     symlinkSync(dirname(createRequire(import.meta.url).resolve('zod/package.json')), join(dir, 'node_modules', 'zod'), 'dir')
     for (const [name, source] of Object.entries(sources(httpSchema()))) {
-      const {outputText} = ts.transpileModule(source, {
-        compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
-      })
-      writeFileSync(join(dir, name.replace(/\.ts$/, '.js')), outputText)
+      writeFileSync(join(dir, name.replace(/\.ts$/, '.js')), toJavaScript(source))
     }
     return await import(pathToFileURL(join(dir, 'http-client.js')).href) as HttpModule
   })()

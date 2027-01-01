@@ -3,7 +3,7 @@
 // brings up the database, injects its connection string (resource name "telemetry" →
 // ConnectionStrings__telemetry; configuration keys are case-insensitive, so the API's
 // GetConnectionString("Telemetry") resolves it), waits for readiness, and opens the Aspire dashboard.
-// Requires a container runtime (Docker/Podman).
+// Requires a container runtime (Docker/Podman) and the Aspire CLI.
 //
 // The ADR-0056 posture in one line: TimescaleDB is the SAME Postgres resource with a different server
 // image — the extension rides the image, and enabling it is the API's ordinary startup migration.
@@ -18,7 +18,7 @@ var postgres = builder.AddPostgres("postgres")
 
 var telemetryDb = postgres.AddDatabase("telemetry", "edge_telemetry");
 
-builder.AddProject<Projects.EdgeTelemetry_Api>("api")
+builder.AddDotnetProject("api", "../EdgeTelemetry.Api/EdgeTelemetry.Api.csproj")
     .WithReference(telemetryDb)
     .WaitFor(telemetryDb);
 

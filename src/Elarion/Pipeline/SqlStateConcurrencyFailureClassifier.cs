@@ -9,9 +9,9 @@ namespace Elarion.Pipeline;
 /// </summary>
 /// <remarks>
 /// <see cref="DbException.SqlState"/> is in the base library, so core reads PostgreSQL's codes without a reference to
-/// Npgsql. The whole chain is walked: EF Core 10 on Npgsql delivers <c>InvalidOperationException</c> →
-/// <c>DbUpdateException</c> → <c>PostgresException</c>, and EF Core 11 a <c>DbUpdateConcurrencyException</c> around
-/// it, which this classifier answers before EF's stale-row classifier can (the database's code before the type).
+/// Npgsql. The whole chain is walked: EF Core on Npgsql delivers a serialization failure or a deadlock
+/// as a <c>DbUpdateConcurrencyException</c> around the <c>PostgresException</c>, which this classifier answers before
+/// EF's stale-row classifier can (the database's code before the type), and a retrying execution strategy wraps deeper.
 /// </remarks>
 internal sealed class SqlStateConcurrencyFailureClassifier : IConcurrencyFailureClassifier {
     public static readonly SqlStateConcurrencyFailureClassifier Instance = new();

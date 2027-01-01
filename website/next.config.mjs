@@ -19,11 +19,25 @@ const basePath = process.env.PAGES_BASE_PATH ?? '';
 const config = {
   output: 'export',
   reactStrictMode: true,
+  // `next dev` would write an AGENTS.md here; this repository writes its own by hand.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // Clean, Pages-friendly URLs: every route emits `<route>/index.html`.
   trailingSlash: true,
   basePath,
   images: { unoptimized: true },
-  turbopack: { root: repoRoot },
+  turbopack: {
+    root: repoRoot,
+    resolveAlias: {
+      // A compiled page imports this module, and a page under `../docs` has no
+      // `node_modules` above it that holds fumadocs-core.
+      'fumadocs-core/server': {
+        'react-server': './node_modules/fumadocs-core/dist/server.react-server.js',
+        browser: './node_modules/fumadocs-core/dist/server.browser.js',
+        default: './node_modules/fumadocs-core/dist/server.js',
+      },
+    },
+  },
   outputFileTracingRoot: repoRoot,
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,

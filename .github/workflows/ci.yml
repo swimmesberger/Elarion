@@ -190,8 +190,8 @@ jobs:
           cd "${{ runner.temp }}/module/web"
           # The install test step wrote rpc-schema.json; typecheck generates the client from it first.
           test -f rpc-schema.json
-          npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
-            @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz \
+          npm install --no-save --no-package-lock typescript@^7.1.2 @tanstack/react-router@^1.172.1 react@^19.3.1 \
+            @types/react@^19.3.4 zod@^4.6.7 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz \
             "${{ runner.temp }}"/swimmesberger-elarion-client-generator-*.tgz
           npm run typecheck
           test -f src/generated/vocabulary.ts
@@ -207,8 +207,8 @@ jobs:
           dotnet new elarion-ui-package --name TimeTracking --output ui-package
           cp module/web/rpc-schema.json ui-package/
           cd ui-package
-          npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 \
-            @tanstack/react-query@^5.108.6 react@^19.3.0 @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-*.tgz
+          npm install --no-save --no-package-lock typescript@^7.1.2 @tanstack/react-router@^1.172.1 \
+            @tanstack/react-query@^5.109.0 react@^19.3.1 @types/react@^19.3.4 zod@^4.6.7 "${{ runner.temp }}"/swimmesberger-elarion-*.tgz
           npm run build
           test -f src/generated/vocabulary.ts
 
@@ -288,8 +288,8 @@ jobs:
           EOF
           # The template writes the Elarion version into the peer range; this build's npm packages carry the repository's
           # own version until a release sets both, so the peers are installed explicitly.
-          npm install --legacy-peer-deps typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
-            @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
+          npm install --legacy-peer-deps typescript@^7.1.2 @tanstack/react-router@^1.172.1 react@^19.3.1 \
+            @types/react@^19.3.4 zod@^4.6.7 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
           npx tsc -p tsconfig.json
           node -e 'import("@contoso/time-tracking").then(m => { if (m.manifest.name !== "TimeTracking") process.exit(1) })'
 
@@ -308,7 +308,7 @@ jobs:
           rm -rf Host/bin Host/obj web/.elarion
 
           dotnet msbuild Host -restore -t:ElarionUiPackages -p:Configuration=Release
-          (cd web && npm install --no-save --legacy-peer-deps vite@^8.3.1 && npx vite build)
+          (cd web && npm install --no-save --legacy-peer-deps vite@^8.4.6 && npx vite build)
           dotnet publish Host --configuration Release --output published
           if find published -name '*.js' | grep -q .; then echo "The publish copied scripts beside the host." && exit 1; fi
 
